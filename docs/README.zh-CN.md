@@ -19,7 +19,7 @@
   <img src="https://img.shields.io/badge/Wails%20v2%20%2B%20React%2019-跨平台原生-0075de?style=for-the-badge" alt="Tech Stack" />
 </p>
 
-<sub>OfficeDex 是 OfficeCLI 的官方桌面客户端 — AI-Native VibeOfficing 平台，用自然语言生成 Word、PPT、Excel 和图片，全程本地运行。</sub>
+<sub>OfficeDex 是 <a href="https://officecli.io/officecli/">OfficeCLI 命令行工具</a>的官方桌面客户端 — AI-Native VibeOfficing 平台，用自然语言生成 Word、PPT、Excel 和图片，全程本地运行。</sub>
 
 <br/>
 
@@ -31,7 +31,7 @@
 </p>
 
 <p>
-  <a href="https://officecli.io"><img src="https://img.shields.io/badge/官网-officecli.io-0f766e?style=flat-square" alt="Website" /></a>
+  <a href="https://officedex.ai/"><img src="https://img.shields.io/badge/官网-officedex.ai-0f766e?style=flat-square" alt="OfficeDex 官网" /></a>
   <a href="https://github.com/officecli/officecli"><img src="https://img.shields.io/badge/GitHub-officecli%2Fofficecli-181717?style=flat-square&logo=github&logoColor=white" alt="GitHub officecli" /></a>
   <a href="https://discord.gg/ezAHMkdG"><img src="https://img.shields.io/badge/社区-Discord-5865F2?style=flat-square&logo=discord&logoColor=white" alt="Discord" /></a>
   <a href="https://x.com/officecli"><img src="https://img.shields.io/badge/关注-%40officecli-000000?style=flat-square&logo=x&logoColor=white" alt="X" /></a>
