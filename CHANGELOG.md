@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Editing a slide title in an imported PowerPoint template now preserves brand labels and other text boxes. When the title cannot be identified uniquely, OfficeDex leaves the slide untouched.
+
 ## [1.0.13] - 2026-10-08
 
 First release of the 1.0 line on the main branch; `develop/1.0` was merged into `main`.

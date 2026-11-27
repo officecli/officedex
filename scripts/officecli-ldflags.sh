@@ -55,3 +55,18 @@ officecli_ldflags() {
 -X github.com/officecli/officecli/internal/cli.BuildDate=${build_date} \
 -X github.com/officecli/officecli/internal/license.EmbeddedLicenseProofPublicKey=${key}"
 }
+
+# Inspect the packaged binary, including when a notarization run is resumed.
+officecli_verify_revision() {
+  local binary="$1" revision="$2" info
+  info="$(go version -m "${binary}")" || return 1
+  if ! awk -v rev="${revision}" '
+    $1 == "path" && $2 == "github.com/officecli/officecli/cmd/officecli" { cli = 1 }
+    $1 == "build" && $2 == "vcs.revision=" rev { matched = 1 }
+    $1 == "build" && $2 == "vcs.modified=false" { clean = 1 }
+    END { exit !(cli && matched && clean) }
+  ' <<<"${info}"; then
+    echo "Expected ${binary} to contain OfficeCLI built from clean revision ${revision}" >&2
+    return 1
+  fi
+}
