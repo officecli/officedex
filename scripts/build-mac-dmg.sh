@@ -229,6 +229,7 @@ case "${UPDATE_CHANNEL}" in
 esac
 node scripts/update-channel.mjs --assert --channel "${UPDATE_CHANNEL}" --version "${APP_VERSION}"
 OFFICECLI_RELEASE_VERSION="$(node -p 'require("./package.json").officecliVersion')"
+OFFICECLI_REVISION="$(node -p 'require("./package.json").officecliSourceRevision')"
 DMG_PATH="${OUT_DIR}/OfficeDex-${APP_VERSION}-darwin-${TARGET_ARCH}.dmg"
 
 # The DMG path is fixed per version+arch, and the build step below does `rm -f`
@@ -303,6 +304,10 @@ if [[ "${SKIP_NOTARIZE:-}" != "1" ]]; then
 fi
 
 if [[ "${SKIP_BUILD}" -eq 0 ]]; then
+  if [[ "$(git -C "${OFFICECLI_INTERNAL}" rev-parse HEAD)" != "${OFFICECLI_REVISION}" ]]; then
+    echo "[${LOG}] expected OfficeCLI checkout at ${OFFICECLI_REVISION} in ${OFFICECLI_INTERNAL}" >&2
+    exit 1
+  fi
   # Historical QA failures must stay executable across entry points. A worker
   # finishing is not evidence that an edit was saved or an iframe received ⌘S.
   echo "[${LOG}] checking acceptance regressions before building"
@@ -427,8 +432,8 @@ if [[ "${SKIP_BUILD}" -eq 0 ]]; then
       rm -f "${OFFICEDEX_DIR}/build/officecli/officecli"
       # officecli is pure Go (CGO_ENABLED=0 in its own release config), so
       # GOARCH alone cross-compiles it cleanly.
-      env -u GOROOT GOOS=darwin GOARCH="${GO_ARCH}" CGO_ENABLED=0 go build -trimpath \
-        -ldflags "$(officecli_ldflags "${OFFICECLI_INTERNAL}" "${OFFICECLI_RELEASE_VERSION}" "local-release" "$(date -u +%Y-%m-%dT%H:%M:%SZ)")" \
+      env -u GOROOT GOOS=darwin GOARCH="${GO_ARCH}" CGO_ENABLED=0 go build -trimpath -buildvcs=true \
+        -ldflags "$(officecli_ldflags "${OFFICECLI_INTERNAL}" "${OFFICECLI_RELEASE_VERSION}" "${OFFICECLI_REVISION}" "$(date -u +%Y-%m-%dT%H:%M:%SZ)")" \
         -o "${OFFICEDEX_DIR}/build/officecli/officecli" ./cmd/officecli
     )
     lipo -info "${OFFICEDEX_DIR}/build/officecli/officecli" | head -1
@@ -436,8 +441,8 @@ if [[ "${SKIP_BUILD}" -eq 0 ]]; then
       --binary "${OFFICEDEX_DIR}/build/officecli/officecli" \
       --expected "${OFFICECLI_RELEASE_VERSION}"
   else
-    echo "[${LOG}] officecli-internal not found; keeping fetched release binary" >&2
-    echo "[${LOG}] WARNING: it may lack the worker cacheDir fix" >&2
+    echo "[${LOG}] OfficeCLI checkout disappeared: ${OFFICECLI_INTERNAL}" >&2
+    exit 1
   fi
 
   # main.go embeds dist/ verbatim (`//go:embed all:dist`), so every font byte in
@@ -538,6 +543,7 @@ if [[ ! -d "${APP_PATH}" ]]; then
   echo "[${LOG}] no app bundle at ${APP_PATH}" >&2
   exit 1
 fi
+officecli_verify_revision "${APP_PATH}/Contents/Resources/officecli/officecli" "${OFFICECLI_REVISION}"
 
 # A universal officecli inside a single-arch app is fine, but a binary carrying
 # only the *other* arch would fail to exec. Assert the target slice is present.

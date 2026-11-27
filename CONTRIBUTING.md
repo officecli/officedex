@@ -178,6 +178,7 @@ selected a September build while E2E correctly used the October bundled engine.
 An app version label or a standalone `officecli version` is insufficient.
 
 1. Bump `version` in `package.json` and `productVersion` in `wails.json`.
+   Set `officecliSourceRevision` in `package.json` to the full OfficeCLI commit for this release. Use a clean `officecli-internal` checkout at that revision. The macOS packager checks the Git revision embedded in the bundled engine even when resuming with `--skip-build`.
 2. Compile and notarize on this machine: `bash scripts/build-mac-dmg.sh` for Apple Silicon, then `TARGET_ARCH=x64 bash scripts/build-mac-dmg.sh` for Intel (see below; the two share `build/bin`, so one after the other). Each writes `dist-artifacts/OfficeDex-<v>-darwin-<arch>.dmg` and the updater zip `OfficeDex-v<v>-darwin-<arch>.zip`.
 3. Create the GitHub Release with all four files, keeping the file names (the manifest derives asset URLs from `releases/download/v<v>/<basename>`). Not a pre-release: `releases/latest` must move to it.
    ```
