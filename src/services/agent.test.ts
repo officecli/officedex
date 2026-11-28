@@ -874,7 +874,7 @@ it("keeps full-access batch proposals reviewable across a failure, apply, undo a
 it.each([
   'content generation failed: Post "https://platform.officecli.io/api/llm/v1/json": EOF',
   'extract docx content: failed to open OOXML zip: zip: not a valid zip file',
-  'content generation failed: PPTX expansion is incomplete; retained completed pages: 23/24 ready (page_failed); evidence: /Users/test/workspace/.mop-assets/officecli-expansion-123',
+  'content generation failed: PPTX expansion is incomplete; retained completed pages: 23/24 ready (page_failed); evidence: /Users/testuser/workspace/.mop-assets/officecli-expansion-123',
 ])("keeps short technical diagnostics out of messages, phases and notices: %s", async (raw) => {
   const desk = scripted(); const service = createAgentService(desk.api); const panel = listen(service);
   const events: AgentEvent[] = []; service.subscribe(event => events.push(event));

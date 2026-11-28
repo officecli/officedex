@@ -400,7 +400,7 @@ it("opens a batch proposal in Review with a real diff and apply/reject actions",
 });
 
 it("shows raw per-file failures only after opening Details", async () => {
-  const raw = "failed to open OOXML zip at /Users/test/workspace/broken.docx";
+  const raw = "failed to open OOXML zip at /Users/testuser/workspace/broken.docx";
   const run = await stage("partial", task => ({ ...task, error: "A file could not be read. Choose a valid copy and retry.", errorDetail: undefined, batch: [
     { fileId: "bad", name: "Broken.docx", status: "failed", error: "This file could not be read.", errorDetail: raw, suggestion: null },
     { fileId: "good", name: "Ready.docx", status: "completed", suggestion: null },
