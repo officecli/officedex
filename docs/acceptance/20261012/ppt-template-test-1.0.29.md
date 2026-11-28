@@ -65,12 +65,13 @@
 
 ## 本地样例与截图
 
-- [简单模式生成样例](/Users/luyang/Workspace/shimo/vibe-officing/outputs/release-1.0.29-beta/native-template-fast.pptx)
-- [高级模式生成样例](/Users/luyang/Workspace/shimo/vibe-officing/outputs/release-1.0.29-beta/native-template-plan.pptx)
-- [模板入口截图](/Users/luyang/Workspace/shimo/vibe-officing/outputs/release-1.0.29-beta/native-template-entry.png)
-- [版本与 Test 渠道截图](/Users/luyang/Workspace/shimo/vibe-officing/outputs/release-1.0.29-beta/native-version-channel.png)
+在验收工作区的 `outputs/release-1.0.29-beta/` 目录下查看以下文件。
 
-![高级模式实际生成结果](/Users/luyang/Workspace/shimo/vibe-officing/outputs/release-1.0.29-beta/native-generated.png)
+- 简单模式生成样例 `native-template-fast.pptx`
+- 高级模式生成样例 `native-template-plan.pptx`
+- 模板入口截图 `native-template-entry.png`
+- 版本与 Test 渠道截图 `native-version-channel.png`
+- 高级模式实际生成结果 `native-generated.png`
 
 ## 发布记录
 

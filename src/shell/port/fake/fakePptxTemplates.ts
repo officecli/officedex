@@ -24,7 +24,7 @@ export function createFakePptxTemplates(seed: PptxTemplateAssetSummary[] = []): 
   let templates = seed.map((template) => ({ ...template }));
   let counter = 0;
   const fake: FakePptxTemplates = {
-    pickNext: { path: "/Users/demo/Templates/Quarterly review.pptx", fileName: "Quarterly review.pptx" },
+    pickNext: { path: "/fake/Templates/Quarterly review.pptx", fileName: "Quarterly review.pptx" },
     failNext: false,
     stepMs: 0,
     port: {
