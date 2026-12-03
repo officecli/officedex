@@ -1,0 +1,1 @@
+{ "extends": "../../tsconfig.package.json", "references": [{ "path": "../../packages/contracts" }, { "path": "../../packages/ui-shared" }] }

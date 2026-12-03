@@ -15,6 +15,7 @@
   "officecliVersion": "0.2.121",
   "officecliSourceRevision": "56b157e7a2549e3f4290cc2b14c3d358a8b7e468",
   "scripts": {
+    "typecheck": "tsc --noEmit && tsc -b tsconfig.workspace.json && node scripts/verify-package-boundaries.mjs && node scripts/verify-license-boundaries.mjs",
     "prefetch:officecli": "node scripts/fetch-officecli.mjs",
     "prefetch:word2mow": "node scripts/prefetch-word2mow-convert.mjs",
     "stage:office2modoc": "node scripts/stage-office2modoc-ffi.mjs",

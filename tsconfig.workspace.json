@@ -1,0 +1,11 @@
+{
+  "files": [],
+  "references": [
+    { "path": "apps/desktop" }, { "path": "apps/editor" },
+    { "path": "apps/shell" }, { "path": "apps/host" },
+    { "path": "packages/contracts" }, { "path": "packages/kit-host" },
+    { "path": "packages/harness-core" }, { "path": "packages/harness-llm" },
+    { "path": "packages/sandbox" }, { "path": "packages/harness-tools" },
+    { "path": "packages/legacy-migration" }, { "path": "packages/ui-shared" }
+  ]
+}
