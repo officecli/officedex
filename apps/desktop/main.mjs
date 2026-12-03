@@ -1,4 +1,4 @@
-import { app, BrowserWindow, session, ipcMain, MessageChannelMain } from "electron";
+import { app, BrowserWindow, dialog, session, ipcMain, MessageChannelMain } from "electron";
 import { readFile } from "node:fs/promises";
 import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
@@ -34,6 +34,8 @@ app.on("will-quit", () => kit.close());
     [shell + "/", path.join(here, "tabs.html")], [shell + "/tabs.mjs", path.join(here, "tabs.mjs")],
     [editor + "/index.html", path.join(here, "../editor/index.html")],
     [editor + "/mount.mjs", path.join(here, "../editor/mount.mjs")],
+    [editor + "/print-pages.mjs", path.join(here, "../editor/print-pages.mjs")],
+    [editor + "/print.css", path.join(here, "../editor/print.css")],
     [editor + "/sdk.mjs", path.join(assets, "bundle/offline-editor.js")],
   ]);
   const serve = async request => {
@@ -71,10 +73,50 @@ app.on("will-quit", () => kit.close());
   win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   win.webContents.on("will-navigate", event => event.preventDefault());
   const trusted = e => e.sender === win.webContents && e.senderFrame === win.webContents.mainFrame && e.senderFrame.url === shell + "/";
-  ipcMain.handle("tabs:list", e => trusted(e) ? Array.from(docs, ([id, doc]) => ({ id, name: path.basename(doc.file), suite: doc.opened.suite })) : []);
+  const ports = new Map();
+  let activeId;
+  ipcMain.on("tabs:activate", (event, id) => {
+    if (trusted(event) && docs.has(id)) activeId = id;
+  });
+  win.webContents.on("before-input-event", (event, input) => {
+    const modifier = process.platform === "darwin" ? input.meta && !input.control : input.control && !input.meta;
+    const key = input.key?.toLowerCase();
+    if (input.type !== "keyDown" || !modifier || input.shift || input.alt || input.isComposing ||
+        !["p", "s"].includes(key)) return;
+    if (key === "p") {
+      event.preventDefault();
+      if (input.isAutoRepeat || win.webContents.mainFrame.url !== shell + "/") return;
+      const printError = detail => dialog.showMessageBox(win, {
+        type: "warning", message: "Unable to print the active document.", detail,
+      });
+      const matches = win.webContents.mainFrame.frames.filter(frame => {
+        if (!frame.url.startsWith(editor + "/index.html?")) return false;
+        const url = new URL(frame.url);
+        return docs.has(activeId) && url.searchParams.get("session") === activeId && url.searchParams.get("suite") === docs.get(activeId).opened.suite;
+      });
+      if (matches.length === 1) {
+        matches[0].executeJavaScript("import('/mount.mjs').then(editor => editor.printDocument())")
+          .catch(error => printError(error.message));
+      } else {
+        void printError("Wait for the document to open, then try again.");
+      }
+      return;
+    }
+    const port = ports.get(activeId);
+    if (!port) return;
+    event.preventDefault();
+    if (!input.isAutoRepeat) port.postMessage({ id: randomUUID(), method: "saveIntent" });
+  });
+  ipcMain.handle("tabs:list", e => trusted(e) ? Array.from(docs, ([id, doc]) => ({ id, name: path.basename(doc.file), suite: doc.opened.suite,
+    ...(process.env.OFFICEDEX_INPUT_PROBE === "1" && { probe: "input" }) })) : []);
   ipcMain.on("tabs:connect", (e, id) => {
     if (!trusted(e) || !docs.has(id)) return;
     const { port1, port2 } = new MessageChannelMain();
+    ports.get(id)?.close();
+    ports.set(id, port1);
+    port1.on("close", () => {
+      if (ports.get(id) === port1) ports.delete(id);
+    });
     bindDocumentPort(port1, kit, docs.get(id).opened);
     e.senderFrame.postMessage("tabs:port", id, [port2]);
   });

@@ -48,7 +48,7 @@ try {
 const app = await electron.launch({
   executablePath: process.env.OFFICEDEX_ELECTRON_BINARY,
   args: [path.join(root, "apps/desktop/main.mjs"), ...files],
-  env: { ...process.env, OFFICEDEX_DEV_USER_DATA_DIR: path.join(work, "data"), OFFICEDEX_DEV_OFFICECLI_HOME: path.join(work, "cli") },
+  env: { ...process.env, OFFICEDEX_INPUT_PROBE: "0", OFFICEDEX_DEV_USER_DATA_DIR: path.join(work, "data"), OFFICEDEX_DEV_OFFICECLI_HOME: path.join(work, "cli") },
   timeout: 30000,
 });
 try {

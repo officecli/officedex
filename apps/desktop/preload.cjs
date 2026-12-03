@@ -5,5 +5,6 @@ if (process.isMainFrame) {
   contextBridge.exposeInMainWorld("documents", {
     list: () => ipcRenderer.invoke("tabs:list"),
     connect: id => ipcRenderer.send("tabs:connect", id),
+    activate: id => ipcRenderer.send("tabs:activate", id),
   });
 }

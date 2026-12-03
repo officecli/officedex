@@ -1,0 +1,16 @@
+.print-pages { display: none; }
+@media print {
+  html:has(.printing-pages), body.printing-pages {
+    display: block !important;
+    height: auto !important;
+    overflow: visible !important;
+  }
+  .printing-pages > #canvas { display: none !important; }
+  .printing-pages > .print-pages { display: block; print-color-adjust: exact; }
+  .print-pages > section + section { break-before: page; }
+  .print-pages table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+  .print-pages tr { break-inside: avoid; }
+  .print-pages td { padding: 2pt; overflow-wrap: anywhere; }
+  .print-pages .print-slide { break-inside: avoid; }
+  .print-slide img { display: block; width: 100%; height: auto; max-height: 170mm; object-fit: contain; }
+}
