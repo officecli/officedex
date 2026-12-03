@@ -1,0 +1,9 @@
+{
+  "extends": "../../../tsconfig.json",
+  "compilerOptions": {
+    "baseUrl": "..",
+    "paths": { "@officedex/contracts": ["../contracts/src/index.ts"] },
+    "types": ["vite/client", "node", "@testing-library/jest-dom/vitest"]
+  },
+  "include": ["../src", "./setup.ts"]
+}

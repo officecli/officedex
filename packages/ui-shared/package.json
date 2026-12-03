@@ -1,1 +1,16 @@
-{ "name": "@officedex/ui-shared", "private": true, "type": "module" }
+{
+  "name": "@officedex/ui-shared",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./ui": "./src/renderer/ui/index.ts",
+    "./icons": "./src/renderer/ui/icons/index.tsx",
+    "./i18n": "./src/renderer/i18n/index.tsx",
+    "./ime": "./src/renderer/components/ImeInput.tsx",
+    "./requestIntent": "./src/shared/requestIntent.ts",
+    "./homeIntake": "./src/renderer/homeIntake.ts"
+  },
+  "peerDependencies": { "react": "^19.0.0", "react-dom": "^19.0.0" },
+  "dependencies": { "@officedex/contracts": "file:../contracts", "lucide-react": "^0.546.0" },
+  "scripts": { "test": "tsc -p test/tsconfig.json && vitest run --config test/vitest.config.ts" }
+}

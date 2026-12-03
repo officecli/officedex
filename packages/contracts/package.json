@@ -1,1 +1,17 @@
-{ "name": "@officedex/contracts", "private": true, "type": "module" }
+{
+  "name": "@officedex/contracts",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./uiPort": "./src/uiPort.ts",
+    "./canvasContract": "./src/canvasContract.ts",
+    "./fileFailure": "./src/fileFailure.ts",
+    "./editorRuntime": "./src/editorRuntime.ts",
+    "./editor-bridge": "./src/editor-bridge.ts",
+    "./services": "./src/services.ts",
+    "./pptxTemplates": "./src/pptxTemplates.ts",
+    "./types": "./src/types.ts"
+  },
+  "scripts": { "test": "vitest run --environment node" }
+}

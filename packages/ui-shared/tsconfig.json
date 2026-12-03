@@ -1,1 +1,6 @@
-{ "extends": "../../tsconfig.package.json", "references": [{ "path": "../contracts" }] }
+{
+  "extends": "../../tsconfig.package.json",
+  "compilerOptions": { "baseUrl": ".", "paths": { "@officedex/contracts": ["../contracts/src/index.ts"] } },
+  "references": [{ "path": "../contracts" }],
+  "exclude": ["dist", "**/*.test.ts", "**/*.test.tsx"]
+}
