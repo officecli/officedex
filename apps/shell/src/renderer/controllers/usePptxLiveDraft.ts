@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { Artifact, TimelineDeck, TimelineNode, VibeOp } from "../../shared/types";
-import { useDesktopApi } from "../services/desktopApi";
+import type { Artifact, DesktopAPI, TimelineDeck, TimelineNode, VibeOp } from "../../shared/types";
 import { useTaskStore } from "../store/taskStore";
 import { attachPartialWork } from "../taskState";
 import { buildReplayFeed, hasPptxDrawingContent, liveDraftFor, registerLiveDraft, type LiveDraft, type VibeReplayFeed } from "../presentation/vibeReplay";
@@ -12,6 +11,7 @@ import { classifyError, extractStderr, type FailureKind } from "../failureKind";
 import type { DocumentSessionController } from "./useDocumentSession";
 
 export interface PptxLiveDraftDeps {
+  readonly api: Pick<DesktopAPI, "createLivePptxDraft" | "issuePreviewToken" | "revokePreviewToken">;
   readonly session: DocumentSessionController;
   readonly recordError: (text: string, kind: FailureKind, details?: string) => void;
   readonly t: (key: string, vars?: Record<string, string | number>) => string;
@@ -56,8 +56,7 @@ export interface PptxLiveDraftController {
  *   after the backend already emitted the complete stream. Treating that as
  *   historical catch-up makes the whole deck appear at once (R-E-07).
  */
-export function usePptxLiveDraft({ session, recordError, t }: PptxLiveDraftDeps): PptxLiveDraftController {
-  const api = useDesktopApi();
+export function usePptxLiveDraft({ api, session, recordError, t }: PptxLiveDraftDeps): PptxLiveDraftController {
   const { state, update } = useTaskStore();
   const [timelineNodeId, setTimelineNodeId] = useState<string | null>(null);
   const [liveTrace, setLiveTrace] = useState(false);

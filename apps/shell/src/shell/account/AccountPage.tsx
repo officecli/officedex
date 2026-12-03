@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CircleAlert, Copy, ExternalLink, Loader2, LogOut, UserRound } from "lucide-react";
 
-import type { AuthEvent, WhoAmIResult } from "../../shared/types";
+import type { Account, VerificationEvent } from "@officedex/contracts/services";
 import { useT } from "@officedex/ui-shared/i18n";
-import { useDesktopApi } from "../../renderer/services/desktopApi";
+import { usePort } from "../port/PortContext";
 import { toast } from "@officedex/ui-shared/ui";
 import { errorMessage } from "../../renderer/utils/values";
 import "./account.css";
@@ -61,10 +61,10 @@ export function AccountPage({
   /** Test seam for the pause before `onSignedIn`. */
   signedInLingerMs?: number;
 }) {
-  const api = useDesktopApi();
+  const { account: api } = usePort();
   const t = useT();
   const [phase, setPhase] = useState<AccountPhase>("loading");
-  const [whoami, setWhoami] = useState<WhoAmIResult | null>(null);
+  const [whoami, setWhoami] = useState<Account | null>(null);
   const [loginUrl, setLoginUrl] = useState<string | null>(null);
   const [errorText, setErrorText] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -85,9 +85,9 @@ export function AccountPage({
     phaseRef.current = phase;
   }, [phase]);
 
-  const refreshWhoami = useCallback(async (): Promise<WhoAmIResult | null> => {
+  const refreshWhoami = useCallback(async (): Promise<Account | null> => {
     try {
-      const result = await apiRef.current.whoami();
+      const result = await apiRef.current.current();
       if (!mountedRef.current) return null;
       setWhoami(result);
       // Returning from the browser can precede the CLI saving its session.
@@ -95,7 +95,7 @@ export function AccountPage({
       if (result.mode !== "anonymous") {
         phaseRef.current = "success";
         setPhase("success");
-        if (result.mode === "logged_in" && signInStartedRef.current) {
+        if (result.mode === "account" && signInStartedRef.current) {
           signInStartedRef.current = false;
           onAccountChanged?.();
           // Show "You're signed in" long enough to be read, then step aside.
@@ -120,7 +120,7 @@ export function AccountPage({
   useEffect(() => {
     mountedRef.current = true;
     void refreshWhoami();
-    const unsubscribe = apiRef.current.onAuthEvent((event: AuthEvent) => {
+    const unsubscribe = apiRef.current.onVerification((event: VerificationEvent) => {
       if (!mountedRef.current) return;
       if (event.type === "url") {
         setLoginUrl(event.url);
@@ -159,7 +159,7 @@ export function AccountPage({
     setBusy(true);
     setErrorText(null);
     try {
-      const result = await apiRef.current.login({});
+      const result = await apiRef.current.beginVerification();
       if (!mountedRef.current || !signInStartedRef.current) return;
       setLoginUrl(result.url);
       setPhase("awaiting");
@@ -170,7 +170,7 @@ export function AccountPage({
        * without racing the CLI into a second tab. The awaiting phase keeps a
        * manual "open again" for when the browser did not come to the front.
        */
-      if (result.url) await apiRef.current.openExternal(result.url).catch(() => undefined);
+      if (result.url) await apiRef.current.openVerification(result.url).catch(() => undefined);
     } catch (error) {
       if (!mountedRef.current) return;
       setErrorText(errorMessage(error));
@@ -183,7 +183,7 @@ export function AccountPage({
   const cancelSignIn = useCallback(async () => {
     signInStartedRef.current = false;
     phaseRef.current = "anonymous";
-    await apiRef.current.cancelLogin().catch(() => undefined);
+    await apiRef.current.cancelSignIn().catch(() => undefined);
     if (!mountedRef.current) return;
     setPhase("anonymous");
     setLoginUrl(null);
@@ -191,7 +191,7 @@ export function AccountPage({
 
   const openLoginUrl = useCallback(async () => {
     if (!loginUrl) return;
-    await apiRef.current.openExternal(loginUrl).catch(() => undefined);
+    await apiRef.current.openVerification(loginUrl).catch(() => undefined);
   }, [loginUrl]);
 
   const copyLoginUrl = useCallback(async () => {
@@ -211,7 +211,7 @@ export function AccountPage({
     }
     setBusy(true);
     try {
-      await apiRef.current.logout();
+      await apiRef.current.signOut();
       if (!mountedRef.current) return;
       setWhoami({ mode: "anonymous" });
       setPhase("anonymous");

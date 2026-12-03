@@ -6,12 +6,12 @@ import {
   readNotificationsEnabled,
   setNotificationsEnabled as persistNotificationsEnabled,
 } from "../../renderer/notifications";
-import { useDesktopApi } from "../../renderer/services/desktopApi";
 import { useAppUpdate, type UseAppUpdateValue } from "../../renderer/useAppUpdate";
 import { useSettings } from "../../renderer/useSettings";
 import { errorMessage } from "../../renderer/utils/values";
-import type { CreditStatus, DocumentType, InviteInfo, UserSettings, WhoAmIResult } from "../../shared/types";
-import type { JiraConnectionSummary } from "../../shared/verticals";
+import type { DocumentType, UserSettings } from "../../shared/types";
+import type { Account as AccountIdentity, Credit } from "@officedex/contracts/services";
+import { usePort } from "../port/PortContext";
 import { avatarUrl } from "../chrome/Sidebar";
 import { useShellAppUpdate } from "../chrome/UpdateGate";
 import { useComposerSettings } from "../composer/useComposerSettings";
@@ -23,7 +23,6 @@ import { attempt, notBuiltYet } from "../port/reportPortFailure";
 import { SETTINGS_SECTIONS, type SettingsSectionId } from "../state/shellReducer";
 import { useShell } from "../state/ShellContext";
 import {
-  JIRA_CHANGED,
   openActivity,
   openAvatarPicker,
   openDiagnostics,
@@ -31,7 +30,6 @@ import {
   openFileAccess,
   openFormats,
   openHelp,
-  openJira,
   openModel,
   openModelTest,
   openProxy,
@@ -67,13 +65,13 @@ const LICENSE_URL = "https://github.com/officecli/officedex/blob/main/LICENSE";
  */
 export function SettingsPage({ onOpenAccount }: { onOpenAccount: () => void }) {
   const t = useT();
-  const api = useDesktopApi();
+  const { account } = usePort();
   const { state, dispatch } = useShell();
   const { settings, defaultWorkspaceDir, update: rawUpdate, loading, error } = useSettings();
-  const [whoami, setWhoami] = useState<WhoAmIResult | null>(null);
+  const [whoami, setWhoami] = useState<AccountIdentity | null>(null);
   const [accountLoadFailed, setAccountLoadFailed] = useState(false);
   const [accountRetry, setAccountRetry] = useState(0);
-  const [credit, setCredit] = useState<CreditStatus | null>(null);
+  const [credit, setCredit] = useState<Credit | null>(null);
 
   const section = state.settingsSection;
   const go = useCallback(
@@ -87,21 +85,21 @@ export function SettingsPage({ onOpenAccount }: { onOpenAccount: () => void }) {
     let cancelled = false;
     setWhoami(null);
     setAccountLoadFailed(false);
-    api
-      .whoami()
+    account
+      .current()
       .then((result) => !cancelled && setWhoami(result))
       .catch(() => !cancelled && setAccountLoadFailed(true));
     return () => {
       cancelled = true;
     };
-  }, [api, accountRetry]);
+  }, [account, accountRetry]);
 
   const refreshCredit = useCallback(() => {
-    api
-      .getCreditStatus()
+    account
+      .credit()
       .then(setCredit)
       .catch(() => setCredit(null));
-  }, [api]);
+  }, [account]);
 
   useEffect(refreshCredit, [refreshCredit]);
 
@@ -134,7 +132,7 @@ export function SettingsPage({ onOpenAccount }: { onOpenAccount: () => void }) {
           <Models
             settings={settings}
             update={update}
-            signedIn={whoami === null || whoami.mode === "logged_in"}
+            signedIn={whoami === null || whoami.mode === "account"}
             onOpenAccount={onOpenAccount}
             onAccount={() => go("account")}
           />
@@ -228,7 +226,7 @@ export function SettingsPage({ onOpenAccount }: { onOpenAccount: () => void }) {
 
 function General({ settings, save }: { settings: UserSettings; save: (patch: Partial<UserSettings>) => void }) {
   const t = useT();
-  const api = useDesktopApi();
+  const { setup } = usePort();
   const { state, dispatch } = useShell();
   const locale = useLocale();
   const setLocale = useSetLocale();
@@ -334,7 +332,7 @@ function General({ settings, save }: { settings: UserSettings; save: (patch: Par
               title: t("dx.settings.guideConfirmTitle"),
               body: <p>{t("dx.settings.guideConfirmBody")}</p>,
               action: t("dx.settings.guideConfirmAction"),
-              onConfirm: () => resetSetup(api),
+              onConfirm: () => resetSetup(setup),
             })
           }
         >
@@ -349,20 +347,20 @@ function General({ settings, save }: { settings: UserSettings; save: (patch: Par
 
 function Files({ location }: { location: string }) {
   const t = useT();
-  const api = useDesktopApi();
+  const { files } = usePort();
   const library = useLibraryActions();
   const { reload } = useShell();
   const showDrafts = () => void attempt(async () => {
-    const drafts = await api.listDocumentDrafts?.() ?? [];
+    const drafts = await files.listDrafts();
     openModal({ title: t("dx.settings.recovery"), render: (close) => <>
       <p>{t(drafts.length ? "dx.settings.draftsSafe" : "dx.settings.noDrafts")}</p>
       {drafts.map((draft) => <div className="dx-row" key={draft.id}>
         <span>{draft.name} · {new Date(draft.updatedAt).toLocaleString()}</span>
         <button type="button" className="dx-btn" onClick={() => void attempt(async () => {
-          const path = await api.restoreDocumentDraft?.(draft.id);
-          if (!path) return;
-          const file = await api.importLocalFile(path);
-          await reload(); close(); await library.openLocalFile(file.id);
+          const fileId = await files.restoreDraftCopy(draft.id);
+          await reload();
+          close();
+          await library.openLocalFile(fileId);
         })}>{t("dx.menu.restore")}</button>
       </div>)}
     </> });
@@ -612,23 +610,6 @@ function Models({
 
 function Permissions({ settings, update }: { settings: UserSettings; update: SettingsUpdate }) {
   const t = useT();
-  const api = useDesktopApi();
-  const [jira, setJira] = useState<JiraConnectionSummary | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    const read = () =>
-      api
-        .getJiraConnection()
-        .then((summary) => !cancelled && setJira(summary))
-        .catch(() => !cancelled && setJira(null));
-    void read();
-    window.addEventListener(JIRA_CHANGED, read);
-    return () => {
-      cancelled = true;
-      window.removeEventListener(JIRA_CHANGED, read);
-    };
-  }, [api]);
 
   const proxy = settings.proxy;
   return (
@@ -637,16 +618,6 @@ function Permissions({ settings, update }: { settings: UserSettings; update: Set
       <Row title={t("dx.settings.fileAccess")} desc={t("dx.settings.fileAccessDesc")}>
         <button type="button" className="dx-btn" data-act="permissions" onClick={() => openFileAccess(t)}>
           {t("dx.settings.reviewAccess")}
-        </button>
-      </Row>
-      <Row
-        title={t("dx.settings.jira")}
-        desc={
-          jira?.configured ? t("dx.settings.jiraConnected", { url: jira.baseUrl }) : t("dx.settings.jiraNotConnected")
-        }
-      >
-        <button type="button" className="dx-btn" data-act="jira" onClick={() => openJira(t)}>
-          {t(jira?.configured ? "dx.settings.jiraManage" : "dx.settings.jiraConnect")}
         </button>
       </Row>
       <Row title={t("dx.settings.proxy")} desc={proxy?.enabled && proxy.url ? proxy.url : t("dx.settings.proxySystem")}>
@@ -672,15 +643,15 @@ function Permissions({ settings, update }: { settings: UserSettings; update: Set
 
 function Notifications() {
   const t = useT();
-  const api = useDesktopApi();
+  const { system } = usePort();
   // Not a saved preference: it lives beside the tasks that ring it, so it takes
   // effect without a round trip and outlives a reinstall of the interface.
   const [enabled, setEnabled] = useState(() => readNotificationsEnabled());
 
   const sendTest = async () => {
     try {
-      if (!api.sendDesktopNotification) throw new Error(t("shell.misc.notificationsNeedRuntime"));
-      await api.sendDesktopNotification({ title: t("notification.title"), body: t("settings.notifications.testBody") });
+      if (!system.notify) throw new Error(t("shell.misc.notificationsNeedRuntime"));
+      await system.notify({ title: t("notification.title"), body: t("settings.notifications.testBody") });
       notice(t("settings.notifications.testSuccess"));
     } catch (reason) {
       notice(t("settings.notifications.testError", { error: errorMessage(reason) }));
@@ -741,18 +712,18 @@ function Account({
   onModels,
   onRedeemed,
 }: {
-  whoami: WhoAmIResult;
-  credit: CreditStatus | null;
+  whoami: AccountIdentity;
+  credit: Credit | null;
   onOpenAccount: () => void;
   onModels: () => void;
   onRedeemed: () => void;
 }) {
   const t = useT();
-  const api = useDesktopApi();
   const { state } = useShell();
-  const signedIn = whoami?.mode === "logged_in";
+  const { account } = usePort();
+  const signedIn = whoami?.mode === "account";
   const name = signedIn ? whoami.email?.trim() || whoami.userId?.trim() || t("dx.account.signedIn") : null;
-  const [invite, setInvite] = useState<InviteInfo | null>(null);
+  const [invite, setInvite] = useState<string | null>(null);
 
   useEffect(() => {
     if (!signedIn) {
@@ -760,19 +731,19 @@ function Account({
       return;
     }
     let cancelled = false;
-    api
-      .getInviteInfo()
-      .then((result) => !cancelled && setInvite(result))
+    account
+      .invite()
+      .then((result) => !cancelled && setInvite(result.code ?? null))
       .catch(() => !cancelled && setInvite(null));
     return () => {
       cancelled = true;
     };
-  }, [api, signedIn]);
+  }, [account, signedIn]);
 
-  const balance = credit ? (credit.hostedCreditBalance ?? credit.anonymousCreditBalance) : null;
+  const balance = credit?.balance ?? null;
   const usage = credit
     ? [
-        credit.planName ? t("dx.settings.usagePlan", { plan: credit.planName }) : "",
+        credit.planLabel ? t("dx.settings.usagePlan", { plan: credit.planLabel }) : "",
         balance === null ? "" : t("dx.settings.usageBalance", { balance }),
       ]
         .filter(Boolean)
@@ -780,7 +751,7 @@ function Account({
     : t("dx.settings.usageUnknown");
 
   const copyInvite = async () => {
-    const code = invite?.invite_code?.trim();
+    const code = invite?.trim();
     if (!code) return;
     try {
       await navigator.clipboard.writeText(code);
@@ -836,12 +807,12 @@ function Account({
         </button>
       </Row>
       {signedIn ? (
-        <Row title={t("dx.settings.invite")} desc={invite?.invite_code || t("login.invite.unavailable")}>
+        <Row title={t("dx.settings.invite")} desc={invite || t("login.invite.unavailable")}>
           <button
             type="button"
             className="dx-btn"
             data-act="copy-invite"
-            disabled={!invite?.invite_code}
+            disabled={!invite}
             onClick={() => void copyInvite()}
           >
             {t("dx.settings.inviteCopy")}
@@ -857,7 +828,7 @@ function Account({
 
 function License() {
   const t = useT();
-  const api = useDesktopApi();
+  const { system } = usePort();
   return (
     <>
       <h2>{t("dx.settings.section.license")}</h2>
@@ -882,7 +853,7 @@ function License() {
         type="button"
         className="dx-btn"
         data-act="terms"
-        onClick={() => openTerms(t, () => void api.openExternal(LICENSE_URL).catch(() => undefined))}
+        onClick={() => openTerms(t, () => void system.openExternal(LICENSE_URL).catch(() => undefined))}
       >
         {t("dx.settings.terms")}
       </button>
@@ -894,7 +865,7 @@ function License() {
 
 function About(props: {
   settings: UserSettings;
-  credit: CreditStatus | null;
+  credit: Credit | null;
   save: (patch: Partial<UserSettings>) => void;
   update: SettingsUpdate;
   onModels: () => void;
@@ -904,7 +875,7 @@ function About(props: {
 }
 
 function AboutWithOwnUpdater(props: Parameters<typeof About>[0]) {
-  return <AboutBody {...props} appUpdate={useAppUpdate()} />;
+  return <AboutBody {...props} appUpdate={useAppUpdate(usePort().update)} />;
 }
 
 function AboutBody({
@@ -916,21 +887,21 @@ function AboutBody({
   appUpdate,
 }: Parameters<typeof About>[0] & { appUpdate: UseAppUpdateValue }) {
   const t = useT();
-  const api = useDesktopApi();
+  const { system, update: versionService } = usePort();
   const { dispatch } = useShell();
   const composer = useComposerSettings();
   const [version, setVersion] = useState("");
 
   useEffect(() => {
     let cancelled = false;
-    api
-      .getAppVersion()
+    versionService
+      .version()
       .then((value) => !cancelled && setVersion(value))
       .catch(() => undefined);
     return () => {
       cancelled = true;
     };
-  }, [api]);
+  }, [versionService]);
 
   const { status, release, phase } = appUpdate;
   const [switchingChannel, setSwitchingChannel] = useState(false);
@@ -958,7 +929,7 @@ function AboutBody({
   const watermark = settings.imageWatermark ?? { showWatermark: true, preferenceSource: "system" as const };
   const showWatermark = paid ? (watermark.preferenceSource === "user" ? watermark.showWatermark : false) : true;
 
-  const open = (url: string) => void api.openExternal(url).catch(() => undefined);
+  const open = (url: string) => void system.openExternal(url).catch(() => undefined);
 
   const reset = () =>
     openConfirmDialog({

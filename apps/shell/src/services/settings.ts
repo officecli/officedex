@@ -95,7 +95,7 @@ function selectedModelIdOf(settings: UserSettings): string {
   return settings.llmProvider ? CUSTOM_MODEL_ID : OFFICIAL_MODEL.id;
 }
 
-export function createSettingsService(api: DesktopAPI): SettingsPort {
+export function createSettingsService(api: Pick<DesktopAPI, "getSettings">): SettingsPort {
   let cached: ShellSettings | null = null;
 
   async function load(): Promise<ShellSettings> {

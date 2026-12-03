@@ -15,6 +15,10 @@ import { act, cleanup, fireEvent, waitFor, within } from "@testing-library/react
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { officecli } from "../../renderer/bridge";
+import { createAccountService } from "../../services/account";
+import { createSetupService } from "../../services/setup";
+import { createPreferencesService } from "../../services/preferences";
+import { createUpdateService } from "../../services/update";
 import type { WhoAmIResult } from "../../shared/types";
 import { toast } from "@officedex/ui-shared/ui";
 import { resetLayers } from "../kit/layers";
@@ -29,7 +33,8 @@ afterEach(() => {
 
 /** The shell on Settings, with one section showing. */
 async function settings(section?: SettingsSectionId) {
-  const harness = await renderShell();
+  const harness = await renderShell({ account: createAccountService(officecli), setup: createSetupService(officecli),
+    preferences: createPreferencesService(officecli), update: createUpdateService(officecli) });
   await harness.dispatch({ type: "go", page: "settings", ...(section ? { section } : {}) });
   const find = <T extends HTMLElement>(selector: string) => harness.view.container.querySelector<T>(selector);
   const all = (selector: string) => [...harness.view.container.querySelectorAll<HTMLElement>(selector)];
@@ -42,6 +47,19 @@ async function settings(section?: SettingsSectionId) {
 
 const announced = () => document.body.textContent ?? "";
 
+it("offers file access and proxy settings without querying a deferred connector", async () => {
+  const read = vi.spyOn(officecli, "getJiraConnection");
+  try {
+    const view = await settings("permissions");
+    expect(view.find("[data-act=permissions]")).toBeTruthy();
+    expect(view.find("[data-act=proxy]")).toBeTruthy();
+    expect(view.find("[data-act=jira]")).toBeNull();
+    expect(read).not.toHaveBeenCalled();
+  } finally {
+    read.mockRestore();
+  }
+});
+
 const untilAnnounced = (needle: string) =>
   waitFor(() => {
     if (!announced().includes(needle)) throw new Error(`waiting for “${needle}”`);
@@ -52,7 +70,7 @@ describe("account status loading", () => {
 
   it.each(["logged_in", "anonymous"] as const)("waits for whoami before showing %s", async (mode) => {
     const whoami = vi.spyOn(officecli, "whoami").mockResolvedValue({ mode: "logged_in", email: "user@example.com" });
-    const harness = await renderShell();
+    const harness = await renderShell({ account: createAccountService(officecli) });
     let resolve!: (result: WhoAmIResult) => void;
     whoami.mockReturnValue(new Promise<WhoAmIResult>((done) => { resolve = done; }));
     await harness.dispatch({ type: "go", page: "settings", section: "account" });

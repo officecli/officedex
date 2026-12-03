@@ -4,7 +4,7 @@ import type {
   AppUpdateRelease,
   AppUpdateStatus,
 } from "../shared/types";
-import { useDesktopApi } from "./services/desktopApi";
+import type { UpdatePort } from "@officedex/contracts/services";
 
 const FIRST_CHECK_DELAY_MS = 4_000;
 const POLL_INTERVAL_MS = 4 * 60 * 60 * 1000; // 4 hours
@@ -20,6 +20,7 @@ export type UpdatePhase =
   | "error";
 
 export interface UseAppUpdateValue {
+  statusRead: boolean;
   status: AppUpdateStatus;
   release: AppUpdateRelease | null;
   phase: UpdatePhase;
@@ -46,8 +47,8 @@ const INITIAL_STATUS: AppUpdateStatus = {
   manifestUrl: undefined,
 };
 
-export function useAppUpdate(): UseAppUpdateValue {
-  const api = useDesktopApi();
+export function useAppUpdate(api: UpdatePort): UseAppUpdateValue {
+  const [statusRead, setStatusRead] = useState(false);
   const [status, setStatus] = useState<AppUpdateStatus>(INITIAL_STATUS);
   const [release, setRelease] = useState<AppUpdateRelease | null>(null);
   const [phase, setPhase] = useState<UpdatePhase>("idle");
@@ -70,6 +71,7 @@ export function useAppUpdate(): UseAppUpdateValue {
       autoInstallTriggeredRef.current = false;
     }
     channelRef.current = next.updateChannel;
+    setStatusRead(true);
     setStatus(next);
   }, []);
 
@@ -77,20 +79,20 @@ export function useAppUpdate(): UseAppUpdateValue {
     const epoch = requestEpoch.current;
     setPhase((current) => (["downloading", "downloaded", "installing"].includes(current) ? current : "checking"));
     try {
-      const result = await api.checkAppUpdate();
+      const result = await api.check();
       if (epoch !== requestEpoch.current) return;
       lastCheckedAtRef.current = Date.now();
-      acceptStatus(result.status);
-      setRelease(result.release);
+      acceptStatus(result);
+      setRelease(result.release ?? null);
       setError(null);
-      if (result.status.mandatory) {
+      if (result.mandatory) {
         setDismissed(false);
       }
       setPhase((current) => {
         if (current === "downloading" || current === "downloaded" || current === "installing") {
           return current;
         }
-        return result.status.updateAvailable ? "available" : "idle";
+        return result.available ? "available" : "idle";
       });
     } catch (err) {
       if (epoch !== requestEpoch.current) return;
@@ -98,37 +100,37 @@ export function useAppUpdate(): UseAppUpdateValue {
       setError(message);
       setPhase("error");
     }
-  }, []);
+  }, [api, acceptStatus]);
 
   const download = useCallback(async () => {
     setPhase("downloading");
     setError(null);
     try {
-      await api.downloadAppUpdate();
+      await api.download();
       // downloaded path arrives via event; phase transition happens there
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       setError(message);
       setPhase("error");
     }
-  }, []);
+  }, [api]);
 
   const install = useCallback(async () => {
     setPhase("installing");
     try {
-      await api.installAppUpdate();
+      await api.install();
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       setError(message);
       setPhase("error");
       autoInstallTriggeredRef.current = false;
     }
-  }, []);
+  }, [api]);
 
   const cancel = useCallback(async () => {
-    await api.cancelAppUpdate().catch(() => undefined);
+    await api.cancel().catch(() => undefined);
     setPhase((current) => (current === "downloading" ? "available" : current));
-  }, []);
+  }, [api]);
 
   const dismiss = useCallback(() => {
     if (status.mandatory) {
@@ -145,11 +147,14 @@ export function useAppUpdate(): UseAppUpdateValue {
 
   // Event subscription.
   useEffect(() => {
-    const off = api.onAppUpdateEvent((event: AppUpdateEvent) => {
-      observedEventRef.current = true;
+    observedEventRef.current = false;
+    const off = api.onEvent((event: AppUpdateEvent) => {
       switch (event.type) {
         case "status":
-          if (event.status) acceptStatus(event.status);
+          if (event.status) {
+            observedEventRef.current = true;
+            acceptStatus(event.status);
+          }
           if (event.release) setRelease(event.release);
           return;
         case "progress":
@@ -181,17 +186,28 @@ export function useAppUpdate(): UseAppUpdateValue {
           return;
       }
     });
-    return off;
-  }, []);
+    return () => {
+      requestEpoch.current++;
+      off();
+    };
+  }, [api, acceptStatus]);
 
   // Read the baked/persisted channel before the delayed network check, including
   // offline starts. Do not overwrite a newer event with a delayed bridge reply.
   useEffect(() => {
     let live = true;
     const epoch = requestEpoch.current;
-    void api.getAppUpdateStatus().then((next) => {
-      if (live && epoch === requestEpoch.current && !observedEventRef.current) acceptStatus(next);
-    }).catch(() => undefined);
+    void api.status().then((next) => {
+      if (!live || epoch !== requestEpoch.current || observedEventRef.current) return;
+      acceptStatus(next);
+      if (next.release) setRelease(next.release);
+      if (next.downloadedPath) setPhase("downloaded");
+      else if (next.downloading) setPhase("downloading");
+    }).catch(reason => {
+      if (!live || epoch !== requestEpoch.current || observedEventRef.current) return;
+      setError(reason instanceof Error ? reason.message : String(reason));
+      setPhase("error");
+    });
     return () => { live = false; };
   }, [api, acceptStatus]);
 
@@ -231,8 +247,8 @@ export function useAppUpdate(): UseAppUpdateValue {
   }, [check]);
 
   const value = useMemo<UseAppUpdateValue>(
-    () => ({ status, release, phase, progress, error, dismissed, check, download, install, cancel, dismiss }),
-    [status, release, phase, progress, error, dismissed, check, download, install, cancel, dismiss],
+    () => ({ statusRead, status, release, phase, progress, error, dismissed, check, download, install, cancel, dismiss }),
+    [statusRead, status, release, phase, progress, error, dismissed, check, download, install, cancel, dismiss],
   );
   return value;
 }

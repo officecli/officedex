@@ -26,7 +26,7 @@
  * place.
  */
 import type { FileFailure } from "./fileFailure";
-import type { AccountPort, SlidesPort, SupportPort, UpdatePort } from "./services";
+import type { AccountPort, SetupPort, SlidesPort, SupportPort, SystemPort, UpdatePort } from "./services";
 
 export type FileType = "doc" | "sheet" | "slides" | "image";
 
@@ -97,6 +97,8 @@ export interface FileDropPoint {
 }
 
 export interface FilePort {
+  listDrafts(): Promise<Array<{ id: string; name: string; updatedAt: string }>>;
+  restoreDraftCopy(id: string): Promise<string>;
   list(): Promise<FileMeta[]>;
   create(type: FileType, folderId: string): Promise<FileMeta>;
   /**
@@ -751,6 +753,7 @@ export interface CustomModelInput {
 }
 
 export interface ModelPort {
+  probe(target: "configured" | "confirmed-paid-official"): Promise<import("./services").ProviderTestResult>;
   list(): Promise<Model[]>;
   /**
    * Makes a model the one tasks actually run on.
@@ -790,6 +793,7 @@ export interface SettingsPort {
 
 /** The desktop window controls in the top-left. No-ops in a plain browser. */
 export interface WindowPort {
+  onSaveRequested?(listener: () => void): () => void;
   close(): void;
   minimize(): void;
   toggleFullscreen(): void;
@@ -800,6 +804,9 @@ export interface WindowPort {
 /* ------------------------------------------------------------------- port */
 
 export interface UiPort {
+  system: SystemPort;
+  preferences: import("./services").PreferencesPort;
+  setup: SetupPort;
   slides: SlidesPort;
   account: AccountPort;
   update: UpdatePort;

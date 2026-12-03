@@ -2,7 +2,9 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { LocaleProvider } from "@officedex/ui-shared/i18n";
-import { DesktopApiProvider } from "../../renderer/services/desktopApi";
+import { PortProvider } from "../port/PortContext";
+import { createFakePort } from "../port/fake/createFakePort";
+import { createPreferencesService } from "../../services/preferences";
 import type { DesktopAPI, UserSettings } from "../../shared/types";
 import { USAGE_NOTICE_KEY, UsageNotice } from "./UsageNotice";
 
@@ -18,9 +20,9 @@ function mount(settings: Partial<UserSettings>) {
   } as unknown as DesktopAPI;
   render(
     <LocaleProvider>
-      <DesktopApiProvider api={api}>
+      <PortProvider port={createFakePort({ preferences: createPreferencesService(api) })}>
         <UsageNotice />
-      </DesktopApiProvider>
+      </PortProvider>
     </LocaleProvider>,
   );
   return { api, patches };

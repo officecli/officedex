@@ -12,7 +12,7 @@ import {
 } from "../../shared/writerProtocol";
 import { getCurrentLocale } from "@officedex/ui-shared/i18n";
 import { useCanvasLocale, withEmbedLocaleQuery } from "../../shell/editor/canvasLocale";
-import { useDesktopApi } from "../services/desktopApi";
+import type { DesktopAPI } from "../../shared/types";
 import { registerActiveEditorClientTools } from "../activeEditorClientTools";
 import { errorMessage } from "../utils/values";
 import { EMBED_HANDSHAKE_TIMEOUT_MS } from "../constants/timing";
@@ -42,6 +42,7 @@ const SELECTION_TIMEOUT_MS = 5_000;
 const UNKNOWN_SELECTION: WriterSelectionSummary = { empty: true, collapsed: true };
 
 export interface WriterEditorFrameProps {
+  storage: Pick<DesktopAPI, "readArtifactFile" | "saveDocx">;
   onAgentReady?: (editor: WriterAgentEditor | null) => void;
   previewToken: string;
   sourcePath?: string;
@@ -144,6 +145,7 @@ export async function hasWriterComponent(fetcher: typeof fetch = fetch): Promise
  * ArrayBuffer because a packaged WKWebView drops every other body type.
  */
 export function WriterEditorFrame({
+  storage: api,
   previewToken,
   sourcePath,
   fileName,
@@ -161,7 +163,6 @@ export function WriterEditorFrame({
   onFlushReady,
   autosaveIdleMs,
 }: WriterEditorFrameProps) {
-  const api = useDesktopApi();
   const draftKey = sourcePath ?? previewToken;
   const locale = useCanvasLocale() ?? getCurrentLocale();
   const frameRef = useRef<HTMLIFrameElement>(null);

@@ -1,7 +1,6 @@
 import { useEffect, useRef, type MutableRefObject } from "react";
 import type { AgentRun, BridgeEvent, DesktopAPI } from "../shared/types";
 import { agentClientId } from "./agentClientIdentity";
-import { useDesktopApi } from "./services/desktopApi";
 import { recordValue, trimmedStringValue as stringValue } from "./utils/values";
 
 export interface AgentClientToolRequest {
@@ -35,6 +34,7 @@ interface AgentClientToolHostConfig {
 }
 
 interface AgentClientToolHostProps extends AgentClientToolHostConfig {
+  api: Pick<DesktopAPI, "onBridgeEvent" | "listAgentRuns" | "getAgentRun" | "completeAgentClientTool">;
   pollMs?: number;
 }
 
@@ -66,8 +66,7 @@ export function isClientToolForThisHost(run: AgentRun, callId: string): boolean 
 // has to be fast enough to feel responsive.
 const RECONCILE_POLL_MS = 5_000;
 
-export function AgentClientToolHost({ surfaces, routeToSurface, onError, pollMs = RECONCILE_POLL_MS }: AgentClientToolHostProps) {
-  const api = useDesktopApi();
+export function AgentClientToolHost({ api, surfaces, routeToSurface, onError, pollMs = RECONCILE_POLL_MS }: AgentClientToolHostProps) {
   const configRef = useRef<AgentClientToolHostConfig>({ surfaces, routeToSurface, onError });
   configRef.current = { surfaces, routeToSurface, onError };
 
@@ -136,7 +135,7 @@ export function AgentClientToolHost({ surfaces, routeToSurface, onError, pollMs 
   return null;
 }
 
-export async function resumeAgentClientTools(api: DesktopAPI, runOrID: AgentRun | string): Promise<boolean> {
+export async function resumeAgentClientTools(api: Pick<DesktopAPI, "getAgentRun" | "completeAgentClientTool">, runOrID: AgentRun | string): Promise<boolean> {
   const run = typeof runOrID === "string" ? await api.getAgentRun(runOrID) : runOrID;
   const pending = pendingAgentClientToolEvents(run);
   if (pending.length === 0) return true;
@@ -148,7 +147,7 @@ export async function resumeAgentClientTools(api: DesktopAPI, runOrID: AgentRun 
 }
 
 export async function dispatchAgentClientToolEvent(
-  api: DesktopAPI,
+  api: Pick<DesktopAPI, "completeAgentClientTool">,
   run: AgentRun,
   event: BridgeEvent,
   overrides?: AgentClientToolHandlers,

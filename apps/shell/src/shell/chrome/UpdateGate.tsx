@@ -1,8 +1,7 @@
 import { createContext, useContext, type ReactNode } from "react";
 
-import type { DesktopAPI } from "../../shared/types";
-import { DesktopApiProvider } from "../../renderer/services/desktopApi";
-import { LocaleProvider } from "@officedex/ui-shared/i18n";
+import type { UpdatePort } from "@officedex/contracts/services";
+import { LocaleProvider, useT } from "@officedex/ui-shared/i18n";
 import { ForceUpdateOverlay } from "../../renderer/components/ForceUpdateOverlay";
 import { useAppUpdate, type UseAppUpdateValue } from "../../renderer/useAppUpdate";
 
@@ -27,13 +26,11 @@ import { useAppUpdate, type UseAppUpdateValue } from "../../renderer/useAppUpdat
  * Outside the desktop app there is no updater to ask, so `api` is null, this is
  * a pass-through, and `useShellAppUpdate()` answers null.
  */
-export function UpdateGate({ api, children }: { api: DesktopAPI | null; children: ReactNode }) {
-  if (!api) return <>{children}</>;
+export function UpdateGate({ updates, children }: { updates: UpdatePort | null; children: ReactNode }) {
+  if (!updates) return <>{children}</>;
   return (
     <LocaleProvider>
-      <DesktopApiProvider api={api}>
-        <MandatoryUpdate>{children}</MandatoryUpdate>
-      </DesktopApiProvider>
+      <MandatoryUpdate updates={updates}>{children}</MandatoryUpdate>
     </LocaleProvider>
   );
 }
@@ -58,8 +55,15 @@ export function optionalUpdateVersion(update: UseAppUpdateValue | null): string 
   return update.release.version;
 }
 
-function MandatoryUpdate({ children }: { children: ReactNode }) {
-  const update = useAppUpdate();
+function MandatoryUpdate({ updates, children }: { updates: UpdatePort; children: ReactNode }) {
+  const update = useAppUpdate(updates);
+  const t = useT();
+  if (!update.statusRead || (update.status.mandatory && !update.release)) {
+    if (update.error || update.status.mandatory) return <div role="alert">
+      {update.error ?? t("update.force.checking")} <button type="button" onClick={() => void update.check()}>{t("update.force.retry")}</button>
+    </div>;
+    return <div role="status">{t("update.force.checking")}</div>;
+  }
   if (!update.status.mandatory || !update.release) {
     return <AppUpdateContext.Provider value={update}>{children}</AppUpdateContext.Provider>;
   }

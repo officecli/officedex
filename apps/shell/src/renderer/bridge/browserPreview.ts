@@ -6,18 +6,6 @@ import { defaultProxySettings } from "../defaults";
 import { agentClientId } from "../agentClientIdentity";
 import type { SavePptxEditorVideoInput } from "../../shared/types";
 
-// The Wails-generated bindings live alongside the renderer; tsconfig must
-// include them. Imports are static so the build picks them up; calls only
-// fire when window.go is available.
-import * as WailsApp from "../generated/wailsjs/go/main/App";
-import { EventsOn, OnFileDrop, OnFileDropOff } from "../generated/wailsjs/runtime";
-import type { settings as settingsNS } from "../generated/wailsjs/go/models";
-
-// toWails coerces a renderer-side typed value into the `never`-shaped argument
-// that the Wails-generated bindings expect. The generated d.ts files describe
-// arg types as `never` (the Wails codegen quirk), so every call site would
-// otherwise sprout an `as never`; concentrating that cast here makes the
-// suppression auditable and keeps call sites readable.
 import { decodeRawBytes, serializeStageXlsxEditorImageInput, normalizeLocalTextDocuments, decodeArtifactBytes, serializeSavePptxEditorSnapshotInput, serializeSavePptxEditorAssetInput, decodePreparePptxEditorResult, uint8ArrayToBase64, normaliseCreditStatus, adaptSettingsPatch, normaliseUserSettings, normaliseTaskHistory, normaliseWorkspaceSummaries, normaliseRecentFiles, normaliseAppUpdateStatus, normaliseAppUpdateCheckResult, normaliseBridgeRuntimeSnapshot, normaliseProviderSnapshot } from "./codec";
 import { DEFAULT_BROWSER_SETTINGS } from "./codec";
 
@@ -52,6 +40,7 @@ export function createBrowserPreviewAPI(): DesktopAPI {
   let browserRecentFiles: RecentFile[] = [];
   return {
     getSetupState: async () => ({ version: 1, status: "migrated", step: "welcome", startMode: "agent" }),
+    listDocumentDrafts: async () => [],
     saveSetupState: async () => undefined,
     setSetupWindow: async () => undefined,
     getDefaultDocumentApps: async () => ["docx", "xlsx", "pptx"].map(extension => ({ extension, isDefault: false, error: "Requires the desktop app." })),

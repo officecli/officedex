@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { DesktopAPI, DesktopTask } from "../shared/types";
 import { liveRunOfType } from "./liveRun";
-import { DesktopApiProvider } from "../renderer/services/desktopApi";
 import { LocaleProvider, useT } from "@officedex/ui-shared/i18n";
 import { CanvasPlaceholder } from "../shell/editor/CanvasPlaceholder";
 import { useCanvasLocale } from "../shell/editor/canvasLocale";
@@ -86,9 +85,7 @@ export function PresentationStage({ api, task, onError, demo }: PresentationStag
 
   return (
     <LocaleProvider value={locale}>
-      <DesktopApiProvider api={api}>
-        <StageBody api={api} task={task} onError={onError} demo={demo} />
-      </DesktopApiProvider>
+      <StageBody api={api} task={task} onError={onError} demo={demo} />
     </LocaleProvider>
   );
 }
@@ -101,7 +98,7 @@ function StageBody({ api, task, onError, demo }: PresentationStageProps) {
   // message of its own through it, and the lock's note below is the other.
   const t = useT();
 
-  const live = usePptxLiveDraft({ session, recordError, t });
+  const live = usePptxLiveDraft({ api, session, recordError, t });
 
   /*
    * The bundled recording, started once the stage has somewhere to put it.
@@ -223,6 +220,7 @@ function StageBody({ api, task, onError, demo }: PresentationStageProps) {
       </p>
       <div className="shell-live-deck-frame">
         <PresentationEditorFrame
+          storage={api}
           previewToken={session.grant!.token}
           fileName={session.artifact!.fileName}
           onController={setController}

@@ -9,6 +9,7 @@ import type { WindowPort } from "../shared/uiPort";
  * can pass something else.
  */
 export interface WindowControls {
+  onSaveRequested?(listener: () => void): () => void;
   close(): void;
   minimize(): void;
   toggleFullscreen(): void;
@@ -19,6 +20,7 @@ export interface WindowControls {
 
 export function createWindowService(controls: WindowControls): WindowPort {
   return {
+    onSaveRequested: controls.onSaveRequested,
     close: () => controls.close(),
     minimize: () => controls.minimize(),
     toggleFullscreen: () => controls.toggleFullscreen(),

@@ -27,6 +27,12 @@ import { createAgentService } from "./agent";
 import { createPptxTemplateService } from "./pptxTemplates";
 import type { WindowControls } from "./window";
 import { createWindowService } from "./window";
+import { createAccountService } from "./account";
+import { createSetupService } from "./setup";
+import { createSupportService } from "./support";
+import { createSystemService } from "./system";
+import { createPreferencesService } from "./preferences";
+import { createUpdateService } from "./update";
 
 export interface DesktopUiPortOptions {
   readonly api: DesktopAPI;
@@ -41,6 +47,12 @@ export interface DesktopUiPortOptions {
 export function createDesktopUiPort({ api, window }: DesktopUiPortOptions): UiPort {
   const files = createFileService(api);
   return {
+    account: createAccountService(api),
+    setup: createSetupService(api),
+    support: createSupportService(api),
+    system: createSystemService(api),
+    preferences: createPreferencesService(api),
+    update: createUpdateService(api),
     folders: createFolderService(api, files),
     files,
     agent: createAgentService(api),

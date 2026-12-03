@@ -4,11 +4,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AuthEvent, DesktopAPI, WhoAmIResult } from "../../shared/types";
 import { officecli } from "../../renderer/bridge";
 import { LocaleProvider } from "@officedex/ui-shared/i18n";
-import { DesktopApiProvider } from "../../renderer/services/desktopApi";
 import { SEED_ACTIVE_FILE_ID } from "../port/fake/seed";
 import { renderShell } from "../test/renderShell";
 import { App } from "../App";
 import { PortProvider } from "../port/PortContext";
+import { createAccountService } from "../../services/account";
 import { CanvasProvider } from "../canvas/CanvasContext";
 import { SelectionProvider } from "../canvas/SelectionContext";
 import { createFakePort } from "../port/fake/createFakePort";
@@ -24,9 +24,7 @@ afterEach(cleanup);
 /**
  * A desktop API that is only the account surface.
  *
- * The transport is injected rather than spied on the module singleton: the
- * shell reaches it through `useDesktopApi`, and a test that patches the global
- * would still pass if the component forgot the context.
+ * The account service receives its transport through the port provider.
  */
 function makeApi(overrides: Partial<DesktopAPI> = {}) {
   let listener: ((event: AuthEvent) => void) | null = null;
@@ -63,14 +61,14 @@ function renderPage(options: {
   const onSignedIn = options.onSignedIn ?? vi.fn();
   render(
     <LocaleProvider>
-      <DesktopApiProvider api={options.api}>
+      <PortProvider port={{ ...createFakePort(), account: createAccountService(options.api) }}>
         <AccountPage
           onClose={onClose}
           onAccountChanged={onAccountChanged}
           onSignedIn={onSignedIn}
           signedInLingerMs={options.signedInLingerMs}
         />
-      </DesktopApiProvider>
+      </PortProvider>
     </LocaleProvider>,
   );
   return { onClose, onAccountChanged, onSignedIn };
@@ -126,7 +124,7 @@ describe("AccountPage", () => {
 
     expect(await screen.findByText(/waiting for browser sign-in/i)).toBeTruthy();
     expect(await screen.findByText("https://example.com/verify?code=abc")).toBeTruthy();
-    expect(spies.login).toHaveBeenCalledWith({});
+    expect(spies.login).toHaveBeenCalledWith({ flowId: expect.any(String) });
     // The page opens the browser itself: the CLI runs with OFFICECLI_NO_BROWSER=1.
     expect(spies.openExternal).toHaveBeenCalledWith("https://example.com/verify?code=abc");
   });
@@ -339,14 +337,12 @@ describe("the shell's account entry", () => {
       return null;
     }
     const view = render(
-      <PortProvider port={createFakePort()}>
+      <PortProvider port={{ ...createFakePort(), account: createAccountService(api) }}>
         <CanvasProvider adapter={null}>
           <SelectionProvider>
             <ShellProvider>
-              <DesktopApiProvider api={api}>
-                <Probe />
-                <App />
-              </DesktopApiProvider>
+              <Probe />
+              <App />
             </ShellProvider>
           </SelectionProvider>
         </CanvasProvider>

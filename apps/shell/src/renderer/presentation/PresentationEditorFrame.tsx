@@ -1,4 +1,4 @@
-import type { PptxEditorAsset } from "../../shared/types";
+import type { DesktopAPI, PptxEditorAsset } from "../../shared/types";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { PendingRequests } from "../../shared/embedRequests";
 import {
@@ -10,7 +10,6 @@ import {
 } from "../../shared/presentationProtocol";
 import { getCurrentLocale } from "@officedex/ui-shared/i18n";
 import { useCanvasLocale, withEmbedLocaleQuery } from "../../shell/editor/canvasLocale";
-import { useDesktopApi } from "../services/desktopApi";
 import { registerActiveEditorClientTools } from "../activeEditorClientTools";
 import {
   PRESENTATION_INSPECT_SOURCE,
@@ -80,6 +79,8 @@ export interface PresentationAsset {
 }
 
 export interface PresentationEditorFrameProps {
+  storage: Pick<DesktopAPI, "exportPptxEditor" | "preparePptxEditor" | "closePptxEditor" |
+    "savePptxEditorSnapshot" | "savePptxEditorAsset" | "savePptxEditorVideo" | "readArtifactFile">;
   previewToken: string;
   fileName: string;
   onDirtyChange?: (dirty: boolean) => void;
@@ -143,6 +144,7 @@ export function PresentationEditorFrame(props: PresentationEditorFrameProps) {
 }
 
 function PresentationEditorSession({
+  storage: api,
   previewToken,
   fileName,
   onDirtyChange,
@@ -154,7 +156,6 @@ function PresentationEditorSession({
   onController,
   onSaved,
 }: PresentationEditorFrameProps) {
-  const api = useDesktopApi();
   // Canvas channel is silent until the shell host publishes. The app language
   // is already in localStorage; waiting for the channel left the first iframe
   // URL without `lang=`, so a Chinese shell still loaded an English ribbon.

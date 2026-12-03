@@ -1,8 +1,5 @@
 /**
- * Drift risk: this file must stay in sync with:
- *   - internal/types/types.go (Go-side definitions)
- *   - src/renderer/generated/wailsjs/go/models.ts (Wails auto-generated)
- * Adding/removing fields requires updating all three.
+ * Records carried by the compatibility transport follow internal/types/types.go.
  */
 import type { DesktopVerticalAPI } from "./verticals";
 import type { SlidePreview } from "./slidePreviewWire";
@@ -1626,13 +1623,5 @@ export interface BridgeRuntimeSnapshot {
   proxyHost?: string;
 }
 
-export interface ProviderTestResult {
-  ok: boolean;
-  httpStatus: number;
-  latencyMs: number;
-  url: string;
-  error?: string;
-  responseMessage?: string;
-  unavailable?: boolean;
-  probeType?: "http" | "officialPaid";
-}
+export type { ProviderTestResult } from "@officedex/contracts/services";
+import type { ProviderTestResult } from "@officedex/contracts/services";

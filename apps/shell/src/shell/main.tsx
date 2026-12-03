@@ -26,8 +26,10 @@ import { CanvasProvider } from "./canvas/CanvasContext";
 import { SelectionProvider } from "./canvas/SelectionContext";
 import { createShellCanvas } from "./port/createShellCanvas";
 import { publishEditorChrome, readCanvasSurface } from "./editor/canvasSurface";
-import { readCanvasLocale } from "./editor/canvasLocale";import { UpdateGate } from "./chrome/UpdateGate";
-import { createDesktopAPI, hasDesktopBackend, readBridgeEnvironment } from "../renderer/bridge/select";
+import { readCanvasLocale } from "./editor/canvasLocale";
+import { UpdateGate } from "./chrome/UpdateGate";
+import { hasDesktopBackend } from "../renderer/bridge/select";
+import { desktopPreload } from "./port/nativeWindow";
 import { LocaleProvider } from "@officedex/ui-shared/i18n";
 import { ForceUpdateOverlay } from "../renderer/components/ForceUpdateOverlay";
 import { ShellProvider } from "./state/ShellContext";
@@ -46,8 +48,7 @@ if (!container) throw new Error("shell-root container is missing from index.html
  * On macOS the desktop window hides its title bar but keeps the system's
  * traffic lights, which float over the page's top-left corner. This stamps
  * `data-window-chrome="overlay"` on <html> so `WindowBar` knows not to draw a
- * second set underneath them, and installs the guard that stops a window drag
- * from selecting the whole page. Must run before `render`: the window bar reads
+ * second set underneath them. Must run before `render`: the window bar reads
  * the attribute while rendering.
  */
 mountWindowChrome();
@@ -67,7 +68,7 @@ const port = fixture?.port ?? createShellPort();
  * skeleton should be.
  */
 const canvas = fixture?.port ? null : createShellCanvas();
-const api = hasDesktopBackend() ? createDesktopAPI(readBridgeEnvironment()) : null;
+const updates = desktopPreload() || hasDesktopBackend() ? port.update : null;
 
 /*
  * A fixture editor's chrome, for a browser that has no editors.
@@ -147,7 +148,7 @@ const root = fixture?.forceUpdate ? (
    * the same thing on both entry points.
    */
   <LocaleProvider>
-    <UpdateGate api={api}>
+    <UpdateGate updates={updates}>
       <PortProvider port={port}>
         <CanvasProvider adapter={canvas}>
           <SelectionProvider>

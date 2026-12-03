@@ -5,6 +5,7 @@ import type { AppUpdateEvent, AppUpdateRelease, AppUpdateStatus, DesktopAPI } fr
 import { Modal } from "@officedex/ui-shared/ui";
 import { UpdateButton } from "./UpdateButton";
 import { UpdateGate } from "./UpdateGate";
+import { createUpdateService } from "../../services/update";
 
 // `globals: false` in vite.config means Testing Library never registers its own
 // afterEach, so every suite in this repo unmounts explicitly.
@@ -51,7 +52,7 @@ function renderButton() {
     cancelAppUpdate: vi.fn(async () => undefined),
   };
   const view = render(
-    <UpdateGate api={spies as unknown as DesktopAPI}>
+    <UpdateGate updates={createUpdateService(spies as unknown as DesktopAPI)}>
       <UpdateButton />
     </UpdateGate>,
   );
@@ -59,6 +60,20 @@ function renderButton() {
 }
 
 describe("UpdateButton", () => {
+  it("holds the workspace during startup and displays a cached mandatory release", async () => {
+    const base = createUpdateService({ onAppUpdateEvent: () => () => {} } as unknown as DesktopAPI);
+    let finish!: (snapshot: Awaited<ReturnType<typeof base.status>>) => void;
+    const status = vi.fn(() => new Promise<Awaited<ReturnType<typeof base.status>>>(done => { finish = done; }));
+    const child = vi.fn(() => <main>Workspace</main>);
+    const Workspace = child;
+    render(<UpdateGate updates={{ ...base, status }}><Workspace /></UpdateGate>);
+    expect(status).toHaveBeenCalled();
+    expect(child).not.toHaveBeenCalled();
+    await act(async () => finish({ ...STATUS, mandatory: true, available: true,
+      phase: "idle", release: { ...RELEASE, mandatory: true } }));
+    expect(screen.getByText(/10\.0\.0/, { exact: false })).toBeTruthy();
+    expect(child).not.toHaveBeenCalled();
+  });
   it("is absent until an optional update is reported", () => {
     const { view, emit } = renderButton();
     expect(view.container.querySelector(".shell-update-button")).toBeNull();
@@ -134,7 +149,7 @@ describe("UpdateButton", () => {
 
   it("renders nothing outside the desktop app, where there is no updater", () => {
     const view = render(
-      <UpdateGate api={null}>
+      <UpdateGate updates={null}>
         <UpdateButton />
       </UpdateGate>,
     );

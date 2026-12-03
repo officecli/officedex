@@ -6,19 +6,6 @@ import type { JiraConnectionSummary, JiraProbeResult, LiquipediaConnectionSummar
 import { defaultProxySettings } from "../defaults";
 import { agentClientId } from "../agentClientIdentity";
 
-// The Wails-generated bindings live alongside the renderer; tsconfig must
-// include them. Imports are static so the build picks them up; calls only
-// fire when window.go is available.
-import * as WailsApp from "../generated/wailsjs/go/main/App";
-import { EventsOn, OnFileDrop, OnFileDropOff } from "../generated/wailsjs/runtime";
-import type { settings as settingsNS } from "../generated/wailsjs/go/models";
-
-// toWails coerces a renderer-side typed value into the `never`-shaped argument
-// that the Wails-generated bindings expect. The generated d.ts files describe
-// arg types as `never` (the Wails codegen quirk), so every call site would
-// otherwise sprout an `as never`; concentrating that cast here makes the
-// suppression auditable and keeps call sites readable.
-
 export const DEFAULT_BROWSER_SETTINGS: UserSettings = {
   version: 1,
   defaults: {
@@ -163,7 +150,7 @@ export function normaliseCreditStatus(raw: Partial<CreditStatus> | null | undefi
  * provided.
  */
 
-export function adaptSettingsPatch(patch: Partial<UserSettings>): settingsNS.Patch {
+export function adaptSettingsPatch(patch: Partial<UserSettings>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   if (patch.updateChannel !== undefined) out.updateChannel = patch.updateChannel;
   if (patch.defaults !== undefined) {
@@ -206,7 +193,7 @@ export function adaptSettingsPatch(patch: Partial<UserSettings>): settingsNS.Pat
   if (patch.usageAnalyticsEnabled !== undefined) {
     out.usageAnalyticsEnabled = patch.usageAnalyticsEnabled;
   }
-  return out as unknown as settingsNS.Patch;
+  return out;
 }
 
 export function normaliseUserSettings(raw: unknown): UserSettings {

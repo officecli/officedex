@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useDesktopApi } from "./services/desktopApi";
+import { usePort } from "../shell/port/PortContext";
+import { visiblePreferences } from "../services/preferences";
 import type { UserSettings } from "../shared/types";
 import { defaultProxySettings } from "./defaults";
 
@@ -32,9 +33,12 @@ const SETTINGS_CHANGED = "officedex:settings-changed";
 export const SETTINGS_UPDATED_EVENT = "officedex:settings-updated";
 
 export function broadcastSettingsChanged(next: UserSettings) {
-  settingsBus?.dispatchEvent(new CustomEvent<UserSettings>(SETTINGS_CHANGED, { detail: next }));
+  const detail = visiblePreferences(next);
+  settingsBus?.dispatchEvent(new CustomEvent<UserSettings>(SETTINGS_CHANGED, { detail }));
   if (typeof window !== "undefined") {
-    window.dispatchEvent(new CustomEvent<UserSettings>(SETTINGS_UPDATED_EVENT, { detail: next }));
+    window.dispatchEvent(new CustomEvent(SETTINGS_UPDATED_EVENT, { detail: {
+      llmProvider: detail.llmProvider ? { type: detail.llmProvider.type, model: detail.llmProvider.model } : null,
+    } }));
   }
 }
 
@@ -48,7 +52,7 @@ export interface UseSettingsResult {
 }
 
 export function useSettings(): UseSettingsResult {
-  const api = useDesktopApi();
+  const { preferences } = usePort();
   const [settings, setSettings] = useState<UserSettings>(FALLBACK);
   const [defaultWorkspaceDir, setDefaultWorkspaceDir] = useState<string>("");
   const [loading, setLoading] = useState(true);
@@ -58,19 +62,20 @@ export function useSettings(): UseSettingsResult {
 
   useEffect(() => {
     mountedRef.current = true;
-    Promise.all([api.getSettings(), api.getDefaultWorkspaceDir()])
+    let cancelled = false;
+    Promise.all([preferences.read(), preferences.defaultWorkspaceDir()])
       .then(([result, workspace]) => {
-        if (!mountedRef.current) return;
+        if (cancelled) return;
         setSettings(result);
         setDefaultWorkspaceDir(workspace);
         setError(undefined);
       })
       .catch((err) => {
-        if (!mountedRef.current) return;
+        if (cancelled) return;
         setError(err instanceof Error ? err.message : String(err));
       })
       .finally(() => {
-        if (!mountedRef.current) return;
+        if (cancelled) return;
         setLoading(false);
       });
     const onChanged = (event: Event) => {
@@ -80,15 +85,16 @@ export function useSettings(): UseSettingsResult {
     };
     settingsBus?.addEventListener(SETTINGS_CHANGED, onChanged);
     return () => {
+      cancelled = true;
       mountedRef.current = false;
       settingsBus?.removeEventListener(SETTINGS_CHANGED, onChanged);
     };
-  }, []);
+  }, [preferences]);
 
   const update = useCallback(async (patch: Partial<UserSettings>): Promise<UserSettings> => {
     setSaving(true);
     try {
-      const next = await api.updateSettings(patch);
+      const next = await preferences.write(patch);
       if (mountedRef.current) {
         setSettings(next);
         setError(undefined);
@@ -105,7 +111,7 @@ export function useSettings(): UseSettingsResult {
         setSaving(false);
       }
     }
-  }, []);
+  }, [preferences]);
 
   return { settings, defaultWorkspaceDir, update, loading, saving, error };
 }

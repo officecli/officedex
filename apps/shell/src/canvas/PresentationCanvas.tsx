@@ -9,7 +9,6 @@ import {
   type PresentationSelection,
 } from "../shared/presentationSelection";
 import type { CanvasSelection, CanvasZoom } from "../shell/editor/canvasContract";
-import { DesktopApiProvider } from "../renderer/services/desktopApi";
 import { PresentationEditorFrame, type PresentationEditorController } from "../renderer/presentation/PresentationEditorFrame";
 import { logShellEvent } from "../shell/port/shellLog";
 import { createPptxEditRunner } from "./pptxEditRun";
@@ -218,8 +217,8 @@ export function PresentationCanvas({
   if (!session || session.fileId !== file.id) return null;
 
   return (
-    <DesktopApiProvider api={api}>
       <PresentationEditorFrame
+        storage={api}
         previewToken={session.token}
         fileName={session.fileName}
         onDirtyChange={onDirtyChange}
@@ -269,6 +268,5 @@ export function PresentationCanvas({
           onUnavailable(error);
         }}
       />
-    </DesktopApiProvider>
   );
 }

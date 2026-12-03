@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
-import type { Artifact, PreviewGrant } from "../../shared/types";
-import { useDesktopApi } from "../services/desktopApi";
+import type { Artifact, DesktopAPI, PreviewGrant } from "../../shared/types";
 import { toast } from "@officedex/ui-shared/ui";
 
 export interface DocumentSessionDeps {
+  readonly api: Pick<DesktopAPI, "issuePreviewToken" | "revokePreviewToken">;
   /**
    * Opens a workbook. XLSX has a dedicated editable workspace with the Sheet
    * SDK, an agent conversation and workbook-to-deck actions, so it never goes
@@ -57,8 +57,7 @@ function isWorkbook(artifact: Artifact): boolean {
  * separate precisely so an open that bypasses the token can still report
  * itself.
  */
-export function useDocumentSession({ onWorkbook, onClosed }: DocumentSessionDeps): DocumentSessionController {
-  const api = useDesktopApi();
+export function useDocumentSession({ api, onWorkbook, onClosed }: DocumentSessionDeps): DocumentSessionController {
   const [grant, setGrant] = useState<PreviewGrant | null>(null);
   const [artifact, setArtifact] = useState<Artifact | null>(null);
   const [openRevision, setOpenRevision] = useState(0);

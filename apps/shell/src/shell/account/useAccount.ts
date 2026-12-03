@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { WhoAmIResult } from "../../shared/types";
-import { useDesktopApi } from "../../renderer/services/desktopApi";
+import type { Account as AccountIdentity } from "@officedex/contracts/services";
+import { usePort } from "../port/PortContext";
 
 /**
  * Who is signed in, as far as the shell is allowed to know.
@@ -31,7 +32,7 @@ export interface Account {
   label?: string;
 }
 
-export function accountFromWhoAmI(result: WhoAmIResult): Account {
+export function accountFromWhoAmI(result: WhoAmIResult | AccountIdentity): Account {
   if (result.mode === "anonymous") return { mode: "anonymous" };
   const label = result.email?.trim() || result.userId?.trim();
   return label ? { mode: "account", label } : { mode: "account" };
@@ -43,7 +44,7 @@ export interface UseAccountResult {
 }
 
 export function useAccount(): UseAccountResult {
-  const api = useDesktopApi();
+  const { account: api } = usePort();
   const [account, setAccount] = useState<Account>({ mode: "unknown" });
   const mountedRef = useRef(true);
   /*
@@ -61,7 +62,7 @@ export function useAccount(): UseAccountResult {
     generationRef.current += 1;
     const token = generationRef.current;
     apiRef.current
-      .whoami()
+      .current()
       .then((result) => {
         if (generationRef.current !== token || !mountedRef.current) return;
         setAccount(accountFromWhoAmI(result));
@@ -76,7 +77,7 @@ export function useAccount(): UseAccountResult {
     mountedRef.current = true;
     refresh();
     // Authentication can finish after the account page has been closed.
-    const unsubscribe = apiRef.current.onAuthEvent((event) => {
+    const unsubscribe = apiRef.current.onVerification((event) => {
       if (event.type === "success") refresh();
     });
     return () => {

@@ -1,6 +1,9 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { DesktopApiProvider } from "../../renderer/services/desktopApi";
+import { PortProvider } from "../port/PortContext";
+import { createFakePort } from "../port/fake/createFakePort";
+import { createAccountService } from "../../services/account";
+import { createSetupService } from "../../services/setup";
 import { createBrowserPreviewAPI } from "../../renderer/bridge/browserPreview";
 import { LocaleProvider } from "@officedex/ui-shared/i18n";
 import type { AuthEvent, SetupState } from "../../shared/types";
@@ -22,7 +25,8 @@ function mount(step: SetupState["step"] = "preferences", status: SetupState["sta
   api.cancelLogin = vi.fn(async () => {});
   let auth: (event: AuthEvent) => void = () => {};
   api.onAuthEvent = vi.fn(callback => { auth = callback; return () => {}; });
-  const view = render(<LocaleProvider value="en"><DesktopApiProvider api={api}><SetupHost onVisibility={vi.fn()} onAccountChanged={vi.fn()} /></DesktopApiProvider></LocaleProvider>);
+  const port = createFakePort({ account: createAccountService(api), setup: createSetupService(api) });
+  const view = render(<LocaleProvider value="en"><PortProvider port={port}><SetupHost onVisibility={vi.fn()} onAccountChanged={vi.fn()} /></PortProvider></LocaleProvider>);
   return { api, view, auth: (event: AuthEvent) => act(() => auth({ flowId: vi.mocked(api.login).mock.calls.at(-1)?.[0]?.flowId, ...event })) };
 }
 

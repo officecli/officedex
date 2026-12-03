@@ -71,6 +71,9 @@ export function createModelService(api: DesktopAPI): ModelPort {
   }
 
   return {
+    probe: target => target === "confirmed-paid-official"
+      ? api.testProvider({ useProviderOverride: true, llmProvider: null, allowPaidOfficialProbe: true })
+      : api.testProvider(),
     async list() {
       const settings = await api.getSettings();
       const official = { ...OFFICIAL_MODEL, detail: translate("shell.service.model.officialDetail") };

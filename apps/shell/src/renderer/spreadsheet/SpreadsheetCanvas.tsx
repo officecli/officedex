@@ -1,8 +1,7 @@
 import type { AbstractedSheetSDK, SheetCellData, SheetWritableCellData } from "@shimo/sdk-sheet";
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
 import { AlertCircle, FileSpreadsheet } from "lucide-react";
-import type { Artifact, PreviewGrant } from "../../shared/types";
-import { useDesktopApi } from "../services/desktopApi";
+import type { Artifact, DesktopAPI, PreviewGrant } from "../../shared/types";
 import { useT, useLocale, translate as t } from "@officedex/ui-shared/i18n";
 import { Button } from "@officedex/ui-shared/ui";
 import {
@@ -65,6 +64,8 @@ export interface SpreadsheetCanvasHandle {
 }
 
 export interface SpreadsheetCanvasProps {
+  storage: Pick<DesktopAPI, "openPath" | "closeXlsxEditor" | "prepareXlsxEditor" | "stageXlsxEditorImage" |
+    "saveXlsxEditor" | "readLocalImage">;
   artifact: Artifact;
   grant: PreviewGrant;
   onDirtyChange?: (dirty: boolean) => void;
@@ -271,8 +272,7 @@ export function styledCellData(existing: SheetCellData | undefined, style: Workb
 }
 
 export const SpreadsheetCanvas = forwardRef<SpreadsheetCanvasHandle, SpreadsheetCanvasProps>(
-  function SpreadsheetCanvas({ artifact, grant, onDirtyChange, onStateChange, onSelectionChange, onError, onSaveError, onSessionClosed, onFlushReady, zoomPercent, onZoomChange, autosaveIdleMs }, ref) {
-  const api = useDesktopApi();
+  function SpreadsheetCanvas({ storage: api, artifact, grant, onDirtyChange, onStateChange, onSelectionChange, onError, onSaveError, onSessionClosed, onFlushReady, zoomPercent, onZoomChange, autosaveIdleMs }, ref) {
     const containerRef = useRef<HTMLDivElement>(null);
     const t = useT();
     const locale = useLocale();

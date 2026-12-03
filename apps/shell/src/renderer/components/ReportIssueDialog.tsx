@@ -1,8 +1,8 @@
 import { Button, Form, Modal, toast as message } from "@officedex/ui-shared/ui";
 import { CopyOutlined } from "../ui/icons";
 import { useEffect, useState } from "react";
-import type { PeekReportContextResult, SubmitReportInput } from "../../shared/types";
-import { useDesktopApi } from "../services/desktopApi";
+import { usePort } from "../../shell/port/PortContext";
+import type { SupportPort } from "@officedex/contracts/services";
 import { useT } from "@officedex/ui-shared/i18n";
 import { ImeInput, ImeTextArea } from "@officedex/ui-shared/ime";
 
@@ -18,28 +18,30 @@ interface FormValues {
 }
 
 export function ReportIssueDialog({ open, taskId, onClose }: ReportIssueDialogProps) {
-  const api = useDesktopApi();
+  const { support } = usePort();
   const [form] = Form.useForm<FormValues>();
   const t = useT();
   const [submitting, setSubmitting] = useState(false);
-  const [context, setContext] = useState<PeekReportContextResult | null>(null);
+  const [submissionId, setSubmissionId] = useState("");
+  const [context, setContext] = useState<Awaited<ReturnType<SupportPort["context"]>> | null>(null);
 
   useEffect(() => {
+    setSubmissionId("");
     if (!open || !taskId) {
       setContext(null);
       return;
     }
     let cancelled = false;
-    api.peekReportContext(taskId).then((result) => {
+    support.context(taskId).then((result) => {
       if (!cancelled) setContext(result);
     }).catch(() => {
       if (!cancelled) setContext(null);
     });
     return () => { cancelled = true; };
-  }, [open, taskId]);
+  }, [open, taskId, support]);
 
   async function handleCopyRequestId() {
-    const requestId = context?.requestId;
+    const requestId = submissionId || context?.requestId;
     if (!requestId) return;
     try {
       await navigator.clipboard.writeText(requestId);
@@ -52,17 +54,20 @@ export function ReportIssueDialog({ open, taskId, onClose }: ReportIssueDialogPr
   async function handleSubmit(values: FormValues) {
     setSubmitting(true);
     try {
-      const input: SubmitReportInput = {
+      const result = await support.report({
         taskId,
-        description: values.description,
+        message: values.description,
         contactEmail: values.contactEmail || undefined,
-      };
-      const result = await api.submitReport(input);
+      });
+      if (!result.ok) {
+        setSubmissionId(result.requestId ?? "");
+        throw new Error(result.reason || t("report.toast.error"));
+      }
       const requestId = result.requestId || context?.requestId || "";
       void message.success({
         content: (
           <span>
-            {t("report.toast.submitted", { ticketId: result.ticketId ?? "" })}
+            {t("report.toast.submitted", { ticketId: result.ref ?? "" })}
             {requestId ? (
               <>
                 {" "}
@@ -102,15 +107,15 @@ export function ReportIssueDialog({ open, taskId, onClose }: ReportIssueDialogPr
       footer={null}
       destroyOnHidden
     >
-      {context && (context.requestId || context.errorCode) ? (
+      {(submissionId || context?.requestId || context?.errorCode) ? (
         <div className="report-context-bar">
           {taskId ? <span className="report-context-item">{t("report.dialog.contextBar.task", { taskId })}</span> : null}
-          {context.requestId ? <span className="report-context-item">{t("report.dialog.contextBar.request", { requestId: context.requestId })}</span> : null}
-          {context.errorCode ? <span className="report-context-item">{t("report.dialog.contextBar.error", { errorCode: context.errorCode })}</span> : null}
+          {submissionId || context?.requestId ? <span className="report-context-item">{t("report.dialog.contextBar.request", { requestId: submissionId || context!.requestId })}</span> : null}
+          {context?.errorCode ? <span className="report-context-item">{t("report.dialog.contextBar.error", { errorCode: context.errorCode })}</span> : null}
         </div>
       ) : null}
 
-      {context?.requestId ? (
+      {submissionId || context?.requestId ? (
         <Button
           icon={<CopyOutlined />}
           onClick={handleCopyRequestId}

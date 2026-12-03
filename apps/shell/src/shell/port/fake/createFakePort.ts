@@ -15,11 +15,24 @@ import type {
   UiPort,
 } from "../../../shared/uiPort";
 import { createFakeAgent } from "./fakeAgent";
+import { createAccountService } from "../../../services/account";
+import { createSetupService } from "../../../services/setup";
+import { createSupportService } from "../../../services/support";
+import { createSystemService } from "../../../services/system";
+import { createPreferencesService } from "../../../services/preferences";
+import { createUpdateService } from "../../../services/update";
+import { createBrowserPreviewAPI } from "../../../renderer/bridge/browserPreview";
 import { createFakeImageStore } from "./fakeImages";
 import { createFakePptxTemplates, type FakePptxTemplates } from "./fakePptxTemplates";
 import { SEED_FOLDER_ID, seedFiles, seedFolders, seedModels, seedSettings } from "./seed";
 
 export interface FakePortOptions {
+  account?: UiPort["account"];
+  setup?: UiPort["setup"];
+  support?: UiPort["support"];
+  system?: UiPort["system"];
+  preferences?: UiPort["preferences"];
+  update?: UiPort["update"];
   folders?: Folder[];
   files?: FileMeta[];
   models?: Model[];
@@ -98,7 +111,14 @@ export function createFakePort(options: FakePortOptions = {}): UiPort {
     now,
   });
 
+  const preview = createBrowserPreviewAPI();
   return {
+    account: options.account ?? createAccountService(preview),
+    setup: options.setup ?? createSetupService(preview),
+    support: options.support ?? createSupportService(preview),
+    system: options.system ?? createSystemService(preview),
+    preferences: options.preferences ?? createPreferencesService(preview),
+    update: options.update ?? createUpdateService(preview),
     folders: {
       async list() {
         return structuredClone(folders);
@@ -130,6 +150,8 @@ export function createFakePort(options: FakePortOptions = {}): UiPort {
     },
 
     files: {
+      listDrafts: async () => [],
+      restoreDraftCopy: async id => { throw new Error(`Unknown draft: ${id}`); },
       async list() {
         return structuredClone(files);
       },
@@ -206,18 +228,13 @@ export function createFakePort(options: FakePortOptions = {}): UiPort {
         files = [...files, file];
         return structuredClone(file);
       },
-      /**
-       * Stands in for the Wails runtime's OS drop with the DOM's: same rule
-       * that only a drop on a `--wails-drop-target` element counts, and the
-       * file names stand in for paths.
-       */
       onDropFromDisk(callback) {
         if (typeof window === "undefined") return () => undefined;
         const onDrop = (event: DragEvent) => {
           const names = Array.from(event.dataTransfer?.files ?? []).map((file) => file.name);
           if (names.length === 0) return;
           const target = event.target instanceof Element ? event.target : null;
-          if (!target || getComputedStyle(target).getPropertyValue("--wails-drop-target").trim() !== "drop") return;
+          if (!target?.closest("[data-disk-drop-zone]")) return;
           event.preventDefault();
           callback(names, { x: event.clientX, y: event.clientY });
         };
@@ -281,6 +298,7 @@ export function createFakePort(options: FakePortOptions = {}): UiPort {
     agent,
 
     models: {
+      probe: async () => { throw new Error("Provider test is only available inside the desktop app."); },
       async list() {
         return structuredClone(models);
       },

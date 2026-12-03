@@ -96,6 +96,8 @@ export interface FileDropPoint {
 }
 
 export interface FilePort {
+  listDrafts(): Promise<Array<{ id: string; name: string; updatedAt: string }>>;
+  restoreDraftCopy(id: string): Promise<string>;
   list(): Promise<FileMeta[]>;
   create(type: FileType, folderId: string): Promise<FileMeta>;
   /**
@@ -118,7 +120,7 @@ export interface FilePort {
   /**
    * Files dropped onto the window from the operating system.
    *
-   * Only drops that land on an element carrying `--wails-drop-target: drop`
+   * Only drops that land in a registered disk drop zone
    * are reported; everywhere else the drop is swallowed so the webview never
    * navigates to the file. Every subscriber hears every drop, so `point` —
    * where it landed, in viewport CSS pixels, when the runtime says — is how a
@@ -752,6 +754,7 @@ export interface CustomModelInput {
 }
 
 export interface ModelPort {
+  probe(target: "configured" | "confirmed-paid-official"): Promise<import("@officedex/contracts/services").ProviderTestResult>;
   list(): Promise<Model[]>;
   /**
    * Makes a model the one tasks actually run on.
@@ -791,6 +794,7 @@ export interface SettingsPort {
 
 /** The desktop window controls in the top-left. No-ops in a plain browser. */
 export interface WindowPort {
+  onSaveRequested?(listener: () => void): () => void;
   close(): void;
   minimize(): void;
   toggleFullscreen(): void;
@@ -801,6 +805,12 @@ export interface WindowPort {
 /* ------------------------------------------------------------------- port */
 
 export interface UiPort {
+  system: import("@officedex/contracts/services").SystemPort;
+  preferences: import("@officedex/contracts/services").PreferencesPort;
+  support: import("@officedex/contracts/services").SupportPort;
+  update: import("@officedex/contracts/services").UpdatePort;
+  setup: import("@officedex/contracts/services").SetupPort;
+  account: import("@officedex/contracts/services").AccountPort;
   pptxTemplates?: PptxTemplatePort;
   folders: FolderPort;
   files: FilePort;

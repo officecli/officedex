@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useLocale, useSetLocale } from "@officedex/ui-shared/i18n";
-import { useDesktopApi } from "../../renderer/services/desktopApi";
-import type { CreditStatus, DefaultDocumentApp, DesktopAPI, SetupState } from "../../shared/types";
+import { usePort } from "../port/PortContext";
+import type { Credit, DefaultDocumentApp, SetupPort, SetupState } from "@officedex/contracts/services";
 import { useShell } from "../state/ShellContext";
 import { useLibraryActions } from "../nav/useLibraryActions";
 import { Icon } from "../kit/Icon";
@@ -18,19 +18,18 @@ type Page = SetupState["step"] | "awaiting" | "login-error";
 export const SETUP_OPEN = "officedex:open-setup";
 const extensions = ["docx", "xlsx", "pptx"];
 
-export async function resetSetup(api: Pick<DesktopAPI, "saveSetupState">) {
+export async function resetSetup(api: Pick<SetupPort, "saveSetupState">) {
   await api.saveSetupState({ ...fresh });
   window.dispatchEvent(new CustomEvent(SETUP_OPEN, { detail: "reset" }));
 }
 
-export function creditPhase(credit: CreditStatus): "ready" | "low" | "unknown" {
-  const available = credit.hostedCreditBalance ?? credit.anonymousCreditAvailable;
-  if (available === null) return "unknown";
-  return available <= 0 && credit.rewardRemaining <= 0 && credit.paidKeyRemaining <= 0 ? "low" : "ready";
+export function creditPhase(credit: Credit): "ready" | "low" | "unknown" {
+  if (credit.available === null) return "unknown";
+  return credit.exhausted ? "low" : "ready";
 }
 
 export function SetupHost({ onVisibility, onAccountChanged }: { onVisibility: (visible: boolean) => void; onAccountChanged: () => void }) {
-  const api = useDesktopApi();
+  const { setup: api, account } = usePort();
   const locale = useLocale(); const setLocale = useSetLocale();
   const text = (en: string, zh?: string) => locale === "zh" ? zh ?? translations[en] ?? en : en;
   const { loaded, state: shell, dispatch } = useShell();
@@ -118,7 +117,7 @@ export function SetupHost({ onVisibility, onAccountChanged }: { onVisibility: (v
   };
   const refreshCredit = async () => {
     setCredit("loading");
-    try { setCredit(creditPhase(await api.getCreditStatus())); } catch { setCredit("unknown"); }
+    try { setCredit(creditPhase(await account.credit())); } catch { setCredit("unknown"); }
   };
   useEffect(() => {
     if (!visible || page !== "ai") return;
@@ -126,14 +125,16 @@ export function SetupHost({ onVisibility, onAccountChanged }: { onVisibility: (v
     const focus = () => void refreshCredit();
     window.addEventListener("focus", focus);
     return () => window.removeEventListener("focus", focus);
-  }, [visible, page, api]);
+  }, [visible, page, account]);
 
-  useEffect(() => api.onAuthEvent(event => {
+  useEffect(() => account.onVerification(event => {
     if (!waiting.current || event.flowId !== loginFlow.current) return;
     const attempt = loginAttempt.current;
-    if (event.type === "success") {
-      void api.whoami().then(async identity => {
-        if (!waiting.current || attempt !== loginAttempt.current || identity.mode !== "logged_in") return;
+    if (event.type === "url") {
+      setLoginURL(event.url);
+    } else if (event.type === "success") {
+      void account.current().then(async identity => {
+        if (!waiting.current || attempt !== loginAttempt.current || identity.mode !== "account") return;
         waiting.current = false; onAccountChanged();
         const next = { ...current.current.setup, step: "introduction" as const };
         await api.saveSetupState(next); setSetup(next); setPage("introduction");
@@ -141,28 +142,28 @@ export function SetupHost({ onVisibility, onAccountChanged }: { onVisibility: (v
     } else if (event.type === "failure" || (event.type === "exit" && event.code !== 0)) {
       waiting.current = false; setPage("login-error");
     }
-  }), [api, onAccountChanged]);
+  }), [api, account, onAccountChanged]);
   useEffect(() => {
     if (page !== "awaiting") return;
     const timeout = setTimeout(() => {
       waiting.current = false; loginAttempt.current++;
-      void api.cancelLogin(); setPage("login-error");
+      void account.cancelSignIn(); setPage("login-error");
     }, 10 * 60 * 1000);
     return () => clearTimeout(timeout);
-  }, [page, api]);
-  useEffect(() => () => { if (waiting.current) { waiting.current = false; void api.cancelLogin(); } }, [api]);
+  }, [page, account]);
+  useEffect(() => () => { if (waiting.current) { waiting.current = false; void account.cancelSignIn(); } }, [account]);
 
   const login = () => act(async () => {
     waiting.current = false; loginAttempt.current++;
-    await api.cancelLogin();
-    const identity = await api.whoami();
-    if (identity.mode === "logged_in") { await move("introduction"); return; }
+    await account.cancelSignIn();
+    const identity = await account.current();
+    if (identity.mode === "account") { await move("introduction"); return; }
     waiting.current = true; loginFlow.current = crypto.randomUUID(); setPage("awaiting");
-    try { const result = await api.login({ flowId: loginFlow.current }); setLoginURL(result.url); await api.openExternal(result.url); }
+    try { const result = await account.beginVerification({ flowId: loginFlow.current }); setLoginURL(result.url); await account.openVerification(result.url); }
     catch (reason) { waiting.current = false; setPage("login-error"); throw reason; }
   });
   const finish = async (skipped = false, localShortcut = false) => {
-    waiting.current = false; loginAttempt.current++; await api.cancelLogin();
+    waiting.current = false; loginAttempt.current++; await account.cancelSignIn();
     const next = { ...setup, status: skipped ? "skipped" as const : "completed" as const };
     if (!defaultsOnly) { await api.saveSetupState(next); setSetup(next); }
     setSkip(false);
@@ -204,7 +205,7 @@ export function SetupHost({ onVisibility, onAccountChanged }: { onVisibility: (v
         <img className="setup-dex" src={dex} alt="" />
         {heading(page === "welcome" ? "Welcome to OfficeDex" : page === "awaiting" ? "Finish logging in in your browser" : "You haven't logged in yet", page === "welcome" ? "Work on any document with Dex" : page === "awaiting" ? "Return to OfficeDex after logging in." : "Try again, or start with a local file.")}
         <div className="setup-welcome-actions">
-          {page === "awaiting" ? <><p aria-live="polite">{text("Waiting for you to log in…")}</p>{button("Reopen browser", () => void act(() => api.openExternal(loginURL)))}{button("Back to welcome", () => void act(async () => { waiting.current = false; loginAttempt.current++; await api.cancelLogin(); setPage("welcome"); }))}</> : <>{button(page === "welcome" ? "Log in" : "Try again", () => void login(), true)}{button("Open a local file first →", () => void act(() => finish(true, true)))}</>}
+          {page === "awaiting" ? <><p aria-live="polite">{text("Waiting for you to log in…")}</p>{button("Reopen browser", () => void act(() => account.openVerification(loginURL)))}{button("Back to welcome", () => void act(async () => { waiting.current = false; loginAttempt.current++; await account.cancelSignIn(); setPage("welcome"); }))}</> : <>{button(page === "welcome" ? "Log in" : "Try again", () => void login(), true)}{button("Open a local file first →", () => void act(() => finish(true, true)))}</>}
         </div>
       </div> : page === "introduction" ? <div className="setup-split">
         <div>{heading("Welcome to OfficeDex", copy["OfficeDex会以项目为工作区，通过与Dex的人机协同，实现word , excel , ppt的创建与编辑；同时，你也可以只把OfficeDex当作Office 编辑器使用，需要起草或者修改时，再使用AI。"])}{button("Get started", () => void act(() => move("ai")), true)}</div>
@@ -212,7 +213,7 @@ export function SetupHost({ onVisibility, onAccountChanged }: { onVisibility: (v
       </div> : page === "ai" ? <div className="setup-split setup-ai-split">
         <img className="setup-illustration setup-model-art" src={models} alt="" />
         <div aria-live="polite">{heading(credit === "unknown" ? "Couldn't load your credits" : credit === "low" ? "Not enough credits" : "Get ready to use AI", credit === "unknown" ? "Check your connection and try again, or continue setup." : credit === "low" ? "Add credits to keep working with Dex." : copy["OfficeDex 中 AI 执行任务时，会根据模型与工具使用的token量消耗额度，请提前添加额度，避免任务在执行过程中被迫中断。你的余额只会在Agent实际执行任务时消耗。"])}
-          <div className="setup-actions">{button("Continue", () => void act(() => move("preferences")), true)}{button("Add credits", () => void act(() => api.openExternal("https://platform.officecli.io/app/billing")))}</div>
+          <div className="setup-actions">{button("Continue", () => void act(() => move("preferences")), true)}{button("Add credits", () => void act(() => api.openBilling()))}</div>
           {credit === "loading" && <p>{text("Loading…", "正在读取…")}</p>}{credit === "unknown" && button("Retry", () => void refreshCredit())}
         </div>
       </div> : page === "preferences" ? <div className="setup-centered">

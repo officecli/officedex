@@ -1,7 +1,15 @@
 import type { UiPort } from "../../shared/uiPort";
 import { createDesktopUiPort } from "../../services/createDesktopUiPort";
 import { createDesktopAPI, readBridgeEnvironment } from "../../renderer/bridge/select";
-import { createWailsWindowControls } from "./wailsWindow";
+import { createNativeWindowControls, desktopPreload } from "./nativeWindow";
+import { createHostHttp } from "../../services/hostHttp";
+import { createHostPreferences } from "../../services/preferences";
+import { createHostLibrary } from "../../services/hostLibrary";
+import { createHostModels } from "../../services/hostModels";
+import { createSettingsService } from "../../services/settings";
+import { createHostDesktopServices } from "../../services/hostDesktopServices";
+import { createHostAccount } from "../../services/hostAccount";
+import { createHostUpdate } from "../../services/hostUpdate";
 
 /**
  * Picks the `UiPort` implementation for this page.
@@ -26,10 +34,25 @@ export function createShellPort(): UiPort {
   // `createDesktopAPI` selects the browser preview API when no bridge exists.
   // It deliberately exposes no documents, folders, models or generation
   // runtime, so the standalone prototype can never masquerade as user data.
-  return createDesktopUiPort({
+  const port = createDesktopUiPort({
     api: createDesktopAPI(readBridgeEnvironment()),
     // No-ops outside the desktop app, which is what a browser should get:
     // there is no window to close from a tab.
-    window: createWailsWindowControls(),
+    window: createNativeWindowControls(),
   });
+  const host = desktopPreload();
+  if (host) {
+    const request = createHostHttp(() => host.connection());
+    const library = createHostLibrary(request, file => host.droppedPath(file));
+    const preferences = createHostPreferences(request);
+    const desktop = createHostDesktopServices(request);
+    return {
+      ...port, ...library, ...desktop, preferences,
+      account: createHostAccount(request, desktop.system),
+      update: createHostUpdate(request),
+      models: createHostModels(request, preferences),
+      settings: createSettingsService({ getSettings: preferences.read }),
+    };
+  }
+  return port;
 }

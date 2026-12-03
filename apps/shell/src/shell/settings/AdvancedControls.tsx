@@ -18,14 +18,15 @@ import { ReportIssueDialog } from "../../renderer/components/ReportIssueDialog";
 import { useT } from "@officedex/ui-shared/i18n";
 import { defaultProxySettings, isValidProxyUrl } from "../../renderer/defaults";
 import { providerPresets } from "../../renderer/providerPresets";
-import { useDesktopApi } from "../../renderer/services/desktopApi";
+import { usePort } from "../port/PortContext";
 import { useReportCapability } from "../../renderer/useReportCapability";
 import { errorMessage } from "../../renderer/utils/values";
 import { isExternalAgentRuntimeRun, isHistoricalRuntimeRun, runtimeStatusColor } from "../../renderer/runtimeRuns";
 import { AGENT_RUN_FETCH_LIMIT } from "../../renderer/constants/limits";
 import { RUNS_POLL_INTERVAL_MS } from "../../renderer/constants/timing";
 import { usePolling } from "../../renderer/utils/usePolling";
-import type { AgentRun, LlmProvider, ProviderTestResult, ProxySettings } from "../../shared/types";
+import type { DiagnosticRun } from "@officedex/contracts/services";
+import type { LlmProvider, ProviderTestResult, ProxySettings } from "../../shared/types";
 import { formatProviderTestResult, tagTone } from "./providerTestResult";
 
 /**
@@ -65,7 +66,7 @@ export function ProviderControl({
   customProviderEnabled: boolean;
   onOpenLogin?: () => void;
 }) {
-  const api = useDesktopApi();
+  const { models } = usePort();
   const t = useT();
   const [draft, setDraft] = useState<LlmProvider>(() => remote ?? { ...EMPTY_PROVIDER_DRAFT });
   const [testing, setTesting] = useState(false);
@@ -109,10 +110,7 @@ export function ProviderControl({
     setTesting(true);
     setTestResult(null);
     try {
-      const result =
-        draft.type === "official"
-          ? await api.testProvider({ useProviderOverride: true, llmProvider: null, allowPaidOfficialProbe: true })
-          : await api.testProvider();
+      const result = await models.probe(draft.type === "official" ? "confirmed-paid-official" : "configured");
       setTestResult(result);
     } catch (error) {
       setTestResult({
@@ -125,7 +123,7 @@ export function ProviderControl({
     } finally {
       setTesting(false);
     }
-  }, [api, customProviderEnabled, draft.type]);
+  }, [models, customProviderEnabled, draft.type]);
 
   const confirmAndRunTest = useCallback(() => {
     if (draft.type !== "official") {
@@ -365,7 +363,7 @@ export function ProxyControl({
  * they are.
  */
 export function DiagnosticsControl() {
-  const api = useDesktopApi();
+  const { models, support } = usePort();
   const t = useT();
   const [exporting, setExporting] = useState(false);
   const [exported, setExported] = useState(false);
@@ -377,7 +375,7 @@ export function DiagnosticsControl() {
   const handleExport = useCallback(async () => {
     setExporting(true);
     try {
-      const result = await api.exportLogs();
+      const result = await support.exportLogs();
       setExported(true);
       void toast.success(t("diagnostics.exportSuccess", { path: result.path }));
     } catch (error) {
@@ -385,29 +383,29 @@ export function DiagnosticsControl() {
     } finally {
       setExporting(false);
     }
-  }, [api, t]);
+  }, [support, t]);
 
   const handleProviderTest = useCallback(async () => {
     setTesting(true);
     setTestResult(null);
     try {
-      setTestResult(await api.testProvider());
+      setTestResult(await models.probe("configured"));
     } catch (error) {
       setTestResult({ ok: false, httpStatus: 0, latencyMs: 0, url: "", error: errorMessage(error) });
     } finally {
       setTesting(false);
     }
-  }, [api]);
+  }, [models]);
 
   const handleCopySnapshot = useCallback(async () => {
     try {
-      const snapshot = await api.getBridgeRuntimeSnapshot();
+      const snapshot = await support.diagnostics();
       await navigator.clipboard.writeText(JSON.stringify(snapshot, null, 2));
       void toast.success(t("diagnostics.copySnapshot.copied"));
     } catch (error) {
       void toast.error(errorMessage(error) || t("diagnostics.copySnapshot.error"));
     }
-  }, [api, t]);
+  }, [support, t]);
 
   return (
     <>
@@ -451,30 +449,30 @@ export function DiagnosticsControl() {
  * the user can act on them without opening a debug surface.
  */
 export function RuntimeRunsControl() {
-  const api = useDesktopApi();
+  const { support } = usePort();
   const t = useT();
-  const [runs, setRuns] = useState<AgentRun[]>([]);
+  const [runs, setRuns] = useState<DiagnosticRun[]>([]);
   const [error, setError] = useState<string>();
   const [busyRun, setBusyRun] = useState<string>();
   const [showHistorical, setShowHistorical] = useState(false);
 
   const refresh = useCallback(async () => {
     try {
-      setRuns(await api.listAgentRuns(AGENT_RUN_FETCH_LIMIT));
+      setRuns(await support.recentRuns(AGENT_RUN_FETCH_LIMIT));
       setError(undefined);
     } catch (reason) {
       setError(errorMessage(reason));
     }
-  }, [api]);
+  }, [support]);
 
   usePolling(refresh, RUNS_POLL_INTERVAL_MS);
 
-  const actOnRun = async (run: AgentRun, action: "cancel" | "retry") => {
+  const actOnRun = async (run: DiagnosticRun, action: "cancel" | "retry") => {
     setBusyRun(run.id);
     setError(undefined);
     try {
-      if (action === "cancel") await api.cancelAgentRun(run.id);
-      else await api.retryAgentRun(run.id);
+      if (action === "cancel") await support.cancelRun(run.id);
+      else await support.retryRun(run.id);
       await refresh();
     } catch (reason) {
       setError(errorMessage(reason));
@@ -486,7 +484,7 @@ export function RuntimeRunsControl() {
   const historicalCount = runs.filter(isHistoricalRuntimeRun).length;
   const visibleRuns = showHistorical ? runs : runs.filter((run) => !isHistoricalRuntimeRun(run));
 
-  const columns: TableColumn<AgentRun>[] = [
+  const columns: TableColumn<DiagnosticRun>[] = [
     {
       title: t("tasks.runtime.column.workflow"),
       dataIndex: "workflow",
@@ -511,7 +509,7 @@ export function RuntimeRunsControl() {
     {
       title: t("tasks.runtime.column.status"),
       dataIndex: "status",
-      render: (status: AgentRun["status"]) => <Tag color={runtimeStatusColor(status)}>{status}</Tag>,
+      render: (status: DiagnosticRun["status"]) => <Tag color={runtimeStatusColor(status)}>{status}</Tag>,
     },
     {
       title: t("tasks.runtime.column.step"),

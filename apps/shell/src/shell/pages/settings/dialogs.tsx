@@ -11,11 +11,10 @@ import { useCallback, useEffect, useState, type FormEvent, type KeyboardEvent } 
 
 import { useT } from "@officedex/ui-shared/i18n";
 import { defaultProxySettings, isValidProxyUrl } from "../../../renderer/defaults";
-import { useDesktopApi } from "../../../renderer/services/desktopApi";
 import { useAppUpdate, type UseAppUpdateValue } from "../../../renderer/useAppUpdate";
 import { errorMessage } from "../../../renderer/utils/values";
-import type { CreditStatus, LlmProvider, ProviderTestResult, ProxySettings, UserSettings } from "../../../shared/types";
-import type { JiraAuthType, JiraConnectionSummary, JiraProbeResult } from "../../../shared/verticals";
+import type { LlmProvider, ProviderTestResult, ProxySettings, UserSettings } from "../../../shared/types";
+import type { Credit } from "@officedex/contracts/services";
 import { useAgentTasks } from "../../agent/useAgentTasks";
 import { avatarUrl } from "../../chrome/Sidebar";
 import { useShellAppUpdate } from "../../chrome/UpdateGate";
@@ -30,11 +29,6 @@ import { formatProviderTestResult } from "../../settings/providerTestResult";
 import { Field } from "./kit";
 
 type Translate = ReturnType<typeof useT>;
-
-export const JIRA_CHANGED = "officedex:jira-connection-updated";
-
-const ATLASSIAN_PAT_DOCUMENTATION_URL =
-  "https://confluence.atlassian.com/enterprise/using-personal-access-tokens-1026032365.html";
 
 /* ------------------------------------------------------------- plain dialogs */
 
@@ -150,18 +144,18 @@ export function openTerms(t: Translate, onLicense: () => void) {
   });
 }
 
-export function openUsage(t: Translate, credit: CreditStatus | null, onModels: () => void) {
-  const balance = credit ? (credit.hostedCreditBalance ?? credit.anonymousCreditBalance) : null;
+export function openUsage(t: Translate, credit: Credit | null, onModels: () => void) {
+  const balance = credit?.balance ?? null;
   openModal({
     title: t("dx.settings.usageTitle"),
     render: () => (
       <>
         {credit ? (
           <dl className="dx-definition">
-            {credit.planName ? (
+            {credit.planLabel ? (
               <>
                 <dt>{t("dx.settings.usageField.plan")}</dt>
-                <dd>{credit.planName}</dd>
+                <dd>{credit.planLabel}</dd>
               </>
             ) : null}
             <dt>{t("dx.settings.usageField.balance")}</dt>
@@ -277,7 +271,7 @@ export function openProxy(t: Translate, remote: ProxySettings | null, onSave: (n
 
 function RedeemForm({ onRedeemed }: { onRedeemed: () => void }) {
   const t = useT();
-  const api = useDesktopApi();
+  const { account } = usePort();
   const [code, setCode] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -293,10 +287,11 @@ function RedeemForm({ onRedeemed }: { onRedeemed: () => void }) {
     }
     setBusy(true);
     try {
-      const result = await api.redeem(value);
+      const result = await account.redeem(value);
+      if (!result.ok) throw new Error(result.message);
       onRedeemed();
       closeModal();
-      notice(t("settings.redeem.success", { amount: result.credit_amount }));
+      notice(t("settings.redeem.success", { amount: result.amount }));
     } catch (reason) {
       setError(errorMessage(reason));
     } finally {
@@ -330,220 +325,6 @@ function RedeemForm({ onRedeemed }: { onRedeemed: () => void }) {
 
 export function openRedeem(t: Translate, onRedeemed: () => void) {
   openModal({ title: t("dx.settings.redeemTitle"), render: () => <RedeemForm onRedeemed={onRedeemed} /> });
-}
-
-/* --------------------------------------------------------------------- Jira */
-
-function JiraForm() {
-  const t = useT();
-  const api = useDesktopApi();
-  const [remote, setRemote] = useState<JiraConnectionSummary | null>(null);
-  const [baseUrl, setBaseUrl] = useState("");
-  const [authType, setAuthType] = useState<JiraAuthType>("token");
-  const [username, setUsername] = useState("");
-  const [secret, setSecret] = useState("");
-  const [probe, setProbe] = useState<JiraProbeResult | null>(null);
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-
-  // The read shells out, and a wedged CLI must not leave the form waiting forever.
-  useEffect(() => {
-    let cancelled = false;
-    const empty: JiraConnectionSummary = { configured: false, baseUrl: "", authType: "" };
-    const timeout = window.setTimeout(() => {
-      if (cancelled) return;
-      setRemote((current) => current ?? empty);
-      setError(t("settings.row.jira.loadTimeout"));
-    }, 15_000);
-    api
-      .getJiraConnection()
-      .then((summary) => {
-        if (cancelled) return;
-        setRemote(summary);
-        setBaseUrl(summary.baseUrl);
-        if (summary.configured) {
-          setAuthType(summary.authType === "basic" ? "basic" : "token");
-          setUsername(summary.username ?? "");
-        }
-      })
-      .catch((reason) => {
-        if (cancelled) return;
-        setRemote(empty);
-        setError(errorMessage(reason));
-      })
-      .finally(() => window.clearTimeout(timeout));
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timeout);
-    };
-  }, [api, t]);
-
-  if (!remote) {
-    return (
-      <p className="dx-row">
-        <span className="dx-spinner" />
-        {t("dx.settings.loading")}
-      </p>
-    );
-  }
-
-  // Whether what is typed names the connection already stored: it decides
-  // whether an empty secret means "keep the saved one" or "not filled in".
-  const sameScope =
-    remote.configured &&
-    remote.baseUrl.replace(/\/+$/, "") === baseUrl.trim().replace(/\/+$/, "") &&
-    remote.authType === authType &&
-    (remote.username ?? "") === (authType === "basic" ? username.trim() : "");
-
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
-    if (busy) return;
-    if (!secret.trim() && !sameScope) {
-      setError(t("dx.settings.jiraSecretRequired"));
-      return;
-    }
-    setBusy(true);
-    setError("");
-    setProbe(null);
-    try {
-      const result = await api.saveJiraConnection({
-        baseUrl: baseUrl.trim(),
-        auth: { type: authType, ...(authType === "basic" ? { username: username.trim() } : {}), secret },
-      });
-      setRemote(await api.getJiraConnection());
-      setProbe(result);
-      setSecret("");
-      window.dispatchEvent(new Event(JIRA_CHANGED));
-      notice(t("settings.row.jira.saveSuccess"));
-    } catch (reason) {
-      setError(errorMessage(reason));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const disconnect = async () => {
-    if (busy) return;
-    setBusy(true);
-    setError("");
-    try {
-      await api.clearJiraConnection();
-      window.dispatchEvent(new Event(JIRA_CHANGED));
-      closeModal();
-      notice(t("settings.row.jira.clearSuccess"));
-    } catch (reason) {
-      setError(errorMessage(reason));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const secretLabel = authType === "token" ? t("shell.misc.personalAccessToken") : t("settings.row.jira.password");
-
-  return (
-    <form data-form="jira" onSubmit={(event) => void submit(event)}>
-      <Field
-        label={t("dx.settings.jiraUrl")}
-        name="url"
-        type="url"
-        required
-        autoCapitalize="off"
-        spellCheck={false}
-        value={baseUrl}
-        onChange={(event) => {
-          setBaseUrl(event.target.value);
-          setProbe(null);
-        }}
-      />
-      <label className="dx-form-field">
-        <span>{t("settings.row.jira.authType")}</span>
-        <select
-          name="authType"
-          value={authType}
-          onChange={(event) => {
-            setAuthType(event.target.value === "basic" ? "basic" : "token");
-            setSecret("");
-            setProbe(null);
-          }}
-        >
-          <option value="token">{t("shell.misc.personalAccessToken")}</option>
-          <option value="basic">{t("settings.row.jira.basicAuth")}</option>
-        </select>
-      </label>
-      {authType === "basic" ? (
-        <Field
-          label={t("settings.row.jira.username")}
-          name="username"
-          type="text"
-          required
-          autoComplete="username"
-          value={username}
-          onChange={(event) => {
-            setUsername(event.target.value);
-            setProbe(null);
-          }}
-        />
-      ) : null}
-      <Field
-        label={secretLabel}
-        name="token"
-        type="password"
-        autoComplete="off"
-        placeholder={sameScope ? t("settings.row.jira.keepSecret") : undefined}
-        value={secret}
-        onChange={(event) => {
-          setSecret(event.target.value);
-          setProbe(null);
-        }}
-      />
-      {authType === "token" ? (
-        <>
-          <p className="dx-helper">{t("settings.row.jira.patHelpTitle")}</p>
-          <ol className="dx-helper">
-            <li>{t("settings.row.jira.patHelpStep1")}</li>
-            <li>{t("settings.row.jira.patHelpStep2")}</li>
-            <li>{t("settings.row.jira.patHelpStep3")}</li>
-          </ol>
-          <p className="dx-helper">
-            {t("settings.row.jira.patHelpAdminNote")}{" "}
-            <a
-              href={ATLASSIAN_PAT_DOCUMENTATION_URL}
-              onClick={(event) => {
-                event.preventDefault();
-                void api.openExternal(ATLASSIAN_PAT_DOCUMENTATION_URL).catch(() => undefined);
-              }}
-            >
-              {t("settings.row.jira.patDocumentation")}
-            </a>
-          </p>
-        </>
-      ) : null}
-      <p className="dx-helper">{t("settings.row.jira.secretNote")}</p>
-      {probe ? (
-        <p className="dx-metadata" role="status">
-          {probe.server.serverTitle || "Jira"} {probe.server.version} · {probe.user.displayName || probe.user.name}
-        </p>
-      ) : null}
-      <div className="dx-form-actions">
-        {remote.configured ? (
-          <button type="button" className="dx-btn dx-danger" disabled={busy} onClick={() => void disconnect()}>
-            {t("dx.settings.jiraDisconnect")}
-          </button>
-        ) : null}
-        <button type="button" className="dx-btn" data-act="modal-close" onClick={closeModal}>
-          {t("dx.action.cancel")}
-        </button>
-        <button type="submit" className="dx-btn dx-primary" disabled={busy}>
-          {t("dx.settings.jiraSubmit")}
-        </button>
-      </div>
-      <FormError message={error} />
-    </form>
-  );
-}
-
-export function openJira(t: Translate) {
-  openModal({ title: t("dx.settings.jiraTitle"), render: () => <JiraForm /> });
 }
 
 /* ------------------------------------------------------------------- models */
@@ -679,15 +460,13 @@ export function openModel(t: Translate, remote: LlmProvider | null, onSave: (nex
 
 function ModelTest({ name, official, onEdit }: { name: string; official: boolean; onEdit?: () => void }) {
   const t = useT();
-  const api = useDesktopApi();
+  const { models } = usePort();
   const [result, setResult] = useState<ProviderTestResult | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     // The test runs against the saved provider; the official probe says it is one.
-    const run = official
-      ? api.testProvider({ useProviderOverride: true, llmProvider: null, allowPaidOfficialProbe: true })
-      : api.testProvider();
+    const run = models.probe(official ? "confirmed-paid-official" : "configured");
     run
       .catch(
         (reason): ProviderTestResult => ({ ok: false, httpStatus: 0, latencyMs: 0, url: "", error: errorMessage(reason) }),
@@ -700,7 +479,7 @@ function ModelTest({ name, official, onEdit }: { name: string; official: boolean
     return () => {
       cancelled = true;
     };
-  }, [api, official, t]);
+  }, [models, official, t]);
 
   if (!result) {
     return (
@@ -889,8 +668,8 @@ export function openDiagnostics(t: Translate) {
 
 function Help({ onModels }: { onModels: () => void }) {
   const t = useT();
-  const api = useDesktopApi();
-  const open = (url: string) => void api.openExternal(url).catch(() => undefined);
+  const { system } = usePort();
+  const open = (url: string) => void system.openExternal(url).catch(() => undefined);
   return (
     <>
       <div className="dx-actions">
@@ -941,7 +720,7 @@ function UpdateFlow() {
   return shared ? <UpdateStages update={shared} /> : <OwnUpdateFlow />;
 }
 
-const OwnUpdateFlow = () => <UpdateStages update={useAppUpdate()} />;
+const OwnUpdateFlow = () => <UpdateStages update={useAppUpdate(usePort().update)} />;
 
 function UpdateStages({ update }: { update: UseAppUpdateValue }) {
   const t = useT();

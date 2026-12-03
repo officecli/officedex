@@ -1,10 +1,10 @@
 import { useEffect } from "react";
-import { EventsOn } from "../../renderer/generated/wailsjs/runtime";
 import { listenToShortcutDocuments } from "./shortcutDocuments";
 
 import { useLibraryActions } from "../nav/useLibraryActions";
 import { useShell } from "../state/ShellContext";
 import { useFileActions } from "./useFileActions";
+import { usePort } from "../port/PortContext";
 
 /**
  * Application shortcuts — OD-UI-1.2 §13.
@@ -21,6 +21,7 @@ export function useKeyboardShortcuts({ onNew, enabled = true }: { onNew: () => v
   const library = useLibraryActions();
   const { dispatch, activeFile } = useShell();
   const { save } = useFileActions();
+  const { window: windowPort } = usePort();
 
   useEffect(() => {
     if (!enabled) return;
@@ -46,15 +47,13 @@ export function useKeyboardShortcuts({ onNew, enabled = true }: { onNew: () => v
         // The same path as the Save button, so a refused write is recorded
         // against the file and shown with a Retry rather than lost; quiet,
         // because ⌘S has never announced itself.
-        // WKWebView rejects Go bindings called on an iframe key event stack.
-        // Start persistence in a fresh task owned by the top-level window.
         window.setTimeout(() => { void save(activeFile, { quiet: true }); }, 0);
       }
     };
-    const disposeKeys = listenToShortcutDocuments(window, onKeyDown);
-    const disposeNative = (window as unknown as { runtime?: { EventsOnMultiple?: unknown } }).runtime?.EventsOnMultiple
-      ? EventsOn("officedex:save", () => { if (activeFile) void save(activeFile, { quiet: true }); })
-      : undefined;
-    return () => { disposeKeys(); disposeNative?.(); };
-  }, [library, dispatch, activeFile, save, onNew, enabled]);
+    const removeKeys = listenToShortcutDocuments(window, onKeyDown);
+    const removeSave = windowPort.onSaveRequested?.(() => {
+      if (activeFile) void save(activeFile, { quiet: true });
+    });
+    return () => { removeKeys(); removeSave?.(); };
+  }, [windowPort, library, dispatch, activeFile, save, onNew, enabled]);
 }

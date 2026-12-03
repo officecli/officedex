@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { DesktopApiProvider } from "../renderer/services/desktopApi";
 import { translate } from "@officedex/ui-shared/i18n";
 import { SpreadsheetCanvas, type SpreadsheetCanvasHandle } from "../renderer/spreadsheet/SpreadsheetCanvas";
 import type { WorkbookSelectionSnapshot } from "../renderer/spreadsheet/workbookClientTools";
@@ -195,8 +194,8 @@ export function SheetCanvas({
   if (!session) return null;
 
   return (
-    <DesktopApiProvider api={api}>
       <SpreadsheetCanvas
+        storage={api}
         // A different workbook is a different session, not the same one pointed
         // somewhere else — the same rule the other two leaves follow.
         key={session.grant.token}
@@ -237,6 +236,5 @@ export function SheetCanvas({
           onUnavailable(translate("shell.canvas.workbookUnavailable", { error }));
         }}
       />
-    </DesktopApiProvider>
   );
 }

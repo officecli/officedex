@@ -3,6 +3,8 @@ import { afterEach, expect, it, vi } from "vitest";
 import { useKeyboardShortcuts } from "./useKeyboardShortcuts";
 
 const mocks = vi.hoisted(() => ({ save: vi.fn(), file: { id: "deck", name: "OD23.pptx" } }));
+const windowPort = vi.hoisted(() => ({ onSaveRequested: vi.fn<(listener: () => void) => () => void>() }));
+vi.mock("../port/PortContext", () => ({ usePort: () => ({ window: windowPort }) }));
 vi.mock("./useFileActions", () => ({ useFileActions: () => ({ save: mocks.save }) }));
 vi.mock("../nav/useLibraryActions", () => ({ useLibraryActions: () => ({ openFromDisk: vi.fn() }) }));
 vi.mock("../state/ShellContext", () => ({ useShell: () => ({ dispatch: vi.fn(), activeFile: mocks.file }) }));
@@ -43,14 +45,11 @@ it("removes listeners from unmounted editor frames", async () => {
 
 it("N24-04 native menu Save reaches the same action with editor focus and unsubscribes", () => {
   const dispose = vi.fn(); let callback!: () => void;
-  const original = (window as unknown as { runtime?: unknown }).runtime;
-  Object.assign(window, { runtime: { EventsOnMultiple: vi.fn((_name, cb) => { callback = cb; return dispose; }) } });
-  try {
+  windowPort.onSaveRequested.mockImplementationOnce(listener => { callback = listener; return dispose; });
     const hook = renderHook(() => useKeyboardShortcuts({ onNew: vi.fn() }));
     callback();
     expect(mocks.save).toHaveBeenCalledWith(mocks.file, { quiet: true });
     hook.unmount(); expect(dispose).toHaveBeenCalledOnce();
-  } finally { Object.assign(window, { runtime: original }); }
 });
 
 

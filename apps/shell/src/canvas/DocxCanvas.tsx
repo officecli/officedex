@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
 
-import { DesktopApiProvider } from "../renderer/services/desktopApi";
 import { translate } from "@officedex/ui-shared/i18n";
 import { isEditorRuntimeMissing } from "@officedex/contracts/editorRuntime";
 import { describeFailure, type FileFailure } from "@officedex/contracts/fileFailure";
@@ -207,8 +206,8 @@ export function DocxCanvas({
   if (!session) return null;
 
   return (
-    <DesktopApiProvider api={api}>
       <WriterEditorFrame
+        storage={api}
         // A new document is a new editor, not the same one pointed somewhere
         // else. The old UI keys the frame on the token for the same reason.
         key={session.token}
@@ -310,6 +309,5 @@ export function DocxCanvas({
           setSession(null);
         }}
       />
-    </DesktopApiProvider>
   );
 }

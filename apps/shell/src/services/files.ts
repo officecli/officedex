@@ -1,4 +1,6 @@
 import type { DesktopAPI, DocumentRecord, RecentFile } from "../shared/types";
+import { desktopPreload } from "../shell/port/nativeWindow";
+import { onDiskDrop } from "./diskDrop";
 import type { FileFailure } from "@officedex/contracts/fileFailure";
 import type { FileMeta, FilePort, FileType } from "../shared/uiPort";
 import { NotImplementedError } from "../shared/notImplemented";
@@ -136,6 +138,16 @@ export function createFileService(api: DesktopAPI): FileService {
   }
 
   return {
+    async listDrafts() {
+      if (!api.listDocumentDrafts) throw new Error("Draft recovery is unavailable.");
+      return api.listDocumentDrafts();
+    },
+    async restoreDraftCopy(id) {
+      if (!api.restoreDocumentDraft) throw new Error("Draft recovery is unavailable.");
+      const path = await api.restoreDocumentDraft(id);
+      if (!path) throw new Error("The recovered copy has no file path.");
+      return (await api.importLocalFile(path)).id;
+    },
     async list() {
       const [page, lastOpened] = await Promise.all([api.listDocuments({}), recentsByPath()]);
       const out: FileMeta[] = [];
@@ -184,6 +196,8 @@ export function createFileService(api: DesktopAPI): FileService {
     },
 
     onDropFromDisk(callback) {
+      const host = desktopPreload();
+      if (host) return onDiskDrop(file => host.droppedPath(file), callback);
       return api.onFileDrop(callback);
     },
 
