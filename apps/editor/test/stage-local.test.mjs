@@ -14,7 +14,7 @@ test("local staging rejects an incompatible bridge or corrupt archive and cleans
   const archive = path.join(root, "bad.tar.gz");
   await writeFile(archive, "not an SDK resource archive");
   const stage = (...args) => spawnSync(process.execPath, [
-    fileURLToPath(new URL("../stage-local.mjs", import.meta.url)), ...args,
+    fileURLToPath(new URL("../scripts/stage-local.mjs", import.meta.url)), ...args,
   ], { encoding: "utf8", env: { ...process.env, TMPDIR: staging, TMP: staging, TEMP: staging, OFFICEDEX_EDITOR_DIST: root,
     OFFICEDEX_EDITOR_PACKAGE: "@example/editor", OFFICEDEX_EDITOR_RESOURCES_URL: "" } });
   const manifest = version => writeFile(path.join(root, "release.json"),

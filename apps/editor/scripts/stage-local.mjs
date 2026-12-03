@@ -60,7 +60,7 @@ try {
     resources: "0.3.0-rc.26", resourceArchiveSha256: digest };
   await writeFile(path.join(work, "officedex-editor.json"), JSON.stringify(identity, null, 2) + "\n");
   if (smoke) {
-    execFileSync(process.execPath, [fileURLToPath(new URL("./smoke/run.mjs", import.meta.url)), "--probe-compact"], {
+    execFileSync(process.execPath, [fileURLToPath(new URL("../smoke/run.mjs", import.meta.url)), "--probe-compact"], {
       env: { ...process.env, OFFICEDEX_EDITOR_DIST: work }, stdio: "inherit",
     });
   } else {
