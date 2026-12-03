@@ -11,7 +11,8 @@ window.addEventListener("message", e => {
     window.documents.connect(e.data.id);
   }
 });
-for (const doc of await window.documents.list()) {
+function addTab(doc) {
+  if (frames.has(doc.id)) return;
   const tab = document.createElement("button");
   tab.textContent = doc.name;
   tab.setAttribute("role", "tab");
@@ -31,4 +32,10 @@ for (const doc of await window.documents.list()) {
   if (!frame.hidden) window.documents.activate(doc.id);
   document.querySelector("nav").append(tab);
   document.querySelector("main").append(frame);
+  tab.dataset.session = doc.id;
 }
+window.documents.onOpened(async id => {
+  for (const doc of await window.documents.list()) addTab(doc);
+  document.querySelector(`[role="tab"][data-session="${CSS.escape(id)}"]`)?.click();
+});
+for (const doc of await window.documents.list()) addTab(doc);

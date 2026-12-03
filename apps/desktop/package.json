@@ -1,1 +1,1 @@
-{ "name": "@officedex/desktop", "private": true, "type": "module" }
+{ "name": "@officedex/desktop", "private": true, "type": "module", "scripts": { "test": "node --test test/*.test.mjs" } }

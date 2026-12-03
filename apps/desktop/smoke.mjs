@@ -48,7 +48,8 @@ try {
 const app = await electron.launch({
   executablePath: process.env.OFFICEDEX_ELECTRON_BINARY,
   args: [path.join(root, "apps/desktop/main.mjs"), ...files],
-  env: { ...process.env, OFFICEDEX_INPUT_PROBE: "0", OFFICEDEX_DEV_USER_DATA_DIR: path.join(work, "data"), OFFICEDEX_DEV_OFFICECLI_HOME: path.join(work, "cli") },
+  env: { ...process.env, OFFICEDEX_DEV_HOST_ENTRY: path.join(root, "apps/desktop/test/fixtures/ready-host.cjs"),
+    OFFICEDEX_DESKTOP_PROBE: "0", OFFICEDEX_INPUT_PROBE: "0", OFFICEDEX_DEV_USER_DATA_DIR: path.join(work, "data"), OFFICEDEX_DEV_OFFICECLI_HOME: path.join(work, "cli") },
   timeout: 30000,
 });
 try {
@@ -56,6 +57,11 @@ try {
   const shellURL = "https://workspace.officedex.local/";
   // Install observers before the tested navigation, including eager iframe loads.
   await page.waitForURL(shellURL);
+  assert.equal(await app.evaluate(({ app }) => app.getName()), "OfficeDex");
+  assert.equal(await page.evaluate(async () => {
+    const { origin, token } = await window.documents.connection();
+    return /^http:\/\/127\.0\.0\.1:\d+$/.test(origin) && /^[0-9a-f]{64}$/.test(token);
+  }), true);
   await page.goto("about:blank");
   const failures = [];
   page.on("response", response => { if (response.status() >= 400) failures.push([response.status(), response.url()]); });
@@ -121,6 +127,42 @@ try {
   });
   assert.deepEqual(uploadedBytes, [65536, 1048576]);
   assert.deepEqual(failures, []);
+  await page.getByRole("tab", { name: path.basename(files[1]) }).click();
+  const sheet = page.frameLocator(`iframe[title="${path.basename(files[1])}"]`);
+  await sheet.locator("canvas").dblclick({ position: { x: 360, y: 200 } });
+  const savedMarker = "OfficeDex-P105-menu-save";
+  const address = await sheet.locator("html").evaluate(async () => (await import("/mount.mjs")).readSheetCell());
+  await page.keyboard.type(savedMarker);
+  await page.keyboard.press("Enter");
+  const sheetFrame = page.frames().find(f => new URL(f.url()).searchParams.get("suite") === "sheet");
+  await sheetFrame.waitForFunction(async ({ row, column, text }) =>
+    (await import("/mount.mjs")).readSheetCell(row, column)?.text.includes(text),
+  { row: address.row, column: address.column, text: savedMarker }, { timeout: 5000 });
+  await app.evaluate(({ Menu }) => {
+    const file = Menu.getApplicationMenu().items.find(item => item.label === "File");
+    file.submenu.items.find(item => item.label === "Save").click();
+  });
+  let saved = false;
+  const deadline = Date.now() + 10000;
+  while (!saved && Date.now() < deadline) {
+    const entries = unzipSync(await readFile(files[1]));
+    saved = Object.entries(entries).some(([name, bytes]) => name.startsWith("xl/") &&
+      name.endsWith(".xml") && strFromU8(bytes).includes(savedMarker));
+    if (!saved) await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  assert.ok(saved, "Native Save did not persist the sheet edit");
+  const next = path.join(work, "another.docx");
+  await copyFile(files[0], next);
+  for (const file of [next, files[0], next]) {
+    await app.evaluate(({ app }, file) => {
+      const url = new URL("officedex://open");
+      url.searchParams.set("path", file);
+      app.emit("open-url", { preventDefault() {} }, url.href);
+    }, file);
+    await page.waitForFunction(name => document.querySelector('[role="tab"][aria-selected="true"]')?.textContent === name, path.basename(file));
+  }
+  assert.equal(await page.getByRole("tab").count(), 4);
+  assert.equal(app.windows().length, 1);
   console.log(JSON.stringify({ platform: process.platform, arch: process.arch, windows: app.windows().length,
     electron: await app.evaluate(() => process.versions.electron), suites, distinctSessions: sessions.size, selections: 9, uploadMode: "structured-clone", uploadedBytes, ...result }));
 } finally {

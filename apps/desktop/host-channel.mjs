@@ -1,0 +1,48 @@
+import { randomBytes } from "node:crypto";
+
+export function protectSecret(storage, method, value) {
+  if (!storage.isEncryptionAvailable() || storage.getSelectedStorageBackend?.() === "basic_text") {
+    throw new Error("System credential storage unavailable");
+  }
+  if (typeof value !== "string" || !value.length) throw new Error("Expected a credential value");
+  if (method === "encrypt") return storage.encryptString(value).toString("base64");
+  if (method === "decrypt") {
+    const ciphertext = Buffer.from(value, "base64");
+    if (!ciphertext.length || ciphertext.toString("base64") !== value) throw new Error("Invalid encrypted credential");
+    return storage.decryptString(ciphertext);
+  }
+  throw new Error("Unknown credential operation");
+}
+
+export async function connectHost(supervisor, entry, userData, storage, onExit) {
+  const token = randomBytes(32).toString("hex");
+  const { child, bootstrapSent, stop } = supervisor.launchHost(entry, { type: "host:bootstrap", HOST_AUTH_TOKEN: token, userData });
+  if (onExit) child.once("exit", onExit);
+  const ready = new Promise((resolve, reject) => {
+    const timer = setTimeout(() => finish(new Error("Host startup timed out")), 30000);
+    const onExit = () => finish(new Error("Host exited during startup"));
+    const onError = error => finish(error);
+    const onMessage = msg => {
+      if (msg?.type !== "host:ready") return;
+      if (!Number.isInteger(msg.port) || msg.port < 1 || msg.port > 65535) finish(new Error("Invalid loopback port"));
+      else finish(null, { origin: `http://127.0.0.1:${msg.port}`, token });
+    };
+    function finish(error, result) {
+      clearTimeout(timer);
+      child.off("exit", onExit).off("error", onError).off("message", onMessage);
+      if (error) reject(error);
+      else resolve(result);
+    }
+    child.once("exit", onExit).once("error", onError).on("message", onMessage);
+    bootstrapSent.catch(onError);
+  });
+  child.on("message", msg => {
+    if (msg?.type !== "host:credential" || typeof msg.id !== "string") return;
+    let result;
+    try { result = { ok: true, value: protectSecret(storage, msg.method, msg.value) }; }
+    catch { result = { ok: false, error: "Credential operation failed" }; }
+    if (child.connected) child.send({ type: "desktop:credential", id: msg.id, ...result }, () => {});
+  });
+  try { return await ready; }
+  catch (error) { await stop(); throw error; }
+}

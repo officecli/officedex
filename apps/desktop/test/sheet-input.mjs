@@ -18,7 +18,7 @@ try {
   app = await _electron.launch({
     executablePath: process.env.OFFICEDEX_ELECTRON_BINARY,
     args: [path.join(root, "apps/desktop/main.mjs"), file],
-    env: { ...process.env, OFFICEDEX_INPUT_PROBE: "1", OFFICEDEX_DEV_USER_DATA_DIR: path.join(work, "profile"),
+    env: { ...process.env, OFFICEDEX_DESKTOP_PROBE: "1", OFFICEDEX_INPUT_PROBE: "1", OFFICEDEX_DEV_USER_DATA_DIR: path.join(work, "profile"),
       OFFICEDEX_DEV_OFFICECLI_HOME: path.join(work, "cli") },
   });
   const page = await app.firstWindow();
