@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { _electron as electron } from "@playwright/test";
 import { KitClient } from "../../../packages/kit-host/src/client.mjs";
 import { verifyOfficeJs, verifySheet } from "./office-js.mjs";
+import { verifyDocumentPort } from "./document-port.mjs";
 
 const dist = process.env.OFFICEDEX_EDITOR_DIST;
 const binary = process.env.OFFICEDEX_KIT_BINARY;
@@ -16,12 +17,20 @@ if (![dist, binary, executable].every(p => path.isAbsolute(p ?? ""))) {
 }
 const catalog = JSON.parse(await readFile(path.join(dist, "resources/catalog.json")));
 const files = new Map([["/sdk.mjs", path.join(dist, "bundle/offline-editor.js")]]);
+files.set("/bridge.mjs", fileURLToPath(new URL("../mount.mjs", import.meta.url)));
+files.set("/offline-resources/catalog.json", path.join(dist, "resources/catalog.json"));
 for (const name of Object.keys(catalog.files)) {
   if (name.split(/[\\/]/).some(part => !part || part === ".." || part === ".")) throw new Error("Invalid resource path");
   files.set("/resources/" + name, path.join(dist, "resources", name));
+  files.set("/offline-resources/" + name, path.join(dist, "resources", name));
 }
 const types = { ".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css", ".wasm": "application/wasm", ".svg": "image/svg+xml", ".json": "application/json" };
 const server = createServer(async (req, res) => {
+  if (req.url.startsWith("/frame?")) {
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    res.end("<!doctype html><meta charset=utf-8><main id='canvas' style='height:700px'></main><script type='module' src='/bridge.mjs'></script>");
+    return;
+  }
   if (req.url === "/") {
     res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
     res.end("<!doctype html><meta charset=utf-8><main style='height:700px'></main>");
@@ -69,10 +78,12 @@ try {
       await route.fulfill({ body: media.bytes, contentType: media.contentType });
     });
     await page.goto(origin);
-    const mount = ({ content, nextChangeSetRevision }) => page.evaluate(async ({ catalog, suite, content, revision }) => {
+    const mount = ({ content, nextChangeSetRevision }, mode = "full") => page.evaluate(async ({ catalog, suite, content, revision, mode }) => {
       const { createOfflineEditor } = await import("/sdk.mjs");
+      const { toolbarOptions } = await import("/bridge.mjs");
       const editor = await createOfflineEditor({
         container: document.querySelector("main"), suite, mode: "edit", content,
+        ...(mode === "full" ? {} : { toolbar: toolbarOptions(mode) }),
         user: { uid: "1", name: "QA" }, language: "zh-CN", direction: "ltr",
         ...(suite === "sheet" ? {
           assets: { baseUrl: location.origin, resolveReadUrl: ref => ref.startsWith(`${location.origin}/media?`) ?
@@ -97,12 +108,35 @@ try {
       editor.on("change", change => window.changes.push(change));
       await editor.start();
       window.editor = editor;
-    }, { catalog, suite, content, revision: nextChangeSetRevision });
+    }, { catalog, suite, content, revision: nextChangeSetRevision, mode });
     await mount(opened);
     const verify = suite === "sheet" ? verifySheet : verifyOfficeJs;
     const handle = await page.evaluateHandle(() => window.editor);
     const result = await page.evaluate(verify, handle);
     if (suite === "document") {
+      const changes = await page.evaluate(async () => {
+        await window.editor.prepare();
+        return window.changes.map(change => change.body);
+      });
+      for (const body of changes) await kit.request("change", { documentId, body });
+      const before = await page.evaluate(() => window.editor.getUndoRedoState());
+      const retained = await kit.request("content", { documentId });
+      await page.evaluate(() => window.editor.destroy());
+      await mount(retained, "compact");
+      const after = await page.evaluate(async () => {
+        const state = window.editor.getUndoRedoState();
+        const readText = () => window.editor.api.writer.Word.run(async context => {
+          context.document.body.load("text");
+          await context.sync();
+          return context.document.body.text;
+        });
+        const text = await readText();
+        await window.editor.undo();
+        return { state, text, afterUndo: await readText() };
+      });
+      assert.ok(after.text.includes(result.replacement));
+      console.log("Writer toolbar remount", { before, after: after.state,
+        preservedEdit: true, undoChangedText: after.text !== after.afterUndo });
       await copyFile(new URL("../../../e2e/fixtures/qa24/visible.docx", import.meta.url), target);
       const imported = await kit.request("import", { documentId });
       assert.equal(imported.documentId, documentId);
@@ -138,6 +172,11 @@ try {
       assert.equal(media.bytes.readUInt32BE(20), 4);
     }
     await page.evaluate(() => window.editor.destroy());
+    if (suite === "presentation" && process.argv.includes("--probe-compact")) {
+      await mount(opened, "compact");
+      await page.evaluate(() => window.editor.destroy());
+    }
+    await verifyDocumentPort({ page, origin, kit, documentId, suite, target });
     await app.close();
     app = undefined;
     console.log(ext, { electron: version, ...result });
