@@ -1,1 +1,19 @@
-{ "extends": "../../tsconfig.package.json", "references": [{ "path": "../../packages/contracts" }, { "path": "../../packages/ui-shared" }] }
+{
+  "extends": "../../tsconfig.package.json",
+  "references": [{ "path": "../../packages/contracts" }, { "path": "../../packages/ui-shared" }],
+  "compilerOptions": {
+    "allowJs": false,
+    "types": ["vite/client"],
+    "baseUrl": ".",
+    "paths": {
+      "@officedex/contracts/*": ["../../packages/contracts/src/*"],
+      "@officedex/ui-shared/i18n": ["../../packages/ui-shared/src/renderer/i18n"],
+      "@officedex/ui-shared/ui": ["../../packages/ui-shared/src/renderer/ui"],
+      "@officedex/ui-shared/ime": ["../../packages/ui-shared/src/renderer/components/ImeInput"],
+      "@officedex/ui-shared/homeIntake": ["../../packages/ui-shared/src/renderer/homeIntake"],
+      "@officedex/ui-shared/requestIntent": ["../../packages/ui-shared/src/shared/requestIntent"]
+    }
+  },
+  "include": ["src/**/*.ts", "src/**/*.tsx", "src/**/*.json", "package.json"],
+  "exclude": ["dist", "**/*.test.ts", "**/*.test.tsx", "src/shell/test", "src/services/test", "src/shell/image/imageHarness.ts"]
+}
