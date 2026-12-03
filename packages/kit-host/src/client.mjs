@@ -58,6 +58,7 @@ export class KitClient {
   }
 
   get ready() { return this.#ready.promise; }
+  get failed() { return Boolean(this.#failure); }
 
   #arm() {
     clearTimeout(this.#timer);
@@ -69,7 +70,7 @@ export class KitClient {
     this.#failure = error;
     clearTimeout(this.#timer);
     this.#ready.reject(error);
-    this.#active?.reject(error);
+    this.#active?.reject(Object.assign(new Error(error.message, { cause: error }), { unknown: true }));
     this.#active = undefined;
     this.#child.kill();
     for (const pipe of this.#child.stdio) pipe?.destroy();
