@@ -1,0 +1,10 @@
+{
+  "name": "@officedex/sandbox",
+  "private": true,
+  "type": "module",
+  "exports": "./src/run.mjs",
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "build:windows": "cmake -S native -B build && cmake --build build --config Release && cmake --install build --config Release --prefix ."
+  }
+}
