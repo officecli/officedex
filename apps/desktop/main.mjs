@@ -173,7 +173,10 @@ async function start() {
       return;
     }
     const port = ports.get(activeId);
-    if (!port) return;
+    if (!port) {
+      if (!activeId && win.webContents.mainFrame.url === shell + "/") win.webContents.send("desktop:save-active");
+      return;
+    }
     const id = randomUUID();
     if (!probe) {
       const warn = detail => {

@@ -16,6 +16,7 @@ if (process.isMainFrame && location.origin === origin) {
       toggleMaximize: () => ipcRenderer.send("desktop:window", "toggleMaximize"),
       fullscreen: () => ipcRenderer.invoke("desktop:fullscreen"),
       onFullscreenChange: listener => subscribe("desktop:fullscreen-changed", listener),
+      onSaveRequested: listener => subscribe("desktop:save-active", listener),
     },
     droppedPath: file => webUtils.getPathForFile(file),
     onOpened: listener => subscribe("tabs:opened", listener),
