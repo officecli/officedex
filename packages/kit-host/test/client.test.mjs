@@ -12,11 +12,26 @@ function peer(t, options) {
   [child.stdin, child.stdout, child.stderr] = child.stdio;
   child.kill = () => { child.killed = true; };
   const client = new KitClient(child, options);
-  t.after(() => client.close());
+  t.after(() => { client.close(); });
   const reply = value => child.stdout.write(jsonFrame(value));
   const ready = () => reply({ ready: true, protocolVersion: "5" });
   return { client, child, ready, reply };
 }
+
+test("close waits for the Kit process and its pipes before work directory cleanup", async t => {
+  const { client, child } = peer(t);
+  let done = false;
+  const closed = client.close();
+  closed.then(() => { done = true; });
+  assert.equal(child.killed, true);
+  assert.equal(client.close(), closed);
+  child.emit("exit", 0, null);
+  await setImmediate();
+  assert.equal(done, false);
+  child.emit("close", 0, null);
+  await closed;
+  assert.equal(done, true);
+});
 
 test("waits for a valid proactive handshake before writing flat UTF-8 commands", async t => {
   const { client, child, ready, reply } = peer(t);

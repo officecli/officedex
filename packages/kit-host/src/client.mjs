@@ -16,6 +16,7 @@ export class KitClient {
   #output;
   #timeout;
   #ready = Promise.withResolvers();
+  #closed;
   #handshake;
   #timer;
   #tail = Promise.resolve();
@@ -30,6 +31,7 @@ export class KitClient {
 
   constructor(child, { timeoutMs = 60000 } = {}) {
     this.#child = child;
+    this.#closed = new Promise(resolve => child.once("close", () => resolve()));
     this.#timeout = timeoutMs;
     this.#output = child.stdio[3];
     const input = child.stdio[4] ?? this.#output;
@@ -73,7 +75,10 @@ export class KitClient {
     for (const pipe of this.#child.stdio) pipe?.destroy();
   }
 
-  close() { this.#fail(new Error("kit closed")); }
+  close() {
+    this.#fail(new Error("kit closed"));
+    return this.#closed;
+  }
 
   #message(msg) {
     if (!this.#handshake) {
