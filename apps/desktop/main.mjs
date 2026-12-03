@@ -124,7 +124,26 @@ async function start() {
   };
   win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   win.webContents.on("will-navigate", event => event.preventDefault());
-  const trusted = e => e.sender === win.webContents && e.senderFrame === win.webContents.mainFrame && e.senderFrame.url === shell + "/";
+  const trusted = e => !win.isDestroyed() && e.sender === win.webContents &&
+    e.senderFrame === win.webContents.mainFrame && e.senderFrame.url === shell + "/";
+  ipcMain.on("desktop:window", (event, action) => {
+    if (!trusted(event)) return;
+    if (action === "close") win.close();
+    else if (action === "minimize") win.minimize();
+    else if (action === "toggleFullscreen") win.setFullScreen(!win.isFullScreen());
+    else if (action === "toggleMaximize") win.isMaximized() ? win.unmaximize() : win.maximize();
+  });
+  ipcMain.handle("desktop:fullscreen", e => {
+    if (!trusted(e)) throw new Error("Untrusted window request");
+    return win.isFullScreen();
+  });
+  for (const name of ["enter-full-screen", "leave-full-screen"]) {
+    win.on(name, () => {
+      if (win.webContents.mainFrame.url === shell + "/") {
+        win.webContents.send("desktop:fullscreen-changed", win.isFullScreen());
+      }
+    });
+  }
   ipcMain.handle("desktop:connection", e => {
     if (!trusted(e) || !connection || hostExited) throw new Error("Host connection unavailable");
     return connection;

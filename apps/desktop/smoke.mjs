@@ -58,11 +58,23 @@ try {
   // Install observers before the tested navigation, including eager iframe loads.
   await page.waitForURL(shellURL);
   assert.equal(await app.evaluate(({ app }) => app.getName()), "OfficeDex");
+  assert.equal(await page.evaluate(() => window.documents.window.fullscreen()), false);
+  assert.equal(await page.evaluate(() => window.documents.droppedPath(new File(["local"], "test.docx"))), "");
+  await page.evaluate(() => {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.id = "drop-path-probe";
+    document.body.append(input);
+  });
+  const fileInput = page.locator("#drop-path-probe");
+  await fileInput.setInputFiles(files[0]);
+  assert.equal(await fileInput.evaluate(el => window.documents.droppedPath(el.files[0])), files[0]);
   assert.equal(await page.evaluate(async () => {
     const { origin, token } = await window.documents.connection();
     return /^http:\/\/127\.0\.0\.1:\d+$/.test(origin) && /^[0-9a-f]{64}$/.test(token);
   }), true);
   await page.goto("about:blank");
+  assert.equal(await page.evaluate(() => typeof window.documents), "undefined");
   const failures = [];
   page.on("response", response => { if (response.status() >= 400) failures.push([response.status(), response.url()]); });
   page.on("requestfailed", request => {
@@ -95,6 +107,7 @@ try {
   }
   assert.equal(new Set(sessions.values()).size, files.length);
   const writer = page.frames().find(frame => new URL(frame.url()).searchParams.get("suite") === "document");
+  assert.equal(await writer.evaluate(() => typeof window.documents), "undefined");
   const result = await writer.evaluate(async ({ reference, font }) => {
     const session = new URLSearchParams(location.search).get("session");
     const params = new URLSearchParams({ session, reference, purpose: "display" });
