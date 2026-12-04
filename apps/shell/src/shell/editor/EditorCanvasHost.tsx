@@ -9,6 +9,8 @@ import { canvasLocaleTag, publishCanvasLocale } from "./canvasLocale";
 import { publishCanvasBox } from "./canvasSurface";
 import { fixtureGenerationTask } from "./slidesGenerating/generationTaskFixtures";
 import { slidesGeneratingPreview } from "./slidesGenerating/slidesGeneratingPreview";
+import { KitSlideStage } from "../../canvas/KitSlideStage";
+import { desktopPreload } from "../port/nativeWindow";
 
 export interface EditorCanvasHostProps {
   file: FileMeta | null;
@@ -28,6 +30,8 @@ export interface EditorCanvasHostProps {
   fileless?: boolean;
   /** The user explicitly selected the live generation canvas. */
   stage?: boolean;
+  stageSessionId?: string;
+  stageTaskId?: string;
   /**
    * When the recording was last asked for. It both restarts the replay and
    * decides whether the recording still outranks a run; only the demo uses it.
@@ -63,6 +67,8 @@ export function EditorCanvasHost({
   adapter,
   fileless,
   stage,
+  stageSessionId,
+  stageTaskId,
   demoStartedAt,
   onDemoSuperseded,
   toolbarProfile = "full",
@@ -191,7 +197,9 @@ export function EditorCanvasHost({
       role="document"
       aria-label={file ? file.name : t("shell.canvas.documentAria")}
     >
-      {adapter ? null : <HostPlaceholder type={file?.type ?? "doc"} />}
+      {visible && stage && !file && stageTaskId && stageSessionId && desktopPreload()?.editor ?
+        <KitSlideStage key={JSON.stringify([stageSessionId, stageTaskId])} taskId={stageTaskId} sessionId={stageSessionId}
+          connection={desktopPreload()!.connection} /> : adapter ? null : <HostPlaceholder type={file?.type ?? "doc"} />}
     </div>
   );
 }

@@ -1,7 +1,7 @@
 /**
  * Keyboard events do not bubble out of an iframe. Subscribe to each mounted
  * same-origin editor document, including replacements after load/navigation.
- * Production editor assets are served from the host origin.
+ * Native shortcuts cover the isolated Kit origin.
  */
 export function listenToShortcutDocuments(root: Window, listener: (event: KeyboardEvent) => void): () => void {
   const windows = new Map<Window, { document: Document; dispose: () => void }>();
@@ -27,7 +27,9 @@ export function listenToShortcutDocuments(root: Window, listener: (event: Keyboa
         });
         observer.observe(doc, { childList: true, subtree: true });
         windows.set(win, { document: doc, dispose: () => {
-          win.removeEventListener("keydown", listener, true);
+          // The initially blank frame may since have navigated to another origin.
+          try { win.removeEventListener("keydown", listener, true); }
+          catch (error) { if (!(error instanceof DOMException && error.name === "SecurityError")) throw error; }
           doc.removeEventListener("load", onLoad, true);
           observer.disconnect();
         } });

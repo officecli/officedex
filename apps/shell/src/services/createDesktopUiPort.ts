@@ -61,7 +61,7 @@ export function createDesktopUiPort({ api, window }: DesktopUiPortOptions): UiPo
     settings: createSettingsService(api),
     window: createWindowService(window),
     pickAttachmentPaths: () => api.openMultiFileDialog({
-      filters: [{ name: translate("shell.service.picker.officeAndImages"), extensions: ["docx", "xlsx", "pptx", "pdf", "png", "jpg", "jpeg", "webp"] }],
+      filters: [{ name: translate("shell.service.picker.officeAndImages"), extensions: ["docx", "xlsx", "pptx", "png", "jpg", "jpeg", "webp"] }],
     }),
     images: createImageService(api),
   };

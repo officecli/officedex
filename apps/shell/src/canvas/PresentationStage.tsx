@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { DesktopAPI, DesktopTask } from "../shared/types";
 import { liveRunOfType } from "./liveRun";
+import { latestSlide, StreamingSlide } from "./StreamingSlide";
 import { LocaleProvider, useT } from "@officedex/ui-shared/i18n";
 import { CanvasPlaceholder } from "../shell/editor/CanvasPlaceholder";
 import { useCanvasLocale } from "../shell/editor/canvasLocale";
@@ -82,10 +83,12 @@ export function PresentationStage({ api, task, onError, demo }: PresentationStag
    * `navigator.language` there is precisely the bug above.
    */
   const locale = useCanvasLocale() ?? (typeof document !== "undefined" && document.documentElement.lang.startsWith("zh") ? "zh" : "en");
+  const page = !demo && LIVE_STATUSES.includes(task.status) && latestSlide(task.vibeOps ?? []);
 
   return (
     <LocaleProvider value={locale}>
-      <StageBody api={api} task={task} onError={onError} demo={demo} />
+      {page ? <StreamingSlide key={task.id} page={page} api={api} onError={onError} /> :
+        <StageBody api={api} task={task} onError={onError} demo={demo} />}
     </LocaleProvider>
   );
 }

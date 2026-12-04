@@ -5,6 +5,9 @@ import { deckDemoEnabled } from "../dev/deckDemo";
 import { reportPortFailure } from "./reportPortFailure";
 import { NotImplementedError } from "../../shared/notImplemented";
 import { isEditorRuntimeMissing } from "@officedex/contracts/editorRuntime";
+import { desktopPreload } from "./nativeWindow";
+import { createKitCanvas } from "../../canvas/createKitCanvas";
+import type { ImagePort } from "../../shared/uiPort";
 
 /**
  * Picks the canvas adapter for this page, the same way `createShellPort` picks
@@ -21,8 +24,14 @@ import { isEditorRuntimeMissing } from "@officedex/contracts/editorRuntime";
  * source checkout that has not run the staging step has no editor to load, and
  * the honest thing to say is that it is not there, not that something broke.
  */
-export function createShellCanvas(): CanvasAdapter | null {
-  if (!hasDesktopBackend()) return null;
+export function createShellCanvas(images?: ImagePort): CanvasAdapter | null {
+  const host = desktopPreload();
+  const managedBridge = hasDesktopBackend();
+  if (host && (host.editor || !managedBridge)) return createKitCanvas({
+    editor: host.editor, images, connect: id => host.connect(id), activate: id => host.activate(id),
+    onError: reason => reportPortFailure(new Error(reason)),
+  });
+  if (!managedBridge) return null;
   return createDesktopCanvas({
     api: createDesktopAPI(readBridgeEnvironment()),
     /*

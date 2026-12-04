@@ -1,0 +1,129 @@
+import { afterEach, expect, it, vi } from "vitest";
+import { waitFor } from "@testing-library/react";
+import type { KitViewEvent, KitViewPort, KitViewSession } from "@officedex/contracts/editor-bridge";
+import type { FileMeta } from "../shared/uiPort";
+import { createShellCanvas } from "../shell/port/createShellCanvas";
+
+afterEach(() => vi.unstubAllGlobals());
+
+function file(id: string): FileMeta {
+  return { id, type: "doc", name: "same.docx", folderId: "folder", pinned: false, dirty: false,
+    createdAt: 1, updatedAt: 1, lastOpenedAt: null };
+}
+function host() {
+  let emit!: (event: KitViewEvent) => void;
+  const editor = {
+    open: vi.fn<KitViewPort["open"]>(async fileId => ({ fileId, sessionId: `s-${fileId}`, suite: "document" })),
+    close: vi.fn(async () => {}), discard: vi.fn(async () => {}),
+    saveCopy: vi.fn(async () => ({ filePath: "/tmp/copy.docx" })),
+    importDisk: vi.fn(async () => {}), timeline: vi.fn(async () => []),
+    importTimeline: vi.fn<KitViewPort["importTimeline"]>(async () => ({ fileId: "deck", sessionId: "snap", suite: "presentation" })),
+    command: vi.fn<KitViewPort["command"]>(async () => ({ complete: true })),
+    onEvent(callback: typeof emit) { emit = callback; return () => {}; },
+  } satisfies KitViewPort;
+  const activate = vi.fn();
+  vi.stubGlobal("documents", { editor, connect: vi.fn(), activate });
+  const canvas = createShellCanvas()!;
+  const container = document.body.appendChild(document.createElement("main"));
+  canvas.mount(container);
+  return { editor, canvas, container, activate, emit: (event: KitViewEvent) => emit(event),
+    close: () => { canvas.unmount(); container.remove(); } };
+}
+
+it("retains same-named documents across tab switches and saves only the requested active session", async () => {
+  const { canvas, editor, activate, container, emit, close } = host();
+  try {
+    const selection = vi.fn();
+    canvas.onSelection(selection);
+    canvas.show(file("first"));
+    await waitFor(() => expect(activate).toHaveBeenLastCalledWith("s-first"));
+    emit({ type: "state", sessionId: "s-first", dirty: true });
+    canvas.show(file("second"));
+    await waitFor(() => expect(activate).toHaveBeenLastCalledWith("s-second"));
+    emit({ type: "state", sessionId: "s-second", dirty: false });
+    emit({ type: "selection", sessionId: "s-first", hasSelection: true, summary: "first text", revision: 1 });
+    expect(selection).toHaveBeenLastCalledWith(null);
+    await expect(canvas.save("first")).rejects.toThrow("not ready");
+    expect(editor.command).not.toHaveBeenCalled();
+    await canvas.save("second");
+    expect(editor.command).toHaveBeenCalledExactlyOnceWith("s-second", { id: expect.any(String), method: "saveIntent" });
+    canvas.show(file("first"));
+    expect(editor.open).toHaveBeenCalledTimes(2);
+    expect(container.querySelectorAll("iframe:not([hidden])")).toHaveLength(1);
+    expect(selection).toHaveBeenLastCalledWith(expect.objectContaining({ fileId: "first" }));
+    editor.command.mockResolvedValueOnce({ complete: false });
+    await expect(canvas.save("first")).rejects.toThrow("complete save");
+  } finally { close(); }
+});
+
+it("closes a late session after unmount without attaching a frame", async () => {
+  const { canvas, editor, container, close } = host();
+  const opening = Promise.withResolvers<KitViewSession>();
+  editor.open.mockReturnValueOnce(opening.promise);
+  canvas.show(file("old"));
+  close();
+  opening.resolve({ fileId: "old", sessionId: "late", suite: "document" });
+  await waitFor(() => expect(editor.close).toHaveBeenCalledExactlyOnceWith("late"));
+  expect(container.querySelector("iframe")).toBeNull();
+});
+
+it("applies a conversation toolbar requested before the original file frame is ready", async () => {
+  const { canvas, editor, activate, emit, close } = host();
+  try {
+    canvas.show(file("one"), { toolbarProfile: "full" });
+    canvas.show(file("one"), { toolbarProfile: "compact" });
+    await waitFor(() => expect(activate).toHaveBeenLastCalledWith("s-one"));
+    expect(editor.command).not.toHaveBeenCalled();
+    emit({ type: "state", sessionId: "s-one", dirty: false });
+    await waitFor(() => expect(editor.command).toHaveBeenCalledExactlyOnceWith("s-one",
+      expect.objectContaining({ method: "setToolbar", mode: "compact" })));
+    canvas.show(file("one"), { toolbarProfile: "full" });
+    await waitFor(() => expect(editor.command).toHaveBeenLastCalledWith("s-one",
+      expect.objectContaining({ method: "setToolbar", mode: "full" })));
+    expect(editor.open).toHaveBeenCalledTimes(1);
+  } finally { close(); }
+});
+
+it("coalesces disk changes during open and preserves save copy after a refresh conflict", async () => {
+  const { canvas, editor, activate, emit, close } = host();
+  try {
+    canvas.show(file("draft"));
+    canvas.invalidate!("draft");
+    canvas.invalidate!("draft");
+    await waitFor(() => expect(activate).toHaveBeenLastCalledWith("s-draft"));
+    expect(editor.importDisk).not.toHaveBeenCalled();
+    editor.importDisk.mockRejectedValueOnce(new Error("Unsaved edits conflict with disk"));
+    emit({ type: "state", sessionId: "s-draft", dirty: true });
+    await waitFor(() => expect(editor.importDisk).toHaveBeenCalledExactlyOnceWith("s-draft"));
+    await expect(canvas.saveCopy!("draft")).resolves.toEqual({ filePath: "/tmp/copy.docx" });
+  } finally { close(); }
+});
+
+it("requires a ready editor again after a session failure", async () => {
+  const { canvas, editor, activate, emit, close } = host();
+  try {
+    canvas.onFileFailure!(vi.fn());
+    canvas.show(file("first"));
+    await waitFor(() => expect(activate).toHaveBeenLastCalledWith("s-first"));
+    emit({ type: "state", sessionId: "s-first", dirty: true });
+    emit({ type: "failure", sessionId: "s-first", detail: "Editor closed" });
+    await expect(canvas.save("first")).rejects.toThrow(/not ready/);
+    expect(await canvas.resolveSelection!()).toBeNull();
+    expect(editor.command).not.toHaveBeenCalled();
+  } finally { close(); }
+});
+
+it("imports the requested timeline node only into the active deck and propagates a dirty conflict", async () => {
+  const { canvas, editor, activate, emit, close } = host();
+  try {
+    editor.open.mockResolvedValue({ fileId: "deck", sessionId: "deck-session", suite: "presentation" });
+    canvas.show({ ...file("deck"), type: "slides", name: "proposal.pptx" });
+    await waitFor(() => expect(activate).toHaveBeenLastCalledWith("deck-session"));
+    emit({ type: "state", sessionId: "deck-session", dirty: true });
+    await expect(canvas.openTimelineNode!("other-deck", "node-1")).rejects.toThrow();
+    editor.importTimeline.mockRejectedValueOnce(new Error("Unsaved edits conflict with disk"));
+    await expect(canvas.openTimelineNode!("deck", "node-1")).rejects.toThrow(/Unsaved edits/);
+    expect(editor.importTimeline).toHaveBeenCalledExactlyOnceWith("deck-session", "node-1");
+    expect(editor.discard).not.toHaveBeenCalled();
+  } finally { close(); }
+});

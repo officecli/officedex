@@ -9,6 +9,22 @@ if (process.isMainFrame && location.origin === origin) {
   ipcRenderer.on("tabs:port", (event, id) => window.postMessage({ type: "host:port", id }, origin, event.ports));
   contextBridge.exposeInMainWorld("documents", {
     connection: () => ipcRenderer.invoke("desktop:connection"),
+    takeOpenFiles: () => ipcRenderer.invoke("desktop:take-open-files"),
+    readImage: id => ipcRenderer.invoke("editor:image", id),
+    copyFile: id => ipcRenderer.invoke("editor:copyFile", id),
+    listDrafts: () => ipcRenderer.invoke("editor:listDrafts"),
+    restoreDraft: id => ipcRenderer.invoke("editor:restoreDraft", id),
+    editor: {
+      open: (id, options) => ipcRenderer.invoke("editor:open", id, options),
+      close: id => ipcRenderer.invoke("editor:close", id),
+      discard: id => ipcRenderer.invoke("editor:discard", id),
+      saveCopy: id => ipcRenderer.invoke("editor:saveCopy", id),
+      command: (id, command) => ipcRenderer.invoke("editor:command", id, command),
+      importDisk: id => ipcRenderer.invoke("editor:importDisk", id),
+      timeline: id => ipcRenderer.invoke("editor:timeline", id),
+      importTimeline: (id, snapshot) => ipcRenderer.invoke("editor:importTimeline", id, snapshot),
+      onEvent: callback => subscribe("editor:event", callback),
+    },
     window: {
       close: () => ipcRenderer.send("desktop:window", "close"),
       minimize: () => ipcRenderer.send("desktop:window", "minimize"),

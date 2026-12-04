@@ -11,7 +11,6 @@ import { formatDateTime } from "../kit/format";
 import { FileIcon, Icon, extensionOf } from "../kit/Icon";
 import { openMenu } from "../kit/layers";
 import { useLibraryActions } from "../nav/useLibraryActions";
-import { notBuiltYet } from "../port/reportPortFailure";
 import type { FileMeta } from "../../shared/uiPort";
 import { openSkills } from "../skills/templateLibrary";
 import { activeProject, useShell, type Project } from "../state/ShellContext";
@@ -187,8 +186,6 @@ function QuickGroup({
               className="dx-ib"
               data-act="create-local"
               data-id={type}
-              disabled={!CREATABLE[type] && type !== "png"}
-              title={!CREATABLE[type] && type !== "png" ? t("dx.new.unsupported") : undefined}
               aria-label={t("dx.home.newOfType", { type: kind })}
               data-tooltip={t(type === "png" ? "dx.home.tipImage" : "dx.home.tipEditor", { type: kind, ext: type })}
               onClick={() => onPick(type)}
@@ -305,11 +302,9 @@ function HomeRecent({ files }: { files: FileMeta[] }) {
 
 /**
  * What choosing a type does, from New and from Quick start alike: the three
- * Office types open a blank Local document; AI image opens the image creator;
- * the rest have no editor behind them yet and say so.
+ * Office types open a blank Local document; AI image opens the image creator.
  */
 export function useCreateOfType() {
-  const t = useT();
   const { dispatch } = useShell();
   const library = useLibraryActions();
   return (type: NewType) => {
@@ -317,11 +312,6 @@ export function useCreateOfType() {
       dispatch({ type: "go", page: "image" });
       return;
     }
-    const creatable = CREATABLE[type];
-    if (creatable) {
-      void library.createLocalFile(creatable);
-      return;
-    }
-    notBuiltYet(`new.${type}`, t("dx.notBuilt.newType", { type: t(`dx.type.${type}`) }));
+    void library.createLocalFile(CREATABLE[type]);
   };
 }

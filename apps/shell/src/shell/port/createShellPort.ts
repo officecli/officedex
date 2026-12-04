@@ -10,6 +10,7 @@ import { createSettingsService } from "../../services/settings";
 import { createHostDesktopServices } from "../../services/hostDesktopServices";
 import { createHostAccount } from "../../services/hostAccount";
 import { createHostUpdate } from "../../services/hostUpdate";
+import { createHostSessionReader } from "../../services/hostSessions";
 
 /**
  * Picks the `UiPort` implementation for this page.
@@ -46,8 +47,18 @@ export function createShellPort(): UiPort {
     const library = createHostLibrary(request, file => host.droppedPath(file));
     const preferences = createHostPreferences(request);
     const desktop = createHostDesktopServices(request);
+    const readImage = host.readImage;
     return {
       ...port, ...library, ...desktop, preferences,
+      agent: { ...port.agent, ...createHostSessionReader(request) },
+      files: { ...library.files, listDrafts: host.listDrafts ?? library.files.listDrafts,
+        restoreDraftCopy: host.restoreDraft ? async id => (await library.files.openDropped(await host.restoreDraft!(id))).id
+          : library.files.restoreDraftCopy },
+      images: readImage && port.images ? { ...port.images, saveCopy: host.copyFile ?? port.images.saveCopy, async readFile(id) {
+        const { bytes, type } = await readImage(id);
+        return new Blob([bytes], { type });
+      } } : port.images,
+      setup: { ...desktop.setup, takeNativeOpenFiles: host.takeOpenFiles ?? desktop.setup.takeNativeOpenFiles },
       account: createHostAccount(request, desktop.system),
       update: createHostUpdate(request),
       models: createHostModels(request, preferences),

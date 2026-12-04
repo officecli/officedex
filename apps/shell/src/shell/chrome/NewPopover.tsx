@@ -13,7 +13,6 @@ import { NEW_GROUPS, type NewType } from "../pages/fileRows";
  *   ─────────────────────
  *   Local
  *     Office Documents   Document · Spreadsheet · Presentation
- *     More Documents     Plain text · Markdown · Rich text · HTML · PDF
  *     AI Create          AI image
  *
  * 360px wide with 24px padding, three columns, 32px icons over 14/20 labels.
@@ -122,10 +121,9 @@ export function NewPopover({
         {NEW_GROUPS.map((group, index) => (
           <section key={group.id} aria-labelledby={`dx-new-group-${index}`}>
             <h3 id={`dx-new-group-${index}`}>{t(group.labelKey)}</h3>
-            {group.id === "more" ? <p className="dx-helper">{t("dx.new.unsupported")}</p> : null}
             <div className="dx-new-type-grid">
               {group.types.map((type) => (
-                <button key={type} type="button" data-act="create-local" data-id={type} disabled={group.id === "more"} title={group.id === "more" ? t("dx.new.unsupported") : t(`dx.type.${type}`)} onClick={() => onCreate(type)}>
+                <button key={type} type="button" data-act="create-local" data-id={type} title={t(`dx.type.${type}`)} onClick={() => onCreate(type)}>
                   <FileIcon ext={type} size={32} />
                   <span>{t(`dx.type.${type}`)}</span>
                 </button>

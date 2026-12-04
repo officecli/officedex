@@ -1,1 +1,1 @@
-{ "name": "@officedex/desktop", "private": true, "type": "module", "scripts": { "test": "node --test test/*.test.mjs" } }
+{ "name": "@officedex/desktop", "private": true, "type": "module", "scripts": { "test": "node --test test/*.test.mjs" }, "devDependencies": { "ws": "8.21.1" } }

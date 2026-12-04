@@ -11,11 +11,10 @@ import { useShell, type Chat } from "../state/ShellContext";
 import { filesTouchedBy } from "./fileRows";
 import { OfflineBanner } from "./OfflineBanner";
 
-type Format = "all" | "office" | "text" | "pdf" | "images";
+type Format = "all" | "office" | "images";
 type StatusFilter = "all" | "review" | "working" | "saved" | "attention";
 
-const TEXT_EXTENSIONS = ["txt", "md", "rtf", "html"];
-const OFFICE_EXTENSIONS = ["docx", "xlsx", "pptx", "doc", "xls", "ppt"];
+const OFFICE_EXTENSIONS = ["docx", "xlsx", "pptx"];
 
 function matchesFormat(file: FileMeta, format: Format): boolean {
   const ext = extensionOf(file);
@@ -24,10 +23,6 @@ function matchesFormat(file: FileMeta, format: Format): boolean {
       return true;
     case "office":
       return OFFICE_EXTENSIONS.includes(ext);
-    case "text":
-      return TEXT_EXTENSIONS.includes(ext);
-    case "pdf":
-      return ext === "pdf";
     case "images":
       return file.type === "image";
   }
@@ -304,8 +299,6 @@ export function AssetsPage({ scope = "project" }: { scope?: "project" | "local" 
         <select aria-label={t("dx.assets.typeAria")} data-filter="format" value={format} onChange={(event) => setFormat(event.target.value as Format)}>
           <option value="all">{t("dx.assets.allTypes")}</option>
           <option value="office">{t("dx.assets.typeOffice")}</option>
-          <option value="text">{t("dx.assets.typeText")}</option>
-          <option value="pdf">{t("dx.type.pdf")}</option>
           <option value="images">{t("dx.assets.typeImages")}</option>
         </select>
         <select aria-label={t("dx.assets.statusAria")} data-filter="taskFilter" value={status} onChange={(event) => setStatus(event.target.value as StatusFilter)}>

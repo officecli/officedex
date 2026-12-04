@@ -57,16 +57,10 @@ describe("Home", () => {
 
     const quickStart = view.find(".dx-quick-new")!;
     expect(quickStart.textContent).toContain("Quick start");
-    // The nine types of §18, each its own button with a name of its own.
     expect(view.all("[data-act=create-local]").map((button) => button.dataset.id)).toEqual([
       "docx",
       "xlsx",
       "pptx",
-      "txt",
-      "md",
-      "rtf",
-      "html",
-      "pdf",
       "png",
     ]);
 
@@ -349,11 +343,13 @@ describe("a project's Assets", () => {
   it("filters by type", async () => {
     const view = await openAssets();
 
-    fireEvent.change(view.find("[data-filter=format]")!, { target: { value: "pdf" } });
-    expect(assetRows(view)).toEqual(["Project handout.pdf"]);
+    expect(view.all("[data-filter=format] option").map(option => option.getAttribute("value")))
+      .toEqual(["all", "office", "images"]);
+    fireEvent.change(view.find("[data-filter=format]")!, { target: { value: "office" } });
+    expect(assetRows(view).sort()).toEqual(["Launch budget.xlsx", "MO launch deck.pptx", "MO launch plan.docx", "MO sales forecast.xlsx"]);
 
-    fireEvent.change(view.find("[data-filter=format]")!, { target: { value: "text" } });
-    expect(assetRows(view)).toEqual(["Launch checklist.txt", "Project readme.md"]);
+    fireEvent.change(view.find("[data-filter=format]")!, { target: { value: "images" } });
+    expect(assetRows(view)).toEqual([]);
 
     fireEvent.change(view.find("[data-filter=format]")!, { target: { value: "all" } });
     expect(assetRows(view)).toHaveLength(7);

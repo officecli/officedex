@@ -1,4 +1,5 @@
 import type { WindowPort } from "@officedex/contracts/uiPort";
+import type { KitViewPort } from "@officedex/contracts/editor-bridge";
 import type { HostConnection } from "../../services/hostHttp";
 
 interface NativeWindow {
@@ -14,7 +15,15 @@ interface NativeWindow {
 export interface DesktopPreload {
   window: NativeWindow;
   connection(): Promise<HostConnection>;
+  takeOpenFiles?(): Promise<string[]>;
+  readImage?(fileId: string): Promise<{ bytes: Uint8Array<ArrayBuffer>; type: string }>;
+  copyFile?(fileId: string): Promise<string | null>;
+  listDrafts?(): Promise<{ id: string; name: string; updatedAt: string }[]>;
+  restoreDraft?(id: string): Promise<string>;
   droppedPath(file: File): string;
+  connect(sessionId: string): void;
+  activate(sessionId: string | null): void;
+  editor?: KitViewPort;
 }
 
 export function desktopPreload(): DesktopPreload | undefined {

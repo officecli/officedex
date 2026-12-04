@@ -154,6 +154,7 @@ export function useFileActions() {
   const close = useCallback(
     (file: FileMeta) => {
       if (!file.dirty) {
+        canvas?.closeView?.(file.id);
         dispatch({ type: "close-file", fileId: file.id });
         return;
       }
@@ -207,6 +208,7 @@ export function useFileActions() {
                     // on the file and in a toast with its own Retry.
                     const saved = await writeDocument(file);
                     if (!saved) return;
+                    canvas?.closeView?.(file.id);
                     closeModal();
                     dispatch({ type: "close-file", fileId: file.id });
                     await reload();
@@ -378,13 +380,14 @@ export function useFileActions() {
         onConfirm: async () => {
           for (const file of targets) {
             await port.files.remove(file.id);
+            canvas?.closeView?.(file.id);
             dispatch({ type: "close-file", fileId: file.id });
           }
           await reload();
         },
       });
     },
-    [t, port, dispatch, reload],
+    [t, port, canvas, dispatch, reload],
   );
 
   const fileMenu = useCallback(
@@ -404,8 +407,14 @@ export function useFileActions() {
         "-",
         { label: t("dx.menu.rename"), onSelect: () => rename(file) },
         { label: t("dx.menu.saveAs"), onSelect: () => void attempt(async () => {
-          if (file.dirty && !(await save(file))) return;
-          const path = await port.images?.saveCopy(file.id);
+          if (file.dirty && activeFile?.id !== file.id) {
+            dispatch({ type: "activate-file", fileId: file.id });
+            notice(t("shell.tabs.dirtyActivated"));
+            return;
+          }
+          const useSession = file.dirty && canvas?.saveCopy && (file.type === "doc" || canvas.closeView);
+          if (file.dirty && !useSession && !(await save(file))) return;
+          const path = useSession ? (await canvas!.saveCopy!(file.id))?.filePath : await port.images?.saveCopy(file.id);
           if (!path) return;
           const copy = await port.files.openDropped(path);
           if (copy) { await reload(); await library.openLocalFile(copy.id); }
@@ -414,7 +423,7 @@ export function useFileActions() {
           label: t("dx.menu.saveCopy"),
           onSelect: () =>
             void (async () => {
-              if (file.type === "doc" && canvas?.saveCopy && (file.dirty || file.failure?.kind === "save")) {
+              if ((file.type === "doc" || (file.type !== "image" && canvas?.closeView)) && canvas?.saveCopy && (file.dirty || file.failure?.kind === "save")) {
                 if (activeFile?.id !== file.id) {
                   dispatch({ type: "activate-file", fileId: file.id });
                   notice(t("shell.tabs.dirtyActivated"));
@@ -422,6 +431,7 @@ export function useFileActions() {
                 }
                 await attempt(async () => {
                   const result = await canvas.saveCopy!(file.id);
+                  if (!result) return;
                   const copy = await port.files.openDropped(result.filePath);
                   await reload();
                   if (copy) notice(t("dx.file.copySaved", { name: copy.name }));
@@ -449,7 +459,16 @@ export function useFileActions() {
           label: t(file.pinned ? "dx.menu.unfavorite" : "dx.menu.favorite"),
           onSelect: () => void library.setFavorite(file.id, !file.pinned),
         },
-        { label: t("dx.menu.history"), ...unavailable("file.history", "dx.notBuilt.history") },
+        { label: t("dx.menu.history"), ...(file.type === "slides" && activeFile?.id === file.id && canvas?.timeline ? {
+          onSelect: () => void attempt(async () => {
+            const nodes = await canvas.timeline!(file.id);
+            openMenu(anchor, [
+              { label: file.name, onSelect: () => canvas.exitTimeline?.(file.id) },
+              ...nodes.map(node => ({ label: node.label, onSelect: () =>
+                void attempt(async () => { await canvas.openTimelineNode!(file.id, node.id); }) })),
+            ], { label: t("dx.menu.history") });
+          }),
+        } : unavailable("file.history", "dx.notBuilt.history")) },
         { label: t("dx.menu.reference"), onSelect: () => referenceRequests.emit(file.id) },
         { label: t("dx.menu.saveTemplate"), ...unavailable("file.template", "dx.notBuilt.template") },
         { label: t("dx.menu.newWindow"), ...unavailable("file.newWindow", "dx.notBuilt.newWindow") },

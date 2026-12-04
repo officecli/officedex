@@ -1,16 +1,15 @@
 import type { AgentTask, FileMeta } from "../../shared/uiPort";
 
-/** The nine types New and Quick start offer, grouped as the standard names them (§18). */
+/** Formats available from New and Quick start. */
 export const NEW_GROUPS = [
   { id: "office", labelKey: "dx.new.groupOffice", types: ["docx", "xlsx", "pptx"] },
-  { id: "more", labelKey: "dx.new.groupMore", types: ["txt", "md", "rtf", "html", "pdf"] },
   { id: "ai", labelKey: "dx.new.groupAi", types: ["png"] },
 ] as const;
 
 export type NewType = (typeof NEW_GROUPS)[number]["types"][number];
 
 /** The file type the workspace can create for a New type, when it can. */
-export const CREATABLE: Partial<Record<NewType, FileMeta["type"]>> = {
+export const CREATABLE: Record<Exclude<NewType, "png">, FileMeta["type"]> = {
   docx: "doc",
   xlsx: "sheet",
   pptx: "slides",

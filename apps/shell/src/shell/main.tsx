@@ -67,7 +67,7 @@ const port = fixture?.port ?? createShellPort();
  * in, which is what the e2e runner is) drew nothing where the host's own
  * skeleton should be.
  */
-const canvas = fixture?.port ? null : createShellCanvas();
+const canvas = fixture?.port ? null : createShellCanvas(port.images);
 const updates = desktopPreload() || hasDesktopBackend() ? port.update : null;
 
 /*

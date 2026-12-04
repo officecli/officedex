@@ -1,5 +1,5 @@
 import { app, BrowserWindow, dialog, Menu, safeStorage, session, ipcMain, MessageChannelMain } from "electron";
-import { readFile, realpath } from "node:fs/promises";
+import { copyFile, mkdtemp, readFile, realpath, rename, rm } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,7 +8,9 @@ import { documentPath } from "./activation.mjs";
 import { connectHost } from "./host-channel.mjs";
 import { OfflineService } from "../../packages/kit-host/src/offline-service.mjs";
 import { ResourceCache } from "../../packages/kit-host/src/resources.mjs";
+import { publishFile } from "../../packages/kit-host/src/recovery.mjs";
 import { attachEditorPort } from "./editor-port.mjs";
+import { commandTimeout, editorCommand, libraryPath, libraryRecord, recordId } from "./workspace-editor.mjs";
 
 const shell = "https://workspace.officedex.local";
 const editor = "https://editor.officedex.local";
@@ -33,7 +35,7 @@ let focusWindow;
 function activate(values, cwd) {
   focusWindow?.();
   for (const value of values) {
-    const file = documentPath(value, cwd);
+    const file = documentPath(value, cwd, true);
     if (!file) continue;
     if (openInWindow) openInWindow(file);
     else pending.push(file);
@@ -62,6 +64,8 @@ else app.whenReady().then(start).catch(async error => {
 
 async function start() {
   const probe = !app.isPackaged && process.env.OFFICEDEX_DESKTOP_PROBE === "1";
+  const legacyTabs = probe || (!app.isPackaged && process.env.OFFICEDEX_TEST_TABS === "1");
+  const shellDist = path.join(here, "../shell/dist");
   const hostEntry = !app.isPackaged && process.env.OFFICEDEX_DEV_HOST_ENTRY || path.join(here, "../host/main.mjs");
   let hostExited = false;
   const connection = probe ? undefined : await connectHost(supervisor, hostEntry, dataDir, safeStorage, () => {
@@ -76,11 +80,13 @@ async function start() {
     return opened.sessionId;
   }
   activate(process.argv.slice(1), process.cwd());
-  for (const file of pending.splice(0)) await openFile(file);
+  if (legacyTabs) for (const file of pending.splice(0)) await openFile(file);
   const catalog = JSON.parse(await readFile(path.join(assets, "resources/catalog.json")));
   const resourceCache = await ResourceCache.open(path.join(assets, "resources"));
   const staticFiles = new Map([
-    [shell + "/", path.join(here, "tabs.html")], [shell + "/tabs.mjs", path.join(here, "tabs.mjs")],
+    [shell + "/", legacyTabs ? path.join(here, "tabs.html") : path.join(shellDist, "index.html")],
+    [shell + "/officedex-logo.png", path.join(shellDist, "officedex-logo.png")],
+    ...(legacyTabs ? [[shell + "/tabs.mjs", path.join(here, "tabs.mjs")]] : []),
     [editor + "/index.html", path.join(here, "../editor/index.html")],
     [editor + "/mount.mjs", path.join(here, "../editor/mount.mjs")],
     [editor + "/print-pages.mjs", path.join(here, "../editor/print-pages.mjs")],
@@ -92,6 +98,13 @@ async function start() {
     if (request.method !== "GET") return new Response(null, { status: 405 });
     const file = staticFiles.get(url.origin + url.pathname);
     if (file) return new Response(await readFile(file), { headers: { "Content-Type": mime[path.extname(file)] } });
+    if (url.origin === shell && !legacyTabs && /^\/(?:assets|sdk-sheet|sdk-sheet-locales|home-cases)(?:\/[\w-][\w.-]*)+$/.test(url.pathname)) {
+      const resource = await realpath(path.join(shellDist, url.pathname)).catch(() => null);
+      if (!resource?.startsWith(await realpath(shellDist) + path.sep)) return new Response(null, { status: 404 });
+      const type = mime[path.extname(resource)] ?? ({ ".jpg": "image/jpeg", ".woff2": "font/woff2" })[path.extname(resource)];
+      if (!type) return new Response(null, { status: 404 });
+      return new Response(await readFile(resource), { headers: { "Content-Type": type } });
+    }
     if (url.origin !== editor) return new Response(null, { status: 403 });
     if (url.pathname === "/offline-resources/catalog.json") return Response.json(catalog);
     if (url.pathname.startsWith("/offline-resources/")) {
@@ -150,10 +163,136 @@ async function start() {
   });
   const ports = new Map();
   let activeId;
+  function workspaceAction(name, action) {
+    ipcMain.handle("editor:" + name, (event, ...args) => {
+      if (!trusted(event) || legacyTabs || hostExited) throw new Error("Workspace unavailable");
+      return action(...args);
+    });
+  }
+  workspaceAction("open", async (fileId, options) => {
+    const file = await realpath(await libraryPath(connection, fileId));
+    const opened = await service.open(file);
+    const toolbar = options?.toolbar === "compact" ? "compact" : "full";
+    const zoom = Number.isFinite(options?.zoom) ? options.zoom : undefined;
+    docs.set(opened.sessionId, { file, fileId, opened, toolbar, zoom });
+    return { fileId, sessionId: opened.sessionId, suite: opened.suite };
+  });
+  workspaceAction("image", async fileId => {
+    const file = await realpath(await libraryPath(connection, fileId));
+    const type = { ".png": "image/png", ".jpeg": "image/jpeg", ".jpg": "image/jpeg", ".webp": "image/webp" }[path.extname(file).toLowerCase()];
+    if (!type) throw new Error("Unsupported library image");
+    return { type, bytes: new Uint8Array(await readFile(file)) };
+  });
+  workspaceAction("listDrafts", () => service.listDrafts());
+  workspaceAction("restoreDraft", id => service.restoreDraft(id));
+  async function copyDestination(source) {
+    const { name, ext, dir } = path.parse(source);
+    if (!/^\.(?:docx|xlsx|pptx|png|jpe?g|webp)$/i.test(ext)) throw new Error("Unsupported file type");
+    const { canceled, filePath } = await dialog.showSaveDialog(win, { defaultPath: path.join(dir, `${name}-copy${ext}`),
+      filters: [{ name: ext.slice(1).toUpperCase(), extensions: [ext.slice(1)] }] });
+    if (canceled || !filePath) return null;
+    const existing = await realpath(filePath).catch(() => null);
+    if (path.extname(filePath).toLowerCase() !== ext.toLowerCase() || existing === source ||
+        (existing && Array.from(docs.values()).some(doc => doc.file === existing))) {
+      throw new Error("Choose another file with the original extension");
+    }
+    return filePath;
+  }
+  workspaceAction("copyFile", async fileId => {
+    const source = await realpath(await libraryPath(connection, fileId));
+    const filePath = await copyDestination(source);
+    if (!filePath) return null;
+    const temp = await mkdtemp(path.join(path.dirname(filePath), ".officedex-copy-"));
+    try {
+      const staged = path.join(temp, path.basename(filePath));
+      await copyFile(source, staged);
+      await rename(staged, filePath);
+    } finally { await rm(temp, { recursive: true, force: true }); }
+    return filePath;
+  });
+  workspaceAction("saveCopy", async id => {
+    const doc = docs.get(id);
+    const port = ports.get(id);
+    if (!doc || !port) throw new Error("Document unavailable");
+    const filePath = await copyDestination(await realpath(doc.file));
+    if (!filePath) return null;
+    if (ports.get(id) !== port) throw new Error("Document changed while choosing a destination");
+    doc.copies ??= new Map();
+    await publishFile(filePath, async staged => {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        if (ports.get(id) !== port) throw new Error("Document changed while exporting");
+        const copyToken = randomUUID();
+        doc.copies.set(copyToken, staged);
+        try {
+          const result = await editorCommand(port, { method: "exportCopy", copyToken });
+          if (result?.complete === true) return;
+          if (result?.complete !== false) throw new Error("Editor did not confirm the copy");
+        } finally { doc.copies.delete(copyToken); }
+      }
+      throw new Error("New edits arrived during both export attempts");
+    });
+    return { filePath };
+  });
+  workspaceAction("discard", id => service.discard(id));
+  function presentation(id) {
+    const doc = docs.get(id);
+    if (doc?.opened.suite !== "presentation" || doc.preview) throw new Error("Choose an open presentation");
+    return doc;
+  }
+  workspaceAction("timeline", id => libraryRecord(connection, presentation(id).fileId, "timeline"));
+  workspaceAction("importTimeline", async (id, snapshot) => {
+    const doc = presentation(id);
+    const file = await realpath(await libraryRecord(connection, doc.fileId, `timeline/${recordId(snapshot)}/path`));
+    const timelineRoot = await realpath(path.join(dataDir, "timeline"));
+    if (!file.startsWith(timelineRoot + path.sep) || path.extname(file).toLowerCase() !== ".pptx") {
+      throw new Error("Invalid timeline presentation");
+    }
+    if (doc.state?.dirty || (await service.content(id)).unsaved) throw new Error("Save the current presentation before opening history");
+    const opened = await service.open(file);
+    try {
+      await service.importDisk(opened.sessionId);
+      if (docs.get(id) !== doc) throw new Error("Presentation was closed");
+      docs.set(opened.sessionId, { file, fileId: doc.fileId, preview: true, opened });
+      return { sessionId: opened.sessionId, fileId: doc.fileId, suite: opened.suite };
+    } catch (error) { await service.closeSession(opened.sessionId); throw error; }
+  });
+  workspaceAction("close", async id => {
+    if (!docs.delete(id)) return;
+    if (activeId === id) activeId = null;
+    const port = ports.get(id);
+    ports.delete(id);
+    port?.close();
+    await service.closeSession(id);
+  });
+  workspaceAction("command", async (id, command) => {
+    if (!docs.has(id) || !["resolveSelection", "saveIntent", "undo", "redo", "setZoom", "setToolbar", "agent.exec"].includes(command?.method)) {
+      throw new Error("Invalid document command");
+    }
+    const port = ports.get(id);
+    const result = await editorCommand(port, command);
+    // Sheet can publish its final changeset while the first save is writing.
+    if (command.method === "saveIntent" && result?.complete === false &&
+        activeId === id && ports.get(id) === port && docs.get(id)?.opened.suite === "sheet") {
+      return editorCommand(port, command);
+    }
+    return result;
+  });
+  workspaceAction("importDisk", async id => {
+    const port = ports.get(id);
+    if (!port) throw new Error("Editor port is disconnected");
+    const state = await service.importDisk(id);
+    if (ports.get(id) !== port) throw new Error("Editor changed during import");
+    await editorCommand(port, { method: "reload", content: state.content, nextChangeSetRevision: state.nextChangeSetRevision });
+  });
+  ipcMain.handle("desktop:take-open-files", e => {
+    if (!trusted(e) || legacyTabs) throw new Error("Untrusted open request");
+    return pending.splice(0);
+  });
   ipcMain.on("tabs:activate", (event, id) => {
-    if (trusted(event) && docs.has(id)) activeId = id;
+    if (trusted(event) && (id === null || docs.has(id))) activeId = id;
   });
   function documentCommand(key) {
+    if (key === "s" && docs.get(activeId)?.preview) return;
     if (key === "p") {
       if (win.webContents.mainFrame.url !== shell + "/") return;
       const printError = detail => dialog.showMessageBox(win, {
@@ -170,6 +309,10 @@ async function start() {
       } else {
         void printError("Wait for the document to open, then try again.");
       }
+      return;
+    }
+    if (!legacyTabs) {
+      if (win.webContents.mainFrame.url === shell + "/") win.webContents.send("desktop:save-active");
       return;
     }
     const port = ports.get(activeId);
@@ -193,7 +336,7 @@ async function start() {
         if (!data.ok) warn(data.error);
         else if (data.result?.complete === false) warn("New edits arrived during the save. Save again to include them.");
       };
-      const timer = setTimeout(() => { stop(); warn("The editor did not confirm the save."); }, 30000);
+      const timer = setTimeout(() => { stop(); warn("The editor did not confirm the save."); }, commandTimeout("saveIntent"));
       port.on("message", reply).once("close", stop);
     }
     port.postMessage({ id, method: "saveIntent" });
@@ -211,7 +354,7 @@ async function start() {
     { label: "File", submenu: [
       { label: "Open…", accelerator: "CmdOrCtrl+O", click: async () => {
         const result = await dialog.showOpenDialog(win, { properties: ["openFile", "multiSelections"],
-          filters: [{ name: "Office documents", extensions: ["docx", "xlsx", "pptx"] }] });
+          filters: [{ name: "Documents and images", extensions: ["docx", "xlsx", "pptx", ...legacyTabs ? [] : ["png", "jpg", "jpeg", "webp"]] }] });
         if (!result.canceled) activate(result.filePaths);
       } },
       { label: "Save", accelerator: "CmdOrCtrl+S", click: () => documentCommand("s") },
@@ -225,16 +368,24 @@ async function start() {
   ipcMain.on("tabs:connect", (e, id) => {
     if (!trusted(e) || !docs.has(id)) return;
     const { port1, port2 } = new MessageChannelMain();
-    ports.get(id)?.close();
+    const previous = ports.get(id);
     ports.set(id, port1);
+    previous?.close();
     port1.on("close", () => {
-      if (ports.get(id) === port1) ports.delete(id);
+      if (ports.get(id) !== port1) return;
+      ports.delete(id);
+      if (!legacyTabs && !win.isDestroyed()) win.webContents.send("editor:event", {
+        sessionId: id, type: "failure", detail: "Editor port disconnected",
+      });
     });
-    attachEditorPort(port1, service, docs.get(id), () => kit.request("font-catalog"), probe);
+    attachEditorPort(port1, service, docs.get(id), () => kit.request("font-catalog"), probe, message => {
+      if (!legacyTabs && ports.get(id) === port1 && !win.isDestroyed()) win.webContents.send("editor:event", message);
+    });
     e.senderFrame.postMessage("tabs:port", id, [port2]);
   });
   win.on("closed", () => app.quit());
   await win.loadURL(shell);
+  if (!legacyTabs) return;
   let opening = Promise.resolve();
   openInWindow = file => {
     opening = opening.then(() => openFile(file)).then(id => {

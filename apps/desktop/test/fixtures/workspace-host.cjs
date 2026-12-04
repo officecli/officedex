@@ -1,0 +1,82 @@
+const { createServer } = require("node:http");
+const path = require("node:path");
+const { WebSocketServer } = require("ws");
+
+process.once("message", boot => {
+  const origin = "https://workspace.officedex.local";
+  const fixtures = new Map();
+  fixtures.set("chat.pptx", path.join(path.dirname(boot.userData), "chat.pptx"));
+  const task = { id: "drawing", conversationId: "slide-session", title: "Quarterly slides", folderId: "default",
+    documentType: "pptx", status: "writing", phase: "Drawing", steps: [], messages: [], suggestion: null, question: null };
+  const completed = { ...task, id: "exported", conversationId: "review-session", status: "done",
+    title: "Review finished deck", outcome: "completed", artifact: { path: fixtures.get("chat.pptx"), name: "chat.pptx" } };
+  const server = createServer(async (req, res) => {
+    const send = (code, body) => {
+      res.writeHead(code, { "Content-Type": "application/json", "Access-Control-Allow-Origin": origin,
+        "Access-Control-Allow-Headers": "Authorization, Content-Type", "Access-Control-Allow-Methods": "GET, POST, PATCH, PUT, OPTIONS" });
+      res.end(JSON.stringify(body));
+    };
+    if (req.headers.origin && req.headers.origin !== origin) return send(403);
+    if (req.method === "OPTIONS") return send(204);
+    if (req.headers.authorization !== `Bearer ${boot.HOST_AUTH_TOKEN}`) return send(401);
+    const record = name => ({ id: name, name, type: { ".docx": "doc", ".xlsx": "sheet", ".pptx": "slides", ".png": "image" }[path.extname(name)],
+      folderId: "default", createdAt: 1, updatedAt: 1, lastOpenedAt: 1, dirty: false, pinned: false,
+      ...(name === "chat.pptx" && { artifactTaskId: completed.id }) });
+    switch (new URL(req.url, origin).pathname) {
+      case "/v1/sessions": {
+        const folder = new URL(req.url, origin).searchParams.get("folderId");
+        return send(200, !folder || folder === task.folderId ? [task, completed] : []);
+      }
+      case "/v1/sessions/slide-session/projection": return send(200, task);
+      case "/v1/sessions/review-session/projection": return send(200, completed);
+      case "/v1/update/status":
+      case "/v1/update/check": return send(200, { currentVersion: "2.0.0", mandatory: false, updateAvailable: false });
+      case "/v1/setup": return send(200, { version: 1, status: "completed", step: "defaults", startMode: "editor" });
+      case "/v1/setup/window": return send(204);
+      case "/v1/settings": return send(200, { defaults: {}, llmProvider: {}, workspaceDir: boot.userData });
+      case "/v1/files": return send(200, Array.from(fixtures.keys(), record));
+      case "/v1/files/sample.pptx/timeline": return send(200, [{ id: "node-1", label: "First draft" }]);
+      case "/v1/files/sample.pptx/timeline/node-1/path": return send(200, path.join(boot.userData, "timeline", "draft.pptx"));
+      case "/v1/folders": return send(200, [{ id: "default", name: "Local", isDefault: true }]);
+      case "/v1/files/drafts":
+      case "/v1/models": return send(200, []);
+      case "/v1/files/import-dropped": {
+        const parts = [];
+        for await (const part of req) parts.push(part);
+        const file = JSON.parse(Buffer.concat(parts)).path;
+        if (typeof file !== "string" || path.dirname(file) !== path.dirname(boot.userData)) return send(403);
+        const name = path.basename(file);
+        fixtures.set(name, file);
+        return send(200, record(name));
+      }
+      default: {
+        const match = /^\/v1\/files\/([^/]+)(?:\/(path|open))?$/.exec(req.url);
+        if (!match || !fixtures.has(match[1])) return send(404);
+        return send(200, match[2] === "path" ? fixtures.get(match[1]) : record(match[1]));
+      }
+    }
+  });
+  const stream = new WebSocketServer({ noServer: true });
+  server.on("upgrade", (req, socket, head) => {
+    if (req.url !== "/v1/stream" || req.headers.origin !== origin ||
+        req.headers.host !== `127.0.0.1:${server.address().port}`) return socket.destroy();
+    stream.handleUpgrade(req, socket, head, client => {
+      let authenticated = false;
+      client.on("message", bytes => {
+        let message;
+        try { message = JSON.parse(bytes); } catch { return client.close(1003); }
+        if (!authenticated) {
+          if (message.type !== "auth" || message.token !== boot.HOST_AUTH_TOKEN) return client.close(1008);
+          authenticated = true;
+          return;
+        }
+        if (message.type === "session.subscribe" && message.sessionId === task.conversationId) {
+          client.send(JSON.stringify({ type: "pptx.vibe_ops", sessionId: task.conversationId, taskId: task.id,
+            slideIndex: 1, phase: "ready",
+            svg: '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"><rect width="320" height="180" fill="#107940"/></svg>' }));
+        }
+      });
+    });
+  });
+  server.listen(0, "127.0.0.1", () => process.send({ type: "host:ready", port: server.address().port }));
+});

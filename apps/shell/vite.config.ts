@@ -17,5 +17,5 @@ export default defineConfig({
   plugins: [react(), sheetAssets()],
   resolve: { alias: aliases, dedupe: ["react", "react-dom"] },
   test: { environment: "jsdom", setupFiles: ["../../packages/ui-shared/test/setup.ts"],
-    include: ["src/shell/**/*.test.{ts,tsx}"], testTimeout: 15000, hookTimeout: 15000 },
+    include: ["src/{shell,canvas}/**/*.test.{ts,tsx}"], testTimeout: 15000, hookTimeout: 15000 },
 });

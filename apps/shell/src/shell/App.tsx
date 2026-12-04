@@ -312,6 +312,8 @@ function Workspace() {
               toolbarProfile={activeFile && tabIsChat(state, activeFile.id) ? "compact" : "full"}
               fileless={state.demo}
               stage={state.stage}
+              stageSessionId={agent.task?.conversationId ?? agent.task?.id}
+              stageTaskId={agent.task?.documentType === "pptx" ? agent.task.id : undefined}
               demoStartedAt={state.demoStartedAt}
               onDemoSuperseded={() => dispatch({ type: "leave-demo" })}
             />

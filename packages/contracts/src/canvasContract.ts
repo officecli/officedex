@@ -283,7 +283,7 @@ export interface CanvasAdapter {
    */
   save(fileId?: string): Promise<void>;
   /** Export current editor bytes to a new file without writing the source. */
-  saveCopy?(fileId: string): Promise<{ filePath: string }>;
+  saveCopy?(fileId: string): Promise<{ filePath: string } | null>;
   /** Explicit Don't save: forget the editor's draft before closing its tab. */
   discard?(fileId: string): Promise<void>;
   /**
@@ -337,6 +337,11 @@ export interface CanvasAdapter {
    * stale document over the bytes that were just put there.
    */
   invalidate?(fileId: string): void;
+  /** Import the selected snapshot into the active presentation session. */
+  openTimelineNode?(fileId: string, snapshotId: string): Promise<void>;
+  timeline?(fileId: string): Promise<Array<{ id: string; label: string }>>;
+  exitTimeline?(fileId: string): void;
+  closeView?(fileId: string): void;
   /**
    * Show, replace or remove the in-document draft. Optional: an editor that
    * cannot render one leaves it out, and nothing else changes.

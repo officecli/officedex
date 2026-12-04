@@ -445,7 +445,9 @@ describe("the keyboard shortcuts", () => {
   it("⌘N opens the New picker", async () => {
     const view = await shell();
     chord("n");
-    expect(view.find("#dx-new-popover")).not.toBeNull();
+    const picker = view.find("#dx-new-popover")!;
+    expect(Array.from(picker.querySelectorAll<HTMLButtonElement>("[data-act=create-local]"), button => button.dataset.id))
+      .toEqual(["docx", "xlsx", "pptx", "png"]);
   });
 
   it("⌘, opens Settings", async () => {

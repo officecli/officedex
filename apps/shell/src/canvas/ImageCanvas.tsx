@@ -29,16 +29,21 @@ function mimeOf(fileName: string): string {
 }
 
 export function ImageCanvas({ api, file, onUnavailable }: ImageCanvasProps) {
-  const [src, setSrc] = useState<string | null>(null);
+  const [image, setImage] = useState<{ fileId: string; url: string } | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     let url = "";
     let token = "";
-    setSrc(null);
+    const release = () => {
+      if (token) void api.revokePreviewToken(token).catch(() => {});
+      token = "";
+    };
+    setImage(null);
     void (async () => {
       try {
         const record = await api.getDocument(file.id);
+        if (cancelled) return;
         const grant = await api.issuePreviewToken({
           filePath: record.filePath,
           fileName: record.fileName,
@@ -46,20 +51,22 @@ export function ImageCanvas({ api, file, onUnavailable }: ImageCanvasProps) {
           ...(record.currentArtifactTaskId ? { taskId: record.currentArtifactTaskId } : {}),
         });
         token = grant.token;
-        if (cancelled) return;
+        if (cancelled) { release(); return; }
         const { data } = await api.readArtifactFile(grant.token);
         if (cancelled) return;
         const bytes = data instanceof ArrayBuffer ? new Uint8Array(data) : new Uint8Array(data);
         url = URL.createObjectURL(new Blob([bytes], { type: mimeOf(record.fileName) }));
-        setSrc(url);
+        setImage({ fileId: file.id, url });
       } catch (reason) {
         if (!cancelled) onUnavailable(reason instanceof Error ? reason.message : String(reason));
+      } finally {
+        release();
       }
     })();
     return () => {
       cancelled = true;
       if (url) URL.revokeObjectURL(url);
-      if (token) void api.revokePreviewToken(token).catch(() => {});
+      release();
     };
     // onUnavailable is stable per adapter; including it would re-read the image
     // on every render of the host.
@@ -67,11 +74,11 @@ export function ImageCanvas({ api, file, onUnavailable }: ImageCanvasProps) {
   }, [api, file.id]);
 
   // The host's skeleton shows through until the bytes are in.
-  if (!src) return null;
+  if (!image || image.fileId !== file.id) return null;
 
   return (
     <div className="shell-image-canvas">
-      <img src={src} alt={file.name} draggable={false} />
+      <img src={image.url} alt={file.name} draggable={false} />
     </div>
   );
 }
