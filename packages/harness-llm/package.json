@@ -1,1 +1,11 @@
-{ "name": "@officedex/harness-llm", "private": true, "type": "module" }
+{
+  "name": "@officedex/harness-llm",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./hosted": "./src/hosted.ts",
+    "./hosted-account": "./src/hosted-account.ts",
+    "./hosted-runtime": "./src/hosted-runtime.mjs"
+  },
+  "scripts": { "test": "node --experimental-transform-types --test test/*.test.mjs" }
+}
