@@ -14,13 +14,14 @@ export type SessionEditResult =
 export interface SessionPayloads {
   "session.created": { title: string; folderId: string; origin?: "legacy-v1"; documentType?: DocumentType };
   "turn.start": { turnId: string; messageId: string; documentType?: DocumentType; retryOf?: string;
-    sourceFile?: string; template?: string; resume_images?: boolean; baseTaskId?: string; batch?: SessionBatchFile[] };
+    sourceFile?: string; template?: string; resume_images?: boolean; resume_checkpoint?: string; baseTaskId?: string; batch?: SessionBatchFile[] };
   "step.start": { turnId: string; stepId: string; label: string; fileId?: string };
-  "step.end": { turnId: string; stepId: string; outline?: AgentOutlinePage[];
+  "step.end": { turnId: string; stepId: string; outline?: AgentOutlinePage[]; checkpoint?: SessionCheckpoint;
     item?: { fileId: string; status: "completed" | "failed" | "stopped"; error?: string; suggestion?: AgentSuggestion } };
-  "turn.end": { turnId: string; outcome: SessionOutcome; error?: string; checkpoint?: SessionCheckpoint; edit?: SessionEditResult };
+  "turn.end": { turnId: string; outcome: SessionOutcome; error?: string; checkpoint?: SessionCheckpoint | null; edit?: SessionEditResult };
   "system.message": { text: string };
   "user.message": { messageId: string; text: string; mentions?: string[]; attachments?: SessionAttachment[]; reference?: AgentReference };
+  "queue.removed": { messageId: string };
   "assistant.message": { turnId: string; text: string; calls?: RecordedCall[] };
   "assistant.attempt": { turnId: string; outcome: "failed" | "retry" | "cancelled"; reason: string };
   "tool.call": RecordedCall & { turnId: string };
@@ -28,7 +29,7 @@ export interface SessionPayloads {
   "client_tool.requested": RecordedCall & { turnId: string; fileId: string };
   "client_tool.resolved": { turnId: string; callId: string; result: unknown };
   "gate.requested": { turnId: string; gateId: string; kind: GateKind; question: AgentQuestion; outline?: AgentOutlinePage[] };
-  "gate.resolved": { turnId: string; gateId: string; answer: string };
+  "gate.resolved": { turnId: string; gateId: string; answer: string; replyId?: string; optionId?: string };
   "turn.intervene": { turnId: string; text: string };
   "turn.paused": { turnId: string; reason?: string };
   "turn.resumed": { turnId: string };

@@ -17,7 +17,7 @@ const fields = {
   "session.created": ["title", "folderId"], "turn.start": ["turnId", "messageId"],
   "step.start": ["turnId", "stepId", "label"], "step.end": ["turnId", "stepId"],
   "turn.end": ["turnId", "outcome"], "system.message": ["text"],
-  "user.message": ["messageId", "text"], "assistant.message": ["turnId", "text"],
+  "user.message": ["messageId", "text"], "queue.removed": ["messageId"], "assistant.message": ["turnId", "text"],
   "assistant.attempt": ["turnId", "outcome", "reason"], "tool.call": ["turnId", "callId", "name"],
   "tool.result": ["turnId", "callId", "text"], "client_tool.requested": ["turnId", "callId", "name", "fileId"],
   "client_tool.resolved": ["turnId", "callId"], "gate.requested": ["turnId", "gateId", "kind"],
@@ -65,8 +65,8 @@ function validDetails(input: SessionInput, seq: number): boolean {
   switch (input.type) {
     case "session.created": return input.payload.origin === undefined || input.payload.origin === "legacy-v1";
     case "turn.start": {
-      const { batch, sourceFile, template, baseTaskId, resume_images } = input.payload;
-      return [sourceFile, template, baseTaskId].every(value => value === undefined || typeof value === "string") &&
+      const { batch, sourceFile, template, baseTaskId, resume_images, resume_checkpoint } = input.payload;
+      return [sourceFile, template, baseTaskId, resume_checkpoint].every(value => value === undefined || typeof value === "string") &&
         (resume_images === undefined || typeof resume_images === "boolean") &&
         (batch === undefined || (Array.isArray(batch) && batch.every(item =>
           object(item) && typeof item.fileId === "string" && item.fileId.length > 0 && typeof item.name === "string") &&
@@ -75,16 +75,17 @@ function validDetails(input: SessionInput, seq: number): boolean {
     case "step.start": return input.payload.fileId === undefined || typeof input.payload.fileId === "string";
     case "step.end": {
       const { item } = input.payload;
-      return outline(input.payload.outline) && (item === undefined || (object(item) && typeof item.fileId === "string" &&
+      return outline(input.payload.outline) && checkpoint(input.payload.checkpoint) && (item === undefined || (object(item) && typeof item.fileId === "string" &&
         ["completed", "failed", "stopped"].includes(item.status) && (item.error === undefined || typeof item.error === "string") &&
         (item.suggestion === undefined || suggestion(item.suggestion))));
     }
     case "turn.end": return ["completed", "failed", "stopped", "rejected"].includes(input.payload.outcome) &&
-      checkpoint(input.payload.checkpoint) && validEdit(input.payload.edit);
+      (input.payload.checkpoint === null || checkpoint(input.payload.checkpoint)) && validEdit(input.payload.edit);
     case "assistant.attempt": return ["failed", "cancelled", "retry"].includes(input.payload.outcome);
     case "tool.call":
     case "client_tool.requested": return call(input.payload);
     case "client_tool.resolved": return Object.hasOwn(input.payload, "result");
+    case "gate.resolved": return [input.payload.replyId, input.payload.optionId].every(id => id === undefined || typeof id === "string");
     case "assistant.message": return input.payload.calls === undefined ||
       (Array.isArray(input.payload.calls) && input.payload.calls.every(call));
     case "gate.requested":
