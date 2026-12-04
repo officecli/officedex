@@ -1,0 +1,64 @@
+import type { SessionPayloads } from "../../contracts/src/session-events";
+import type { AgentOutlinePage } from "../../contracts/src/uiPort";
+import type { SessionStore } from "./session-store.ts";
+import { outlineAnswer } from "./outline.ts";
+import { projectQueue, routeGateAnswer } from "./queue.ts";
+
+export type SessionReply = SessionPayloads["user.message"] & {
+  gateId?: string;
+  optionId?: string;
+  outline?: readonly Pick<AgentOutlinePage, "slide" | "title">[];
+};
+
+export function submitSessionInput(store: SessionStore, sessionId: string, input: SessionReply) {
+  const events = store.read(sessionId);
+  if (events[0]?.type !== "session.created") throw new Error("Unknown session");
+  const duplicate = events.find(event =>
+    (event.type === "user.message" && event.payload.messageId === input.messageId) ||
+    (event.type === "gate.resolved" && event.payload.replyId === input.messageId));
+  if (duplicate?.type === "user.message") {
+    const original = duplicate.payload;
+    const same = !input.gateId && !input.optionId && !input.outline && original.text === input.text &&
+      JSON.stringify(original.mentions ?? []) === JSON.stringify(input.mentions ?? []) &&
+      JSON.stringify((original.attachments ?? []).map(a => [a.fileId, a.name, a.mimeType])) ===
+        JSON.stringify((input.attachments ?? []).map(a => [a.fileId, a.name, a.mimeType])) &&
+      original.reference?.fileId === input.reference?.fileId && original.reference?.label === input.reference?.label &&
+      original.reference?.text === input.reference?.text;
+    if (!same) throw new Error("Message ID already used for different input");
+    return { kind: "accepted" as const, seq: duplicate.seq };
+  }
+  if (duplicate?.type === "gate.resolved") {
+    const answer = input.outline ? outlineAnswer(input.outline) : input.optionId ? "" : input.text.trim();
+    if ((input.gateId && input.gateId !== duplicate.payload.gateId) || input.optionId !== duplicate.payload.optionId ||
+        answer !== duplicate.payload.answer) throw new Error("Message ID already used for a different gate reply");
+    return { kind: "accepted" as const, seq: duplicate.seq };
+  }
+  const { gates } = projectQueue(events);
+  const pending = [...gates.values()];
+  const gate = input.gateId ? pending.find(item => item.gateId === input.gateId) : pending.length === 1 ? pending[0] : undefined;
+  if (!gate && (input.gateId || input.optionId || input.outline)) throw new Error("No matching open gate");
+  if (pending.length > 1 && !gate) return { kind: "choose-gate" as const };
+  if (gate) {
+    const reply = routeGateAnswer(gate.question, input);
+    if (reply.kind === "choose-option") return { ...reply, gateId: gate.gateId };
+    let answer = reply.text ?? "";
+    if (input.outline) {
+      if (gate.kind !== "pptx_outline_gate" || reply.optionId !== "approve") throw new Error("Outline requires approval");
+      answer = outlineAnswer(input.outline);
+    }
+    const resolved = store.append(sessionId, { type: "gate.resolved", payload: {
+      turnId: gate.turnId, gateId: gate.gateId, replyId: input.messageId, optionId: reply.optionId, answer,
+    } }, events.length);
+    return { kind: "accepted" as const, seq: resolved.seq };
+  }
+  const { messageId, text, mentions, attachments, reference } = input;
+  const recorded = store.append(sessionId, { type: "user.message", payload: { messageId, text, mentions, attachments, reference } }, events.length);
+  return { kind: "accepted" as const, seq: recorded.seq };
+}
+
+export function removeQueuedMessage(store: SessionStore, sessionId: string, messageId: string) {
+  const events = store.read(sessionId);
+  if (!projectQueue(events).pending.some(message => message.messageId === messageId)) return false;
+  store.append(sessionId, { type: "queue.removed", payload: { messageId } }, events.length);
+  return true;
+}

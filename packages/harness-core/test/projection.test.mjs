@@ -1,0 +1,123 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { deriveModelMessages, projectUiTask } from "../src/projection.ts";
+import { SessionQueue } from "../src/queue.ts";
+
+const head = ["session.created", { title: "Quarterly brief", folderId: "f" }];
+const user = ["user.message", { text: "make a deck", messageId: "u1" }];
+const start = ["turn.start", { turnId: "t1", messageId: "u1", documentType: "pptx" }];
+const second = ["user.message", { text: "next request", messageId: "u2" }];
+const toLog = (...rows) => [head, ...rows].map(([type, payload], i) => ({
+  type, payload, sessionId: "s1", seq: i + 1, at: 100 + i, schemaVersion: 1,
+}));
+
+test("unstarted requests are visible in the UI queue and absent from the model", () => {
+  const events = toLog(user, start, second);
+  assert.deepEqual(projectUiTask(events).queued, [{ id: "u2", text: "next request" }]);
+  assert.deepEqual(deriveModelMessages(events), [{ role: "user", content: "make a deck" }]);
+  assert.equal(projectUiTask(events).messages.length, 2);
+});
+
+test("retry lineage produces one result card and one user message", () => {
+  const events = toLog(user, start,
+    ["assistant.attempt", { turnId: "t1", outcome: "failed", reason: "network" }],
+    ["turn.end", { turnId: "t1", outcome: "failed", error: "network" }],
+    ["turn.start", { turnId: "t2", messageId: "u1", retryOf: "t1" }],
+    ["artifact.changed", { turnId: "t2", fileId: "d", name: "Q3.pptx", path: "Q3.pptx" }],
+    ["turn.end", { turnId: "t2", outcome: "completed" }]);
+  const task = projectUiTask(events);
+  assert.deepEqual([task.id, task.logicalTaskId, task.attempt, task.outcome], ["t2", "t1", 2, "completed"]);
+  assert.deepEqual(task.history, []);
+  assert.equal(task.messages.length, 1);
+  assert.equal(task.artifact.name, "Q3.pptx");
+  assert.deepEqual(deriveModelMessages(events), [{ role: "user", content: "make a deck" }]);
+});
+
+test("parallel tool results stay adjacent to their request in declared order", () => {
+  const calls = ["c1", "c2"].map(callId => ({ callId, name: "read", args: {} }));
+  const reply = ["assistant.message", { turnId: "t1", text: "", calls }];
+  const result = id => ["tool.result", { callId: id, turnId: "t1", text: `result ${id}` }];
+  const pending = toLog(user, start, reply, result("c2"));
+  assert.deepEqual(deriveModelMessages(pending).map(m => m.role), ["user"]);
+  const complete = deriveModelMessages(toLog(user, start, reply, result("c2"), result("c1")));
+  assert.deepEqual(complete.map(m => m.role), ["user", "assistant", "tool", "tool"]);
+  assert.deepEqual(complete.slice(-2).map(m => m.callId), ["c1", "c2"]);
+});
+
+test("compaction preserves system instructions and uses the newest summary", () => {
+  const events = toLog(["system.message", { text: "workspace instructions" }], user, start,
+    ["compaction.applied", { throughSeq: 3, summary: "obsolete" }],
+    ["compaction.applied", { throughSeq: 4, summary: "earlier work" }],
+    second, ["turn.start", { turnId: "t2", messageId: "u2" }]);
+  assert.deepEqual(deriveModelMessages(events), [
+    { role: "system", content: "workspace instructions" },
+    { role: "assistant", content: "earlier work" },
+    { role: "user", content: "next request" },
+  ]);
+});
+
+test("gate wording is localized and a late answer cannot clear another gate", () => {
+  const gate = ["gate.requested", { turnId: "t1", gateId: "plan", kind: "pptx_outline_gate",
+    question: { id: "plan", text: "Draft", allowFreeform: false, options: [{ id: "approve", label: "Begin" }] } }];
+  const task = projectUiTask(toLog(user, start, gate,
+    ["gate.resolved", { turnId: "t1", gateId: "different", answer: "yes" }]),
+    () => ({ text: "检查大纲", approve: "开始生成" }));
+  assert.equal(task.status, "awaiting-review");
+  assert.equal(task.question.text, "检查大纲");
+  assert.equal(task.question.options[0].label, "开始生成");
+  assert.equal(gate[1].question.text, "Draft");
+  const model = deriveModelMessages(toLog(user, start, gate,
+    ["gate.resolved", { turnId: "t1", gateId: "different", answer: "stale" }],
+    ["gate.resolved", { turnId: "t1", gateId: "plan", answer: "approved" }],
+    ["gate.resolved", { turnId: "t1", gateId: "plan", answer: "duplicate" }]));
+  assert.deepEqual(model.map(m => m.content), ["make a deck", "approved"]);
+});
+
+test("selections submitted with a message retain their file identity", () => {
+  const reference = { fileId: "d", label: "A1", text: "revenue" };
+  const events = toLog(["user.message", { ...user[1], reference }], start);
+  assert.deepEqual(projectUiTask(events).messages[0].reference, reference);
+  assert.deepEqual(deriveModelMessages(events)[0].reference, reference);
+});
+
+test("model and UI projections reject mixed session history", () => {
+  const events = toLog(user, start);
+  events[1].sessionId = "unexpected";
+  for (const fn of [projectUiTask, deriveModelMessages]) assert.throws(() => fn(events), /Mixed session/);
+});
+
+test("a redelivered message cannot replace the accepted prompt or schedule another paid turn", () => {
+  const events = toLog(user, start, ["turn.end", { turnId: "t1", outcome: "completed" }],
+    ["user.message", { messageId: "u1", text: "redelivered with different text" }]);
+  assert.equal(new SessionQueue([]).next(events, "live").reason, "empty");
+  assert.deepEqual(projectUiTask(events).messages.map(m => m.text), ["make a deck"]);
+  assert.deepEqual(deriveModelMessages(events).map(m => m.content), ["make a deck"]);
+});
+
+test("parallel image versions retain start order and the series stays active until all finish", () => {
+  const events = toLog(user,
+    ["turn.start", { turnId: "v1", documentType: "img", messageId: "u1" }],
+    ["turn.start", { turnId: "v2", documentType: "img", messageId: "u1" }],
+    ["turn.end", { turnId: "v2", outcome: "completed" }]);
+  const series = projectUiTask(events);
+  assert.equal(series.status, "writing");
+  assert.equal(series.outcome, undefined);
+  assert.deepEqual(series.image.runs, [
+    { taskId: "v1", status: "running", prompt: "make a deck" },
+    { taskId: "v2", status: "done", prompt: "make a deck" },
+  ]);
+  assert.deepEqual(series.history, []);
+  assert.equal(series.messages.length, 1);
+  const final = projectUiTask([...events, { ...events.at(-1), seq: 6, payload: { turnId: "v1", outcome: "failed", error: "image failed" } }]);
+  assert.equal(final.image.runs[0].error, "image failed");
+  assert.equal(final.status, "done");
+});
+
+test("N27-01 a review staging file cannot replace the public result during replay", () => {
+  const artifact = path => ["artifact.changed", { turnId: "t1", fileId: "d", path, name: "Brief.docx" }];
+  for (const privatePath of ["/desk/.officedex-proposal-123/Brief.docx", String.raw`D:\desk\.officedex-proposal-1\Brief.docx`]) {
+    assert.equal(projectUiTask(toLog(user, start, artifact(privatePath))).artifact, undefined);
+    assert.deepEqual(projectUiTask(toLog(user, start, artifact("/desk/Brief.docx"), artifact(privatePath))).artifact,
+      { path: "/desk/Brief.docx", name: "Brief.docx" });
+  }
+});
