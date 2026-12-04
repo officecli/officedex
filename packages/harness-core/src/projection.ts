@@ -188,6 +188,9 @@ export function projectUiTask(events: readonly SessionEvent[], labels?: GateLabe
       case "assistant.message":
         if (event.payload.text) messages.push({ id: `${task.id}:${event.seq}`, role: "agent", text: event.payload.text, createdAt: event.at });
         break;
+      case "turn.intervene":
+        messages.push({ id: `${task.id}:${event.seq}`, role: "user", text: event.payload.text, createdAt: event.at });
+        break;
       case "gate.requested": {
         task.question = displayQuestion(event, labels);
         const prompt = turnPrompts.get(task.id);

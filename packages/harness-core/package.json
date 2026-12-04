@@ -3,6 +3,11 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./agent-loop": "./src/agent-loop.ts",
+    "./waterfall": "./src/waterfall.ts",
+    "./session-agent": "./src/session-agent.ts",
+    "./compaction": "./src/compaction.ts",
+    "./spill": "./src/spill.ts",
     "./session-store": "./src/session-store.ts",
     "./session-disk": "./src/session-disk.ts",
     "./session-input": "./src/session-input.ts",

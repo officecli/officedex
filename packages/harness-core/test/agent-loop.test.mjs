@@ -1,0 +1,184 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { AgentLoop } from "../src/agent-loop.ts";
+import { deriveModelMessages, projectUiTask } from "../src/projection.ts";
+import { submitSessionInput } from "../src/session-input.ts";
+import { SessionStore } from "../src/session-store.ts";
+import { waterfall } from "../src/waterfall.ts";
+import { createSessionAgent } from "../src/session-agent.ts";
+
+function deferred() {
+  let resolve;
+  const promise = new Promise(done => { resolve = done; });
+  return { promise, resolve };
+}
+function fixture(services) {
+  let data = new Uint8Array();
+  const store = new SessionStore({ withLock: (_id, work) => work({
+    read: () => data, append: chunk => { data = Buffer.concat([data, chunk]); }, sync() {},
+  }) });
+  store.append("s", { type: "session.created", payload: { title: "test", folderId: "local" } });
+  const open = () => new AgentLoop(store, "s", { tools: new Map(), prepareContext: async e => deriveModelMessages(e),
+    storeResult: (_session, _id, text) => ({ text }), ...services });
+  const loop = open();
+  submitSessionInput(store, "s", { messageId: "m", text: "first" });
+  const start = () => loop.start("t", () => "docx");
+  return { loop, store, open, start, read: () => store.read("s") };
+}
+const call = (callId, name) => ({ callId, name, args: {} });
+
+test("all six waterfalls surround a claimed model/tool round including one explicitly retried request", async () => {
+  const order = [];
+  const stages = ["agent/pre-step", "agent/request", "agent/request-error", "tools/pre-execute", "tools/execute", "tools/post-execute"];
+  const hooks = Object.fromEntries(stages.map(name => [name, [async (_ctx, next) => {
+    order.push(name);
+    const value = await next();
+    return name === "agent/request-error" ? "retry" : value;
+  }]]));
+  let requests = 0;
+  const { start, read } = fixture({ hooks, tools: new Map([["read", { execute: async () => ({ text: "value" }) }]]),
+    model: async messages => {
+      assert.ok(read().some(e => e.type === "turn.start"));
+      if (++requests === 1) throw new Error("temporary");
+      if (requests === 2) return { text: "", calls: [call("c", "read")] };
+      assert.deepEqual(messages.at(-1), { role: "tool", callId: "c", content: "value" });
+      return { text: "done" };
+    } });
+  assert.equal(await start(), "completed");
+  assert.deepEqual(order, [stages[0], stages[1], stages[2], stages[1], ...stages.slice(3), ...stages.slice(0, 2)]);
+  assert.equal(read().find(e => e.type === "assistant.attempt").payload.outcome, "retry");
+});
+
+test("parallel-safe readers overlap, a writer is a barrier for readers on either side", { timeout: 3000 }, async () => {
+  const active = new Set();
+  const log = [];
+  const together = deferred();
+  function tool(parallelSafe) {
+    return { parallelSafe, async execute(call) {
+      active.add(call.callId);
+      log.push([...active]);
+      if (call.callId === "b") together.resolve();
+      if (call.callId === "a") await together.promise;
+      active.delete(call.callId);
+      return { text: call.callId };
+    } };
+  }
+  let n = 0;
+  const { start } = fixture({ tools: new Map([["r", tool(true)], ["w", tool(false)]]),
+    model: async () => n++ ? { text: "done" } : { text: "", calls: [call("a","r"), call("b","r"), call("c","w"), call("d","r")] } });
+  assert.equal(await start(), "completed");
+  assert.deepEqual(log, [["a"], ["a", "b"], ["c"], ["d"]]);
+});
+
+test("pause retains an in-flight answer and intervention gets the next model turn", async () => {
+  const started = deferred(), response = deferred();
+  const requests = [];
+  const { loop, start, read } = fixture({ model: async messages => {
+    requests.push(messages);
+    if (requests.length === 1) { started.resolve(); return response.promise; }
+    return { text: "revised" };
+  } });
+  const running = start();
+  await started.promise;
+  loop.intervene("t", "use the updated title");
+  loop.pause("t");
+  response.resolve({ text: "initial answer" });
+  assert.equal(await running, "paused");
+  assert.equal(projectUiTask(read()).status, "paused");
+  assert.equal(await loop.resume("t"), "completed");
+  assert.equal(requests.length, 2);
+  assert.ok(requests[1].some(m => m.role === "user" && m.content === "use the updated title"));
+  assert.ok(projectUiTask(read()).messages.some(m => m.role === "user" && m.text === "use the updated title"));
+});
+
+test("cancel aborts an outstanding request and discards its late completion", async () => {
+  const started = deferred(), response = deferred();
+  const { start, loop, read } = fixture({ model: async (_messages, { signal }) => {
+    started.resolve(signal); return response.promise;
+  } });
+  const running = start();
+  const signal = await started.promise;
+  loop.cancel("t");
+  assert.ok(signal.aborted);
+  response.resolve({ text: "late" });
+  assert.equal(await running, "stopped");
+  assert.deepEqual(read().filter(e => e.type === "assistant.message"), []);
+  assert.equal(projectUiTask(read()).outcome, "stopped");
+});
+
+for (const answer of ["approve", "decline"]) {
+  test(`gate survives reopen and honors ${answer} before writing`, async () => {
+    let writes = 0;
+    const { start, store, open, read } = fixture({
+      tools: new Map([["edit", {
+        approval: () => ({ kind: "edit_review", approveOption: "approve", question: {
+          id: "q", text: "Apply?", allowFreeform: false,
+          options: ["approve", "decline"].map(id => ({ id, label: id })),
+        } }),
+        execute: async () => { writes++; return { text: "saved" }; },
+      }]]),
+      model: async messages => messages.at(-1).role === "tool" || messages.some(m => m.role === "tool") ?
+        { text: "done" } : { text: "", calls: [call("edit-1", "edit")] },
+    });
+    assert.equal(await start(), "gate");
+    const reopened = open();
+    assert.equal(await reopened.resume("t"), "gate");
+    assert.equal(writes, 0);
+    const gate = projectUiTask(read()).question;
+    submitSessionInput(store, "s", { messageId: "reply", gateId: gate.id, text: "", optionId: answer });
+    assert.equal(await reopened.resume("t"), answer === "approve" ? "completed" : "rejected");
+    assert.equal(writes, answer === "approve" ? 1 : 0);
+  });
+}
+
+test("waterfall rejects a spent continuation without calling the provider twice", async () => {
+  let count = 0;
+  await assert.rejects(waterfall([async (_ctx, next) => { await next(); return next(); }], {}, async () => ++count), /already used/);
+  assert.equal(count, 1);
+});
+
+test("a user correction during a request supersedes its proposed write", async () => {
+  const started = deferred(), response = deferred();
+  let writes = 0;
+  let requests = 0;
+  const { start, loop } = fixture({
+    tools: new Map([["edit", { execute: async () => { writes++; return { text: "saved" }; } }]]),
+    model: async messages => {
+      if (++requests === 1) { started.resolve(); return response.promise; }
+      assert.ok(messages.some(m => m.role === "user" && m.content === "read only"));
+      return { text: "read only" };
+    },
+  });
+  const running = start();
+  await started.promise;
+  loop.intervene("t", "read only");
+  response.resolve({ text: "", calls: [call("c", "edit")] });
+  assert.equal(await running, "completed");
+  assert.equal(writes, 0);
+  assert.equal(requests, 2);
+});
+
+test("session agent persists compaction before contacting the provider; an impossible input budget prevents dispatch", async () => {
+  const { store, read } = fixture({});
+  store.append("s", { type: "system.message", payload: { text: "Keep formulas." } });
+  store.append("s", { type: "turn.start", payload: { messageId: "m", turnId: "previous" } });
+  store.append("s", { type: "assistant.message", payload: { turnId: "previous", text: "old".repeat(900) } });
+  store.append("s", { type: "turn.end", payload: { turnId: "previous", outcome: "completed" } });
+  const requests = [];
+  const make = tokenBudget => createSessionAgent(store, "s", {
+    tools: new Map(), async model(messages) {
+      assert.ok(read().some(e => e.type === "compaction.applied"));
+      requests.push(messages);
+      return { text: "done" };
+    },
+  }, { compaction: { tokenBudget, keepRecentTurns: 1 }, spill: { prepare() { throw new Error("unexpected"); } } });
+  const agent = make(160);
+  submitSessionInput(store, "s", { messageId: "m2", text: "next request" });
+  assert.equal(await agent.start("next", () => "docx"), "completed");
+  assert.equal(requests[0][0].content, "Keep formulas.");
+  const small = make(2);
+  submitSessionInput(store, "s", { messageId: "m3", text: "last request" });
+  assert.equal(await small.start("last", () => "docx"), "failed");
+  assert.equal(requests.length, 1);
+  assert.match(projectUiTask(read()).error, /input budget/);
+});
