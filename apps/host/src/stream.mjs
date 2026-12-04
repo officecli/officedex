@@ -167,7 +167,7 @@ export function attachStream(server, { authorizeRequest, validToken, readEvents,
               (Object.hasOwn(message, "sessionId") && message.sessionId !== request.sessionId)) {
             return socket.close(1008);
           }
-          // A request can reach several subscribers. Consume it before invoking the handler.
+          // Consume the request before invoking the handler so a duplicate result cannot settle it.
           forgetToolRequest(request);
           await onToolResult(result, request.sessionId);
           return;
@@ -216,6 +216,27 @@ export function attachStream(server, { authorizeRequest, validToken, readEvents,
       const global = message.type === "artifact.changed";
       const { sessionId } = message;
       if (message.type === "session.event" && message.event.sessionId !== sessionId) return;
+      if (message.type === "client_tool.request") {
+        let recipient;
+        for (const [socket, state] of clients) {
+          const sub = state.subscriptions.get(sessionId);
+          if (!sub || !state.authenticated || socket.readyState !== WebSocket.OPEN) continue;
+          if (recipient) throw new Error("Multiple editors are subscribed. Close the extra connections and try again.");
+          recipient = { socket, sub };
+        }
+        if (!recipient) throw new Error("No editor is subscribed to this session.");
+        const { socket, sub } = recipient;
+        if (sub.pending) throw new Error("The editor is still connecting to this session. Try again.");
+        const frame = encode(message);
+        try {
+          send(socket, sub, frame);
+          if (!frame.request.recipients.has(sub)) throw new Error("The editor request could not be delivered.");
+        } catch (error) {
+          forgetToolRequest(frame.request);
+          throw error;
+        }
+        return;
+      }
       let frame;
       for (const [socket, state] of clients) {
         if (!state.authenticated || socket.readyState !== WebSocket.OPEN) continue;

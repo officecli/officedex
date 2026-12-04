@@ -1,1 +1,7 @@
-{ "name": "@officedex/harness-tools", "private": true, "type": "module" }
+{
+  "name": "@officedex/harness-tools",
+  "private": true,
+  "type": "module",
+  "exports": { "./editor-requests": "./src/editor-requests.ts" },
+  "scripts": { "test": "node --experimental-strip-types --test test/*.test.mjs" }
+}

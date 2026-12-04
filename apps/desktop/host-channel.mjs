@@ -13,10 +13,12 @@ export function protectSecret(storage, method, value) {
   throw new Error("Unknown credential operation");
 }
 
-export async function connectHost(supervisor, entry, userData, storage, onExit) {
+export async function connectHost(supervisor, entry, userData, storage, onExit, { currentVersion } = {}) {
   const token = randomBytes(32).toString("hex");
   const credentials = createCredentialStore(userData, storage);
-  const { child, bootstrapSent, stop } = supervisor.launchHost(entry, { type: "host:bootstrap", HOST_AUTH_TOKEN: token, userData });
+  const { child, bootstrapSent, stop } = supervisor.launchHost(entry, {
+    type: "host:bootstrap", HOST_AUTH_TOKEN: token, userData, currentVersion,
+  });
   if (onExit) child.once("exit", onExit);
   const ready = new Promise((resolve, reject) => {
     const timer = setTimeout(() => finish(new Error("Host startup timed out")), 30000);

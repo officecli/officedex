@@ -19,6 +19,46 @@ test("concurrent commands on a document consume only their own receipts", async 
   assert.equal(port.listenerCount("close"), 0);
 });
 
+test("desktop checks agent commands before posting to the editor port", async () => {
+  const port = new EventEmitter();
+  const messages = [];
+  port.postMessage = message => messages.push(message);
+  const command = { method: "agent.exec", callId: "checked", tool: "presentation.runScript" };
+  for (const fields of [
+    { args: { script: "arbitrary source" } },
+    { args: {}, tool: "sheet.eval" },
+    { args: {}, callId: "", tool: "presentation.snapshot" },
+    { args: { path: "/tmp/example" }, tool: "presentation.snapshot" },
+  ]) await assert.rejects(editorCommand(port, { ...command, ...fields }), /Invalid editor tool/);
+  assert.deepEqual(messages, []);
+  const args = { operations: [{ op: "addTextBox", slide: 0, text: "Text" }] };
+  const pending = editorCommand(port, { ...command, args, extra: "ignored", toolAccess: "read" });
+  const [{ id, ...forwarded }] = messages;
+  assert.deepEqual(forwarded, { ...command, args, toolAccess: "edit" });
+  port.emit("message", { data: { id, ok: true, result: { noChanges: false } } });
+  assert.deepEqual(await pending, { noChanges: false });
+});
+
+test("a dispatched mutation timeout disables agent writes on its port and still permits inspection", async () => {
+  const port = new EventEmitter();
+  const messages = [];
+  port.postMessage = message => messages.push(message);
+  const mutation = { method: "agent.exec", callId: "first", tool: "presentation.undo", args: {} };
+  const first = await editorCommand(port, mutation, 1);
+  assert.equal(first.uncertain, true);
+  assert.equal(first.retryable, false);
+  assert.deepEqual(await editorCommand(port, { ...mutation, callId: "retry" }), first);
+  assert.equal(messages.length, 1);
+  const read = editorCommand(port, { ...mutation, callId: "read", tool: "presentation.inspect" });
+  assert.equal(messages[1].toolAccess, "read");
+  port.emit("message", { data: { id: messages[1].id, ok: true, result: { slides: [] } } });
+  assert.deepEqual(await read, { slides: [] });
+  const workbookRead = editorCommand(port, { ...mutation, callId: "workbook-read", tool: "workbook.snapshot" });
+  assert.equal(messages[2].toolAccess, "read");
+  port.emit("message", { data: { id: messages[2].id, ok: true } });
+  await workbookRead;
+});
+
 test("disconnection and timeout reject and detach pending document commands", async () => {
   const port = new EventEmitter();
   port.postMessage = () => {};
@@ -37,10 +77,14 @@ test("disk writes can acknowledge after the ordinary command deadline", async t 
   port.postMessage = data => messages.push(data);
   const save = editorCommand(port, { method: "saveIntent" });
   const copy = editorCommand(port, { method: "exportCopy" });
+  const workbookSave = editorCommand(port, { method: "agent.exec", tool: "workbook.save", args: {}, callId: "save-sheet" });
   const ordinary = assert.rejects(editorCommand(port, { method: "resolveSelection" }), /timed out/);
+  assert.equal(messages[2].toolAccess, "save");
   t.mock.timers.tick(61000);
   await ordinary;
   for (const { id } of messages.slice(0, 2)) port.emit("message", { data: { id, ok: true, result: { complete: true } } });
+  port.emit("message", { data: { id: messages[2].id, ok: true, result: { saved: true } } });
+  assert.deepEqual(await workbookSave, { saved: true });
   assert.deepEqual(await Promise.all([save, copy]), [{ complete: true }, { complete: true }]);
   assert.equal(port.listenerCount("message"), 0);
 });

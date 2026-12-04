@@ -10,7 +10,7 @@ import { createSettingsService } from "../../services/settings";
 import { createHostDesktopServices } from "../../services/hostDesktopServices";
 import { createHostAccount } from "../../services/hostAccount";
 import { createHostUpdate } from "../../services/hostUpdate";
-import { createHostSessionReader } from "../../services/hostSessions";
+import { withHostSessions } from "../../services/hostSessions";
 
 /**
  * Picks the `UiPort` implementation for this page.
@@ -50,7 +50,7 @@ export function createShellPort(): UiPort {
     const readImage = host.readImage;
     return {
       ...port, ...library, ...desktop, preferences,
-      agent: { ...port.agent, ...createHostSessionReader(request) },
+      agent: withHostSessions(request, port.agent),
       files: { ...library.files, listDrafts: host.listDrafts ?? library.files.listDrafts,
         restoreDraftCopy: host.restoreDraft ? async id => (await library.files.openDropped(await host.restoreDraft!(id))).id
           : library.files.restoreDraftCopy },

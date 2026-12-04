@@ -1,4 +1,4 @@
-import type { KitViewEvent, KitViewPort, KitViewSession, ToolbarMode } from "@officedex/contracts/editor-bridge";
+import { isReadOnlyEditorTool, type KitViewEvent, type KitViewPort, type KitViewSession, type ToolbarMode } from "@officedex/contracts/editor-bridge";
 import { describeFailure } from "@officedex/contracts/fileFailure";
 import type { FileMeta, ImagePort } from "../shared/uiPort";
 import type { CanvasAdapter, CanvasSelection, CanvasShowOptions, CanvasZoom } from "../shell/editor/canvasContract";
@@ -238,6 +238,46 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
       const result = await editor.command(view.session.sessionId, { id: crypto.randomUUID(), method: "resolveSelection" });
       if (active !== view || view.preview || !view.ready || !view.selection || view.revision !== revision || !result || typeof result !== "object") return null;
       return { ...view.selection, text: "text" in result && typeof result.text === "string" ? result.text : "" };
+    },
+    async executeClientTool(fileId, callId, operation) {
+      const view = target(fileId);
+      if (!editor || !view.session || view.preview) throw new Error("Editable document unavailable");
+      const session = view.session;
+      const result = await editor.command(session.sessionId, {
+        id: crypto.randomUUID(), method: "agent.exec", callId, ...operation,
+      });
+      if (isReadOnlyEditorTool(operation.tool)) return result;
+      if (result && typeof result === "object" &&
+          "uncertain" in result && result.uncertain === true &&
+          "retryable" in result && result.retryable === false &&
+          "reason" in result && typeof result.reason === "string") return result;
+      if (operation.tool === "workbook.save") {
+        if (result && typeof result === "object" && "saved" in result) {
+          if (result.saved === true) return { saved: true };
+          if (result.saved === false && "editorChanged" in result && result.editorChanged === true &&
+              "reason" in result && typeof result.reason === "string") return result;
+        }
+        throw new Error("The workbook did not confirm the save");
+      }
+      if (result && typeof result === "object" && "noChanges" in result && result.noChanges === true) {
+        return { applied: 0, noChanges: true };
+      }
+      if (!result || typeof result !== "object" || !("noChanges" in result) || result.noChanges !== false) {
+        throw new Error("The editor did not confirm whether the document changed");
+      }
+      // A tab switch does not transfer an outstanding edit to the newly active document.
+      if (views.get(fileId) !== view || view.session !== session || !view.ready) {
+        return { saved: false, editorChanged: true, reason: "The edited document closed before saving." };
+      }
+      try {
+        const saved = await editor.command(session.sessionId, { id: crypto.randomUUID(), method: "saveIntent" });
+        if (saved && typeof saved === "object" && "complete" in saved && saved.complete === true) {
+          return { result, saved: true };
+        }
+      } catch {
+        // Keep private filesystem errors off the conversation stream.
+      }
+      return { saved: false, editorChanged: true, reason: "The editor changed the document, but saving was not confirmed." };
     },
     async save(fileId) {
       const view = target(fileId);

@@ -4,6 +4,8 @@ import { createLibrary } from "./src/library.mjs";
 import { createSessions } from "./src/sessions.mjs";
 import { createTemplates } from "./src/templates.mjs";
 import { createFileGrants } from "./src/file-grants.mjs";
+import { createHostModel } from "./src/hosted-model.mjs";
+import { createUpdates } from "./src/updates.mjs";
 
 let gateway;
 const resources = [];
@@ -31,13 +33,25 @@ process.once("message", async boot => {
     resources.push(library);
     const templates = createTemplates(boot.userData, grants);
     resources.push(templates);
-    const sessions = createSessions(boot.userData, { onEvent: event =>
-      gateway?.publish({ type: "session.event", sessionId: event.sessionId, event }) });
+    const updates = createUpdates(boot.userData, { currentVersion: boot.currentVersion });
+    const sessions = createSessions(boot.userData, {
+      onEvent: event => gateway?.publish({ type: "session.event", sessionId: event.sessionId, event }),
+      publish: request => gateway.publish(request),
+      complete: createHostModel(),
+      async findFile(id) {
+        try {
+          const response = await library.route({ method: "GET", pathname: `/v1/files/${encodeURIComponent(id)}` });
+          return response?.status === 200 ? response.body : undefined;
+        } catch (error) {
+          if (![400, 404].includes(error.status)) throw error;
+        }
+      },
+    });
     resources.push(sessions);
     if (closing) return;
     gateway = await startGateway({ token: boot.HOST_AUTH_TOKEN,
-      routes: [library, templates, sessions].map(service => request => service.route(request)),
-      readEvents: id => sessions.readEvents(id) });
+      routes: [library, templates, sessions, updates].map(service => request => service.route(request)),
+      readEvents: sessions.readEvents, onToolResult: sessions.receiveToolResult });
     if (closing) { await gateway.close(); return; }
     process.send({ type: "host:ready", port: gateway.port });
   } catch {

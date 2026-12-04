@@ -6,6 +6,8 @@ import { AccountPage } from "./account/AccountPage";
 import { useAccount } from "./account/useAccount";
 import { AgentProvider, useAgent } from "./agent/AgentContext";
 import { AttentionBorder } from "./agent/AttentionBorder";
+import { useHostEditorTools } from "./agent/useHostEditorTools";
+import type { HostConnection } from "../services/hostHttp";
 import { useCanvas } from "./canvas/CanvasContext";
 import { useCanvasSelection } from "./canvas/SelectionContext";
 import { useCanvasDirty } from "./canvas/useCanvasDirty";
@@ -80,17 +82,17 @@ import "./styles/typography.css";
  * trip to Home, Assets or Settings: the page is drawn in the same column and
  * the host is hidden, not removed.
  */
-export function App() {
+export function App({ hostConnection }: { hostConnection?: () => Promise<HostConnection> } = {}) {
   return (
     <AgentProvider>
-      <Workspace />
+      <Workspace hostConnection={hostConnection} />
     </AgentProvider>
   );
 }
 
-function Workspace() {
+function Workspace({ hostConnection }: { hostConnection?: () => Promise<HostConnection> }) {
   const t = useT();
-  const { state, dispatch, activeFile, loaded } = useShell();
+  const { state, dispatch, activeFile, loaded, scope } = useShell();
   const canvas = useCanvas();
   const agent = useAgent();
   const reduceMotion = useReduceMotion();
@@ -109,6 +111,8 @@ function Workspace() {
   const [newAnchor, setNewAnchor] = useState<HTMLElement | null>(null);
   const [featureFlyout, setFeatureFlyout] = useState(false);
 
+  useHostEditorTools(hostConnection, scope.kind === "conversation" ? scope.conversationId : null,
+    workspaceClosed(state) || state.demo ? null : activeFile, canvas);
   useCanvasDirty(canvas, activeFile?.id ?? null);
   useDocumentDraft(canvas, agent.task, activeFile?.id ?? null, agent.applySuggestion);
   useKeyboardShortcuts({ onNew: () => openNew(null), enabled: !setupVisible });

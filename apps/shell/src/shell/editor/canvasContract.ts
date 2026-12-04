@@ -228,6 +228,9 @@ export interface CanvasShowOptions {
 }
 
 export interface CanvasAdapter {
+  executeClientTool?(
+    targetFileId: string, callId: string, operation: import("@officedex/contracts/editor-bridge").EditorClientTool,
+  ): Promise<unknown>;
   /** Called once, with the persistent host element. */
   mount(host: HTMLElement): void | Promise<void>;
   /** The visible file changed, or became visible again after Home. */

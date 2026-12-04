@@ -9,6 +9,7 @@ import { createFakePort, type FakePortOptions } from "../port/fake/createFakePor
 import type { UiPort } from "../../shared/uiPort";
 import { ShellProvider, useShell } from "../state/ShellContext";
 import type { ShellAction, ShellState } from "../state/shellReducer";
+import type { HostConnection } from "../../services/hostHttp";
 
 interface ShellHarness {
   view: RenderResult;
@@ -33,6 +34,8 @@ export interface RenderShellOptions extends FakePortOptions {
    * gets, and what every test that is not about the canvas should use.
    */
   canvas?: CanvasAdapter | null;
+  hostConnection?: () => Promise<HostConnection>;
+  wrapAgent?: (agent: UiPort["agent"]) => UiPort["agent"];
   /**
    * Leave localStorage alone. The default clears it so each test starts on
    * Home; pass this when the test itself is about restoring persisted chrome.
@@ -47,7 +50,7 @@ export interface RenderShellOptions extends FakePortOptions {
  * anything the production entry does not already exercise.
  */
 export async function renderShell(options: RenderShellOptions = {}): Promise<ShellHarness> {
-  const { fastAgent, canvas = null, keepStorage = false, ...portOptions } = options;
+  const { fastAgent, canvas = null, keepStorage = false, hostConnection, wrapAgent, ...portOptions } = options;
   if (!keepStorage) localStorage.clear();
   const port = createFakePort(
     fastAgent
@@ -58,6 +61,7 @@ export async function renderShell(options: RenderShellOptions = {}): Promise<She
         }
       : portOptions,
   );
+  if (wrapAgent) port.agent = wrapAgent(port.agent);
   let captured: { state: ShellState; dispatch: (action: ShellAction) => void } | null = null;
 
   function Probe() {
@@ -72,7 +76,7 @@ export async function renderShell(options: RenderShellOptions = {}): Promise<She
         <SelectionProvider>
           <ShellProvider>
             <Probe />
-            <App />
+            <App hostConnection={hostConnection} />
           </ShellProvider>
         </SelectionProvider>
       </CanvasProvider>

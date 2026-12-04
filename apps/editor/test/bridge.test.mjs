@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
-import { EditQueue, EditorAgentBridge, mediaBuffer, toolbarOptions } from "../mount.mjs";
+import { AgentMutationGuard, EditQueue, EditorAgentBridge, mediaBuffer, toolbarOptions } from "../mount.mjs";
 
 test("uploads from a remounted sheet accept foreign buffers and isolate subviews", () => {
   const bytes = runInNewContext("Uint8Array.from([1,2,3,4])");
@@ -29,6 +29,102 @@ test("an unacknowledged change requires reopening before further writes", async 
   await assert.rejects(queue.apply("dependent"), /Reopen/);
   await assert.rejects(queue.save(), /Reopen/);
   assert.deepEqual(calls, ["apply"]);
+});
+
+test("the change queue can wait for a delayed Sheet notification before draining it", async () => {
+  const ack = Promise.withResolvers();
+  const queue = new EditQueue(() => ack.promise);
+  const change = queue.waitForChange(queue.revision);
+  const applied = queue.apply("delayed");
+  await change;
+  assert.equal(queue.revision, 1);
+  ack.resolve();
+  await queue.drain();
+  await applied;
+  await queue.waitForChange(queue.revision, 1);
+  assert.equal(queue.revision, 1);
+});
+
+test("a timed-out mutation returns uncertainty and blocks further agent writes after a late change", async () => {
+  const queue = new EditQueue(async () => {});
+  const guard = new AgentMutationGuard();
+  let writes = 0;
+  const bridge = { execute(_command, start) { start(); writes++; return { noChanges: false }; }, prepare() {} };
+  const wait = { get revision() { return queue.revision; },
+    waitForChange: revision => queue.waitForChange(revision, 1), drain: () => queue.drain() };
+  const first = await guard.run(bridge, wait, {});
+  assert.equal(first.uncertain, true);
+  assert.equal(first.retryable, false);
+  assert.equal(first.noChanges, undefined);
+  await queue.apply("late acknowledgement");
+  assert.deepEqual(await guard.run(bridge, wait, {}), first);
+  assert.equal(writes, 1);
+});
+
+test("a preflight rejection or proven no-op leaves later edits available", async () => {
+  const queue = new EditQueue(async () => {});
+  const guard = new AgentMutationGuard();
+  const bridge = { execute(command, start) {
+    if (command === "stale") throw new Error("stale target");
+    if (command === "same") return { noChanges: true };
+    start();
+    void queue.apply("write");
+    return { noChanges: false };
+  }, prepare() {} };
+  await assert.rejects(guard.run(bridge, queue, "stale"), /stale target/);
+  assert.deepEqual(await guard.run(bridge, queue, "same"), { noChanges: true });
+  assert.deepEqual(await guard.run(bridge, queue, "write"), { noChanges: false });
+});
+
+test("a Sheet row edit that applies and then throws blocks replay of the same edit", async () => {
+  const queue = new EditQueue(async () => {});
+  const guard = new AgentMutationGuard();
+  let inserts = 0;
+  const sheet = { rowCount: 20, addRows(index, count, direction) {
+    assert.deepEqual([index, count, direction], [5, 2, "up"]);
+    inserts++;
+    this.rowCount += count;
+    void queue.apply("rows inserted");
+    throw new Error("SDK threw after inserting rows");
+  } };
+  const bridge = new EditorAgentBridge({ suite: "sheet", api: { sheet: { activeSheet: sheet } } }, assert.fail, assert.fail);
+  const command = { method: "agent.exec", tool: "sheet.editRows", args: { action: "insert", index: 5, count: 2 } };
+  const failure = await guard.run(bridge, queue, command);
+  await queue.drain();
+  assert.equal(failure.uncertain, true);
+  assert.equal(failure.retryable, false);
+  assert.deepEqual(await guard.run(bridge, queue, command), failure);
+  assert.equal(inserts, 1);
+  assert.equal(sheet.rowCount, 22);
+});
+
+test("Sheet layout no-ops require a confirmed setting on the same worksheet revision", async () => {
+  const queue = new EditQueue(async () => {});
+  const guard = new AgentMutationGuard();
+  const calls = [];
+  const worksheet = id => ({
+    id, rowCount: 40, columnCount: 20,
+    setColumnsWidth(widths) { calls.push([id, widths]); return queue.apply("width"); },
+    setFrozenRowCount(count) { calls.push([id, count]); return queue.apply("freeze"); },
+  });
+  const api = { activeSheet: worksheet("one") };
+  const mount = () => new EditorAgentBridge({ suite: "sheet", api: { sheet: api }, prepare() {},
+    getUndoRedoState: () => ({ canUndo: false, canRedo: false }), getZoom: () => 100,
+  }, async () => {}, assert.fail);
+  let bridge = mount();
+  const execute = (tool, args) => guard.run(bridge, queue, { method: "agent.exec", tool, args });
+  const columns = [{ column: 0, width: 150 }, { column: 2, width: 128 }];
+  assert.deepEqual(await execute("sheet.setColumnsWidth", { columns }), { noChanges: false });
+  assert.deepEqual(await execute("sheet.setColumnsWidth", { columns: [...columns].reverse() }), { noChanges: true });
+  await queue.apply("manual layout change");
+  assert.deepEqual(await execute("sheet.setColumnsWidth", { columns }), { noChanges: false });
+  assert.deepEqual(await execute("sheet.setFrozenRowCount", { count: 0 }), { noChanges: false });
+  assert.deepEqual(await execute("sheet.setFrozenRowCount", { count: 0 }), { noChanges: true });
+  api.activeSheet = worksheet("two");
+  assert.deepEqual(await execute("sheet.setFrozenRowCount", { count: 0 }), { noChanges: false });
+  bridge = mount();
+  assert.deepEqual(await execute("sheet.setFrozenRowCount", { count: 0 }), { noChanges: false });
+  assert.deepEqual(calls, [["one", columns], ["one", columns], ["one", 0], ["two", 0], ["two", 0]]);
 });
 
 test("save waits for pending edits and reports clean only for the acknowledged revision", async () => {
@@ -102,15 +198,91 @@ test("a change emitted during sheet prepare reports dirty after the editor unloc
 test("sheet tools use the active worksheet and reject mixed-width data", async () => {
   let output;
   const editor = { suite: "sheet", api: { sheet: { activeSheet: {
-    getRange(range) { return { setData(data) { output = { range, data }; } }; },
+    rowCount: 100, columnCount: 20,
+    getRange(range) { return {
+      getData: () => output?.data.map(row => row.map(({ value }) => ({ value: { type: "primitive", value } }))) ?? [],
+      setData(data) { output = { range, data }; },
+    }; },
   } } } };
   const bridge = new EditorAgentBridge(editor, assert.fail, assert.fail);
   const data = [[{ value: "Item" }, { value: 12 }]];
   const args = { row: 3, column: 1, data };
-  await bridge.execute({ method: "agent.exec", tool: "sheet.setData", args });
+  assert.deepEqual(await bridge.execute({ method: "agent.exec", tool: "sheet.setData", args }), { noChanges: false });
   assert.deepEqual(output, { range: { type: "cells", row: 3, column: 1, rowCount: 1, columnCount: 2 }, data });
+  assert.deepEqual(await bridge.execute({ method: "agent.exec", tool: "sheet.setData", args }), { noChanges: true });
   await assert.rejects(bridge.execute({ method: "agent.exec", tool: "sheet.setData", args: { ...args, data: [...data, []] } }));
   await assert.rejects(bridge.execute({ method: "agent.exec", tool: "word.replaceSelection", args: { text: "wrong suite" } }));
+  await assert.rejects(bridge.execute({ method: "agent.exec", tool: "sheet.setData",
+    args: { ...args, column: 19 } }), /out of bounds/);
+});
+
+test("Word exact replacement rejects ambiguity and returns noChanges for a miss or stale selection", async () => {
+  const writes = [];
+  const range = text => ({ text, load() {}, insertText(...args) { writes.push(args); } });
+  const body = { text: "", load() {}, getSubrange(start, length) {
+    assert.equal(start, 2);
+    return range([...this.text].slice(start, start + length).join(""));
+  } };
+  const document = {
+    getSelection: () => range("current"),
+    body: { getRange: () => body },
+  };
+  const editor = { suite: "document", api: { writer: { Word: { run: fn => fn({ document, async sync() {} }) } } } };
+  const bridge = new EditorAgentBridge(editor, assert.fail, assert.fail);
+  const exact = { method: "agent.exec", tool: "word.replaceExact", args: { find: "Original", text: "New" } };
+  body.text = "original";
+  assert.deepEqual(await bridge.execute(exact), { noChanges: true });
+  body.text = "Original and Original";
+  await assert.rejects(bridge.execute(exact), /ambiguous/);
+  assert.deepEqual(await bridge.execute({ method: "agent.exec", tool: "word.replaceSelection",
+    args: { text: "New", expectedText: "stale" } }), { noChanges: true });
+  assert.deepEqual(writes, []);
+  body.text = "\u{1F680} Original";
+  assert.deepEqual(await bridge.execute(exact), { noChanges: false });
+  assert.deepEqual(writes, [["New", "Replace"]]);
+});
+
+test("PPT script validates every operation and slide before sending any writes", async () => {
+  const writes = [];
+  const slides = { items: [{ id: "1" }], load() {},
+    getItemAt: index => ({ shapes: { addTextBox: text => writes.push([index, text]) } }) };
+  const editor = { suite: "presentation", api: { presentation: {
+    getJsApi: () => ({ PowerPoint: { run: fn => fn({ presentation: { slides }, async sync() {} }) } }),
+  } } };
+  const bridge = new EditorAgentBridge(editor, assert.fail, assert.fail);
+  const exec = second => bridge.execute({ method: "agent.exec", tool: "presentation.runScript",
+    args: { operations: [{ op: "addTextBox", slide: 0, text: "First" }, second] } });
+  await assert.rejects(exec({ op: "eval", slide: 0, text: "payload" }), /Invalid Presentation operations/);
+  await assert.rejects(exec({ op: "addTextBox", slide: 1, text: "missing slide" }), /out of bounds/);
+  assert.deepEqual(writes, []);
+  assert.deepEqual(await exec({ op: "addTextBox", slide: 0, text: "Second" }), { noChanges: false });
+  assert.deepEqual(writes, [[0, "First"], [0, "Second"]]);
+});
+
+test("PPT inspection reports truncation relative to the requested slides or shapes", async () => {
+  const collection = items => ({ items, load() {} });
+  const shapes = Array.from({ length: 33 }, (_, index) => ({
+    id: `shape-${index}`, name: "Shape", type: "Picture", left: 1, top: 2, width: 3, height: 4,
+  }));
+  const slides = Array.from({ length: 9 }, (_, index) => ({
+    id: `slide-${index}`, index, shapes: collection(index === 1 ? shapes : shapes.slice(0, 1)),
+  }));
+  const presentation = {
+    slides: collection(slides), getSelectedSlides: () => collection([]), getSelectedShapes: () => collection([]),
+  };
+  const editor = { suite: "presentation", api: { presentation: {
+    getJsApi: () => ({ PowerPoint: { run: fn => fn({ presentation, async sync() {} }) } }),
+  } } };
+  const bridge = new EditorAgentBridge(editor, assert.fail, assert.fail);
+  const inspect = args => bridge.execute({ method: "agent.exec", tool: "presentation.inspect", args });
+  assert.equal((await inspect({})).truncated, true);
+  const single = await inspect({ slideId: "slide-0" });
+  assert.equal(single.slideCount, 9);
+  assert.equal(single.truncated, false);
+  assert.equal((await inspect({ slideId: "slide-1" })).truncated, true);
+  const shape = await inspect({ slideId: "slide-1", shapeId: "shape-32" });
+  assert.equal(shape.truncated, false);
+  assert.equal(shape.slides[0].shapes[0].id, "shape-32");
 });
 
 test("toolbar modes use the documented SDK feature options", () => {

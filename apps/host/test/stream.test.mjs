@@ -271,7 +271,29 @@ test("rejects replies after unsubscribe and resubscribe on the same socket", { t
   assert.deepEqual(results, []);
 });
 
-test("consumes a request once across subscribers even while the handler awaits", { timeout: 5_000 }, async t => {
+test("refuses ambiguous editor recipients while preserving replay and non-tool fanout", { timeout: 5_000 }, async t => {
+  const replay = stored(event("deck", 1));
+  const { base, publish } = await setup(t, { readEvents: () => [replay.event] });
+  const edit = { ...toolRequest("write"), tool: "presentation.addTextBox", args: { slide: 0, text: "New" } };
+  assert.throws(() => publish(edit), /No editor is subscribed/);
+  const clients = await Promise.all(Array.from({ length: 2 }, () => connect(base, ["officedex", token])));
+  for (const client of clients) subscribe(client.ws, "deck");
+  await Promise.all(clients.map(client => waitForMessages(client, 1)));
+  assert.throws(() => publish(edit), /Multiple editors are subscribed/);
+  const live = stored(event("deck", 2));
+  publish(live);
+  await Promise.all(clients.map(client => waitForMessages(client, 2)));
+  for (const client of clients) assert.deepEqual(client.messages, [replay, live]);
+
+  send(clients[1].ws, { type: "session.unsubscribe", sessionId: "deck" });
+  await roundTrip(clients[1].ws);
+  publish(edit);
+  await waitForMessages(clients[0], 3);
+  assert.deepEqual(clients[0].messages, [replay, live, edit]);
+  assert.deepEqual(clients[1].messages, [replay, live]);
+});
+
+test("consumes a request once even while the handler awaits", { timeout: 5_000 }, async t => {
   const handled = Promise.withResolvers();
   const finish = Promise.withResolvers();
   const results = [];
@@ -282,23 +304,23 @@ test("consumes a request once across subscribers even while the handler awaits",
       await finish.promise;
     },
   });
-  const clients = await Promise.all(Array.from({ length: 2 }, () => connect(base, ["officedex", token])));
-  for (const { ws } of clients) subscribe(ws, "deck");
-  await Promise.all(clients.map(({ ws }) => roundTrip(ws)));
+  const client = await connect(base, ["officedex", token]);
+  subscribe(client.ws, "deck");
+  await roundTrip(client.ws);
   publish(toolRequest("call"));
-  await Promise.all(clients.map(client => waitForMessages(client, 1)));
+  await waitForMessages(client, 1);
   const result = toolResult("call");
-  send(clients[0].ws, result);
+  send(client.ws, result);
   try {
     await handled.promise;
-    await Promise.all(clients.map(({ ws }) => expectPolicyClose(ws, result)));
+    await expectPolicyClose(client.ws, result);
     assert.deepEqual(results, [result]);
   } finally {
     finish.resolve();
   }
 });
 
-test("rejects results for requests still waiting behind replay", { timeout: 5_000 }, async t => {
+test("refuses to dispatch editor commands until the subscriber finishes replay", { timeout: 5_000 }, async t => {
   const snapshot = Promise.withResolvers();
   const results = [];
   const { base, publish } = await setup(t, {
@@ -308,7 +330,7 @@ test("rejects results for requests still waiting behind replay", { timeout: 5_00
   const { ws, messages } = await connect(base, ["officedex", token]);
   subscribe(ws, "deck");
   await roundTrip(ws);
-  publish(toolRequest("queued"));
+  assert.throws(() => publish(toolRequest("queued")), /still connecting/);
   await expectPolicyClose(ws, toolResult("queued"));
   snapshot.resolve([]);
   assert.deepEqual(messages, []);

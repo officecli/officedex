@@ -1,3 +1,5 @@
+import { executeWorkbookTool } from "./sheet-workbook-executor.mjs";
+
 const parentOrigin = "https://workspace.officedex.local";
 const sessionId = new URLSearchParams(globalThis.location?.search).get("session");
 let documentPort;
@@ -71,6 +73,305 @@ export function toolbarOptions(mode, suite, catalog) {
   return { features: { undo: { hidden: true }, redo: { hidden: true } } };
 }
 
+const unchanged = () => ({ noChanges: true });
+const changed = () => ({ noChanges: false });
+const uncertainEdit = () => ({
+  uncertain: true,
+  retryable: false,
+  reason: "The edit may have changed the document. Inspect it and reopen the editor before making another agent edit.",
+});
+class UnconfirmedEditorMutation extends Error {}
+const editablePresentationShapes = new Set(["TextBox", "Placeholder", "GeometricShape"]);
+
+function sheetRange(sheet, bounds) {
+  if (bounds.row + bounds.rowCount > sheet.rowCount || bounds.column + bounds.columnCount > sheet.columnCount) {
+    throw new Error("Worksheet range is out of bounds");
+  }
+  const range = sheet.getRange({ type: "cells", ...bounds });
+  if (!range) throw new Error("Invalid worksheet range");
+  return range;
+}
+
+function sheetSnapshot(sheet, bounds, limit = 10_000) {
+  if (!bounds) return { sheetId: sheet.id, sheetName: sheet.name, range: null, data: [], truncated: false };
+  const { row, column, rowCount, columnCount, address } = bounds;
+  const columns = Math.min(columnCount, limit);
+  const rows = Math.min(rowCount, Math.floor(limit / columns));
+  const sample = sheetRange(sheet, { row, column, rowCount: rows, columnCount: columns });
+  return { sheetId: sheet.id, sheetName: sheet.name,
+    range: { row, column, rowCount, columnCount, address: address ?? sample.address },
+    data: sample.getData(), truncated: rows !== rowCount || columns !== columnCount };
+}
+
+async function imageFile({ mime, dataBase64 }, ownerWindow) {
+  const extensions = { "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif" };
+  const extension = Object.hasOwn(extensions, mime) ? extensions[mime] : undefined;
+  if (!extension || typeof dataBase64 !== "string" || dataBase64.length > 5_592_408) throw new Error("Invalid sheet image");
+  const bytes = Uint8Array.from(atob(dataBase64), c => c.charCodeAt(0));
+  const startsWith = signature => signature.every((byte, index) => bytes[index] === byte);
+  const correctFormat = extension === "png" ? startsWith([137, 80, 78, 71, 13, 10, 26, 10]) :
+    extension === "jpg" ? startsWith([255, 216, 255]) :
+    startsWith([71, 73, 70, 56, 55, 97]) || startsWith([71, 73, 70, 56, 57, 97]);
+  if (!correctFormat || bytes.length > 4 * 1024 * 1024) throw new Error("Image bytes do not match the supported image format");
+  const file = new ownerWindow.File([bytes], `officedex-${crypto.randomUUID()}.${extension}`, { type: mime });
+  const bitmap = await ownerWindow.createImageBitmap(file);
+  bitmap.close();
+  return file;
+}
+
+async function editWord(word, tool, { find, text, expectedText }, markMutation) {
+  const didChange = await word.run(async context => {
+    let range;
+    if (tool === "word.replaceExact") {
+      if (typeof find !== "string" || find.length === 0 || find.length > 255) throw new Error("Invalid exact Word search text");
+      const body = context.document.body.getRange("Content");
+      body.load("text");
+      await context.sync();
+      const start = body.text.indexOf(find);
+      if (start === -1) return false;
+      if (body.text.indexOf(find, start + 1) !== -1) throw new Error("Exact Word text is ambiguous. Select the intended occurrence.");
+      if (find === text) return false;
+      // Writer's public subrange offsets count code points, while indexOf counts UTF-16 units.
+      range = body.getSubrange([...body.text.slice(0, start)].length, [...find].length);
+      range.load("text");
+      await context.sync();
+      if (range.text !== find) throw new Error("Word could not verify the exact replacement range");
+    } else {
+      range = context.document.getSelection();
+      range.load("text");
+      await context.sync();
+      if (expectedText !== undefined && range.text !== expectedText) return false;
+    }
+    if (range.text === text || (!range.text && text === "")) return false;
+    markMutation();
+    range.insertText(text, "Replace");
+    await context.sync();
+    return true;
+  });
+  return { noChanges: !didChange };
+}
+
+async function inspectPresentation(api, { slideId, shapeId, slideOffset = 0, shapeOffset = 0 }) {
+  return api.getJsApi().PowerPoint.run(async context => {
+    const presentation = context.presentation;
+    const slides = presentation.slides;
+    const selectedSlides = presentation.getSelectedSlides();
+    const selectedShapes = presentation.getSelectedShapes();
+    slides.load("items/id,index");
+    selectedSlides.load("items/id");
+    selectedShapes.load("items/id,name,type");
+    await context.sync();
+    const targetSlides = slideId === undefined ? slides.items.slice(slideOffset, slideOffset + 8) :
+      slides.items.filter(slide => slide.id === slideId);
+    if (slideId !== undefined && !targetSlides.length) throw new Error("Slide ID is no longer present");
+    if (slideOffset > 0 && !targetSlides.length) throw new Error("Slide offset out of bounds");
+    for (const slide of targetSlides) slide.shapes.load("items/id,name,type,left,top,width,height");
+    if (targetSlides.length) await context.sync();
+    const rows = targetSlides.map(slide => ({
+      slide,
+      shapes: shapeId === undefined ? slide.shapes.items.slice(shapeOffset, shapeOffset + 32) :
+        slide.shapes.items.filter(shape => shape.id === shapeId),
+    }));
+    if (shapeId !== undefined && !rows[0]?.shapes.length) throw new Error("Shape ID is no longer present on this slide");
+    if (shapeOffset > 0 && !rows[0]?.shapes.length) throw new Error("Shape offset out of bounds");
+    let hasText = false;
+    for (const { shapes } of rows) {
+      for (const shape of shapes) {
+        if (!editablePresentationShapes.has(shape.type)) continue;
+        shape.textFrame.textRange.load("text");
+        hasText = true;
+      }
+    }
+    if (hasText) await context.sync();
+    const maxText = shapeId === undefined ? 400 : 32_767;
+    return {
+      slideCount: slides.items.length,
+      truncated: (slideId === undefined && (slideOffset > 0 || targetSlides.length !== slides.items.length)) ||
+        (shapeId === undefined && rows.some(({ slide, shapes }) => shapes.length !== slide.shapes.items.length)),
+      slides: rows.map(({ slide, shapes }) => ({
+        id: slide.id, index: slide.index, shapeCount: slide.shapes.items.length,
+        shapes: shapes.map(shape => {
+          const textEditable = editablePresentationShapes.has(shape.type);
+          const text = textEditable ? shape.textFrame.textRange.text ?? "" : "";
+          return { id: shape.id, name: shape.name.slice(0, 128), type: shape.type,
+            left: shape.left, top: shape.top, width: shape.width, height: shape.height,
+            text: text.slice(0, maxText), textEditable, textTruncated: text.length > maxText };
+        }),
+      })),
+      selectedSlideIds: selectedSlides.items.map(slide => slide.id),
+      selectedShapes: selectedShapes.items.map(shape => ({ id: shape.id, name: shape.name.slice(0, 128), type: shape.type })),
+    };
+  });
+}
+
+async function editPresentation(api, tool, args, markMutation) {
+  if (tool === "presentation.snapshot") return api.exportSnapshot();
+  if (tool === "presentation.inspect") return inspectPresentation(api, args);
+  if (tool === "presentation.undo") {
+    const history = api.editorInternals();
+    if (!history.getDocument().canUndo) return unchanged();
+    markMutation();
+    await history.undo();
+    return changed();
+  }
+  const operations = tool === "presentation.addTextBox" ? [{ ...args, op: "addTextBox" }] : args.operations;
+  if (!Array.isArray(operations) || !operations.length || operations.length > 32 ||
+      [...operations].some(op => {
+        if (typeof op?.text !== "string") return true;
+        if (op.op === "addTextBox") return !Number.isInteger(op.slide) || op.slide < 0 || !op.text.length;
+        return op.op !== "replaceShapeText" || typeof op.slideId !== "string" || !op.slideId ||
+          typeof op.shapeId !== "string" || !op.shapeId || typeof op.expectedText !== "string";
+      })) throw new Error("Invalid Presentation operations");
+  const didChange = await api.getJsApi().PowerPoint.run(async context => {
+    const slides = context.presentation.slides;
+    slides.load("items/id");
+    await context.sync();
+    const byId = new Set(slides.items.map(slide => slide.id));
+    const targets = new Set();
+    const edits = operations.map(op => {
+      if (op.op === "addTextBox") {
+        if (op.slide >= slides.items.length) throw new Error("Slide index out of bounds");
+        return { op, slide: slides.getItemAt(op.slide) };
+      }
+      if (!byId.has(op.slideId)) throw new Error("Slide ID is no longer present");
+      const key = JSON.stringify([op.slideId, op.shapeId]);
+      if (targets.has(key)) throw new Error("A shape can only be replaced once per reviewed plan");
+      targets.add(key);
+      const shape = slides.getItem(op.slideId).shapes.getItem(op.shapeId);
+      shape.load("id,type");
+      return { op, shape };
+    });
+    if (targets.size) await context.sync();
+    for (const edit of edits) {
+      if (!edit.shape) continue;
+      if (edit.shape.id !== edit.op.shapeId || !editablePresentationShapes.has(edit.shape.type)) {
+        throw new Error("The requested shape does not support text replacement");
+      }
+      edit.range = edit.shape.textFrame.textRange;
+      edit.range.load("text");
+    }
+    if (targets.size) await context.sync();
+    const writes = edits.filter(({ op, range }) => {
+      if (!range) return true;
+      const current = range.text ?? "";
+      if (current !== op.expectedText) throw new Error("Shape text changed since review. Inspect it before preparing a new plan.");
+      return current !== op.text;
+    });
+    if (!writes.length) return false;
+    markMutation();
+    for (const { op, range, slide } of writes) {
+      if (range) range.text = op.text;
+      else slide.shapes.addTextBox(op.text);
+    }
+    await context.sync();
+    return true;
+  });
+  return { noChanges: !didChange };
+}
+
+async function executeSheet(api, tool, args, insertSheetImage, markMutation, layout) {
+  const sheet = api.activeSheet;
+  switch (tool) {
+    case "sheet.readSelection": {
+      const ranges = (sheet.getSelections() ?? []).slice(0, 8).map(item => item.getRange()).filter(Boolean);
+      return { hasSelection: ranges.length > 0, summary: ranges.map(range => range.address).join(", ").slice(0, 80),
+        ranges: ranges.map(range => sheetSnapshot(sheet, range, 500)) };
+    }
+    case "sheet.snapshot":
+      return sheetSnapshot(sheet, args.range ?? sheet.getUsedRange());
+    case "sheet.setData": {
+      const { row, column, data } = args;
+      if (!Number.isInteger(row) || row < 0 || !Number.isInteger(column) || column < 0 ||
+          !Array.isArray(data) || !data.length || !Array.isArray(data[0]) || !data[0].length ||
+          !data.every(line => Array.isArray(line) && line.length === data[0].length)) throw new Error("Invalid worksheet data");
+      const target = sheetRange(sheet, { row, column, rowCount: data.length, columnCount: data[0].length });
+      if (data.every(line => line.every(cell => Object.keys(cell).every(key => key === "value")))) {
+        const current = target.getData();
+        const identical = data.every((line, r) => line.every((patch, c) => {
+          if (!Object.hasOwn(patch, "value")) return true;
+          const cell = current[r]?.[c];
+          if (!cell || cell.formula) return false;
+          return cell.value === null ? patch.value === null :
+            cell.value?.type === "primitive" && cell.value.value === patch.value;
+        }));
+        if (identical) return unchanged();
+      }
+      markMutation();
+      await target.setData(data);
+      return changed();
+    }
+    case "sheet.addWorksheet":
+      if (api.workbook.getWorksheets().some(item => item.name.toLowerCase() === args.name.toLowerCase())) return unchanged();
+      markMutation();
+      await api.workbook.addWorksheet(args.name);
+      return changed();
+    case "sheet.renameWorksheet":
+      if (sheet.name === args.name) return unchanged();
+      if (api.workbook.getWorksheets().some(item => item.id !== sheet.id && item.name.toLowerCase() === args.name.toLowerCase())) {
+        throw new Error("Worksheet name is already in use");
+      }
+      markMutation();
+      await sheet.rename(args.name);
+      return changed();
+    case "sheet.editRows":
+    case "sheet.editColumns": {
+      const rows = tool === "sheet.editRows";
+      const size = rows ? sheet.rowCount : sheet.columnCount;
+      const { index, count, action } = args;
+      if (action !== "insert" && action !== "delete") throw new Error("Unknown worksheet axis operation");
+      if (index >= size || (action === "delete" && (index + count > size || count === size)) ||
+          (action === "insert" && size + count > (rows ? 1_048_576 : 16_384))) throw new Error("Worksheet axis edit is out of bounds");
+      markMutation();
+      if (rows && action === "insert") await sheet.addRows(index, count, "up");
+      else if (rows && action === "delete") await sheet.deleteRows(index, count);
+      else if (!rows && action === "insert") await sheet.addColumns(index, count, "left");
+      else await sheet.deleteColumns(index, count);
+      return changed();
+    }
+    case "sheet.setColumnsWidth": {
+      if (args.columns.some(({ column }) => column >= sheet.columnCount)) throw new Error("Worksheet column is out of bounds");
+      const widths = new Map(args.columns.map(({ column, width }) => [column, width]));
+      const current = layout?.read(sheet.id, tool);
+      if (current && args.columns.every(({ column, width }) => current.get(column) === width)) return unchanged();
+      markMutation({ onConfirmed: layout?.confirm(sheet.id, tool, widths) });
+      await sheet.setColumnsWidth(args.columns);
+      return changed();
+    }
+    case "sheet.setFrozenRowCount": {
+      if (args.count >= sheet.rowCount) throw new Error("Frozen rows would cover the whole worksheet");
+      if (layout?.read(sheet.id, tool) === args.count) return unchanged();
+      markMutation({ onConfirmed: layout?.confirm(sheet.id, tool, args.count) });
+      await sheet.setFrozenRowCount(args.count);
+      return changed();
+    }
+    case "sheet.addChart": {
+      const { range, title, legendVisible } = args;
+      if (range) sheetRange(sheet, range);
+      // The public chart API returns undefined when it did not create a chart.
+      markMutation({ canReturnNoChanges: true });
+      const result = await sheet.charts.addFromSelection({
+        ...(range && { range: { type: "cells", ...range } }), chart: { title, legendVisible },
+      });
+      if (result === undefined) return unchanged();
+      if (!result?.chartId) throw new Error("Sheet returned an invalid chart result");
+      return { ...changed(), chartId: result.chartId, chartType: result.chartType };
+    }
+    case "sheet.insertImage": {
+      const { row, column } = args;
+      if (row >= sheet.rowCount || column >= sheet.columnCount) throw new Error("Worksheet cell is out of bounds");
+      const cell = sheet.getCell(row, column);
+      if (typeof cell?.insertImage !== "function" || !insertSheetImage) throw new Error("Sheet image insertion unavailable");
+      const reference = await insertSheetImage(args, file => {
+        sheet.setActiveCell({ row, column });
+        markMutation();
+        return cell.insertImage(file);
+      });
+      return { ...changed(), reference };
+    }
+    default: throw new Error("Unsupported worksheet tool");
+  }
+}
+
 export class EditorAgentBridge {
   #editor;
   #send;
@@ -79,24 +380,26 @@ export class EditorAgentBridge {
   #selectionRevision = 0;
   #dirty;
   #preparing = false;
+  #insertSheetImage;
 
-  constructor(editor, send, onFault, dirty = false) {
+  constructor(editor, send, onFault, dirty = false, insertSheetImage) {
     this.#editor = editor;
     this.#send = send;
     this.#onFault = onFault;
     this.#dirty = dirty;
+    this.#insertSheetImage = insertSheetImage;
   }
 
   async selection(includeText = true) {
     const editor = this.#editor;
     if (editor.suite === "document") {
-      return editor.api.writer.Word.run(async context => {
+      const text = await editor.api.writer.Word.run(async context => {
         const range = context.document.getSelection();
         range.load("text");
         await context.sync();
-        const text = range.text ?? "";
-        return { hasSelection: Boolean(text), summary: text.slice(0, 80), ...(includeText && { text }) };
+        return range.text ?? "";
       });
+      return { hasSelection: Boolean(text), summary: text.slice(0, 80), ...(includeText && { text }) };
     }
     if (editor.suite === "presentation") {
       return editor.api.presentation.getJsApi().PowerPoint.run(async context => {
@@ -160,7 +463,7 @@ export class EditorAgentBridge {
     for (const unsubscribe of this.#release.splice(0)) unsubscribe();
   }
 
-  async execute(command) {
+  async execute(command, markMutation = () => {}, layout) {
     const editor = this.#editor;
     switch (command.method) {
       case "resolveSelection": return this.selection();
@@ -176,29 +479,22 @@ export class EditorAgentBridge {
       default: throw new Error("Unknown editor command");
     }
     const { tool, args } = command;
-    if (!args || typeof args !== "object") throw new Error("Invalid tool arguments");
-    if (tool === "word.replaceSelection" && editor.suite === "document" && typeof args.text === "string") {
-      return editor.api.writer.Word.run(async context => {
-        context.document.getSelection().insertText(args.text, "Replace");
-        await context.sync();
-      });
+    if (!args || typeof args !== "object" || Array.isArray(args) || typeof tool !== "string") throw new Error("Invalid tool arguments");
+    if (editor.suite === "document") {
+      if (tool === "word.readSelection") return this.selection();
+      if ((tool === "word.replaceSelection" || tool === "word.replaceExact") && typeof args.text === "string") {
+        return editWord(editor.api.writer.Word, tool, args, markMutation);
+      }
     }
-    if (tool === "presentation.snapshot" && editor.suite === "presentation") return editor.api.presentation.exportSnapshot();
-    if (tool === "presentation.addTextBox" && editor.suite === "presentation" &&
-        Number.isSafeInteger(args.slide) && args.slide >= 0 && typeof args.text === "string") {
-      return editor.api.presentation.getJsApi().PowerPoint.run(async context => {
-        context.presentation.slides.getItemAt(args.slide).shapes.addTextBox(args.text);
-        await context.sync();
-      });
+    if (editor.suite === "presentation" &&
+        ["presentation.snapshot", "presentation.inspect", "presentation.undo", "presentation.runScript", "presentation.addTextBox"].includes(tool)) {
+      return editPresentation(editor.api.presentation, tool, args, markMutation);
     }
-    if (tool === "sheet.setData" && editor.suite === "sheet" &&
-        [args.row, args.column].every(n => Number.isSafeInteger(n) && n >= 0) &&
-        Array.isArray(args.data) && args.data.length && args.data.every(row =>
-          Array.isArray(row) && row.length > 0 && row.length === args.data[0].length)) {
-      const range = editor.api.sheet.activeSheet.getRange({ type: "cells", row: args.row, column: args.column,
-        rowCount: args.data.length, columnCount: args.data[0].length });
-      if (!range) throw new Error("Invalid worksheet range");
-      return range.setData(args.data);
+    if (editor.suite === "sheet" && tool.startsWith("sheet.")) {
+      return executeSheet(editor.api.sheet, tool, args, this.#insertSheetImage, markMutation, layout);
+    }
+    if (editor.suite === "sheet" && tool.startsWith("workbook.")) {
+      return executeWorkbookTool(editor.api.sheet, { tool, args }, { insertImage: this.#insertSheetImage, markMutation });
     }
     throw new Error("Invalid tool or arguments for this editor");
   }
@@ -226,6 +522,7 @@ export class EditQueue {
   #revision = 0;
   #send;
   #failure;
+  #onChange;
 
   constructor(send) { this.#send = send; }
 
@@ -241,12 +538,25 @@ export class EditQueue {
       }
     });
     this.#tail = ack.catch(() => {});
+    this.#onChange?.();
     return ack;
   }
 
   get revision() { return this.#revision; }
   check() { if (this.#failure) throw this.#failure; }
   async drain() { await this.#tail; this.check(); }
+
+  async waitForChange(revision, timeout = 2500) {
+    if (this.#revision !== revision) return;
+    const pending = Promise.withResolvers();
+    const timer = setTimeout(pending.resolve, timeout);
+    this.#onChange = pending.resolve;
+    try { await pending.promise; }
+    finally {
+      clearTimeout(timer);
+      this.#onChange = undefined;
+    }
+  }
 
   async bootstrap() {
     // Sheet can emit its final change after prepare() resolves.
@@ -265,6 +575,56 @@ export class EditQueue {
     if (copyToken === undefined) await this.#send("save");
     else await this.#send("exportCopy", { copyToken });
     return revision === this.#revision;
+  }
+}
+
+export class AgentMutationGuard {
+  #uncertain = false;
+  #confirmedLayout;
+
+  async run(bridge, changes, command) {
+    if (this.#uncertain) return uncertainEdit();
+    const revision = changes.revision;
+    let started = false;
+    let canReturnNoChanges = false;
+    let onConfirmed;
+    // OfflineSheetApi has layout setters but no exact layout getters. A successful
+    // write and its Kit acknowledgement establish the value at this revision.
+    const layout = {
+      read: (sheetId, tool) => {
+        const confirmed = this.#confirmedLayout;
+        if (confirmed?.bridge === bridge && confirmed.sheetId === sheetId &&
+            confirmed.tool === tool && confirmed.revision === revision) return confirmed.value;
+      },
+      confirm: (sheetId, tool, value) => revision => {
+        this.#confirmedLayout = { bridge, sheetId, tool, value, revision };
+      },
+    };
+    try {
+      const result = await bridge.execute(command, options => {
+        canReturnNoChanges = !started && options?.canReturnNoChanges === true;
+        started = true;
+        onConfirmed = options?.onConfirmed;
+      }, layout);
+      if (result.noChanges === true) {
+        return started && (!canReturnNoChanges || changes.revision !== revision) ? this.#block() : result;
+      }
+      started = true;
+      await bridge.prepare();
+      await changes.waitForChange(revision);
+      await changes.drain();
+      if (changes.revision === revision) return this.#block();
+      onConfirmed?.(changes.revision);
+      return result;
+    } catch (error) {
+      if (started || error instanceof UnconfirmedEditorMutation) return this.#block();
+      throw error;
+    }
+  }
+
+  #block() {
+    this.#uncertain = true;
+    return uncertainEdit();
   }
 }
 
@@ -290,20 +650,40 @@ globalThis.window?.addEventListener("message", async function connect(e) {
   documentPort = e.ports[0];
   let commands = Promise.resolve();
   const changes = new EditQueue(call);
+  const agentMutations = new AgentMutationGuard();
   let mountEditor;
   let catalog;
   let freshSheetPage = false;
   let mode;
   let productionBridge = false;
   let toolbar = "full";
+  let pendingImage;
+  async function confirmSheetImage(file, insert) {
+    const result = Promise.withResolvers();
+    const pending = { ...result, name: file.name };
+    const timer = setTimeout(() => result.reject(new UnconfirmedEditorMutation("Sheet did not confirm image insertion")), 12_000);
+    pendingImage = pending;
+    try {
+      insert(file);
+      return await result.promise;
+    } finally {
+      clearTimeout(timer);
+      if (pendingImage === pending) pendingImage = undefined;
+    }
+  }
   function fault(error) {
     document.documentElement.dataset.error = error.message;
     console.error(error);
   }
   async function command(data) {
     if (!activeBridge) throw new Error("Editor is not ready");
-    if (data.method === "saveIntent" || data.method === "undo" || data.method === "redo" ||
-        (data.method === "agent.exec" && data.tool !== "presentation.snapshot")) {
+    const agent = data.method === "agent.exec";
+    // The desktop sender validates the tool and derives its access from the contract.
+    if (agent && !["read", "edit", "save"].includes(data.toolAccess)) throw new Error("Invalid editor tool access");
+    const workbookSave = agent && data.toolAccess === "save";
+    if (workbookSave && activeEditor.suite !== "sheet") throw new Error("Workbook save requires a Sheet editor.");
+    const mutates = agent && data.toolAccess === "edit";
+    if (data.method === "saveIntent" || workbookSave || data.method === "undo" || data.method === "redo" || mutates) {
       if (mode !== "edit") throw new Error("Document is read-only");
       changes.check();
     }
@@ -337,12 +717,17 @@ globalThis.window?.addEventListener("message", async function connect(e) {
       if (mode === "edit") await activeBridge.prepare();
       return { complete: await changes.save(data.copyToken) };
     }
-    if (data.method === "saveIntent") {
+    if (data.method === "saveIntent" || workbookSave) {
       await activeBridge.prepare();
       const complete = await changes.save();
       activeBridge.reportState(!complete);
+      if (workbookSave) {
+        return complete ? { saved: true } :
+          { saved: false, editorChanged: true, reason: "The workbook changed during saving." };
+      }
       return { complete };
     }
+    if (mutates) return agentMutations.run(activeBridge, changes, data);
     return activeBridge.execute(data);
   }
   documentPort.onmessage = ({ data }) => {
@@ -351,10 +736,15 @@ globalThis.window?.addEventListener("message", async function connect(e) {
       if (!productionBridge) return;
     }
     if (typeof data?.method === "string" && typeof data.id === "string") {
-      commands = commands.then(() => command(data)).then(
-        result => documentPort.postMessage({ id: data.id, ok: true, result }),
-        error => documentPort.postMessage({ id: data.id, ok: false,
-          error: [error.message, error.cause?.message].filter(Boolean).join(": ") }));
+      commands = commands.then(async () => {
+        try {
+          const result = await command(data);
+          documentPort.postMessage({ id: data.id, ok: true, result });
+        } catch (error) {
+          documentPort.postMessage({ id: data.id, ok: false,
+            error: [error.message, error.cause?.message].filter(Boolean).join(": ") });
+        }
+      });
       return;
     }
     const p = pendingCalls.get(data?.id);
@@ -390,10 +780,17 @@ globalThis.window?.addEventListener("message", async function connect(e) {
         ...(suite === "sheet" ? { user: user ?? { uid: "1", name: "OfficeDex" } } : { nextChangeSetRevision }),
         attachment: { store: {
           async store({ file, extension, kind, signal }) {
-            const bytes = await file.arrayBuffer();
-            signal?.throwIfAborted();
-            const { reference } = await storeMedia({ bytes, extension, kind });
-            return { resourceRef: reference };
+            const agentImage = pendingImage?.name === file.name ? pendingImage : undefined;
+            try {
+              const bytes = await file.arrayBuffer();
+              signal?.throwIfAborted();
+              const { reference } = await storeMedia({ bytes, extension, kind });
+              if (agentImage) agentImage.reference = reference;
+              return { resourceRef: reference };
+            } catch (error) {
+              agentImage?.reject(error);
+              throw error;
+            }
           },
           // Completed streams in the disposable probe have no host-side reservation.
           async cancel() {},
@@ -420,6 +817,8 @@ globalThis.window?.addEventListener("message", async function connect(e) {
       if (productionBridge) {
         changes.apply(change.body).catch(fault);
         activeBridge?.reportState(true);
+        const reference = pendingImage?.reference;
+        if (reference && change.body.includes(reference.split("/").at(-1))) pendingImage.resolve(reference);
       }
     });
     try {
@@ -430,7 +829,10 @@ globalThis.window?.addEventListener("message", async function connect(e) {
       throw error;
     }
     activeEditor = editor;
-    activeBridge = new EditorAgentBridge(editor, call, fault, unsaved === true);
+    activeBridge = new EditorAgentBridge(editor, call, fault, unsaved === true, async (args, insert) => {
+      const file = await imageFile(args, container.ownerDocument.defaultView);
+      return confirmSheetImage(file, insert);
+    });
     if (productionBridge) activeBridge.observe();
     delete document.documentElement.dataset.error;
     document.documentElement.dataset.ready = suite;

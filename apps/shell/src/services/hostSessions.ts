@@ -1,5 +1,53 @@
-import type { AgentPort, AgentTask, AgentTaskSummary } from "../shared/uiPort";
+import type { AgentEvent, AgentPort, AgentTask, AgentTaskSummary, FileMeta, SendInput } from "../shared/uiPort";
 import { hostResult, type HostRequest } from "./hostHttp";
+
+const activeSessions = new Map<string, WebSocket>();
+const listeners = new Set<(sessionId: string) => void>();
+
+export function reportHostSessionEvent(sessionId: string, stream: WebSocket) {
+  if (activeSessions.get(sessionId) !== stream) return;
+  for (const listener of listeners) listener(sessionId);
+}
+
+/** A validated replay frame confirms the Host registered the subscription. */
+export function reportHostSessionSubscribed(sessionId: string, stream: WebSocket) {
+  activeSessions.set(sessionId, stream);
+  reportHostSessionEvent(sessionId, stream);
+}
+
+export function reportHostSessionDisconnected(sessionId: string, stream: WebSocket) {
+  if (activeSessions.get(sessionId) === stream) activeSessions.delete(sessionId);
+}
+
+function isSubscribed(sessionId: string) {
+  return activeSessions.get(sessionId)?.readyState === WebSocket.OPEN;
+}
+
+function waitForSession(sessionId: string) {
+  if (isSubscribed(sessionId)) return Promise.resolve();
+  return new Promise<void>((resolve, reject) => {
+    const timeout = setTimeout(() => {
+      listeners.delete(ready);
+      reject(new Error("The document is waiting for its Host connection. Try sending again."));
+    }, 10_000);
+    function ready(id: string) {
+      if (id !== sessionId) return;
+      clearTimeout(timeout);
+      listeners.delete(ready);
+      resolve();
+    }
+    listeners.add(ready);
+  });
+}
+
+function routeId(id: string) {
+  if (!/^[A-Za-z0-9_-]{1,128}$/.test(id)) throw new Error("Invalid Host session or turn ID");
+  return encodeURIComponent(id);
+}
+
+function sessionPath(id: string) {
+  return `/v1/sessions/${routeId(id)}`;
+}
 
 export function createHostSessionReader(request: HostRequest): Pick<AgentPort, "list" | "current" | "openConversation"> {
   function list(query: URLSearchParams) {
@@ -7,8 +55,7 @@ export function createHostSessionReader(request: HostRequest): Pick<AgentPort, "
     return hostResult(request<AgentTaskSummary[]>("GET", `/v1/sessions${suffix}`));
   }
   async function openConversation(folderId: string, sessionId: string) {
-    if (!sessionId || sessionId === "." || sessionId === "..") throw new Error("Invalid session ID");
-    const task = await hostResult(request<AgentTask | null>("GET", `/v1/sessions/${encodeURIComponent(sessionId)}/projection`));
+    const task = await hostResult(request<AgentTask | null>("GET", `${sessionPath(sessionId)}/projection`));
     if (task && (task.folderId !== folderId || (task.conversationId ?? task.id) !== sessionId)) {
       throw new Error("Host returned a task from another conversation");
     }
@@ -27,4 +74,173 @@ export function createHostSessionReader(request: HostRequest): Pick<AgentPort, "
       return latest ? openConversation(folderId, latest.conversationId ?? latest.id) : null;
     },
   };
+}
+
+type EditorDocument = "docx" | "xlsx" | "pptx";
+type Turn = Pick<SendInput, "text" | "mentions" | "attachments" | "reference">;
+type Answer = Parameters<AgentPort["answer"]>[0];
+type ProjectionListener = (event: AgentEvent) => void;
+
+export function isWorkbookImageName(name: string) {
+  return /\.(png|jpe?g|gif)$/i.test(name);
+}
+
+export function createHostSessions(request: HostRequest, legacy: AgentPort) {
+  const reader = createHostSessionReader(request);
+  const folders = new Map<string, string>();
+  const creating = new Map<string, Promise<AgentTask>>();
+  const projectionListeners = new Set<ProjectionListener>();
+  const pending = new Map<string, { rerun: boolean }>();
+  const cached = new Map<string, string>();
+
+  function remember(task: AgentTask | null) {
+    if (task) folders.set(task.conversationId ?? task.id, task.folderId);
+    return task;
+  }
+
+  async function refresh(id: string) {
+    const folder = folders.get(id);
+    if (!folder || !projectionListeners.size) return;
+    const inflight = pending.get(id);
+    if (inflight) {
+      inflight.rerun = true;
+      return;
+    }
+    const state = { rerun: false };
+    pending.set(id, state);
+    try {
+      do {
+        state.rerun = false;
+        const task = await reader.openConversation(folder, id);
+        if (!task || !isSubscribed(id) || !projectionListeners.size) continue;
+        const snapshot = JSON.stringify(task);
+        if (cached.get(id) === snapshot) continue;
+        cached.set(id, snapshot);
+        for (const listener of projectionListeners) listener({ kind: "task", task });
+      } while (state.rerun);
+    } catch {
+      // The next stream event or explicit projection read can recover the view.
+    } finally {
+      pending.delete(id);
+    }
+  }
+
+  const onEvent = (id: string) => { void refresh(id); };
+
+  async function prepare({ key, sessionId, folderId, title, documentType }: {
+    key: string; sessionId?: string; folderId: string; title: string; documentType: EditorDocument;
+  }) {
+    if (sessionId) {
+      const existing = await reader.openConversation(folderId, sessionId);
+      if (existing) {
+        remember(existing);
+        return existing;
+      }
+    }
+    let draft = creating.get(key);
+    if (!draft) {
+      draft = (async () => {
+        const created = await hostResult(request<AgentTask>("POST", "/v1/sessions", { title, folderId, documentType }));
+        const id = created.conversationId ?? created.id;
+        sessionPath(id);
+        if (created.folderId !== folderId) throw new Error("Host created a session in another folder");
+        remember(created);
+        return created;
+      })();
+      creating.set(key, draft);
+      const clear = () => creating.delete(key);
+      void draft.then(clear, clear);
+    }
+    return draft;
+  }
+
+  async function post(id: string, route: string, input: Record<string, unknown>, isVisible: () => boolean) {
+    const assertVisible = () => {
+      if (!isVisible()) throw new Error("The document or conversation changed. Reopen it and try again.");
+    };
+    try {
+      await waitForSession(id);
+    } catch (error) {
+      assertVisible();
+      throw error;
+    }
+    assertVisible();
+    if (!isSubscribed(id)) throw new Error("The document's Host session disconnected.");
+    const result = await hostResult(request<{ kind: string }>("POST", `${sessionPath(id)}/${route}`, {
+      messageId: crypto.randomUUID(), ...input,
+    }));
+    void refresh(id);
+    if (result.kind !== "accepted") throw new Error("The Host needs a valid answer to the pending question.");
+  }
+
+  async function send(id: string, fileId: string, turn: Turn, isVisible: () => boolean) {
+    const mentions = [...new Set([fileId, ...turn.mentions.filter(item => item.kind === "file").map(item => item.id)])];
+    await post(id, "turns", {
+      text: turn.text, mentions,
+      ...(turn.attachments.length ? { attachments: turn.attachments.map(({ id, name }) => ({ fileId: id, name })) } : {}),
+      ...(turn.reference ? { reference: turn.reference } : {}),
+    }, isVisible);
+  }
+
+  async function answer(task: AgentTask, input: Answer, isVisible: () => boolean) {
+    const id = task.conversationId ?? task.id;
+    const gate = task.question?.id;
+    if (!gate || gate === "." || gate === ".." || /[/\\\x00-\x1f\x7f]/.test(gate)) throw new Error("No valid Host question is pending.");
+    await post(id, `gates/${encodeURIComponent(gate)}/resolve`, {
+      ...input,
+      ...(input.outline && { outline: input.outline.map(({ slide, title }) => ({ slide, title })) }),
+    }, isVisible);
+  }
+
+  async function importWorkbookImage(path: string, folderId: string) {
+    const file = await hostResult(request<FileMeta>("POST", "/v1/files", { path, folderId }));
+    if (file.type !== "image" || file.folderId !== folderId || !isWorkbookImageName(file.name)) {
+      throw new Error("Choose a PNG, JPEG or GIF from this workbook's project.");
+    }
+    return file;
+  }
+
+  async function cancel(task: AgentTask) {
+    const id = task.conversationId ?? task.id;
+    const result = await hostResult(request<{ kind: string }>("POST", `${sessionPath(id)}/turns/${routeId(task.id)}/cancel`));
+    if (result.kind === "edit-dispatched") {
+      throw new Error("The edit was already sent to the editor. Wait for its result and inspect the document before trying again.");
+    }
+    if (result.kind !== "stopped") throw new Error("The Host did not confirm the turn stopped.");
+    void refresh(id);
+  }
+
+  const agent: AgentPort = {
+    ...legacy, ...reader,
+    async openConversation(folder, id) {
+      const task = remember(await reader.openConversation(folder, id));
+      if (task && isSubscribed(id)) void refresh(id);
+      return task;
+    },
+    async current(folder) { return remember(await reader.current(folder)); },
+    subscribe(listener) {
+      projectionListeners.add(listener);
+      listeners.add(onEvent);
+      const unsubscribe = legacy.subscribe(listener);
+      return () => {
+        unsubscribe();
+        projectionListeners.delete(listener);
+        if (!projectionListeners.size) listeners.delete(onEvent);
+      };
+    },
+  };
+  return { agent, prepare, send, answer, cancel, importWorkbookImage,
+    owns: (task: AgentTask) => folders.get(task.conversationId ?? task.id) === task.folderId };
+}
+
+const nativeSessions = new WeakMap<AgentPort, ReturnType<typeof createHostSessions>>();
+
+export function withHostSessions(request: HostRequest, legacy: AgentPort): AgentPort {
+  const sessions = createHostSessions(request, legacy);
+  nativeSessions.set(sessions.agent, sessions);
+  return sessions.agent;
+}
+
+export function hostEditorSessions(agent: AgentPort) {
+  return nativeSessions.get(agent);
 }

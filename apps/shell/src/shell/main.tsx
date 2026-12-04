@@ -68,7 +68,9 @@ const port = fixture?.port ?? createShellPort();
  * skeleton should be.
  */
 const canvas = fixture?.port ? null : createShellCanvas(port.images);
-const updates = desktopPreload() || hasDesktopBackend() ? port.update : null;
+const preload = desktopPreload();
+const updates = preload || hasDesktopBackend() ? port.update : null;
+const hostConnection = !fixture?.port && preload ? () => preload.connection() : undefined;
 
 /*
  * A fixture editor's chrome, for a browser that has no editors.
@@ -153,7 +155,7 @@ const root = fixture?.forceUpdate ? (
         <CanvasProvider adapter={canvas}>
           <SelectionProvider>
             <ShellProvider stateOverride={shellStateOverride} persist={!fixture}>
-              <App />
+              <App hostConnection={hostConnection} />
             </ShellProvider>
           </SelectionProvider>
         </CanvasProvider>

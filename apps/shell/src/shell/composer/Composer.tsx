@@ -8,12 +8,14 @@ import { useCanvas } from "../canvas/CanvasContext";
 import { useCanvasSelection, selectionForFile } from "../canvas/SelectionContext";
 import type { PptxTemplateAssetSummary } from "../../shared/pptxTemplates";
 import type { Attachment, FileType, Mention, SendInput } from "../../shared/uiPort";
+import { hostEditorSessions, isWorkbookImageName } from "../../services/hostSessions";
 import { FileIcon, Icon, extensionOf } from "../kit/Icon";
 import { openConfirmDialog } from "../kit/dialogs";
 import { notice, openMenu } from "../kit/layers";
 import { onTemplateUse, openSkills, readyTemplates, takeTemplateUse, useTemplateLibrary } from "../skills/templateLibrary";
 import { useShell } from "../state/ShellContext";
 import { usePort } from "../port/PortContext";
+import { desktopPreload } from "../port/nativeWindow";
 import { useDiskDrop } from "../home/useDiskDrop";
 import { notBuiltYet } from "../port/reportPortFailure";
 import { MentionMenu, isImeKeyEvent, type MentionOption } from "./MentionMenu";
@@ -621,14 +623,12 @@ export function Composer({ placement, draftKey = "", imageOnly = false, busy = f
       return;
     }
     if (incoming.length > room) toast.info(translate("shell.cx.attach.onlyFirst", { count: room }));
-    setAttachments((current) => [
-      ...current,
-      ...incoming.slice(0, room).map((file) => ({
-        id: crypto.randomUUID(),
-        name: file.name,
-        size: file.size,
-      })),
-    ]);
+    const desktop = editingFile?.type === "sheet" && hostEditorSessions(port.agent) ? desktopPreload() : undefined;
+    const selected = incoming.slice(0, room).map((file) => {
+      const path = isWorkbookImageName(file.name) ? desktop?.droppedPath(file) : undefined;
+      return { id: crypto.randomUUID(), name: file.name, size: file.size, ...(path && { path }) };
+    });
+    setAttachments((current) => [...current, ...selected]);
   }
 
   async function pickNativeAttachments() {

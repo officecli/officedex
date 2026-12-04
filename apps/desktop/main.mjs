@@ -93,7 +93,7 @@ async function start() {
   let hostExited = false;
   const connection = probe ? undefined : await connectHost(hostLauncher, hostEntry, dataDir, safeStorage, () => {
     hostExited = true;
-  });
+  }, { currentVersion: app.isPackaged ? app.getVersion() : "dev" });
   if (app.isPackaged) app.setAsDefaultProtocolClient("officedex");
   async function openFile(file) {
     file = await realpath(file);
@@ -112,6 +112,7 @@ async function start() {
     ...(legacyTabs ? [[shell + "/tabs.mjs", path.join(here, "tabs.mjs")]] : []),
     [editor + "/index.html", path.join(here, "../editor/index.html")],
     [editor + "/mount.mjs", path.join(here, "../editor/mount.mjs")],
+    [editor + "/sheet-workbook-executor.mjs", path.join(here, "../editor/sheet-workbook-executor.mjs")],
     [editor + "/print-pages.mjs", path.join(here, "../editor/print-pages.mjs")],
     [editor + "/print.css", path.join(here, "../editor/print.css")],
     [editor + "/sdk.mjs", path.join(assets, "bundle/offline-editor.js")],

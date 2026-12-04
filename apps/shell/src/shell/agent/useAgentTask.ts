@@ -5,6 +5,7 @@ import { reviewRequestedBy } from "@officedex/ui-shared/requestIntent";
 import { requestsNewFile, inferHomeTaskRoute } from "@officedex/ui-shared/homeIntake";
 import { translate } from "@officedex/ui-shared/i18n";
 import type { AgentMessage, AgentOutlinePage, AgentTask, InputFileReplacement } from "../../shared/uiPort";
+import { hostEditorSessions, isWorkbookImageName } from "../../services/hostSessions";
 import { useShell } from "../state/ShellContext";
 import { newConversationId } from "../state/libraryMeta";
 import { rememberConfirmedSuggestion } from "./confirmedSuggestions";
@@ -86,7 +87,8 @@ export function hasExplicitFileTargets(submission: Pick<ComposerSubmission, "att
 export function useAgentTask() {
   const port = usePort();
   const canvas = useCanvas();
-  const { scopeFolderId, scope, reload, files, setChatMeta, dispatch, state: shellState } = useShell();
+  const { scopeFolderId, scope, reload, files, setChatMeta, dispatch, state: shellState, chatMeta } = useShell();
+  const hostEditor = hostEditorSessions(port.agent);
   const conversationOpen = shellState.chat !== null;
   const kind = scope.kind;
   // A project holds many conversations; the panel shows the addressed one.
@@ -117,6 +119,9 @@ export function useAgentTask() {
   const sendRef = useRef<(input: ComposerSubmission) => Promise<void>>(async () => {});
   const visibleScope = useRef(scopeKey);
   visibleScope.current = scopeKey;
+  const visibleFile = useRef(shellState.activeFileId);
+  visibleFile.current = shellState.activeFileId;
+  const hostLocalSession = useRef<{ scopeKey: string; id: string } | null>(null);
   const localSessions = useRef(new Map<string, { task: AgentTask | null; run: DocumentEditRunHandle | null; queue: typeof localQueue; submission: ComposerSubmission | null; attempt: number }>());
   const rememberQueue = (queue: typeof localQueue) => {
     const session = localSessions.current.get(visibleScope.current);
@@ -135,7 +140,8 @@ export function useAgentTask() {
     // A Local document with no conversation of its own has nothing to show.
     // Asking the folder instead is how it came to show the previous file's.
     if (kind === "file") {
-      setTask(null);
+      setTask(previous => previous && hostLocalSession.current?.scopeKey === scopeKey &&
+        hostLocalSession.current.id === conversationKey(previous) ? previous : null);
       return;
     }
     void (async () => {
@@ -161,7 +167,7 @@ export function useAgentTask() {
     return () => {
       cancelled = true;
     };
-  }, [port, kind, scopeFolderId, conversationId]);
+  }, [port, kind, scopeFolderId, conversationId, scopeKey]);
 
   // A local edit belongs to the conversation it was run in. Changing scope is
   // the user looking somewhere else — another project, or another Local
@@ -219,7 +225,8 @@ export function useAgentTask() {
         if (event.task.folderId !== scopeFolderId) return;
         // A document that owns no conversation has no run to show, whatever
         // else is happening in its folder — Home's run included.
-        if (kind === "file") return;
+        if (kind === "file" && (hostLocalSession.current?.scopeKey !== scopeKey ||
+            hostLocalSession.current.id !== conversationKey(event.task))) return;
         // Another conversation in this folder: the list and the library want
         // it, the panel does not. Addressed by id when the scope has one, by
         // the port's own focus when it does not.
@@ -228,8 +235,15 @@ export function useAgentTask() {
         if (event.focused === false) return;
         setTask(event.task);
       }),
-    [port, kind, scopeFolderId, conversationId],
+    [port, kind, scopeFolderId, conversationId, scopeKey],
   );
+
+  function isVisibleHostTask(task: AgentTask, activeFileId: string | null) {
+    const id = conversationKey(task);
+    return visibleFile.current === activeFileId &&
+      (visibleScope.current === `conversation:${task.folderId}:${id}` ||
+        (hostLocalSession.current?.id === id && hostLocalSession.current.scopeKey === visibleScope.current));
+  }
 
   /*
    * The local edit wins while it is the newest thing in this folder.
@@ -260,6 +274,80 @@ export function useAgentTask() {
       const target = !explicitTargets && submission.activeFileId
         ? (files.find((file) => file.id === submission.activeFileId) ?? null)
         : null;
+      const route = inferHomeTaskRoute({ prompt: submission.text });
+      const newFile = Boolean(submission.documentType) || requestsNewFile(submission.text) || route.kind === "unsupported_format";
+      const hostFile = hostEditor && canvas?.executeClientTool
+        ? files.find(file => file.id === submission.activeFileId && file.folderId === scopeFolderId)
+        : undefined;
+      const hostType = hostFile?.type === "doc" ? "docx" : hostFile?.type === "sheet" ? "xlsx" :
+        hostFile?.type === "slides" ? "pptx" : undefined;
+      const workbookImageIds = new Set(hostType === "xlsx" ? files.filter(file => file.type === "image").map(file => file.id) : []);
+      const hasOtherFile = (id: string) => submission.mentions.some(item => item.kind === "file" && item.id !== id &&
+          !workbookImageIds.has(item.id)) ||
+        submission.attachments.some(item => item.id !== id && !workbookImageIds.has(item.id) &&
+          !(hostType === "xlsx" && isWorkbookImageName(item.name))) ||
+        Boolean(submission.reference && submission.reference.fileId !== id);
+      if (hostEditor && hostFile && hostType && !newFile && !submission.imageGeneration &&
+          !submission.newConversation && !hasOtherFile(hostFile.id)) {
+        await attempt(async () => {
+          const existingId = submission.conversationId ?? conversationId ?? undefined;
+          const validateWorkbookImage = (id: string) => {
+            const image = files.find(candidate => candidate.id === id);
+            if (image?.type !== "image" || image.folderId !== scopeFolderId || !isWorkbookImageName(image.name)) {
+              throw new Error("Choose a PNG, JPEG or GIF from this workbook's project.");
+            }
+          };
+          let turn = submission;
+          if (hostType === "xlsx") {
+            for (const mention of submission.mentions) {
+              if (mention.kind === "file" && mention.id !== hostFile.id) validateWorkbookImage(mention.id);
+            }
+            const attachments = [];
+            for (const item of submission.attachments) {
+              if (item.id === hostFile.id || workbookImageIds.has(item.id)) {
+                if (item.id !== hostFile.id) validateWorkbookImage(item.id);
+                attachments.push(item);
+              } else {
+                if (!item.path) throw new Error("This image is unavailable. Attach it again from disk or choose it from this project.");
+                const image = await hostEditor.importWorkbookImage(item.path, scopeFolderId);
+                attachments.push({ id: image.id, name: image.name, size: item.size });
+              }
+            }
+            turn = { ...submission, attachments };
+          }
+          const task = await hostEditor.prepare({
+            key: existingId ?? scopeKey, sessionId: existingId, folderId: scopeFolderId,
+            title: (existingId ? chatMeta[existingId]?.name : shellState.pendingChatName) || hostFile.name,
+            documentType: hostType,
+          });
+          const id = conversationKey(task);
+          const isVisible = () => isVisibleHostTask(task, hostFile.id);
+          if (!isVisible() && (visibleScope.current !== scopeKey || visibleFile.current !== hostFile.id)) {
+            throw new Error("The document or conversation changed. Reopen it and try again.");
+          }
+          localRun.current = null;
+          localSnapshot.current = null;
+          setLocalTask(null);
+          if (id !== conversationId) {
+            if (conversationOpen) {
+              if (conversationId) {
+                dispatch({ type: "resume-chat", chat: { folderId: scopeFolderId, conversationId: id }, fileId: hostFile.id });
+              } else {
+                if (shellState.pendingChatName) setChatMeta(id, { name: shellState.pendingChatName });
+                dispatch({ type: "adopt-conversation", folderId: scopeFolderId, conversationId: id });
+              }
+            } else {
+              if (kind === "file") hostLocalSession.current = { scopeKey, id };
+              if (conversationId) setChatMeta(conversationId, { fileId: undefined });
+              setChatMeta(id, { folderId: scopeFolderId, fileId: hostFile.id, createdAt: Date.now() });
+            }
+          }
+          const { question } = task;
+          if (question?.allowFreeform) await hostEditor.answer(task, { text: submission.text }, isVisible);
+          else await hostEditor.send(id, hostFile.id, turn, isVisible);
+        });
+        return;
+      }
 
       /*
        * Which conversation this message joins.
@@ -279,8 +367,6 @@ export function useAgentTask() {
       const addressedScope = addressed ? `conversation:${scopeFolderId}:${addressed}` : scopeKey;
       const isVisible = () => visibleScope.current === scopeKey || visibleScope.current === addressedScope;
 
-      const route = inferHomeTaskRoute({ prompt: submission.text });
-      const newFile = Boolean(submission.documentType) || requestsNewFile(submission.text) || route.kind === "unsupported_format";
       const editableAs = newFile ? null : inPlaceEditorFor(target, canvas);
       /*
        * Which way this instruction went, and why.
@@ -406,6 +492,9 @@ export function useAgentTask() {
       settings.value.permission,
       dispatch,
       conversationOpen,
+      hostEditor,
+      chatMeta,
+      shellState.pendingChatName,
     ],
   );
 
@@ -469,10 +558,18 @@ export function useAgentTask() {
       localRun.current.abort();
       return true;
     }
+    if (shown && hostEditor?.owns(shown)) {
+      return attempt(async () => {
+        if ((taskId && taskId !== shown.id) || !isVisibleHostTask(shown, shellState.activeFileId)) {
+          throw new Error("The Host turn is no longer on screen.");
+        }
+        await hostEditor.cancel(shown);
+      });
+    }
     // The card passes its run's id; the composer's Stop has none and ends
     // whatever the port holds live.
     return attempt(() => port.agent.finish(taskId));
-  }, [port]);
+  }, [port, hostEditor, shown, shellState.activeFileId]);
 
   return {
     task: shown,
@@ -499,9 +596,13 @@ export function useAgentTask() {
           local.answer(input);
           return;
         }
+        if (shown?.question && hostEditor?.owns(shown)) {
+          await attempt(() => hostEditor.answer(shown, input, () => isVisibleHostTask(shown, shellState.activeFileId)));
+          return;
+        }
         await attempt(() => port.agent.answer(input));
       },
-      [port],
+      [port, hostEditor, shown, shellState.activeFileId],
     ),
     rejectSuggestion,
     suggestionChanges,
@@ -514,8 +615,15 @@ export function useAgentTask() {
       if (localSnapshot.current?.id === taskId && lastLocalSubmission.current) {
         localAttempt.current += 1;
         await sendRef.current(lastLocalSubmission.current);
-      } else await attempt(async () => { await port.agent.retry?.(taskId); });
-    }, [port]),
+        return;
+      }
+      const requested = shown?.id === taskId ? shown : shown?.history?.find(run => run.id === taskId);
+      if (requested && hostEditor?.owns(requested)) {
+        reportPortFailure(new Error(requested.error ?? "Check the document before sending another edit."));
+        return;
+      }
+      await attempt(async () => { await port.agent.retry?.(taskId); });
+    }, [port, hostEditor, shown]),
     retryWithFile: useCallback(
       async (taskId: string, replacement: InputFileReplacement) =>
         void (await attempt(async () => {

@@ -99,6 +99,26 @@ it("coalesces disk changes during open and preserves save copy after a refresh c
   } finally { close(); }
 });
 
+it("saves the original Kit session when the active tab changes during a tool edit", async () => {
+  const { canvas, editor, activate, emit, close } = host();
+  try {
+    canvas.show(file("first"));
+    await waitFor(() => expect(activate).toHaveBeenLastCalledWith("s-first"));
+    emit({ type: "state", sessionId: "s-first", dirty: false });
+    let finish!: () => void;
+    editor.command.mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve({ noChanges: false }); }));
+    const edited = canvas.executeClientTool!("first", "replace", { tool: "word.replaceSelection", args: { text: "new" } });
+    canvas.show(file("second"));
+    await waitFor(() => expect(activate).toHaveBeenLastCalledWith("s-second"));
+    emit({ type: "state", sessionId: "s-second", dirty: false });
+    finish();
+    await expect(edited).resolves.toMatchObject({ saved: true });
+    expect(editor.command.mock.calls.map(([session, command]) => [session, command.method])).toEqual([
+      ["s-first", "agent.exec"], ["s-first", "saveIntent"],
+    ]);
+  } finally { close(); }
+});
+
 it("requires a ready editor again after a session failure", async () => {
   const { canvas, editor, activate, emit, close } = host();
   try {
@@ -110,6 +130,67 @@ it("requires a ready editor again after a session failure", async () => {
     await expect(canvas.save("first")).rejects.toThrow(/not ready/);
     expect(await canvas.resolveSelection!()).toBeNull();
     expect(editor.command).not.toHaveBeenCalled();
+  } finally { close(); }
+});
+
+it("keeps unrelated dirty edits unsaved when the tool changes nothing", async () => {
+  const { canvas, editor, activate, emit, close } = host();
+  try {
+    canvas.show(file("first"));
+    await waitFor(() => expect(activate).toHaveBeenLastCalledWith("s-first"));
+    emit({ type: "state", sessionId: "s-first", dirty: true });
+    editor.command.mockResolvedValueOnce({ noChanges: true });
+    await expect(canvas.executeClientTool!("first", "replace", {
+      tool: "word.replaceSelection", args: { text: "unchanged" },
+    })).resolves.toEqual({ applied: 0, noChanges: true });
+    expect(editor.command).toHaveBeenCalledTimes(1);
+    editor.command.mockResolvedValueOnce({ applied: 0 });
+    await expect(canvas.executeClientTool!("first", "unconfirmed", {
+      tool: "word.replaceSelection", args: { text: "new" },
+    })).rejects.toThrow("did not confirm");
+    const uncertain = { uncertain: true, retryable: false, reason: "Inspect before trying again." };
+    editor.command.mockResolvedValueOnce(uncertain);
+    await expect(canvas.executeClientTool!("first", "timeout", {
+      tool: "word.replaceSelection", args: { text: "new" },
+    })).resolves.toEqual(uncertain);
+    expect(editor.command).toHaveBeenCalledTimes(3);
+  } finally { close(); }
+});
+
+it("preserves a successful edit when the save fails or is incomplete", async () => {
+  const { canvas, editor, activate, emit, close } = host();
+  try {
+    canvas.show(file("first"));
+    await waitFor(() => expect(activate).toHaveBeenLastCalledWith("s-first"));
+    emit({ type: "state", sessionId: "s-first", dirty: false });
+    for (const incomplete of [false, true]) {
+      editor.command.mockResolvedValueOnce({ noChanges: false });
+      if (incomplete) editor.command.mockResolvedValueOnce({ complete: false });
+      else editor.command.mockRejectedValueOnce(new Error("private disk path"));
+      const result = await canvas.executeClientTool!("first", crypto.randomUUID(), {
+        tool: "word.replaceSelection", args: { text: "new text" },
+      });
+      expect(result).toMatchObject({ saved: false, editorChanged: true, reason: expect.any(String) });
+      expect(JSON.stringify(result)).not.toContain("private disk path");
+    }
+  } finally { close(); }
+});
+
+it("uses the workbook save receipt without issuing a second save", async () => {
+  const { canvas, editor, activate, emit, close } = host();
+  try {
+    editor.open.mockResolvedValueOnce({ fileId: "sheet", sessionId: "s-sheet", suite: "sheet" });
+    canvas.show({ ...file("sheet"), type: "sheet", name: "Report.xlsx" });
+    await waitFor(() => expect(activate).toHaveBeenLastCalledWith("s-sheet"));
+    emit({ type: "state", sessionId: "s-sheet", dirty: true });
+    const save = () => canvas.executeClientTool!("sheet", crypto.randomUUID(), { tool: "workbook.save", args: {} });
+    for (const receipt of [{ saved: true }, { saved: false, editorChanged: true, reason: "Workbook changed" }]) {
+      editor.command.mockResolvedValueOnce(receipt);
+      await expect(save()).resolves.toEqual(receipt);
+    }
+    editor.command.mockResolvedValueOnce(null);
+    await expect(save()).rejects.toThrow("confirm the save");
+    expect(editor.command.mock.calls.map(([, command]) => command.method)).toEqual(Array(3).fill("agent.exec"));
   } finally { close(); }
 });
 

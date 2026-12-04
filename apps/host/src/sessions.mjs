@@ -2,11 +2,15 @@ import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { isReadOnlyEditorTool } from "../../../packages/contracts/src/editor-bridge.ts";
 import { projectUiTask } from "../../../packages/harness-core/src/projection.ts";
-import { SessionQueue } from "../../../packages/harness-core/src/queue.ts";
+import { projectQueue, SessionQueue } from "../../../packages/harness-core/src/queue.ts";
 import { createSessionDisk } from "../../../packages/harness-core/src/session-disk.ts";
 import { submitSessionInput } from "../../../packages/harness-core/src/session-input.ts";
 import { checkSessionId, SessionStore } from "../../../packages/harness-core/src/session-store.ts";
+import { createSpillStore } from "../../../packages/harness-core/src/spill.ts";
+import { EditorRequests } from "../../../packages/harness-tools/src/editor-requests.ts";
+import { createEditorAgent, editorTurnOutcome } from "./editor-agent.mjs";
 
 const collection = "/v1/sessions";
 const journal = "session.v1.jsonl";
@@ -127,11 +131,7 @@ function individualSummaries(events) {
   });
 }
 
-/**
- * @param {string} userData
- * @param {{ onEvent?: (event: import("../../../packages/contracts/src/session-events.ts").SessionEvent) => void }} [options]
- */
-export function createSessions(userData, { onEvent } = {}) {
+export function createSessions(userData, { onEvent, publish, complete, findFile } = {}) {
   ensureDirectory(userData);
   const versioned = path.join(fs.realpathSync(userData), "v2");
   ensureDirectory(versioned);
@@ -139,15 +139,28 @@ export function createSessions(userData, { onEvent } = {}) {
   ensureDirectory(root);
   const disk = createSessionDisk(root, fs, DatabaseSync);
   const queues = new Map();
+  const agents = new Map();
+  const jobs = new Set();
+  const shutdown = new AbortController();
 
   const store = new class extends SessionStore {
     append(id, input, expectedSeq) {
+      if (complete && input.type === "turn.end" && ["completed", "failed"].includes(input.payload.outcome)) {
+        const edit = editorTurnOutcome(this.read(id), input.payload.turnId);
+        if (edit?.status === "unsaved") {
+          input = { ...input, payload: { ...input.payload, outcome: "failed", error: edit.reason, edit } };
+        } else if (edit && input.payload.outcome === "completed") {
+          input = { ...input, payload: { ...input.payload, edit } };
+        }
+      }
       const event = super.append(id, input, expectedSeq);
       // A failed live notification can be recovered by replaying the journal.
       try { onEvent?.(event); } catch {}
       return event;
     }
   }(disk);
+
+  const dispatcher = new EditorRequests(publish, (id, input) => store.append(id, input));
 
   function readEvents(id) {
     if (typeof id !== "string") throw new Error("Invalid session id");
@@ -165,6 +178,33 @@ export function createSessions(userData, { onEvent } = {}) {
       queues.set(id, queue);
     }
     return queue;
+  }
+
+  function agentFor(id) {
+    let agent = agents.get(id);
+    if (!agent) {
+      agent = createEditorAgent({ store, sessionId: id, complete, findFile, dispatcher,
+        spill: createSpillStore(path.join(root, id), fs.promises), shutdown: shutdown.signal });
+      agents.set(id, agent);
+    }
+    return agent;
+  }
+
+  function run(id, agent, resumeTurnId) {
+    if (shutdown.signal.aborted) return;
+    const job = Promise.resolve().then(() => {
+      if (shutdown.signal.aborted) return;
+      const documentType = readEvents(id)[0].payload.documentType;
+      // This agent handles chat and editor operations, not parallel image generation.
+      return resumeTurnId ? agent.resume(resumeTurnId)
+        : agent.start(randomUUID(), () => documentType === "img" ? undefined : documentType);
+    });
+    jobs.add(job);
+    void job.then(outcome => {
+      if (outcome === "completed" || outcome === "failed") run(id, agent);
+    }).catch(error => {
+      console.error("Unable to advance session", error.message);
+    }).finally(() => jobs.delete(job));
   }
 
   function list(searchParams) {
@@ -199,7 +239,8 @@ export function createSessions(userData, { onEvent } = {}) {
   function submit(id, input) {
     const events = readEvents(id);
     if (!events.length) throw failure(404, "Unknown session");
-    queueFor(id, events);
+    const agent = complete ? agentFor(id) : undefined;
+    if (!agent) queueFor(id, events);
     let result;
     try {
       result = submitSessionInput(store, id, input);
@@ -210,12 +251,43 @@ export function createSessions(userData, { onEvent } = {}) {
       }
       throw error;
     }
+    if (agent && result.kind === "accepted" && result.seq > events.length) {
+      const accepted = readEvents(id)[result.seq - 1];
+      if (accepted.type === "user.message") run(id, agent);
+      if (accepted.type === "gate.resolved" && events.some(event =>
+        event.type === "gate.requested" && event.payload.gateId === accepted.payload.gateId &&
+        event.payload.turnId === accepted.payload.turnId && event.payload.kind === "edit_review")) {
+        run(id, agent, accepted.payload.turnId);
+      }
+    }
     return { status: result.kind === "accepted" ? 202 : 200, body: result };
+  }
+
+  function cancel(id, turnId) {
+    const events = readEvents(id);
+    const turn = events.filter(event => event.payload.turnId === turnId);
+    if (!turn.some(event => event.type === "turn.start")) throw failure(404, "Unknown turn");
+    if (turn.some(event => event.type === "turn.end" && event.payload.outcome === "stopped")) {
+      return { status: 200, body: { kind: "stopped" } };
+    }
+    if (!projectQueue(events).active.has(turnId)) throw failure(409, "Turn is not active");
+    // The editor cannot retract a dispatched write. Keep the turn alive to record its receipt.
+    if (turn.some(event => event.type === "client_tool.requested" && !isReadOnlyEditorTool(event.payload.name))) {
+      return { status: 200, body: { kind: "edit-dispatched" } };
+    }
+    agentFor(id).cancel(turnId);
+    return { status: 200, body: { kind: "stopped" } };
   }
 
   return {
     readEvents,
-    /** Inspect dispatch eligibility. Only a future runner should claim a turn. */
+    receiveToolResult: (result, id) => { dispatcher.receive(result, id); },
+    async close() {
+      shutdown.abort();
+      dispatcher.close();
+      await Promise.allSettled(jobs);
+    },
+    /** Inspect dispatch eligibility without claiming a turn. */
     queueAction(id, action = "live", classify) {
       const events = readEvents(id);
       if (!events.length) throw failure(404, "Unknown session");
@@ -233,15 +305,16 @@ export function createSessions(userData, { onEvent } = {}) {
         return;
       }
 
-      const match = /^\/v1\/sessions\/([^/]+)\/(projection|turns|gates\/([^/]+)\/resolve)$/.exec(pathname);
+      const match = /^\/v1\/sessions\/([^/]+)\/(projection|turns|gates\/([^/]+)\/resolve|turns\/([^/]+)\/cancel)$/.exec(pathname);
       if (!match) return;
-      const [, sessionSegment, operation, gateSegment] = match;
+      const [, sessionSegment, operation, gateSegment, turnSegment] = match;
       if (method === "GET" && operation === "projection") {
         const events = readEvents(routeId(sessionSegment, checkSessionId));
         return { status: 200, body: events.length ? projectUiTask(events) : null };
       }
       if (method === "POST" && operation !== "projection") {
         const id = routeId(sessionSegment, checkSessionId);
+        if (turnSegment) return cancel(id, routeId(turnSegment, checkSessionId));
         const input = operation === "turns" ? turnInput(body) : gateInput(body, routeId(gateSegment, checkGateId));
         return submit(id, input);
       }

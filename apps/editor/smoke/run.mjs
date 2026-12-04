@@ -9,6 +9,7 @@ import { strFromU8, unzipSync } from "fflate";
 import { KitClient } from "../../../packages/kit-host/src/client.mjs";
 import { verifyOfficeJs, verifySheet } from "./office-js.mjs";
 import { verifyDocumentPort } from "./document-port.mjs";
+import { verifyWorkbookExport, verifyWorkbookTools } from "./sheet-workbook.mjs";
 
 const dist = process.env.OFFICEDEX_EDITOR_DIST;
 const binary = process.env.OFFICEDEX_KIT_BINARY;
@@ -19,6 +20,7 @@ if (![dist, binary, executable].every(p => path.isAbsolute(p ?? ""))) {
 const catalog = JSON.parse(await readFile(path.join(dist, "resources/catalog.json")));
 const files = new Map([["/sdk.mjs", path.join(dist, "bundle/offline-editor.js")]]);
 files.set("/bridge.mjs", fileURLToPath(new URL("../mount.mjs", import.meta.url)));
+files.set("/sheet-workbook-executor.mjs", fileURLToPath(new URL("../sheet-workbook-executor.mjs", import.meta.url)));
 files.set("/offline-resources/catalog.json", path.join(dist, "resources/catalog.json"));
 for (const name of Object.keys(catalog.files)) {
   if (name.split(/[\\/]/).some(part => !part || part === ".." || part === ".")) throw new Error("Invalid resource path");
@@ -50,7 +52,8 @@ let app;
 try {
   await new Promise((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", resolve); });
   const origin = `http://127.0.0.1:${server.address().port}`;
-  for (const ext of ["docx", "pptx", "xlsx"]) {
+  const workbookOnly = process.argv.includes("--workbook-tools");
+  for (const ext of workbookOnly ? ["xlsx"] : ["docx", "pptx", "xlsx"]) {
     const target = path.join(work, `sample.${ext}`);
     await copyFile(new URL(`../../../e2e/fixtures/qa26/original.${ext}`, import.meta.url), target);
     const opened = await kit.request("open", { path: target });
@@ -114,6 +117,7 @@ try {
     const verify = suite === "sheet" ? verifySheet : verifyOfficeJs;
     const handle = await page.evaluateHandle(() => window.editor);
     const result = await page.evaluate(verify, handle);
+    if (workbookOnly) result.workbookTools = await page.evaluate(verifyWorkbookTools, handle);
     if (suite === "document") {
       const changes = await page.evaluate(async () => {
         await window.editor.prepare();
@@ -178,7 +182,8 @@ try {
       for (const body of changes) await kit.request("change", { documentId, body });
       const exported = path.join(work, "sheet-matrix.xlsx");
       await kit.request("export", { documentId, target: exported });
-      const parts = Object.entries(unzipSync(await readFile(exported))).filter(([name]) =>
+      const workbookParts = unzipSync(await readFile(exported));
+      const parts = Object.entries(workbookParts).filter(([name]) =>
         name === "xl/styles.xml" || /^xl\/worksheets\/sheet\d+\.xml$/.test(name));
       const matrix = await page.evaluate(parts => {
         const parse = xml => new DOMParser().parseFromString(xml, "application/xml");
@@ -202,6 +207,20 @@ try {
       assert.ok(matrix.width > 15, `Expected a widened column, got ${matrix.width}`);
       assert.equal(matrix.frozenRows, 1);
       result.exportedMatrix = matrix;
+      if (workbookOnly) {
+        const xml = Object.fromEntries(Object.entries(workbookParts).filter(([name]) =>
+          /^xl\/(?:charts\/chart\d+|worksheets\/sheet\d+|styles|sharedStrings)\.xml$/.test(name))
+          .map(([name, bytes]) => [name, strFromU8(bytes)]));
+        const parity = await page.evaluate(verifyWorkbookExport, xml);
+        assert.deepEqual(parity, { formula: "B2+1", bold: true, italic: true, alignment: "right",
+          fill: "00FF00", status: "\u5df2\u5b8c\u6210", cell: "written", lineChart: true, literalValues: ["false", "001", "20.00"] });
+        assert.ok(Object.entries(workbookParts).some(([name, bytes]) => {
+          if (!/^xl\/media\/[^/]+\.png$/.test(name) || bytes.length < 24) return false;
+          const header = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+          return header.getUint32(16) === 7 && header.getUint32(20) === 5;
+        }), "Workbook export did not retain the staged cell image");
+        result.workbookExport = parity;
+      }
     }
     await page.evaluate(() => window.editor.destroy());
     if (suite === "presentation" && process.argv.includes("--probe-compact")) {
