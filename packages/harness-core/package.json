@@ -1,1 +1,7 @@
-{ "name": "@officedex/harness-core", "private": true, "type": "module" }
+{
+  "name": "@officedex/harness-core",
+  "private": true,
+  "type": "module",
+  "exports": { "./session-store": "./src/session-store.ts", "./session-disk": "./src/session-disk.ts" },
+  "scripts": { "test": "node --experimental-strip-types --test test/*.test.mjs" }
+}
