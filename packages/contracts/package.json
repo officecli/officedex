@@ -9,6 +9,7 @@
     "./fileFailure": "./src/fileFailure.ts",
     "./editorRuntime": "./src/editorRuntime.ts",
     "./editor-bridge": "./src/editor-bridge.ts",
+    "./stream-protocol": "./src/stream-protocol.ts",
     "./services": "./src/services.ts",
     "./pptxTemplates": "./src/pptxTemplates.ts",
     "./types": "./src/types.ts"

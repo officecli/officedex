@@ -1,1 +1,8 @@
-{ "name": "@officedex/host", "private": true, "type": "module" }
+{
+  "name": "@officedex/host",
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "node --test test/*.test.mjs" },
+  "dependencies": { "ws": "8.21.1" },
+  "devDependencies": { "fflate": "0.8.3" }
+}

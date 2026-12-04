@@ -1,0 +1,238 @@
+import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import { once } from "node:events";
+import * as fs from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { test } from "node:test";
+import { WebSocket } from "ws";
+import { createSessionDisk } from "../../../packages/harness-core/src/session-disk.ts";
+import { SessionStore } from "../../../packages/harness-core/src/session-store.ts";
+import { startGateway } from "../src/gateway.mjs";
+import { createSessions } from "../src/sessions.mjs";
+
+const routeRoot = "/v1/sessions";
+
+function fixture(t) {
+  const userData = fs.mkdtempSync(path.join(tmpdir(), "officedex-v2-dev-sessions-"));
+  t.after(() => fs.rmSync(userData, { recursive: true, force: true }));
+  const root = path.join(userData, "v2", "sessions");
+  let now = 0;
+  const store = new SessionStore(createSessionDisk(root, fs, DatabaseSync), () => ++now);
+  return { userData, root, store };
+}
+
+function request(sessions, method, suffix = "", body, query) {
+  return sessions.route({ method, pathname: routeRoot + suffix, body, searchParams: new URLSearchParams(query) });
+}
+
+function createInStore(store, id, folderId, extra = {}) {
+  return store.append(id, { type: "session.created", payload: { title: id, folderId, ...extra } });
+}
+
+function startTurn(store, id, turnId, documentType, extra = {}) {
+  const messageId = `message-${turnId}`;
+  store.append(id, { type: "user.message", payload: { messageId, text: `prompt ${turnId}` } });
+  store.append(id, { type: "turn.start", payload: { messageId, turnId, documentType, ...extra } });
+}
+
+function endTurn(store, id, turnId, outcome = "completed") {
+  return store.append(id, { type: "turn.end", payload: { turnId, outcome } });
+}
+
+test("creates and reopens a session through the same journal used for stream replay", async t => {
+  const { userData, root } = fixture(t);
+  const notifications = [];
+  const sessions = createSessions(userData, { onEvent(event) {
+    const saved = fs.readFileSync(path.join(root, event.sessionId, "session.v1.jsonl"), "utf8").trim();
+    notifications.push(JSON.parse(saved));
+  } });
+  const { status, body: task } = await request(sessions, "POST", "", {
+    title: "Quarterly deck", folderId: "folder:default", documentType: "pptx", origin: "legacy-v1",
+  });
+  assert.equal(status, 201);
+  assert.equal(task.conversationId, task.id);
+  assert.equal(task.status, "idle");
+  assert.deepEqual(notifications, sessions.readEvents(task.id));
+  assert.deepEqual(notifications[0].payload, {
+    title: "Quarterly deck", folderId: "folder:default", documentType: "pptx",
+  });
+
+  const reopened = createSessions(userData);
+  assert.deepEqual(await request(reopened, "GET", `/${task.id}/projection`), { status: 200, body: task });
+  const { body: rows } = await request(reopened, "GET", "", undefined, { folderId: "folder:default", limit: "1" });
+  assert.deepEqual(rows, [{ id: task.id, conversationId: task.id, folderId: task.folderId, title: task.title,
+    status: "idle", phase: "", updatedAt: notifications[0].at, runTaskIds: [] }]);
+});
+
+test("lists recent conversations by last change and expands individual runs on request", async t => {
+  const { userData, store } = fixture(t);
+  createInStore(store, "deck", "local", { origin: "legacy-v1" });
+  startTurn(store, "deck", "draft", "pptx");
+  endTurn(store, "deck", "draft", "failed");
+  createInStore(store, "pictures", "other");
+  startTurn(store, "pictures", "first-image", "img");
+  startTurn(store, "pictures", "second-image", "img");
+  endTurn(store, "pictures", "second-image");
+  startTurn(store, "deck", "retry", "pptx", { retryOf: "draft" });
+  store.append("deck", { type: "step.start", payload: { turnId: "retry", stepId: "draw", label: "Drawing" } });
+  const last = endTurn(store, "deck", "retry");
+
+  const sessions = createSessions(userData);
+  const list = async query => (await request(sessions, "GET", "", undefined, query)).body;
+  const rows = await list();
+  assert.deepEqual(rows.map(row => row.id), ["deck", "pictures"]);
+  assert.deepEqual(rows[0], { id: "deck", conversationId: "deck", title: "deck", folderId: "local",
+    status: "done", phase: "Drawing", outcome: "completed", updatedAt: last.at, runTaskIds: ["draft", "retry"] });
+  assert.deepEqual(rows[1].image.runs.map(run => run.taskId), ["first-image", "second-image"]);
+  assert.deepEqual((await list({ folderId: "other", limit: "1" })).map(row => row.id), ["pictures"]);
+  assert.deepEqual(await list({ folderId: "missing" }), []);
+  assert.deepEqual(await list({ limit: "0" }), []);
+  assert.deepEqual((await list({ individualRuns: "true" })).map(row => [row.id, row.status, row.outcome]), [
+    ["retry", "done", "completed"], ["second-image", "done", "completed"],
+    ["first-image", "writing", undefined], ["draft", "done", "failed"],
+  ]);
+  const { body: projection } = await request(sessions, "GET", "/deck/projection");
+  assert.equal(projection.id, "retry");
+  assert.equal(projection.conversationId, "deck");
+  assert.equal(projection.logicalTaskId, "draft");
+});
+
+test("turn input persists once, stays unclaimed, and is held after restart", async t => {
+  const { userData, store } = fixture(t);
+  createInStore(store, "s", "local");
+  const emitted = [];
+  const sessions = createSessions(userData, { onEvent(event) { emitted.push(event); } });
+  const input = {
+    messageId: "m1", text: "Summarize the selection", mentions: ["f"],
+    attachments: [{ fileId: "f", name: "Budget.xlsx", mimeType: "application/vnd.example.sheet", path: "not-persisted" }],
+    reference: { fileId: "f", label: "A1:A5", text: "Revenue" },
+  };
+  const accepted = await request(sessions, "POST", "/s/turns", input);
+  assert.deepEqual(accepted, { status: 202, body: { kind: "accepted", seq: 2 } });
+  assert.deepEqual(await request(sessions, "POST", "/s/turns", input), accepted);
+  assert.equal(emitted.length, 1);
+  assert.deepEqual(emitted[0].payload.attachments, [{
+    fileId: "f", name: "Budget.xlsx", mimeType: "application/vnd.example.sheet",
+  }]);
+  assert.deepEqual(emitted[0].payload.reference, input.reference);
+  assert.deepEqual(emitted[0].payload.mentions, input.mentions);
+  assert.equal(sessions.queueAction("s").kind, "start");
+  assert.deepEqual((await request(sessions, "GET", "/s/projection")).body.queued, [{ id: "m1", text: input.text }]);
+  await assert.rejects(request(sessions, "POST", "/s/turns", { ...input, text: "Different" }), { status: 409 });
+
+  const reopened = createSessions(userData);
+  assert.deepEqual(await request(reopened, "POST", "/s/turns", input), accepted);
+  assert.deepEqual(reopened.queueAction("s"), { kind: "hold", reason: "restored" });
+  const second = await request(reopened, "POST", "/s/turns", { messageId: "m2", text: "Follow-up" });
+  assert.equal(second.body.seq, 3);
+  assert.deepEqual(reopened.queueAction("s"), { kind: "hold", reason: "restored" });
+  assert.equal(reopened.queueAction("s", "continue").message.messageId, "m1");
+  assert.deepEqual(reopened.readEvents("s").map(event => event.type), ["session.created", "user.message", "user.message"]);
+});
+
+test("resolves the requested outline gate without creating a turn or republishing a replayed reply", async t => {
+  const { userData, store } = fixture(t);
+  createInStore(store, "s", "local");
+  startTurn(store, "s", "deck", "pptx");
+  store.append("s", { type: "gate.requested", payload: {
+    turnId: "deck", gateId: "outline:1", kind: "pptx_outline_gate",
+    question: { id: "outline:1", text: "Review", allowFreeform: false, options: [{ id: "approve", label: "Approve" }] },
+  } });
+  const notified = [];
+  const sessions = createSessions(userData, { onEvent(event) { notified.push(event); } });
+  const route = "/s/gates/outline%3A1/resolve";
+  assert.deepEqual(await request(sessions, "POST", "/s/turns", { messageId: "next", text: "Follow-up" }), {
+    status: 200, body: { kind: "choose-option", gateId: "outline:1" },
+  });
+  assert.deepEqual(await request(sessions, "POST", route, { messageId: "next", optionId: "unknown" }), {
+    status: 200, body: { kind: "choose-option", gateId: "outline:1" },
+  });
+  assert.deepEqual(notified, []);
+
+  const reply = { messageId: "reply", optionId: "approve", outline: [{ slide: 3, title: "Reordered", state: "ready" }] };
+  const accepted = await request(sessions, "POST", route, reply);
+  assert.deepEqual(accepted, { status: 202, body: { kind: "accepted", seq: 5 } });
+  const reopened = createSessions(userData, { onEvent(event) { notified.push(event); } });
+  assert.deepEqual(await request(reopened, "POST", route, reply), accepted);
+  await assert.rejects(request(reopened, "POST", route, { ...reply, outline: [] }), { status: 409 });
+  await assert.rejects(request(reopened, "POST", route, { ...reply, messageId: "stale" }), { status: 409 });
+  assert.equal(notified.length, 1);
+  assert.equal(notified[0].type, "gate.resolved");
+  assert.equal(notified[0].payload.replyId, "reply");
+  const { body: projection } = await request(reopened, "GET", "/s/projection");
+  assert.equal(projection.question, null);
+  assert.equal(projection.status, "working");
+  assert.deepEqual(projection.outline, [{ slide: 1, title: "Reordered", state: "queued" }]);
+  assert.equal(reopened.readEvents("s").at(-1).type, "gate.resolved");
+});
+
+test("rejects malformed input and avoids creating sessions for read or write misses", async t => {
+  const { userData, root, store } = fixture(t);
+  const sessions = createSessions(userData);
+  for (const id of ["%ZZ", "%2e%2e", "a%2fb", "CON"]) {
+    await assert.rejects(request(sessions, "GET", `/${id}/projection`), { status: 400 });
+  }
+  await assert.rejects(request(sessions, "POST", "", { folderId: "local", title: "" }), { status: 400 });
+  await assert.rejects(request(sessions, "GET", "", undefined, { limit: "-1" }), { status: 400 });
+  assert.deepEqual(await request(sessions, "GET", "/unknown/projection"), { status: 200, body: null });
+  assert.deepEqual(sessions.readEvents("unknown"), []);
+  await assert.rejects(request(sessions, "POST", "/unknown/turns", { messageId: "m", text: "Hello" }), { status: 404 });
+  assert.deepEqual(fs.readdirSync(root), []);
+
+  createInStore(store, "real", "local");
+  fs.symlinkSync(path.join(root, "real"), path.join(root, "alias"), "junction");
+  assert.deepEqual(sessions.readEvents("alias"), []);
+  assert.equal((await request(sessions, "GET")).body.length, 1);
+  await assert.rejects(request(sessions, "POST", "/real/turns", {
+    messageId: "m", text: "Hello", attachments: [{ fileId: "f", name: "file", mimeType: false }],
+  }), { status: 400 });
+  assert.equal(sessions.readEvents("real").length, 1);
+  assert.equal(await sessions.route({ method: "GET", pathname: "/v1/files" }), undefined);
+});
+
+test("rejects linked session storage roots before opening any journals", t => {
+  const { userData, root } = fixture(t);
+  const moved = path.join(userData, "moved-sessions");
+  fs.renameSync(root, moved);
+  fs.symlinkSync(moved, root, "junction");
+  assert.throws(() => createSessions(userData), { status: 403 });
+  assert.deepEqual(fs.readdirSync(moved), []);
+});
+
+test("a callback failure cannot fail an already durable submission", async t => {
+  const { userData, store } = fixture(t);
+  createInStore(store, "s", "local");
+  const sessions = createSessions(userData, { onEvent() { throw new Error("transport unavailable"); } });
+  assert.equal((await request(sessions, "POST", "/s/turns", { messageId: "m", text: "Hello" })).status, 202);
+  assert.equal(sessions.readEvents("s").at(-1).payload.text, "Hello");
+});
+
+test("gateway replays the session journal then publishes the new durable input over WebSocket", { timeout: 5_000 }, async t => {
+  const { userData } = fixture(t);
+  const token = randomBytes(32).toString("hex");
+  const sessions = createSessions(userData, { onEvent: event =>
+    gateway.publish({ type: "session.event", sessionId: event.sessionId, event }) });
+  const gateway = await startGateway({ token, routes: [sessions.route], readEvents: sessions.readEvents });
+  t.after(() => gateway.close());
+  const host = `127.0.0.1:${gateway.port}`;
+  const post = (suffix, body) => fetch(`http://${host}${routeRoot}${suffix}`, {
+    method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const created = await post("", { title: "Notes", folderId: "local" });
+  assert.equal(created.status, 201);
+  const { id } = await created.json();
+  const socket = new WebSocket(`ws://${host}/v1/stream`, ["officedex", token]);
+  t.after(() => socket.terminate());
+  await once(socket, "open");
+  const replayed = once(socket, "message");
+  socket.send(JSON.stringify({ type: "session.subscribe", sessionId: id, afterSeq: 0 }));
+  assert.deepEqual(JSON.parse((await replayed)[0]), { type: "session.event", sessionId: id, event: sessions.readEvents(id)[0] });
+
+  const published = once(socket, "message");
+  const response = await post(`/${id}/turns`, { messageId: "m", text: "Write notes" });
+  assert.equal(response.status, 202);
+  assert.deepEqual(JSON.parse((await published)[0]), { type: "session.event", sessionId: id, event: sessions.readEvents(id)[1] });
+});

@@ -1,0 +1,588 @@
+import { randomUUID } from "node:crypto";
+import {
+  closeSync, constants, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readSync, readdirSync,
+  realpathSync, rmdirSync, unlinkSync, writeFileSync, writeSync,
+} from "node:fs";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { blankOfficeFile } from "./library-blank.mjs";
+
+const defaultId = "folder:default";
+const officeTypes = new Map([[".docx", "doc"], [".xlsx", "sheet"], [".pptx", "slides"]]);
+const imageExtensions = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".bmp", ".tif", ".tiff"]);
+const blanks = new Map([["doc", "Untitled document.docx"], ["sheet", "Untitled workbook.xlsx"],
+  ["slides", "Untitled presentation.pptx"]]);
+const failureReasons = new Set(["permission-denied", "source-changed", "disk-full", "invalid-docx", "too-large", "unknown"]);
+
+function failure(status, message, cause) {
+  return Object.assign(new Error(message, { cause }), { status });
+}
+
+function stat(file) {
+  return lstatSync(file, { throwIfNoEntry: false });
+}
+
+function safeName(value) {
+  const name = typeof value === "string" ? value.trim() : "";
+  if (!name || name === "." || name === ".." || /[<>:"/\\|?*\p{Cc}]/u.test(name) ||
+      name.endsWith(".") || Buffer.byteLength(name) > 255 ||
+      /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])\s*(?:\.|$)/i.test(name)) {
+    throw failure(400, "Invalid name");
+  }
+  return name;
+}
+
+function recordId(value) {
+  if (typeof value !== "string" || !/^[A-Za-z0-9_:-]{1,128}$/.test(value)) {
+    throw failure(400, "Invalid library ID");
+  }
+  return value;
+}
+
+function routeId(value) {
+  try { return recordId(decodeURIComponent(value)); }
+  catch { throw failure(400, "Invalid library ID"); }
+}
+
+function requestBody(body) {
+  if (body === null || typeof body !== "object" || Array.isArray(body)) throw failure(400, "Expected a JSON object");
+  return body;
+}
+
+function fileFailure(value) {
+  if (value === undefined || value === null) return value;
+  const { kind, reason, detail, at } = requestBody(value);
+  if ((kind !== "open" && kind !== "save") || !failureReasons.has(reason) ||
+      typeof detail !== "string" || !Number.isSafeInteger(at) || at < 0) {
+    throw failure(400, "Invalid file failure");
+  }
+  return { kind, reason, detail, at };
+}
+
+function realDirectory(directory) {
+  const entry = stat(directory);
+  if (!entry) throw failure(404, "Directory is unavailable");
+  if (!entry.isDirectory()) throw failure(403, "Expected a real directory");
+}
+
+function ensureDirectory(directory) {
+  if (!stat(directory)) {
+    try { mkdirSync(directory, { mode: 0o700 }); }
+    catch (error) { if (error.code !== "EEXIST") throw error; }
+  }
+  realDirectory(directory);
+}
+
+function compensate(action, undo) {
+  try { return action(); }
+  catch (error) {
+    try { undo(); }
+    catch (rollbackError) {
+      throw failure(500, "Library update and rollback failed", new AggregateError([error, rollbackError]));
+    }
+    throw error;
+  }
+}
+
+function renameExclusive(source, destination) {
+  // Linking publishes the filename without ever replacing a concurrent writer's file.
+  linkSync(source, destination);
+  compensate(() => unlinkSync(source), () => unlinkSync(destination));
+}
+
+function extensionType(file, allowImages) {
+  const ext = path.extname(file).toLowerCase();
+  const type = officeTypes.get(ext) ?? (allowImages && imageExtensions.has(ext) ? "image" : undefined);
+  if (!type) throw failure(415, "Unsupported file type");
+  return type;
+}
+
+function absoluteFilePath(value) {
+  if (typeof value !== "string" || !path.isAbsolute(value) || value.includes("\0") ||
+      (path.sep === "/" && value.includes("\\")) || value.split(/[/\\]/).some(part => part === ".." || part === ".")) {
+    throw failure(400, "Expected an absolute path without traversal");
+  }
+  return path.normalize(value);
+}
+
+function outsideDirectory(relative) {
+  return relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative);
+}
+
+function regularFile(file) {
+  const entry = stat(file);
+  if (!entry) throw failure(404, "Document is unavailable");
+  if (!entry.isFile() || entry.nlink !== 1) throw failure(403, "Expected a regular, unlinked document file");
+  return entry;
+}
+
+function copyContents(source, expected, destination) {
+  const descriptor = openSync(source, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const actual = fstatSync(descriptor);
+    if (!actual.isFile() || actual.nlink !== 1 || expected.dev !== actual.dev || expected.ino !== actual.ino) {
+      throw failure(403, "Copy source changed");
+    }
+    const buffer = Buffer.allocUnsafe(128 * 1024);
+    let remaining = actual.size;
+    while (remaining > 0) {
+      const bytes = readSync(descriptor, buffer, 0, Math.min(buffer.length, remaining), null);
+      if (bytes === 0) throw failure(409, "Copy source changed");
+      for (let offset = 0; offset < bytes;) {
+        const count = writeSync(destination, buffer, offset, bytes - offset);
+        if (count === 0) throw failure(500, "Incomplete document copy");
+        offset += count;
+      }
+      remaining -= bytes;
+    }
+    const after = fstatSync(descriptor);
+    if (actual.size !== after.size || actual.mtimeMs !== after.mtimeMs || actual.ctimeMs !== after.ctimeMs) {
+      throw failure(409, "Copy source changed");
+    }
+  } finally {
+    closeSync(descriptor);
+  }
+}
+
+function draftName(id) {
+  if (Buffer.byteLength(id) > 255 || !/^[a-f0-9]{16}-/.test(id)) return undefined;
+  const name = id.slice(17);
+  try {
+    if (safeName(name) !== name || !officeTypes.has(path.extname(name).toLowerCase())) return undefined;
+  } catch { return undefined; }
+  return name;
+}
+
+function generatedName(stem, suffix, extension) {
+  const available = 255 - Buffer.byteLength(suffix + extension);
+  let bytes = 0;
+  let prefix = "";
+  for (const character of stem) {
+    bytes += Buffer.byteLength(character);
+    if (bytes > available) break;
+    prefix += character;
+  }
+  return safeName(`${prefix.trimEnd()}${suffix}${extension}`);
+}
+
+function grantedPath(file) {
+  const directory = path.dirname(file);
+  if (realpathSync(directory) !== directory) throw failure(403, "The authorized directory has changed");
+  regularFile(file);
+  if (realpathSync(file) !== file) throw failure(403, "The grant must identify the canonical document path");
+  return file;
+}
+
+/** External paths require an exact grant from trusted Host IPC. No request field grants access. */
+export function createLibrary(root, { authorizeSource = () => false, pickSource } = {}) {
+  mkdirSync(root, { recursive: true, mode: 0o700 });
+  realDirectory(root);
+  const dataRoot = realpathSync(root);
+  const workspace = path.join(dataRoot, "workspace");
+  const recovery = path.join(dataRoot, "document-recovery");
+  const suppliedWorkspace = path.resolve(root, "workspace");
+  const versionedRoot = path.join(dataRoot, "v2");
+  ensureDirectory(versionedRoot);
+  ensureDirectory(workspace);
+  const dbPath = path.join(versionedRoot, "workspace-index.sqlite");
+  for (const file of [dbPath, `${dbPath}-journal`, `${dbPath}-wal`, `${dbPath}-shm`]) {
+    const entry = stat(file);
+    if (entry && (!entry.isFile() || entry.nlink !== 1)) throw failure(403, "Invalid library index file");
+  }
+  const db = new DatabaseSync(dbPath);
+  const dirty = new Set();
+
+  function transaction(action, undo = () => {}) {
+    // Never yield while the connection holds the write lock, including disk compensation.
+    db.exec("BEGIN IMMEDIATE");
+    return compensate(() => {
+      const result = action();
+      if (typeof result?.then === "function") throw new TypeError("Library transactions must be synchronous");
+      db.exec("COMMIT");
+      return result;
+    }, () => {
+      try { undo(); }
+      finally { if (db.isTransaction) db.exec("ROLLBACK"); }
+    });
+  }
+
+  try {
+    db.exec("PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON");
+    transaction(() => {
+      db.exec(`
+      CREATE TABLE IF NOT EXISTS folders (
+        id TEXT PRIMARY KEY, name TEXT NOT NULL, path TEXT NOT NULL UNIQUE
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS files (
+        id TEXT PRIMARY KEY, name TEXT NOT NULL, path TEXT NOT NULL UNIQUE,
+        type TEXT NOT NULL CHECK (type IN ('doc', 'sheet', 'slides', 'image')),
+        folder_id TEXT NOT NULL REFERENCES folders(id),
+        created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, last_opened_at INTEGER,
+        pinned INTEGER NOT NULL DEFAULT 0 CHECK (pinned IN (0, 1)),
+        external INTEGER NOT NULL DEFAULT 0 CHECK (external IN (0, 1))
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS file_failures (
+        file_id TEXT PRIMARY KEY REFERENCES files(id) ON DELETE CASCADE,
+        payload TEXT NOT NULL
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS files_by_folder ON files(folder_id);
+      `);
+      db.prepare("INSERT OR IGNORE INTO folders (id, name, path) VALUES (?, ?, ?)").run(defaultId, "OfficeDex", workspace);
+    });
+  } catch (error) {
+    db.close();
+    throw error;
+  }
+
+  function workspaceRelative(value) {
+    let relative = path.relative(workspace, value);
+    if (outsideDirectory(relative)) relative = path.relative(suppliedWorkspace, value);
+    return outsideDirectory(relative) ? undefined : relative;
+  }
+
+  function confined(value, kind) {
+    const relative = workspaceRelative(absoluteFilePath(value));
+    if (relative === undefined) throw failure(403, "Path is outside the workspace");
+    const components = relative ? relative.split(path.sep) : [];
+    for (const component of components) {
+      if (component !== safeName(component)) throw failure(400, "Invalid path component");
+    }
+    // Validate every component and return its canonical spelling for index deduplication.
+    realDirectory(dataRoot);
+    if (realpathSync(dataRoot) !== dataRoot) throw failure(403, "Library root changed");
+    let current = workspace;
+    realDirectory(current);
+    for (const component of components.slice(0, kind === "file" ? -1 : undefined)) {
+      current = path.join(current, component);
+      realDirectory(current);
+    }
+    if (kind === "file") {
+      if (!components.length) throw failure(400, "Expected a document path");
+      current = path.join(current, components.at(-1));
+      regularFile(current);
+    }
+    const canonical = realpathSync(current);
+    if (outsideDirectory(path.relative(workspace, canonical))) throw failure(403, "Path is outside the workspace");
+    return canonical;
+  }
+
+  function indexedPath(row) {
+    return row.external ? grantedPath(row.path) : confined(row.path, "file");
+  }
+
+  async function importSource(value) {
+    const requested = absoluteFilePath(value);
+    if (workspaceRelative(requested) !== undefined) return { path: confined(requested, "file"), external: false };
+    if (await authorizeSource(requested) !== true) throw failure(403, "Path is outside the workspace");
+    return { path: grantedPath(requested), external: true };
+  }
+
+  function folder(id) {
+    const row = db.prepare("SELECT * FROM folders WHERE id = ?").get(recordId(id));
+    if (!row) throw failure(404, "Folder not found");
+    return row;
+  }
+
+  function file(id) {
+    const row = db.prepare("SELECT * FROM files WHERE id = ?").get(recordId(id));
+    if (!row) throw failure(404, "Document not found");
+    return row;
+  }
+
+  function availablePath(validate) {
+    try { return validate(); }
+    catch (error) {
+      if ([400, 403, 404].includes(error.status) || ["ENOENT", "ENOTDIR"].includes(error.code)) return undefined;
+      throw error;
+    }
+  }
+
+  function folderBody(row) {
+    return { id: row.id, name: row.name, path: row.path,
+      ...(row.id === defaultId ? { isDefault: true } : {}),
+      ...(!availablePath(() => confined(row.path, "directory")) ? { missing: true } : {}) };
+  }
+
+  function fileBody(row) {
+    const validPath = availablePath(() => indexedPath(row));
+    const lastFailure = db.prepare("SELECT payload FROM file_failures WHERE file_id = ?").get(row.id);
+    return { id: row.id, name: row.name, type: row.type, folderId: row.folder_id,
+      ...(validPath ? { path: validPath } : { missing: true }),
+      ...(lastFailure ? { failure: JSON.parse(lastFailure.payload) } : {}),
+      createdAt: row.created_at, updatedAt: row.updated_at, lastOpenedAt: row.last_opened_at,
+      pinned: Boolean(row.pinned), dirty: dirty.has(row.id) };
+  }
+
+  function addFolder(body) {
+    const name = safeName(body.name);
+    const target = path.join(confined(workspace, "directory"), name);
+    const id = randomUUID();
+    let created = false;
+    return transaction(() => {
+      mkdirSync(target, { mode: 0o700 });
+      created = true;
+      db.prepare("INSERT INTO folders (id, name, path) VALUES (?, ?, ?)").run(id, name, realpathSync(target));
+      return folderBody(folder(id));
+    }, () => { if (created) rmdirSync(target); });
+  }
+
+  function registerFile(target, type, folderId, opened, external = false, reuseExisting = false) {
+    const now = Date.now();
+    db.prepare(`INSERT INTO files (id, name, path, type, folder_id, created_at, updated_at, last_opened_at, external)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ${reuseExisting ? "ON CONFLICT(path) DO NOTHING" : ""}`)
+      .run(randomUUID(), path.basename(target), target, type, folderId, now, now, opened ? now : null, Number(external));
+    if (opened) db.prepare("UPDATE files SET last_opened_at = ? WHERE path = ?").run(now, target);
+    return fileBody(db.prepare("SELECT * FROM files WHERE path = ?").get(target));
+  }
+
+  async function importFile(value, folderId, opened, allowImages) {
+    const source = await importSource(value);
+    return transaction(() => {
+      const target = indexedPath(source);
+      return registerFile(target, extensionType(target, allowImages),
+        folder(folderId ?? defaultId).id, opened, source.external, true);
+    });
+  }
+
+  function openFile(id) {
+    return transaction(() => {
+      const row = file(id);
+      indexedPath(row);
+      db.prepare("UPDATE files SET last_opened_at = ? WHERE id = ?").run(Date.now(), row.id);
+      return fileBody(file(row.id));
+    });
+  }
+
+  function makeBlank(body) {
+    const fallback = blanks.get(body.type);
+    if (!fallback) throw failure(415, "Unsupported blank document type");
+    const ext = path.extname(fallback);
+    const name = body.name === undefined ? fallback : renamedFileName(body.name, ext);
+    return createFile(() => {
+      const project = folder(body.folderId ?? defaultId);
+      const bytes = blankOfficeFile(body.type);
+      return { directory: confined(project.path, "directory"), name, type: body.type, folderId: project.id,
+        unique: body.name === undefined, write: descriptor => writeFileSync(descriptor, bytes) };
+    });
+  }
+
+  function createFile(prepare) {
+    let created;
+    return transaction(() => {
+      const { directory, name, type, folderId, external, unique, write } = prepare();
+      const ext = path.extname(name);
+      const stem = path.basename(name, ext);
+      for (let i = 1; i <= (unique ? 999 : 1); i++) {
+        const candidate = path.join(directory, i === 1 ? name : generatedName(stem, ` ${i}`, ext));
+        if (db.prepare("SELECT 1 FROM files WHERE path = ?").get(candidate)) {
+          continue;
+        }
+        let descriptor;
+        try { descriptor = openSync(candidate, "wx", 0o600); }
+        catch (error) {
+          if (error.code === "EEXIST") continue;
+          throw error;
+        }
+        created = candidate;
+        try { write(descriptor); }
+        finally { closeSync(descriptor); }
+        return registerFile(realpathSync(candidate), type, folderId, false, external);
+      }
+      throw failure(409, "No free document name");
+    }, () => { if (created) unlinkSync(created); });
+  }
+
+  function duplicateFile(id) {
+    return createFile(() => {
+      const row = file(id);
+      const source = indexedPath(row);
+      const expected = regularFile(source);
+      const ext = path.extname(source);
+      return {
+        directory: path.dirname(source), name: generatedName(path.basename(source, ext), " copy", ext),
+        type: row.type, folderId: row.folder_id, external: Boolean(row.external), unique: true,
+        write: descriptor => copyContents(source, expected, descriptor),
+      };
+    });
+  }
+
+  function recoveryDirectory() {
+    realDirectory(dataRoot);
+    if (realpathSync(dataRoot) !== dataRoot) throw failure(403, "Library root changed");
+    realDirectory(recovery);
+    return recovery;
+  }
+
+  function listDrafts() {
+    let directory;
+    try { directory = recoveryDirectory(); }
+    catch (error) { if (error.status === 404) return []; throw error; }
+    const drafts = [];
+    for (const id of readdirSync(directory)) {
+      const name = draftName(id);
+      if (!name) continue;
+      const entry = stat(path.join(directory, id));
+      if (entry?.isFile() && entry.nlink === 1) drafts.push({ id, name, updatedAt: entry.mtime.toISOString() });
+    }
+    return drafts.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id));
+  }
+
+  function restoreDraft(segment) {
+    let id;
+    try { id = decodeURIComponent(segment); }
+    catch { throw failure(400, "Invalid draft ID"); }
+    const name = draftName(id);
+    if (!name) throw failure(400, "Invalid draft ID");
+    return createFile(() => {
+      const source = path.join(recoveryDirectory(), id);
+      const expected = regularFile(source);
+      const ext = path.extname(name);
+      return {
+        directory: confined(workspace, "directory"),
+        name: generatedName(path.basename(name, ext), `-recovered-${Date.now()}`, ext),
+        type: extensionType(name, false), folderId: defaultId, unique: true,
+        write: descriptor => copyContents(source, expected, descriptor),
+      };
+    });
+  }
+
+  function renamedFileName(value, ext) {
+    const requested = safeName(value);
+    const stem = path.extname(requested).toLowerCase() === ext.toLowerCase()
+      ? requested.slice(0, -ext.length) : requested;
+    return safeName(`${safeName(stem)}${ext}`);
+  }
+
+  function updateFile(id, body) {
+    const nextFailure = fileFailure(body.failure);
+    const saved = body.saved === true || nextFailure === null;
+    let relocated;
+    const result = transaction(() => {
+      const row = file(id);
+      const folderId = body.folderId === undefined ? row.folder_id : folder(body.folderId).id;
+      if (body.pinned !== undefined && typeof body.pinned !== "boolean") throw failure(400, "Invalid pinned state");
+      if (body.dirty !== undefined && typeof body.dirty !== "boolean") throw failure(400, "Invalid dirty state");
+      if (body.saved !== undefined && body.saved !== true) throw failure(400, "Invalid saved state");
+      let target = row.path;
+      let name = row.name;
+      if (body.name !== undefined) {
+        const source = indexedPath(row);
+        name = renamedFileName(body.name, path.extname(source));
+        target = path.join(path.dirname(source), name);
+        if (target !== row.path) {
+          if (db.prepare("SELECT 1 FROM files WHERE path = ? AND id != ?").get(target, row.id)) {
+            throw failure(409, "Document name is already indexed");
+          }
+          renameExclusive(source, target);
+          relocated = { source, target };
+          target = realpathSync(target);
+          name = path.basename(target);
+        }
+      }
+      if (target !== row.path || name !== row.name || folderId !== row.folder_id || saved ||
+          (body.pinned !== undefined && body.pinned !== Boolean(row.pinned))) {
+        db.prepare(`UPDATE files SET name = ?, path = ?, folder_id = ?, pinned = ?, updated_at = ? WHERE id = ?`)
+          .run(name, target, folderId, Number(body.pinned ?? Boolean(row.pinned)), Date.now(), row.id);
+      }
+      if (nextFailure) {
+        db.prepare(`INSERT INTO file_failures (file_id, payload) VALUES (?, ?)
+          ON CONFLICT(file_id) DO UPDATE SET payload = excluded.payload`).run(row.id, JSON.stringify(nextFailure));
+      } else if (saved) {
+        db.prepare("DELETE FROM file_failures WHERE file_id = ?").run(row.id);
+      }
+      return file(row.id);
+    }, () => {
+      if (relocated) renameExclusive(relocated.target, relocated.source);
+    });
+    if (saved || body.dirty === false) dirty.delete(id);
+    else if (body.dirty === true) dirty.add(id);
+    return fileBody(result);
+  }
+
+  return {
+    close() { db.close(); },
+    async route({ method, pathname, body, searchParams }) {
+      const drafts = /^\/v1\/files\/drafts(?:\/([^/]+)\/restore)?\/?$/.exec(pathname);
+      const fileAction = /^\/v1\/files\/([^/]+)\/(path|open|duplicate)\/?$/.exec(pathname);
+      const match = /^\/v1\/(folders|files)(?:\/([^/]+))?\/?$/.exec(pathname);
+      if (!match && !fileAction && !drafts) return undefined;
+      try {
+        if (drafts) {
+          const [, draft] = drafts;
+          if (draft === undefined && method === "GET") return { status: 200, body: listDrafts() };
+          if (draft !== undefined && method === "POST") return { status: 201, body: restoreDraft(draft) };
+          throw failure(405, "Method not allowed");
+        }
+        if (fileAction) {
+          const [, segment, action] = fileAction;
+          const id = routeId(segment);
+          if (action === "path" && method === "GET") return { status: 200, body: indexedPath(file(id)) };
+          if (action === "open" && method === "POST") return { status: 200, body: openFile(id) };
+          if (action === "duplicate" && method === "POST") return { status: 201, body: duplicateFile(id) };
+          throw failure(405, "Method not allowed");
+        }
+        const [, resource, segment] = match;
+        if (resource === "files" && (segment === "open-disk" || segment === "import-dropped")) {
+          if (method !== "POST") throw failure(405, "Method not allowed");
+          if (segment === "open-disk" && body === undefined) {
+            if (!pickSource) throw failure(501, "Native picker is unavailable");
+            const selected = await pickSource();
+            return { status: 200, body: selected === null ? null : await importFile(selected, defaultId, true, false) };
+          }
+          body = requestBody(body);
+          if (segment === "open-disk" && body.path === null && body.id === undefined) return { status: 200, body: null };
+          if (segment === "open-disk" && body.path === undefined) {
+            return { status: 200, body: openFile(body.id) };
+          }
+          return { status: 200, body: await importFile(body.path, defaultId, true, false) };
+        }
+        const id = segment === undefined ? undefined : routeId(segment);
+        if (method === "GET") {
+          if (resource === "folders") return { status: 200, body: id ? folderBody(folder(id)) :
+            db.prepare("SELECT * FROM folders ORDER BY (id = ?) DESC, name, id").all(defaultId).map(folderBody) };
+          if (id) return { status: 200, body: fileBody(file(id)) };
+          const filter = searchParams?.get("folderId");
+          const order = " ORDER BY last_opened_at DESC, updated_at DESC, id";
+          const rows = filter === undefined || filter === null
+            ? db.prepare("SELECT * FROM files" + order).all()
+            : db.prepare("SELECT * FROM files WHERE folder_id = ?" + order).all(folder(filter).id);
+          return { status: 200, body: rows.map(fileBody) };
+        }
+        if (method === "POST" && !id) {
+          body = requestBody(body);
+          if (resource === "folders") return { status: 201, body: addFolder(body) };
+          const document = body.path === undefined ? makeBlank(body) : await importFile(body.path, body.folderId, false, true);
+          return { status: 201, body: document };
+        }
+        if (method === "PATCH" || method === "DELETE") {
+          if (method === "PATCH" || !id) body = requestBody(body);
+          const key = id ?? recordId(body.id);
+          if (resource === "folders") {
+            if (key === defaultId) throw failure(409, "The default folder is fixed");
+            return transaction(() => {
+              folder(key);
+              if (method === "PATCH") {
+                db.prepare("UPDATE folders SET name = ? WHERE id = ?").run(safeName(body.name), key);
+                return { status: 200, body: folderBody(folder(key)) };
+              }
+              db.prepare("UPDATE files SET folder_id = ? WHERE folder_id = ?").run(defaultId, key);
+              db.prepare("DELETE FROM folders WHERE id = ?").run(key);
+              return { status: 204, body: undefined };
+            });
+          }
+          if (method === "PATCH") return { status: 200, body: updateFile(key, body) };
+          if (!db.prepare("DELETE FROM files WHERE id = ?").run(key).changes) throw failure(404, "Document not found");
+          dirty.delete(key);
+          return { status: 204, body: undefined };
+        }
+        throw failure(405, "Method not allowed");
+      } catch (error) {
+        if (Number.isInteger(error.status)) throw error;
+        if (error.code === "EEXIST") throw failure(409, "Destination already exists", error);
+        if (error.code === "ENOENT") throw failure(404, "File or folder is unavailable", error);
+        if (error.code === "EACCES" || error.code === "EPERM") throw failure(403, "File access denied", error);
+        throw failure(500, "Library operation failed", error);
+      }
+    },
+  };
+}
