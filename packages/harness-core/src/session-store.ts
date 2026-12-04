@@ -34,10 +34,53 @@ function call(value: unknown) {
   return object(value) && typeof value.callId === "string" && typeof value.name === "string" && object(value.args);
 }
 
+function outline(value: unknown) {
+  return value === undefined || (Array.isArray(value) && value.every(page =>
+    object(page) && Number.isSafeInteger(page.slide) && Number(page.slide) > 0 && typeof page.title === "string" &&
+    [null, "queued", "generating", "repairing", "ready", "failed", "canceled"].includes(page.state as string | null)));
+}
+
+function suggestion(value: unknown) {
+  return object(value) && typeof value.id === "string" && typeof value.targetFileId === "string" &&
+    typeof value.summary === "string" && typeof value.applied === "boolean" && typeof value.undoable === "boolean" &&
+    (value.confirmed === undefined || typeof value.confirmed === "boolean");
+}
+
+function validEdit(value: unknown) {
+  if (value === undefined) return true;
+  if (!object(value)) return false;
+  return value.status === "no-changes" || (value.status === "saved" && suggestion(value.suggestion)) ||
+    (value.status === "unsaved" && typeof value.editorChanged === "boolean" && typeof value.reason === "string");
+}
+
+function checkpoint(value: unknown) {
+  if (value === undefined) return true;
+  if (!object(value) || typeof value.path !== "string" || !value.path.trim() || typeof value.retryable !== "boolean") return false;
+  const count = (n: unknown) => n === undefined || (Number.isSafeInteger(n) && Number(n) >= 0);
+  return count(value.readyPages) && count(value.totalPages) &&
+    (value.readyPages === undefined || value.totalPages === undefined || Number(value.readyPages) <= Number(value.totalPages));
+}
+
 function validDetails(input: SessionInput, seq: number): boolean {
   switch (input.type) {
     case "session.created": return input.payload.origin === undefined || input.payload.origin === "legacy-v1";
-    case "turn.end": return ["completed", "failed", "stopped", "rejected"].includes(input.payload.outcome);
+    case "turn.start": {
+      const { batch, sourceFile, template, baseTaskId, resume_images } = input.payload;
+      return [sourceFile, template, baseTaskId].every(value => value === undefined || typeof value === "string") &&
+        (resume_images === undefined || typeof resume_images === "boolean") &&
+        (batch === undefined || (Array.isArray(batch) && batch.every(item =>
+          object(item) && typeof item.fileId === "string" && item.fileId.length > 0 && typeof item.name === "string") &&
+          new Set(batch.map(item => item.fileId)).size === batch.length));
+    }
+    case "step.start": return input.payload.fileId === undefined || typeof input.payload.fileId === "string";
+    case "step.end": {
+      const { item } = input.payload;
+      return outline(input.payload.outline) && (item === undefined || (object(item) && typeof item.fileId === "string" &&
+        ["completed", "failed", "stopped"].includes(item.status) && (item.error === undefined || typeof item.error === "string") &&
+        (item.suggestion === undefined || suggestion(item.suggestion))));
+    }
+    case "turn.end": return ["completed", "failed", "stopped", "rejected"].includes(input.payload.outcome) &&
+      checkpoint(input.payload.checkpoint) && validEdit(input.payload.edit);
     case "assistant.attempt": return ["failed", "cancelled", "retry"].includes(input.payload.outcome);
     case "tool.call":
     case "client_tool.requested": return call(input.payload);
@@ -46,8 +89,10 @@ function validDetails(input: SessionInput, seq: number): boolean {
       (Array.isArray(input.payload.calls) && input.payload.calls.every(call));
     case "gate.requested":
       return ["pptx_brief", "pptx_outline_gate", "edit_review", "sandbox_escalation", "mcp_approval", "question"]
-        .includes(input.payload.kind) && object(input.payload.question) &&
-        typeof input.payload.question.id === "string" && typeof input.payload.question.text === "string";
+        .includes(input.payload.kind) && outline(input.payload.outline) && object(input.payload.question) &&
+        typeof input.payload.question.id === "string" && typeof input.payload.question.text === "string" &&
+        typeof input.payload.question.allowFreeform === "boolean" && Array.isArray(input.payload.question.options) &&
+        input.payload.question.options.every(option => object(option) && typeof option.id === "string" && typeof option.label === "string");
     case "compaction.applied":
       return Number.isSafeInteger(input.payload.throughSeq) && input.payload.throughSeq > 0 && input.payload.throughSeq < seq;
     case "user.message": {

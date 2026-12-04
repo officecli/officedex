@@ -71,6 +71,11 @@ test("rejects invalid event bodies before appending", t => {
   const original = fs.readFileSync(log);
   for (const event of [
     { type: "turn.end", payload: { turnId: "t", outcome: "unknown" } },
+    { type: "turn.start", payload: { turnId: "t", messageId: "m", batch: [{ fileId: "a", name: "A" }, { fileId: "a", name: "B" }] } },
+    { type: "turn.end", payload: { turnId: "t", outcome: "failed", checkpoint: { path: "checkpoint", retryable: true, readyPages: 3, totalPages: 1 } } },
+    { type: "turn.end", payload: { turnId: "t", outcome: "completed", edit: { status: "saved", suggestion: {} } } },
+    { type: "step.end", payload: { turnId: "t", stepId: "s", item: { fileId: "a", status: "unknown" } } },
+    { type: "step.end", payload: { turnId: "t", stepId: "s", outline: [{ slide: 0, title: "Title", state: "ready" }] } },
     { type: "tool.call", payload: { turnId: "t", callId: "c", name: "schema", args: [] } },
     { type: "assistant.message", payload: { turnId: "t", text: "", calls: [null] } },
     { type: "compaction.applied", payload: { summary: "overshoots", throughSeq: 2 } },

@@ -1,16 +1,24 @@
-import type { AgentQuestion, AgentReference } from "./uiPort";
+import type { AgentOutlinePage, AgentQuestion, AgentReference, AgentSuggestion } from "./uiPort";
 import type { DocumentType } from "./types";
 
 export type SessionOutcome = "completed" | "failed" | "stopped" | "rejected";
 export type GateKind = "pptx_brief" | "pptx_outline_gate" | "edit_review" | "sandbox_escalation" | "mcp_approval" | "question";
 export interface RecordedCall { callId: string; name: string; args: Record<string, unknown> }
 export interface SessionAttachment { fileId: string; name: string; mimeType?: string }
+export interface SessionBatchFile { fileId: string; name: string }
+export interface SessionCheckpoint { path: string; retryable: boolean; readyPages?: number; totalPages?: number }
+export type SessionEditResult =
+  | { status: "no-changes" }
+  | { status: "saved"; suggestion: AgentSuggestion }
+  | { status: "unsaved"; editorChanged: boolean; reason: string };
 export interface SessionPayloads {
   "session.created": { title: string; folderId: string; origin?: "legacy-v1"; documentType?: DocumentType };
-  "turn.start": { turnId: string; messageId: string; documentType?: DocumentType; retryOf?: string };
-  "step.start": { turnId: string; stepId: string; label: string };
-  "step.end": { turnId: string; stepId: string };
-  "turn.end": { turnId: string; outcome: SessionOutcome; error?: string };
+  "turn.start": { turnId: string; messageId: string; documentType?: DocumentType; retryOf?: string;
+    sourceFile?: string; template?: string; resume_images?: boolean; baseTaskId?: string; batch?: SessionBatchFile[] };
+  "step.start": { turnId: string; stepId: string; label: string; fileId?: string };
+  "step.end": { turnId: string; stepId: string; outline?: AgentOutlinePage[];
+    item?: { fileId: string; status: "completed" | "failed" | "stopped"; error?: string; suggestion?: AgentSuggestion } };
+  "turn.end": { turnId: string; outcome: SessionOutcome; error?: string; checkpoint?: SessionCheckpoint; edit?: SessionEditResult };
   "system.message": { text: string };
   "user.message": { messageId: string; text: string; mentions?: string[]; attachments?: SessionAttachment[]; reference?: AgentReference };
   "assistant.message": { turnId: string; text: string; calls?: RecordedCall[] };
@@ -19,7 +27,7 @@ export interface SessionPayloads {
   "tool.result": { turnId: string; callId: string; text: string; spill?: string; failed?: boolean };
   "client_tool.requested": RecordedCall & { turnId: string; fileId: string };
   "client_tool.resolved": { turnId: string; callId: string; result: unknown };
-  "gate.requested": { turnId: string; gateId: string; kind: GateKind; question: AgentQuestion };
+  "gate.requested": { turnId: string; gateId: string; kind: GateKind; question: AgentQuestion; outline?: AgentOutlinePage[] };
   "gate.resolved": { turnId: string; gateId: string; answer: string };
   "turn.intervene": { turnId: string; text: string };
   "turn.paused": { turnId: string; reason?: string };
