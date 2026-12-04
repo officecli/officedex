@@ -34,7 +34,12 @@ if (process.isMainFrame && location.origin === origin) {
       onFullscreenChange: listener => subscribe("desktop:fullscreen-changed", listener),
       onSaveRequested: listener => subscribe("desktop:save-active", listener),
     },
-    droppedPath: file => webUtils.getPathForFile(file),
+    droppedPath: file => {
+      try {
+        const path = webUtils.getPathForFile(file);
+        return path ? ipcRenderer.sendSync("desktop:grant-drop", path) : "";
+      } catch { return ""; }
+    },
     onOpened: listener => subscribe("tabs:opened", listener),
     list: () => ipcRenderer.invoke("tabs:list"),
     connect: id => ipcRenderer.send("tabs:connect", id),

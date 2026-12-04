@@ -5,7 +5,11 @@
   "exports": {
     "./hosted": "./src/hosted.ts",
     "./hosted-account": "./src/hosted-account.ts",
-    "./hosted-runtime": "./src/hosted-runtime.mjs"
+    "./hosted-runtime": "./src/hosted-runtime.mjs",
+    "./openai": "./src/openai.ts",
+    "./anthropic": "./src/anthropic.ts",
+    "./deepseek": "./src/deepseek.ts",
+    "./byok-runtime": "./src/byok-runtime.mjs"
   },
   "scripts": { "test": "node --experimental-transform-types --test test/*.test.mjs" }
 }

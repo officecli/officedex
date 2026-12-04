@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { HostSupervisor } from "./host-supervisor.mjs";
 import { documentPath } from "./activation.mjs";
 import { connectHost } from "./host-channel.mjs";
+import { attachNativeFileGrants } from "./native-file-grants.mjs";
 import { OfflineService } from "../../packages/kit-host/src/offline-service.mjs";
 import { ResourceCache } from "../../packages/kit-host/src/resources.mjs";
 import { publishFile } from "../../packages/kit-host/src/recovery.mjs";
@@ -38,7 +39,7 @@ function activate(values, cwd) {
     const file = documentPath(value, cwd, true);
     if (!file) continue;
     if (openInWindow) openInWindow(file);
-    else pending.push(file);
+    else pending.push({ file, fromUrl: /^officedex:/i.test(value) });
   }
 }
 app.on("open-file", (event, file) => { event.preventDefault(); activate([file]); });
@@ -67,8 +68,30 @@ async function start() {
   const legacyTabs = probe || (!app.isPackaged && process.env.OFFICEDEX_TEST_TABS === "1");
   const shellDist = path.join(here, "../shell/dist");
   const hostEntry = !app.isPackaged && process.env.OFFICEDEX_DEV_HOST_ENTRY || path.join(here, "../host/main.mjs");
+  let win;
+  let nativeFiles;
+  function chooseFiles(multiple) {
+    if (!win || win.isDestroyed()) throw new Error("Desktop file picker unavailable");
+    const extensions = ["docx", "xlsx", "pptx"];
+    const includeImages = multiple && !legacyTabs;
+    if (includeImages) extensions.push("png", "jpg", "jpeg", "webp");
+    return dialog.showOpenDialog(win, {
+      properties: multiple ? ["openFile", "multiSelections"] : ["openFile"],
+      filters: [{ name: includeImages ? "Documents and images" : "Office documents", extensions }],
+    });
+  }
+  const hostLauncher = {
+    launchHost(...args) {
+      const launched = supervisor.launchHost(...args);
+      nativeFiles = attachNativeFileGrants(launched.child, async () => {
+        const result = await chooseFiles(false);
+        return result.canceled ? null : result.filePaths[0];
+      });
+      return launched;
+    },
+  };
   let hostExited = false;
-  const connection = probe ? undefined : await connectHost(supervisor, hostEntry, dataDir, safeStorage, () => {
+  const connection = probe ? undefined : await connectHost(hostLauncher, hostEntry, dataDir, safeStorage, () => {
     hostExited = true;
   });
   if (app.isPackaged) app.setAsDefaultProtocolClient("officedex");
@@ -80,7 +103,7 @@ async function start() {
     return opened.sessionId;
   }
   activate(process.argv.slice(1), process.cwd());
-  if (legacyTabs) for (const file of pending.splice(0)) await openFile(file);
+  if (legacyTabs) for (const { file } of pending.splice(0)) await openFile(file);
   const catalog = JSON.parse(await readFile(path.join(assets, "resources/catalog.json")));
   const resourceCache = await ResourceCache.open(path.join(assets, "resources"));
   const staticFiles = new Map([
@@ -128,7 +151,7 @@ async function start() {
     console.error("Resource failed", new URL(request.url).pathname, error.message);
     return new Response(null, { status: error.code === "media-range-unsatisfiable" ? 416 : 500 });
   }));
-  const win = new BrowserWindow({ width: 1060, height: 760, webPreferences: { sandbox: true, contextIsolation: true, preload: path.join(here, "preload.cjs") } });
+  win = new BrowserWindow({ width: 1060, height: 760, webPreferences: { sandbox: true, contextIsolation: true, preload: path.join(here, "preload.cjs") } });
   focusWindow = () => {
     if (win.isDestroyed()) return;
     if (win.isMinimized()) win.restore();
@@ -160,6 +183,21 @@ async function start() {
   ipcMain.handle("desktop:connection", e => {
     if (!trusted(e) || !connection || hostExited) throw new Error("Host connection unavailable");
     return connection;
+  });
+  ipcMain.on("desktop:grant-drop", (event, file) => {
+    if (!trusted(event)) {
+      event.returnValue = "";
+      return;
+    }
+    if (legacyTabs || !nativeFiles || hostExited) {
+      event.returnValue = legacyTabs && typeof file === "string" && path.isAbsolute(file) ? file : "";
+      return;
+    }
+    // sendSync waits in the renderer. Main stays free to receive the Host's acknowledgement.
+    nativeFiles.grant(file).then(
+      canonical => { event.returnValue = canonical; },
+      () => { event.returnValue = ""; },
+    );
   });
   const ports = new Map();
   let activeId;
@@ -208,7 +246,7 @@ async function start() {
       await copyFile(source, staged);
       await rename(staged, filePath);
     } finally { await rm(temp, { recursive: true, force: true }); }
-    return filePath;
+    return nativeFiles.grant(filePath);
   });
   workspaceAction("saveCopy", async id => {
     const doc = docs.get(id);
@@ -231,7 +269,7 @@ async function start() {
       }
       throw new Error("New edits arrived during both export attempts");
     });
-    return { filePath };
+    return { filePath: await nativeFiles.grant(filePath) };
   });
   workspaceAction("discard", id => service.discard(id));
   function presentation(id) {
@@ -284,9 +322,23 @@ async function start() {
     if (ports.get(id) !== port) throw new Error("Editor changed during import");
     await editorCommand(port, { method: "reload", content: state.content, nextChangeSetRevision: state.nextChangeSetRevision });
   });
-  ipcMain.handle("desktop:take-open-files", e => {
-    if (!trusted(e) || legacyTabs) throw new Error("Untrusted open request");
-    return pending.splice(0);
+  ipcMain.handle("desktop:take-open-files", async e => {
+    if (!trusted(e) || legacyTabs || !nativeFiles || hostExited) throw new Error("Native open unavailable");
+    const granted = new Set();
+    let unavailable = false;
+    const batch = pending.splice(0);
+    for (const { file, fromUrl } of batch) {
+      if (fromUrl) {
+        // An external URL can be launched by a browser and does not prove a native file selection.
+        const { response } = await dialog.showMessageBox(win, { type: "question", message: "Open this document in OfficeDex?",
+          detail: file, buttons: ["Cancel", "Open"], defaultId: 0, cancelId: 0 });
+        if (response !== 1) continue;
+      }
+      try { granted.add(await nativeFiles.grant(file)); }
+      catch { unavailable = true; }
+    }
+    if (unavailable && granted.size === 0) throw new Error("The selected file is no longer available");
+    return [...granted];
   });
   ipcMain.on("tabs:activate", (event, id) => {
     if (trusted(event) && (id === null || docs.has(id))) activeId = id;
@@ -353,9 +405,12 @@ async function start() {
     ...(process.platform === "darwin" ? [{ role: "appMenu" }] : []),
     { label: "File", submenu: [
       { label: "Open…", accelerator: "CmdOrCtrl+O", click: async () => {
-        const result = await dialog.showOpenDialog(win, { properties: ["openFile", "multiSelections"],
-          filters: [{ name: "Documents and images", extensions: ["docx", "xlsx", "pptx", ...legacyTabs ? [] : ["png", "jpg", "jpeg", "webp"]] }] });
-        if (!result.canceled) activate(result.filePaths);
+        try {
+          const result = await chooseFiles(true);
+          if (!result.canceled) activate(result.filePaths);
+        } catch {
+          if (!win.isDestroyed()) void dialog.showMessageBox(win, { type: "error", message: "Unable to open the file picker" });
+        }
       } },
       { label: "Save", accelerator: "CmdOrCtrl+S", click: () => documentCommand("s") },
       { label: "Print…", accelerator: "CmdOrCtrl+P", click: () => documentCommand("p") },
@@ -394,5 +449,5 @@ async function start() {
       if (!win.isDestroyed()) void dialog.showMessageBox(win, { type: "error", message: "Unable to open document", detail: error.message });
     });
   };
-  for (const file of pending.splice(0)) openInWindow(file);
+  for (const { file } of pending.splice(0)) openInWindow(file);
 }

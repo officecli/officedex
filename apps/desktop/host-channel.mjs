@@ -1,9 +1,8 @@
 import { randomBytes } from "node:crypto";
+import { createCredentialStore, requireCredentialEncryption } from "./credential-store.mjs";
 
 export function protectSecret(storage, method, value) {
-  if (!storage.isEncryptionAvailable() || storage.getSelectedStorageBackend?.() === "basic_text") {
-    throw new Error("System credential storage unavailable");
-  }
+  requireCredentialEncryption(storage);
   if (typeof value !== "string" || !value.length) throw new Error("Expected a credential value");
   if (method === "encrypt") return storage.encryptString(value).toString("base64");
   if (method === "decrypt") {
@@ -16,6 +15,7 @@ export function protectSecret(storage, method, value) {
 
 export async function connectHost(supervisor, entry, userData, storage, onExit) {
   const token = randomBytes(32).toString("hex");
+  const credentials = createCredentialStore(userData, storage);
   const { child, bootstrapSent, stop } = supervisor.launchHost(entry, { type: "host:bootstrap", HOST_AUTH_TOKEN: token, userData });
   if (onExit) child.once("exit", onExit);
   const ready = new Promise((resolve, reject) => {
@@ -36,13 +36,25 @@ export async function connectHost(supervisor, entry, userData, storage, onExit) 
     child.once("exit", onExit).once("error", onError).on("message", onMessage);
     bootstrapSent.catch(onError);
   });
-  child.on("message", msg => {
-    if (msg?.type !== "host:credential" || typeof msg.id !== "string") return;
+  // Only the supervised child can access credential values through this channel.
+  const onCredential = msg => {
+    if (!child.connected || msg?.type !== "host:credential" || typeof msg.id !== "string") return;
+    const durable = ["get", "set", "delete"].includes(msg.method);
     let result;
-    try { result = { ok: true, value: protectSecret(storage, msg.method, msg.value) }; }
-    catch { result = { ok: false, error: "Credential operation failed" }; }
+    try {
+      if (msg.method === "get") result = { ok: true, ...credentials.get(msg.providerId) };
+      else if (msg.method === "set") result = { ok: true, ...credentials.set(msg.providerId, msg.value, msg.expectedRevision) };
+      else if (msg.method === "delete") result = { ok: true, ...credentials.delete(msg.providerId, msg.expectedRevision) };
+      else result = { ok: true, value: protectSecret(storage, msg.method, msg.value) };
+    } catch (error) {
+      result = { ok: false, error: "Credential operation failed" };
+      if (durable) result.code = ["credential_unavailable", "credential_conflict", "invalid_credential"].includes(error?.code)
+        ? error.code : "credential_store_failed";
+    }
     if (child.connected) child.send({ type: "desktop:credential", id: msg.id, ...result }, () => {});
-  });
+  };
+  child.on("message", onCredential);
+  child.once("disconnect", () => child.off("message", onCredential));
   try { return await ready; }
   catch (error) { await stop(); throw error; }
 }
