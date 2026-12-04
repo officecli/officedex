@@ -333,6 +333,20 @@ describe("canvas selection → composer reference", () => {
     expect(send.mock.calls[0]?.[0].reference?.text).toBe("A better everyday workspace");
   });
 
+  it("keeps a dismissed quote cleared when a pending editor read completes", async () => {
+    const { adapter, select, resolveSelection } = createTestCanvasAdapter();
+    let finish!: (value: CanvasSelection) => void;
+    resolveSelection.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const shell = await renderShell({ canvas: adapter });
+    await shell.dispatch({ type: "open-file", fileId: SEED_ACTIVE_FILE_ID });
+    await act(async () => select({ ...selection, text: "" }));
+    await waitFor(() => expect(dexQuote(shell.view.container)).not.toBeNull());
+    await act(async () => { fireEvent.click(dexQuote(shell.view.container)!.querySelector("button")!); });
+    expect(dexQuote(shell.view.container)).toBeNull();
+    await act(async () => finish(selection));
+    expect(dexQuote(shell.view.container)).toBeNull();
+  });
+
   // A reference that could not be read must not take the message down with it.
   it("still sends when the editor cannot produce the text", async () => {
     const { adapter, select, resolveSelection } = createTestCanvasAdapter();

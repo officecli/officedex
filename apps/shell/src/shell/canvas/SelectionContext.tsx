@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 
 import type { CanvasSelection } from "../editor/canvasContract";
 import { useCanvas } from "./CanvasContext";
@@ -35,23 +35,23 @@ const SelectionContext = createContext<SelectionValue>({ selection: null, clear:
 export function SelectionProvider({ children }: { children: ReactNode }) {
   const canvas = useCanvas();
   const [selection, setSelection] = useState<CanvasSelection | null>(null);
+  const revision = useRef(0);
 
   useEffect(() => {
     if (!canvas) return;
-    let revision = 0;
     const unsubscribe = canvas.onSelection((next) => {
-      const current = ++revision;
+      const current = ++revision.current;
       setSelection(next);
       if (!next || next.text || !canvas.resolveSelection) return;
       void canvas.resolveSelection().then((resolved) => {
-        if (current === revision && resolved) setSelection(resolved);
+        if (current === revision.current && resolved?.fileId === next.fileId) setSelection(resolved);
       }).catch(() => { /* Keep the label when the editor cannot read the passage. */ });
     });
-    return () => { revision++; unsubscribe(); };
+    return () => { revision.current++; unsubscribe(); };
   }, [canvas]);
 
   return (
-    <SelectionContext.Provider value={{ selection, clear: () => setSelection(null) }}>
+    <SelectionContext.Provider value={{ selection, clear: () => { revision.current++; setSelection(null); } }}>
       {children}
     </SelectionContext.Provider>
   );
