@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { realpath } from "node:fs/promises";
-import { extname, isAbsolute, join } from "node:path";
+import { basename, dirname, extname, isAbsolute, join } from "node:path";
 import { KitClient } from "./client.mjs";
-import { backupOriginal, listDrafts, restoreDraft, retainDraft } from "./recovery.mjs";
+import { backupOriginal, listDrafts, publishFile, restoreDraft, retainDraft } from "./recovery.mjs";
 
 const formats = new Set([".docx", ".xlsx", ".pptx"]);
 
@@ -167,6 +167,27 @@ export class OfflineService {
 
   listDrafts() { return listDrafts(this.#userData); }
   restoreDraft(id) { return restoreDraft(this.#userData, id); }
+
+  exportCopy(id, target) {
+    return this.#run(id, async (client, doc, fields) => {
+      if (!isAbsolute(target) || extname(target).toLowerCase() !== extname(doc.file).toLowerCase()) {
+        throw new Error("Choose a copy with the original file extension");
+      }
+      const destination = join(await realpath(dirname(target)), basename(target));
+      if (this.#documents.has(destination)) throw new Error("Cannot overwrite an open document");
+      await publishFile(destination, staged => client.request("export", { ...fields, target: staged }));
+      return { filePath: destination };
+    });
+  }
+
+  discard(id) {
+    return this.#run(id, async (client, doc, fields) => {
+      if (doc.views !== 1) throw new Error("Another editor is using this document");
+      await client.request("discard", fields);
+      this.#sessions.delete(id);
+      this.#documents.delete(doc.file);
+    });
+  }
 
   closeSession(id) {
     return this.#enqueue(async () => {

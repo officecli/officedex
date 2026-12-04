@@ -135,6 +135,24 @@ test("external replacements retain the dirty draft; restore creates a fresh inde
   assert.equal((await service.listDrafts())[0].id, draft.id);
 });
 
+test("export and discard leave the bound file intact", async t => {
+  const { service, file, userData, calls } = await fixture(t);
+  const { sessionId } = await service.open(file);
+  await service.change(sessionId, "pending edit");
+  await assert.rejects(service.exportCopy(sessionId, file), /open document/);
+  const copy = join(userData, "copy.docx");
+  await service.exportCopy(sessionId, copy);
+  assert.equal(await readFile(copy, "utf8"), "pending edit");
+  assert.equal((await service.content(sessionId)).unsaved, true);
+  const second = await service.open(file);
+  await assert.rejects(service.discard(sessionId), /Another editor/);
+  await service.closeSession(second.sessionId);
+  await service.discard(sessionId);
+  assert.equal(calls.at(-1).op, "discard");
+  await assert.rejects(service.content(sessionId), /Unknown document session/);
+  assert.equal(await readFile(file, "utf8"), "original");
+});
+
 test("reconnect recovers persisted content without replaying an unacknowledged edit", async t => {
   const { service, file, calls, clients } = await fixture(t);
   const { sessionId } = await service.open(file);

@@ -7,7 +7,7 @@ function recoveryName(file) {
   return `${createHash("sha256").update(file).digest("hex").slice(0, 16)}-${basename(file)}`;
 }
 
-async function publishFile(destination, produce, exclusive = false) {
+export async function publishFile(destination, produce, exclusive = false) {
   const directory = dirname(destination);
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const staging = await mkdtemp(join(directory, ".pending-"));
