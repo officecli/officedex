@@ -5,7 +5,9 @@ import { createSessions } from "./src/sessions.mjs";
 import { createTemplates } from "./src/templates.mjs";
 import { createFileGrants } from "./src/file-grants.mjs";
 import { createHostModel } from "./src/hosted-model.mjs";
+import { createProviderSettings } from "./src/provider-settings.mjs";
 import { createUpdates } from "./src/updates.mjs";
+import { createGeneration, createHostGenerationRunner, createTemplateLearner } from "./src/generation.mjs";
 
 let gateway;
 const resources = [];
@@ -31,13 +33,21 @@ process.once("message", async boot => {
     resources.push(grants);
     const library = createLibrary(boot.userData, grants);
     resources.push(library);
-    const templates = createTemplates(boot.userData, grants);
+    const settings = createProviderSettings(boot.userData);
+    resources.push(settings);
+    const openRunner = createHostGenerationRunner({ getProvider: settings.resolveGeneration });
+    const templates = createTemplates(boot.userData, {
+      authorizeSource: grants.authorizeSource, learnTemplate: createTemplateLearner({ openRunner }),
+    });
     resources.push(templates);
     const updates = createUpdates(boot.userData, { currentVersion: boot.currentVersion });
+    const publish = message => gateway.publish(message);
+    const generate = createGeneration({ library, templates, openRunner, publish });
+    const hostedComplete = createHostModel();
     const sessions = createSessions(boot.userData, {
       onEvent: event => gateway?.publish({ type: "session.event", sessionId: event.sessionId, event }),
-      publish: request => gateway.publish(request),
-      complete: createHostModel(),
+      publish, generate,
+      complete: request => settings.complete(request, hostedComplete),
       async findFile(id) {
         try {
           const response = await library.route({ method: "GET", pathname: `/v1/files/${encodeURIComponent(id)}` });
@@ -50,7 +60,7 @@ process.once("message", async boot => {
     resources.push(sessions);
     if (closing) return;
     gateway = await startGateway({ token: boot.HOST_AUTH_TOKEN,
-      routes: [library, templates, sessions, updates].map(service => request => service.route(request)),
+      routes: [library, templates, sessions, updates, settings].map(service => request => service.route(request)),
       readEvents: sessions.readEvents, onToolResult: sessions.receiveToolResult });
     if (closing) { await gateway.close(); return; }
     process.send({ type: "host:ready", port: gateway.port });

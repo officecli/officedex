@@ -8,7 +8,7 @@ import { useCanvas } from "../canvas/CanvasContext";
 import { useCanvasSelection, selectionForFile } from "../canvas/SelectionContext";
 import type { PptxTemplateAssetSummary } from "../../shared/pptxTemplates";
 import type { Attachment, FileType, Mention, SendInput } from "../../shared/uiPort";
-import { hostEditorSessions, isWorkbookImageName } from "../../services/hostSessions";
+import { hostEditorSessions, hostMediaTextOnly, isWorkbookImageName } from "../../services/hostSessions";
 import { FileIcon, Icon, extensionOf } from "../kit/Icon";
 import { openConfirmDialog } from "../kit/dialogs";
 import { notice, openMenu } from "../kit/layers";
@@ -778,6 +778,11 @@ export function Composer({ placement, draftKey = "", imageOnly = false, busy = f
       return;
     }
     if (!canSend) return;
+    if (mode === "image" && hostEditorSessions(port.agent) &&
+        (image.references.length || mentions.length || attachments.length || reference || (placement !== "home" && editTarget))) {
+      notice(hostMediaTextOnly);
+      return;
+    }
     // The template is fixed as it is now; one removed or re-learning since it
     // was chosen is not silently swapped for something else.
     const chosen = template ? ready.find((entry) => entry.id === template.id) : null;

@@ -15,6 +15,7 @@ import { hasPptxDrawingContent } from "../renderer/presentation/vibeReplay";
 import { SLIDES_CHROME, useEditorChrome } from "./editorChrome";
 import { useCanvasSession } from "./useCanvasSession";
 import { useLiveDeckReplay } from "./useLiveDeckReplay";
+import type { HostSlide } from "../services/hostEditorTools";
 
 /**
  * A presentation while it is being drawn.
@@ -62,7 +63,26 @@ export interface PresentationStageProps {
 /** Statuses where a run still owns the canvas. */
 const LIVE_STATUSES = ["starting", "running", "question", "plan_review"];
 
-export function PresentationStage({ api, task, onError, demo }: PresentationStageProps) {
+const inlineAssets = { async readDrawingAsset(): Promise<never> { throw new Error("Streamed slide requires embedded images"); } };
+const ignoreStreamError = () => {}; // StreamingSlide already renders the failure on the stage.
+
+export function PresentationStage(props: PresentationStageProps | { streamedSlide: HostSlide | undefined }) {
+  if ("streamedSlide" in props) return <HostSlidePreview frame={props.streamedSlide} />;
+  return <LegacyPresentationStage {...props} />;
+}
+
+function HostSlidePreview({ frame }: { frame?: HostSlide }) {
+  const t = useT();
+  if (!frame) return <CanvasPlaceholder type="slides" />;
+  const slide = frame.slideIndex + 1;
+  if ("reason" in frame) {
+    return <div className="shell-live-deck"><p role="alert">{t("pptx.stage.previewTooLarge", { slide })}</p></div>;
+  }
+  return <StreamingSlide page={{ slide, assetsDir: "", op: { seq: slide, op: "slide.svg", svg: frame.svg, slide } }}
+    api={inlineAssets} onError={ignoreStreamError} />;
+}
+
+function LegacyPresentationStage({ api, task, onError, demo }: PresentationStageProps) {
   /*
    * The shell's language, read from the channel rather than pinned.
    *

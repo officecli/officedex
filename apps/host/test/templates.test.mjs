@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { startGateway } from "../src/gateway.mjs";
+import { createTemplateLearner } from "../src/generation.mjs";
 import { createTemplates } from "../src/templates.mjs";
 
 const base = "/v1/pptx-templates";
@@ -62,6 +63,83 @@ test("imports a local source, persists its summary, and renames and deletes by s
   await assert.rejects(lstat(saved.localAssetDir), { code: "ENOENT" });
   assert.deepEqual(await route("GET"), { status: 200, body: [] });
   assert.deepEqual(await readFile(source), original);
+});
+
+test("learns only from the authorized copy and persists the runner's handbook", async t => {
+  const facts = { pageCount: 1, slides: [{ index: 1, pictures: [{ logo: true }, { logo: false }] }], warnings: [] };
+  const analysis = { handbook: { pages: [{ sourceSlide: 1 }] }, visualProfile: { primary: "#212121" } };
+  let selected;
+  let reads = 0;
+  const learnTemplate = createTemplateLearner({
+    async readFacts(copied) {
+      reads++;
+      assert.match(copied, /\/pptx-templates\/\.import-[^/]+\/source\.pptx$/);
+      assert.deepEqual(await readFile(copied), await readFile(selected));
+      return facts;
+    },
+    async openRunner() {
+      return { async learnTemplate(input) {
+        assert.deepEqual(input, { facts });
+        return analysis;
+      } };
+    },
+  });
+  const { area, library, route } = await setup(t, { authorizeSource: source => source === selected, learnTemplate });
+  const outside = join(area, "Selected.pptx");
+  await copyFile(deck, outside);
+  await assert.rejects(route("POST", base, { sourcePath: outside }), { status: 403 });
+  assert.equal(reads, 0);
+  selected = outside;
+  const { body: learned } = await route("POST", base, { sourcePath: outside });
+  assert.equal(learned.status, "ready");
+  assert.equal(learned.pageCount, 1);
+  assert.deepEqual(learned.assetCounts, { logo: 1, icons: 0, images: 1, decorative: 0 });
+  assert.deepEqual(JSON.parse(await readFile(join(learned.localAssetDir, "skill", "handbook.json"), "utf8")),
+    analysis.handbook);
+  assert.deepEqual(await readdir(library), [learned.id]);
+  assert.deepEqual((await route("GET", `${base}/${learned.id}`)).body, learned);
+});
+
+test("lists and updates the catalog while a template is still analyzing", { timeout: 5_000 }, async t => {
+  const { userData, source, route } = await setup(t);
+  const { body: existing } = await route("POST", base, { sourcePath: source });
+  const started = Promise.withResolvers();
+  const finish = Promise.withResolvers();
+  const service = createTemplates(userData, {
+    learnTemplate() {
+      started.resolve();
+      return finish.promise;
+    },
+  });
+  const gateway = await startGateway({ token: "b".repeat(64), routes: [service.route] });
+  t.after(async () => {
+    finish.resolve();
+    await gateway.close();
+    await service.close();
+  });
+  const request = (method, pathname = base, body) => fetch(`http://127.0.0.1:${gateway.port}${pathname}`, {
+    method, headers: { Authorization: `Bearer ${"b".repeat(64)}`, "Content-Type": "application/json" },
+    body: body && JSON.stringify(body),
+    signal: AbortSignal.timeout(3_000),
+  });
+  const learning = request("POST", base, { sourcePath: source, name: "Learning" });
+  void learning.catch(() => {});
+  await started.promise;
+  try {
+    assert.deepEqual(await (await request("GET")).json(), [existing]);
+    const renamed = await (await request("PATCH", `${base}/${existing.id}`, { name: "Renamed" })).json();
+    assert.equal(renamed.name, "Renamed");
+  } finally {
+    finish.resolve({
+      facts: { pageCount: 1, slides: [{ pictures: [] }], warnings: [] },
+      analysis: { handbook: { pages: [{ sourceSlide: 1 }] } },
+    });
+  }
+  const imported = await learning;
+  assert.equal(imported.status, 201);
+  assert.equal((await imported.json()).status, "ready");
+  const catalog = await (await request("GET")).json();
+  assert.deepEqual(catalog.map(template => template.name).sort(), ["Learning", "Renamed"]);
 });
 
 test("independent imports each persist a template and a rename keeps list order", async t => {

@@ -1529,6 +1529,7 @@ export const en: Record<string, string> = {
   "pptx.stage.stepHeading.export": "Exporting the file",
   "pptx.stage.liveDrawing": "Live drawing",
   "pptx.stage.slideNumber": "Slide {slide}",
+  "pptx.stage.previewTooLarge": "Slide {slide} is too large for live preview. Open the presentation when generation finishes.",
   "pptx.failure.title.plan": "Planning did not finish",
   "pptx.failure.title.content": "Writing did not finish",
   "pptx.failure.title.render": "Layout did not finish",

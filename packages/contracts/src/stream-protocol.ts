@@ -16,9 +16,19 @@ export type ClientStreamMsg =
   | { type: "session.unsubscribe"; sessionId: string }
   | ClientToolResult;
 
+export const maxPresentationPreviewSvgBytes = 1024 * 1024;
+
+export type PresentationPreviewFrame = {
+  type: "pptx.vibe_ops";
+  sessionId: string;
+  taskId: string;
+  slideIndex: number;
+  phase: "draft" | "ready" | "repairing";
+} & ({ svg: string } | { reason: "svg-too-large" });
+
 export type ServerStreamMsg =
   | { type: "session.event"; sessionId: string; event: SessionEvent }
   | { type: "assistant.delta"; sessionId: string; turnId: string; delta: string; reasoningDelta?: string }
-  | { type: "pptx.vibe_ops"; sessionId: string; taskId: string; slideIndex: number; svg: string; phase: "draft" | "ready" | "repairing" }
+  | PresentationPreviewFrame
   | { type: "client_tool.request"; sessionId: string; callId: string; targetFileId: string; tool: EditorClientToolName; args: Record<string, unknown>; timeoutMs: number }
   | { type: "artifact.changed"; fileId: string; filePath: string; sha256: string; source: "harness" | "officecli" | "sandbox" };

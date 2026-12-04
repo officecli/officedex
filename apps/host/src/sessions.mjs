@@ -11,10 +11,13 @@ import { checkSessionId, SessionStore } from "../../../packages/harness-core/src
 import { createSpillStore } from "../../../packages/harness-core/src/spill.ts";
 import { EditorRequests } from "../../../packages/harness-tools/src/editor-requests.ts";
 import { createEditorAgent, editorTurnOutcome } from "./editor-agent.mjs";
+import { checkConversationId } from "./session-id.mjs";
 
 const collection = "/v1/sessions";
 const journal = "session.v1.jsonl";
 const documentTypes = new Set(["docx", "xlsx", "pptx", "report", "img", "gif"]);
+const generationTypes = { pptx: ["pptx"], image: ["img"], gif: ["gif"], document: ["docx", "xlsx", "report"] };
+const generationGatePrefix = turnId => `${turnId}:generation:`;
 
 function failure(status, message) {
   return Object.assign(new Error(message), { status });
@@ -83,6 +86,35 @@ function turnInput(body) {
   };
 }
 
+function generationInput(value, sessionType) {
+  if (!object(value) || typeof value.kind !== "string" || !Object.hasOwn(generationTypes, value.kind)) {
+    throw failure(400, "Invalid generation request");
+  }
+  const formats = generationTypes[value.kind];
+  const defaultFormat = formats.length === 1 ? formats[0] : sessionType;
+  const format = value.documentType === undefined ? defaultFormat : value.documentType;
+  const { kind, templateId, fileName, slideCount, includeImages, enableWebSearch, ratio, size, style, fps, generationMode } = value;
+  if (!formats.includes(format) ||
+      Object.keys(value).some(key => !["kind", "documentType", "templateId", "fileName", "slideCount", "includeImages",
+        "enableWebSearch", "ratio", "size", "style", "fps", "generationMode"].includes(key)) ||
+      (generationMode !== undefined && (!["pptx", "document"].includes(kind) || !["fast", "plan"].includes(generationMode))) ||
+      (templateId !== undefined && (kind !== "pptx" || typeof templateId !== "string" || !/^tpl-[a-z0-9][a-z0-9-]{0,122}$/.test(templateId))) ||
+      (fileName !== undefined && (!text(fileName) || fileName !== fileName.trim() || [...fileName].length > 80 || Buffer.byteLength(fileName) > 255 ||
+        fileName.endsWith(".") || /[/\\:*?"<>|\x00-\x1f\x7f]/.test(fileName))) ||
+      (slideCount !== undefined && (kind !== "pptx" || !Number.isSafeInteger(slideCount) || slideCount < 1 || slideCount > 30)) ||
+      (includeImages !== undefined && (kind !== "pptx" || typeof includeImages !== "boolean")) ||
+      (enableWebSearch !== undefined && (kind !== "pptx" || typeof enableWebSearch !== "boolean")) ||
+      ([ratio, size, style].some(item => item !== undefined) && kind !== "image") ||
+      (ratio !== undefined && !["square", "portrait", "landscape"].includes(ratio)) ||
+      (size !== undefined && (typeof size !== "string" || !/^\d{3,4}x\d{3,4}$/.test(size) ||
+        !size.split("x").every(side => Number(side) >= 256 && Number(side) <= 4096))) ||
+      (style !== undefined && (typeof style !== "string" || [...style].length > 64 || /[\x00-\x1f\x7f]/.test(style))) ||
+      (fps !== undefined && (kind !== "gif" || !Number.isInteger(fps) || fps < 4 || fps > 24))) {
+    throw failure(400, "Invalid generation request");
+  }
+  return { kind, documentType: format, templateId, fileName, slideCount, includeImages, enableWebSearch, ratio, size, style, fps, generationMode };
+}
+
 function gateInput(body, gateId) {
   if (!object(body) || !text(body.messageId)) throw failure(400, "Expected messageId");
   const { messageId, text: answer = "", optionId, outline } = body;
@@ -131,7 +163,7 @@ function individualSummaries(events) {
   });
 }
 
-export function createSessions(userData, { onEvent, publish, complete, findFile } = {}) {
+export function createSessions(userData, { onEvent, publish, complete, findFile, generate } = {}) {
   ensureDirectory(userData);
   const versioned = path.join(fs.realpathSync(userData), "v2");
   ensureDirectory(versioned);
@@ -141,6 +173,7 @@ export function createSessions(userData, { onEvent, publish, complete, findFile 
   const queues = new Map();
   const agents = new Map();
   const jobs = new Set();
+  const generationReviews = new Map();
   const shutdown = new AbortController();
 
   const store = new class extends SessionStore {
@@ -153,7 +186,13 @@ export function createSessions(userData, { onEvent, publish, complete, findFile 
           input = { ...input, payload: { ...input.payload, edit } };
         }
       }
-      const event = super.append(id, input, expectedSeq);
+      let event;
+      try {
+        event = super.append(id, input, expectedSeq);
+      } catch (error) {
+        if (error.message === "Session revision conflict") throw failure(409, error.message);
+        throw error;
+      }
       // A failed live notification can be recovered by replaying the journal.
       try { onEvent?.(event); } catch {}
       return event;
@@ -162,9 +201,29 @@ export function createSessions(userData, { onEvent, publish, complete, findFile 
 
   const dispatcher = new EditorRequests(publish, (id, input) => store.append(id, input));
 
+  async function requestGenerationInput(id, turnId, { kind, question, outline }, signal) {
+    signal.throwIfAborted();
+    const events = store.read(id);
+    const queue = projectQueue(events);
+    if (!queue.active.has(turnId) || queue.gates.has(turnId)) throw new Error("The generation turn cannot open another review.");
+    const gateId = `${generationGatePrefix(turnId)}${randomUUID()}`;
+    const { promise, resolve, reject } = Promise.withResolvers();
+    const abort = () => reject(signal.reason);
+    generationReviews.set(gateId, { id, turnId, signal, resolve });
+    signal.addEventListener("abort", abort, { once: true });
+    try {
+      store.append(id, { type: "gate.requested", payload: {
+        turnId, gateId, kind, question: { ...question, id: gateId }, outline,
+      } }, events.length);
+      return await promise;
+    } finally {
+      signal.removeEventListener("abort", abort);
+      generationReviews.delete(gateId);
+    }
+  }
+
   function readEvents(id) {
-    if (typeof id !== "string") throw new Error("Invalid session id");
-    checkSessionId(id);
+    checkConversationId(id);
     const dir = path.join(root, id);
     // SessionStore opens with a+, so check for a journal before reading.
     if (!stat(dir)?.isDirectory() || !stat(path.join(dir, journal))?.isFile()) return [];
@@ -183,7 +242,7 @@ export function createSessions(userData, { onEvent, publish, complete, findFile 
   function agentFor(id) {
     let agent = agents.get(id);
     if (!agent) {
-      agent = createEditorAgent({ store, sessionId: id, complete, findFile, dispatcher,
+      agent = createEditorAgent({ store, sessionId: id, complete, findFile, dispatcher, generate, requestGenerationInput,
         spill: createSpillStore(path.join(root, id), fs.promises), shutdown: shutdown.signal });
       agents.set(id, agent);
     }
@@ -195,9 +254,9 @@ export function createSessions(userData, { onEvent, publish, complete, findFile 
     const job = Promise.resolve().then(() => {
       if (shutdown.signal.aborted) return;
       const documentType = readEvents(id)[0].payload.documentType;
-      // This agent handles chat and editor operations, not parallel image generation.
       return resumeTurnId ? agent.resume(resumeTurnId)
-        : agent.start(randomUUID(), () => documentType === "img" ? undefined : documentType);
+        : agent.start(randomUUID(), message => message.generation?.documentType ??
+          (documentType === "img" ? undefined : documentType));
     });
     jobs.add(job);
     void job.then(outcome => {
@@ -220,7 +279,7 @@ export function createSessions(userData, { onEvent, publish, complete, findFile 
     const rows = [];
     for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
       if (!entry.isDirectory()) continue;
-      try { checkSessionId(entry.name); } catch { continue; }
+      try { checkConversationId(entry.name); } catch { continue; }
       const events = readEvents(entry.name);
       if (!events.length || (folderId != null && events[0].payload.folderId !== folderId)) continue;
       if (individualRuns === "true") {
@@ -236,16 +295,50 @@ export function createSessions(userData, { onEvent, publish, complete, findFile 
       a.conversationId.localeCompare(b.conversationId)).slice(0, limit);
   }
 
-  function submit(id, input) {
+  function submit(id, input, generation) {
     const events = readEvents(id);
     if (!events.length) throw failure(404, "Unknown session");
-    const agent = complete ? agentFor(id) : undefined;
+    const agent = complete || generate ? agentFor(id) : undefined;
     if (!agent) queueFor(id, events);
+    const original = events.find(event => event.type === "user.message" && event.payload.messageId === input.messageId);
+    if (generation !== undefined) {
+      if (!generate) throw failure(503, "Generation is unavailable");
+      if (!text(input.text) || input.mentions?.length || input.attachments?.length || input.reference) {
+        throw failure(400, "Expected a generation prompt without editor inputs");
+      }
+      const options = generationInput(generation, events[0].payload.documentType);
+      if (original) {
+        if (JSON.stringify(original.payload.generation) !== JSON.stringify(options) || original.payload.text !== input.text) {
+          throw failure(409, "Message ID already used for different input");
+        }
+        return { status: 202, body: { kind: "accepted", seq: original.seq } };
+      }
+      if (projectQueue(events).gates.size || events.some(event => event.type === "gate.resolved" && event.payload.replyId === input.messageId)) {
+        throw failure(409, "Resolve the pending question before starting generation");
+      }
+      const event = store.append(id, { type: "user.message", payload: { ...input, generation: options } }, events.length);
+      run(id, agent);
+      return { status: 202, body: { kind: "accepted", seq: event.seq } };
+    }
+    if (original?.payload.generation) throw failure(409, "Message ID already used for different input");
+    const duplicateReply = events.some(event => event.type === "gate.resolved" && event.payload.replyId === input.messageId);
+    if (!original && !duplicateReply) {
+      const pending = [...projectQueue(events).gates.values()];
+      const gate = input.gateId ? pending.find(item => item.gateId === input.gateId) : pending.length === 1 ? pending[0] : undefined;
+      if (gate?.gateId.startsWith(generationGatePrefix(gate.turnId))) {
+        const waiting = generationReviews.get(gate.gateId);
+        if (!waiting || waiting.signal.aborted) throw failure(409, "Generation was interrupted. Stop this turn before trying again.");
+        if (input.text.includes("\0") || (input.outline && (!input.outline.length || input.outline.some(page =>
+          !gate.outline?.some(original => original.slide === page.slide) || page.title.includes("\0"))))) {
+          throw failure(400, "Invalid generation review answer");
+        }
+      }
+    }
     let result;
     try {
       result = submitSessionInput(store, id, input);
     } catch (error) {
-      if (["Session revision conflict", "No matching open gate", "Message ID already used for different input",
+      if (["No matching open gate", "Message ID already used for different input",
         "Message ID already used for a different gate reply", "Outline requires approval"].includes(error.message)) {
         throw failure(409, error.message);
       }
@@ -254,10 +347,15 @@ export function createSessions(userData, { onEvent, publish, complete, findFile 
     if (agent && result.kind === "accepted" && result.seq > events.length) {
       const accepted = readEvents(id)[result.seq - 1];
       if (accepted.type === "user.message") run(id, agent);
-      if (accepted.type === "gate.resolved" && events.some(event =>
-        event.type === "gate.requested" && event.payload.gateId === accepted.payload.gateId &&
-        event.payload.turnId === accepted.payload.turnId && event.payload.kind === "edit_review")) {
-        run(id, agent, accepted.payload.turnId);
+      if (accepted.type === "gate.resolved") {
+        const { gateId, turnId } = accepted.payload;
+        const waiting = generationReviews.get(gateId);
+        if (waiting?.id === id && waiting.turnId === turnId && !waiting.signal.aborted) {
+          waiting.resolve(accepted.payload);
+        } else if (events.some(event => event.type === "gate.requested" && event.payload.gateId === gateId &&
+          event.payload.turnId === turnId && event.payload.kind === "edit_review")) {
+          run(id, agent, turnId);
+        }
       }
     }
     return { status: result.kind === "accepted" ? 202 : 200, body: result };
@@ -309,14 +407,14 @@ export function createSessions(userData, { onEvent, publish, complete, findFile 
       if (!match) return;
       const [, sessionSegment, operation, gateSegment, turnSegment] = match;
       if (method === "GET" && operation === "projection") {
-        const events = readEvents(routeId(sessionSegment, checkSessionId));
+        const events = readEvents(routeId(sessionSegment, checkConversationId));
         return { status: 200, body: events.length ? projectUiTask(events) : null };
       }
       if (method === "POST" && operation !== "projection") {
-        const id = routeId(sessionSegment, checkSessionId);
+        const id = routeId(sessionSegment, checkConversationId);
         if (turnSegment) return cancel(id, routeId(turnSegment, checkSessionId));
         const input = operation === "turns" ? turnInput(body) : gateInput(body, routeId(gateSegment, checkGateId));
-        return submit(id, input);
+        return submit(id, input, operation === "turns" ? body.generation : undefined);
       }
     },
   };

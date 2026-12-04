@@ -33,7 +33,7 @@ async function selectWord(page: Page, { frame }: Editor) {
 async function withKit(
   kind: Kind,
   run: (workspace: Awaited<ReturnType<typeof prepare>>) => Promise<void>,
-  entry: "assets" | "local" = "assets",
+  entry: "assets" | "local" | "delivery" = "assets",
 ) {
   for (const key of ["OFFICEDEX_ELECTRON_BINARY", "OFFICEDEX_KIT_BINARY", "OFFICEDEX_EDITOR_DIST"]) {
     expect(path.isAbsolute(process.env[key] ?? ""), `Set ${key} to an absolute local artifact path`).toBe(true);
@@ -57,6 +57,7 @@ async function withKit(
     const inherited = Object.fromEntries(Object.entries(process.env)
       .filter((entry): entry is [string, string] => entry[1] !== undefined && entry[0] !== "ELECTRON_RUN_AS_NODE"));
     const env: Record<string, string> = { ...inherited, OFFICEDEX_DESKTOP_PROBE: "0", OFFICEDEX_TEST_TABS: "0",
+      OFFICEDEX_E2E_STAGE_DELIVERY: entry === "delivery" ? "1" : "0",
       OFFICEDEX_DEV_USER_DATA_DIR: userData, OFFICEDEX_DEV_OFFICECLI_HOME: path.join(isolated, "officecli"),
       OFFICEDEX_DEV_HOST_ENTRY: path.join(root, "e2e/fixtures/v2-kit-editor-host.mjs") };
     app = await _electron.launch({
@@ -74,7 +75,7 @@ async function withKit(
 
 async function prepare(
   app: ElectronApplication, kind: Kind, directory: string,
-  names: Record<"target" | "control", string>, entry: "assets" | "local",
+  names: Record<"target" | "control", string>, entry: "assets" | "local" | "delivery",
 ) {
   const page = await app.firstWindow();
   page.setDefaultTimeout(15_000);
@@ -97,13 +98,13 @@ async function prepare(
 
   await page.locator(".shell-usage-notice").getByRole("button", { name: "Got it" }).click();
 
-  let subscribed = false;
+  const subscribed = new Set<string>();
   page.on("websocket", socket => {
     if (socket.url() !== `${origin.replace("http:", "ws:")}/v1/stream`) return;
     socket.on("framereceived", ({ payload }) => {
       const message = JSON.parse(payload.toString());
-      if (message.type === "session.event" && message.sessionId === sessionId && message.event.type === "session.created") {
-        subscribed = true;
+      if (message.type === "session.event" && message.event.type === "session.created") {
+        subscribed.add(message.sessionId);
       }
     });
   });
@@ -113,7 +114,7 @@ async function prepare(
   };
   if (entry === "assets") {
     await page.locator(`[data-act="open-chat"][data-id="${sessionId}"]`).click();
-    await expect.poll(() => subscribed, { timeout: 10_000 }).toBe(true);
+    await expect.poll(() => subscribed.has(sessionId), { timeout: 10_000 }).toBe(true);
     await showAssets();
     await page.locator('[data-act="add-assets"]').click();
     const addAssets = page.getByRole("dialog");
@@ -140,6 +141,11 @@ async function prepare(
     expect(session).toBeTruthy();
     return { frame, session: session! };
   };
+  const deliveryTask = async () => {
+    const reply = await request("/v1/sessions/e2e-delivery/projection");
+    expect(reply.status).toBe(200);
+    return await reply.json() as { id: string; status: string };
+  };
   return {
     page,
     names,
@@ -155,6 +161,31 @@ async function prepare(
       await expect(owner(name)).toHaveCount(0);
     },
     bytes: (name: string) => readFile(path.join(directory, name)),
+    async delivery(action: "preview" | "complete" | "changed") {
+      const reply = await request("/__e2e/stage-delivery", { action });
+      expect(reply.status).toBe(204);
+    },
+    async deliveredFile() {
+      const reply = await request("/v1/files");
+      expect(reply.status).toBe(200);
+      const files: Array<{ id: string; name: string; path: string; artifactTaskId?: string }> = await reply.json();
+      return files.find(file => file.name === "generated.pptx");
+    },
+    deliveryTask,
+    async openDelivery() {
+      await page.locator('[data-act="open-chat"][data-id="e2e-delivery"]').click();
+      await expect.poll(() => subscribed.has("e2e-delivery"), { timeout: 10_000 }).toBe(true);
+      await page.locator("textarea:visible").fill("Create a new PowerPoint presentation about quarterly results without images.");
+      const sent = page.waitForResponse(r => r.url() === `${origin}/v1/sessions/e2e-delivery/turns` &&
+        r.request().method() === "POST");
+      await page.getByTitle("Send message").click();
+      const response = await sent;
+      expect(response.status()).toBe(202);
+      expect(response.request().postDataJSON().generation).toEqual({
+        kind: "pptx", documentType: "pptx", includeImages: false, enableWebSearch: true,
+      });
+      await expect.poll(async () => (await deliveryTask()).status, { timeout: 10_000 }).toBe("working");
+    },
     async tool(name: string, operation: EditorClientTool) {
       const reply = await request("/__e2e/editor-tool", { name, operation });
       const body = await reply.json();
@@ -163,6 +194,80 @@ async function prepare(
     },
   };
 }
+
+test("P2-08 delivers a live slide, opens the registered deck and protects unsaved edits during import", async () => {
+  await withKit("pptx", async ({ page, names, bytes, openDelivery, delivery, deliveredFile, deliveryTask }) => {
+    const control = await bytes(names.control);
+    await openDelivery();
+    await delivery("preview");
+    const preview = page.locator("img.shell-streamed-slide");
+    await expect(preview).toBeVisible({ timeout: 10_000 });
+    expect(await preview.evaluate(async element => {
+      const image = element as HTMLImageElement;
+      await image.decode();
+      const canvas = document.createElement("canvas");
+      canvas.width = image.naturalWidth;
+      canvas.height = image.naturalHeight;
+      const context = canvas.getContext("2d")!;
+      context.drawImage(image, 0, 0);
+      return [canvas.width, canvas.height, ...context.getImageData(1, 1, 1, 1).data];
+    })).toEqual([32, 18, 35, 120, 79, 255]);
+
+    const { id: taskId } = await deliveryTask();
+    await delivery("complete");
+    await expect.poll(deliveredFile).toMatchObject({ artifactTaskId: taskId });
+    const artifact = (await deliveredFile())!;
+    const owner = page.locator(`iframe[title="${artifact.name}"]`);
+    const ready = owner.contentFrame().locator('html[data-ready="presentation"]');
+    await expect(preview).toHaveCount(0);
+    await ready.waitFor({ state: "attached", timeout: 30_000 });
+    await expect(page.locator(`[data-tab="${artifact.id}"] button[role="tab"]`)).toHaveAttribute("aria-selected", "true");
+    const session = await ready.evaluate(() => new URL(location.href).searchParams.get("session"));
+    const editorCommand = (operation: EditorClientTool) => page.evaluate(({ session, operation }) => {
+      const preload = (window as Window & { documents?: {
+        editor: { command(id: string, value: object): Promise<unknown> };
+      } }).documents;
+      return preload!.editor.command(session!, { method: "agent.exec", callId: crypto.randomUUID(), ...operation });
+    }, { session, operation });
+    const snapshot = () => editorCommand({ tool: "presentation.snapshot", args: {} });
+    expect(await snapshot()).toContain("After shortcut");
+
+    const replaceOnDisk = async (before: string, after: string) => {
+      const archive = unzipSync(await readFile(artifact.path));
+      const part = "ppt/slides/slide1.xml";
+      const slide = strFromU8(archive[part]);
+      expect(slide).toContain(before);
+      archive[part] = strToU8(slide.replace(before, after));
+      const external = Buffer.from(zipSync(archive));
+      await writeFile(artifact.path, external);
+      await delivery("changed");
+      return external;
+    };
+    await replaceOnDisk("After shortcut", "P208 external update");
+    await expect.poll(snapshot, { timeout: 15_000 }).toContain("P208 external update");
+    expect(await ready.evaluate(() => new URL(location.href).searchParams.get("session"))).toBe(session);
+
+    await editorCommand({ tool: "presentation.addTextBox", args: { slide: 0, text: "P208 unsaved edit" } });
+    expect(await snapshot()).toContain("P208 unsaved edit");
+    const external = await replaceOnDisk("P208 external update", "P208 dirty conflict");
+    await expect(page.getByText(/Unsaved edits conflict with disk/)).toBeVisible({ timeout: 10_000 });
+    expect(await snapshot()).toContain("P208 unsaved edit");
+    expect(await snapshot()).not.toContain("P208 dirty conflict");
+    expect((await readFile(artifact.path)).equals(external)).toBe(true);
+    expect((await bytes(names.control)).equals(control)).toBe(true);
+    const recovered = await page.evaluate(async () => {
+      const preload = (window as Window & { documents?: {
+        listDrafts(): Promise<{ id: string; name: string }[]>;
+        restoreDraft(id: string): Promise<string>;
+      } }).documents!;
+      const [draft] = await preload.listDrafts();
+      if (!draft) throw new Error("Kit did not preserve a recovery draft");
+      return { path: await preload.restoreDraft(draft.id), name: draft.name };
+    });
+    expect(recovered.name).toBe(artifact.name);
+    expect(ooxml(await readFile(recovered.path), "pptx")).toContain("P208 unsaved edit");
+  }, "delivery");
+});
 
 const edits = {
   docx: { tool: "word.replaceExact", args: { find: originalText, text: marker } },

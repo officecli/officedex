@@ -8,9 +8,8 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const CHANNEL_STABLE = "stable";
-export const CHANNEL_BETA = "beta";
-export const CHANNEL_10 = "1.0";
+import { CHANNEL_STABLE, CHANNEL_BETA, CHANNEL_10, OBS_PREFIX, OBS_ORIGIN, MANIFEST_URLS } from "../packages/contracts/src/update-feeds.mjs";
+export { CHANNEL_STABLE, CHANNEL_BETA, CHANNEL_10, OBS_BUCKET, OBS_REGION, OBS_PREFIX, OBS_ORIGIN, MANIFEST_URLS } from "../packages/contracts/src/update-feeds.mjs";
 
 // stable and beta have independent feeds: manifest in officedex-dist, assets on
 // GitHub Releases. Stable is the default; test packages bake beta. Versions are
@@ -20,16 +19,6 @@ export const CHANNEL_10 = "1.0";
 // objects, keys mirroring the GitHub Releases layout so build-manifest.mjs only
 // needs a different base URL). Builds 1.0.6–1.0.12 poll it; it was written one
 // last time to hand them a stable-channel build and is frozen since.
-export const OBS_BUCKET = "aichatoffice-test";
-export const OBS_REGION = "cn-north-4";
-export const OBS_PREFIX = "officedex";
-export const OBS_ORIGIN = `https://${OBS_BUCKET}.obs.${OBS_REGION}.myhuaweicloud.com`;
-
-export const MANIFEST_URLS = {
-  [CHANNEL_BETA]: "https://raw.githubusercontent.com/officecli/officedex-dist/main/channels/beta/manifest.json",
-  [CHANNEL_STABLE]: "https://raw.githubusercontent.com/officecli/officedex-dist/main/manifest.json",
-  [CHANNEL_10]: `${OBS_ORIGIN}/${OBS_PREFIX}/channels/1.0/manifest.json`,
-};
 
 // Where 1.0.1–1.0.5 poll. Written once more (--bridge-dist) to hand those
 // clients a build that polls OBS; after that it is frozen.

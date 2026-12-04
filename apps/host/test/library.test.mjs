@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { fork } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { once } from "node:events";
 import * as fs from "node:fs";
 import { tmpdir } from "node:os";
@@ -22,6 +22,7 @@ function setup(t, options) {
   return {
     root, data: path.join(root, "data"),
     route: (method, pathname, body, searchParams) => library.route({ method, pathname, body, searchParams }),
+    stageGeneration: (id, turnId) => library.stageGeneration(id, turnId),
     reopen() {
       library.close();
       library = createLibrary(path.join(root, "data"), options);
@@ -102,6 +103,38 @@ test("blank routes create readable Office packages and use distinct untitled nam
     assert.match(next.name, / 2\.\w+$/);
   }
   await assert.rejects(route("POST", "/v1/files", { type: "image" }), { status: 415 });
+});
+
+test("registers a private staged artifact in its project and hashes the registered bytes", async t => {
+  const { root, route, stageGeneration, reopen } = setup(t);
+  const { body: project } = await route("POST", "/v1/folders", { name: "Generated" });
+  const stage = stageGeneration(project.id, "run-1");
+  try {
+    const bytes = Buffer.from("GIF89a");
+    const output = path.join(stage.directory, "Draft.gif");
+    const outside = path.join(root, "outside.gif");
+    fs.writeFileSync(output, bytes);
+    fs.writeFileSync(outside, bytes);
+    fs.symlinkSync(outside, path.join(stage.directory, "linked.gif"));
+    await assert.rejects(route("POST", "/v1/files", { path: output, folderId: project.id }), { status: 403 });
+    assert.throws(() => stage.register(outside, "gif"), { status: 403 });
+    assert.throws(() => stage.register(path.join(stage.directory, "linked.gif"), "gif"), { status: 403 });
+    assert.throws(() => stage.register(output, "pptx"), { status: 415 });
+    fs.writeFileSync(path.join(project.path, "Draft.gif"), "keep");
+    const { artifact, sha256 } = stage.register(output, "gif");
+    assert.equal(artifact.folderId, project.id);
+    assert.equal(artifact.artifactTaskId, "run-1");
+    assert.equal(artifact.name, "Draft 2.gif");
+    assert.equal(sha256, createHash("sha256").update(bytes).digest("hex"));
+    assert.deepEqual(fs.readFileSync(artifact.path), bytes);
+    assert.equal(fs.readFileSync(path.join(project.path, "Draft.gif"), "utf8"), "keep");
+    reopen();
+    assert.equal((await route("GET", `/v1/files/${artifact.id}/path`)).body, artifact.path);
+    assert.equal((await route("GET", `/v1/files/${artifact.id}`)).body.artifactTaskId, "run-1");
+  } finally {
+    stage.close();
+  }
+  assert.equal(fs.existsSync(stage.directory), false);
 });
 
 test("duplicate creates independent bytes and IDs beside the source without overwriting a conflict", async t => {

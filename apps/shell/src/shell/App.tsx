@@ -92,7 +92,7 @@ export function App({ hostConnection }: { hostConnection?: () => Promise<HostCon
 
 function Workspace({ hostConnection }: { hostConnection?: () => Promise<HostConnection> }) {
   const t = useT();
-  const { state, dispatch, activeFile, loaded, scope } = useShell();
+  const { state, dispatch, activeFile, loaded, scope, failedPreviewImport } = useShell();
   const canvas = useCanvas();
   const agent = useAgent();
   const reduceMotion = useReduceMotion();
@@ -111,8 +111,14 @@ function Workspace({ hostConnection }: { hostConnection?: () => Promise<HostConn
   const [newAnchor, setNewAnchor] = useState<HTMLElement | null>(null);
   const [featureFlyout, setFeatureFlyout] = useState(false);
 
-  useHostEditorTools(hostConnection, scope.kind === "conversation" ? scope.conversationId : null,
-    workspaceClosed(state) || state.demo ? null : activeFile, canvas);
+  const hostSessionId = scope.kind === "conversation" ? scope.conversationId : null;
+  const stageTaskId = hostSessionId && agent.task?.conversationId === hostSessionId &&
+    agent.task.documentType === "pptx" ? agent.task.id : undefined;
+  const importFailed = failedPreviewImport?.sessionId === hostSessionId && failedPreviewImport.taskId === stageTaskId;
+  const watchedStageTaskId = state.page === "editor" && state.stage && !state.activeFileId &&
+    !workspaceClosed(state) && !state.demo && !importFailed ? stageTaskId : undefined;
+  const stageSlide = useHostEditorTools(hostConnection, hostSessionId,
+    workspaceClosed(state) || state.demo ? null : activeFile, canvas, stageTaskId, watchedStageTaskId);
   useCanvasDirty(canvas, activeFile?.id ?? null);
   useDocumentDraft(canvas, agent.task, activeFile?.id ?? null, agent.applySuggestion);
   useKeyboardShortcuts({ onNew: () => openNew(null), enabled: !setupVisible });
@@ -316,8 +322,7 @@ function Workspace({ hostConnection }: { hostConnection?: () => Promise<HostConn
               toolbarProfile={activeFile && tabIsChat(state, activeFile.id) ? "compact" : "full"}
               fileless={state.demo}
               stage={state.stage}
-              stageSessionId={agent.task?.conversationId ?? agent.task?.id}
-              stageTaskId={agent.task?.documentType === "pptx" ? agent.task.id : undefined}
+              hostStage={hostConnection && stageTaskId ? { taskId: stageTaskId, slide: stageSlide } : undefined}
               demoStartedAt={state.demoStartedAt}
               onDemoSuperseded={() => dispatch({ type: "leave-demo" })}
             />

@@ -1,7 +1,10 @@
 import * as fs from "node:fs";
+import { createHash } from "node:crypto";
+import { EventEmitter, once } from "node:events";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { startGateway } from "../../apps/host/src/gateway.mjs";
+import { createGeneration } from "../../apps/host/src/generation.mjs";
 import { createLibrary } from "../../apps/host/src/library.mjs";
 import { createSessions } from "../../apps/host/src/sessions.mjs";
 import { createSessionDisk } from "../../packages/harness-core/src/session-disk.ts";
@@ -14,9 +17,31 @@ process.once("disconnect", () => void close());
 process.once("SIGTERM", () => void close());
 process.once("message", async ({ userData, HOST_AUTH_TOKEN }) => {
   const library = createLibrary(userData);
+  const deliverySession = "e2e-delivery";
+  const deliveryEnabled = process.env.OFFICEDEX_E2E_STAGE_DELIVERY === "1";
+  const delivery = new EventEmitter();
+  const publish = message => gateway.publish(message);
+  const generate = deliveryEnabled ? createGeneration({
+    library,
+    publish,
+    async openRunner() {
+      return {
+        async generatePptx({ outputDir }, { signal, onSlide }) {
+          await once(delivery, "preview", { signal });
+          onSlide({ slideIndex: 0, phase: "ready",
+            svg: '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="18"><rect width="32" height="18" fill="#23784f"/></svg>' });
+          await once(delivery, "complete", { signal });
+          const filePath = path.join(outputDir, "generated.pptx");
+          fs.copyFileSync(path.join(userData, "workspace", "target.pptx"), filePath);
+          return { filePath, documentType: "pptx" };
+        },
+      };
+    },
+  }) : undefined;
   const sessions = createSessions(userData, {
-    onEvent: event => gateway.publish({ type: "session.event", sessionId: event.sessionId, event }),
-    publish: request => gateway.publish(request),
+    onEvent: event => publish({ type: "session.event", sessionId: event.sessionId, event }),
+    publish,
+    generate,
     async findFile(id) {
       return (await library.route({ method: "GET", pathname: `/v1/files/${encodeURIComponent(id)}` }))?.body;
     },
@@ -63,23 +88,45 @@ process.once("message", async ({ userData, HOST_AUTH_TOKEN }) => {
     });
     fixtures[name] = file.id;
   }
+  if (deliveryEnabled) {
+    store.append(deliverySession, { type: "session.created",
+      payload: { title: "Generate a deck", folderId: folder.id, documentType: "pptx" } });
+  }
 
-  const dispatcher = new EditorRequests(message => gateway.publish(message), (sessionId, input) => {
-    const event = store.append(sessionId, input);
-    gateway.publish({ type: "session.event", sessionId, event });
+  const appendAndPublish = (id, input) => {
+    const event = store.append(id, input);
+    gateway.publish({ type: "session.event", sessionId: id, event });
     return event;
-  });
+  };
+  const dispatcher = new EditorRequests(message => gateway.publish(message), appendAndPublish);
   const gateway = await startGateway({
     token: HOST_AUTH_TOKEN,
     routes: [
       async ({ method, pathname, body }) => {
         // Permit normal Shell startup without an updater or network access.
+        if (method === "GET" && pathname === "/v1/settings") {
+          return { status: 200, body: { defaults: { documentType: "pptx", enableImages: true, enableWebSearch: true },
+            defaultWorkspaceDir: path.join(userData, "workspace") } };
+        }
         if ((method === "GET" && pathname === "/v1/update/status") ||
             (method === "POST" && pathname === "/v1/update/check")) {
           return { status: 200, body: { currentVersion: "2.0.0", mandatory: false, updateAvailable: false } };
         }
         if (method === "GET" && pathname === "/__e2e/editor-fixtures") {
           return { status: 200, body: { sessionId, fixtures } };
+        }
+        if (deliveryEnabled && method === "POST" && pathname === "/__e2e/stage-delivery") {
+          if (body.action === "preview" || body.action === "complete") {
+            return { status: delivery.emit(body.action) ? 204 : 409 };
+          }
+          const generated = sessions.readEvents(deliverySession).findLast(event => event.type === "artifact.changed")?.payload;
+          if (body.action === "changed" && generated) {
+            const bytes = fs.readFileSync(generated.path);
+            gateway.publish({ type: "artifact.changed", fileId: generated.fileId, filePath: generated.path,
+              sha256: createHash("sha256").update(bytes).digest("hex"), source: "officecli" });
+            return { status: 204 };
+          }
+          return { status: 400 };
         }
         if (method !== "POST" || pathname !== "/__e2e/editor-tool") return;
         const { name, operation: { tool, args } } = body;

@@ -33,6 +33,7 @@ import {
   sameChat,
   shellReducer,
   toPersisted,
+  workspaceClosed,
   type ChatRef,
   type ShellAction,
   type ShellState,
@@ -119,6 +120,7 @@ interface ShellContextValue {
   chatMeta: Record<string, ChatMeta>;
   /** The file the canvas is showing, or null when the page is not a document. */
   activeFile: FileMeta | null;
+  failedPreviewImport: { sessionId: string; taskId: string } | null;
   /** Where unfiled conversations and Local files live. */
   defaultFolderId: string;
   /** The folder a message or a new file lands in. Never empty once loaded. */
@@ -168,6 +170,7 @@ export function ShellProvider({
   const [summaries, setSummaries] = useState<AgentTaskSummary[]>([]);
   const [meta, setMeta] = useState<LibraryMeta>(() => (persist ? readLibraryMeta() : { chats: {}, projects: {} }));
   const [loaded, setLoaded] = useState(false);
+  const [failedPreviewImport, setFailedPreviewImport] = useState<ShellContextValue["failedPreviewImport"]>(null);
   /** Read inside the agent subscription, which must not resubscribe on every navigation. */
   const stateRef = useRef(state);
   stateRef.current = state;
@@ -245,6 +248,16 @@ export function ShellProvider({
       const origin: ChatRef | null = task.conversationId
         ? { folderId: task.folderId, conversationId: task.conversationId }
         : null;
+      const watching = () => {
+        const current = stateRef.current;
+        return current.page === "editor" && current.stage && !workspaceClosed(current) && sameChat(current.chat, origin);
+      };
+      const failPreviewImport = () => {
+        if (!cancelled && task.documentType === "pptx" && task.outcome === "completed" &&
+            origin?.conversationId && watching()) {
+          setFailedPreviewImport({ sessionId: origin.conversationId, taskId });
+        }
+      };
 
       // The event is emitted before the writer finishes recording the artifact.
       // Retry briefly instead of leaving a finished result invisible.
@@ -265,13 +278,12 @@ export function ShellProvider({
            * away when the run ends, and what replaces it is the document the
            * stage was drawing, not a blank region with a dot somewhere else.
            */
-          const current = stateRef.current;
-          const watching = current.page === "editor" && current.stage && sameChat(current.chat, origin);
           try {
-            if (watching) {
+            if (watching()) {
               const opened = await port.files.open(artifact.id);
               if (cancelled) return;
-              dispatch({ type: "open-file", fileId: opened.id });
+              if (watching()) dispatch({ type: "open-file", fileId: opened.id });
+              else dispatch({ type: "add-tab", fileId: artifact.id, chat: origin, unread: true });
               await reload();
             } else {
               dispatch({ type: "add-tab", fileId: artifact.id, chat: origin, unread: true });
@@ -279,11 +291,13 @@ export function ShellProvider({
           } catch {
             // A transient open failure must not turn a successful generation
             // into a shell error; the result stays in the refreshed library.
+            failPreviewImport();
           }
           return;
         }
+        failPreviewImport();
         logShellEvent("agent.artifact-not-found", { taskId, files: (await load()).files.length });
-      })();
+      })().catch(failPreviewImport);
     });
     return () => {
       cancelled = true;
@@ -447,6 +461,7 @@ export function ShellProvider({
       currentChat,
       chatMeta: meta.chats,
       activeFile,
+      failedPreviewImport,
       defaultFolderId,
       scopeFolderId,
       scope,
@@ -466,6 +481,7 @@ export function ShellProvider({
       chats,
       currentChat,
       activeFile,
+      failedPreviewImport,
       defaultFolderId,
       scopeFolderId,
       scope,

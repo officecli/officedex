@@ -2,7 +2,7 @@ import { createHash, createPublicKey, randomUUID, verify } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, mkdir, open, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { MANIFEST_URLS } from "../../../scripts/update-channel.mjs";
+import { MANIFEST_URLS } from "../../../packages/contracts/src/update-feeds.mjs";
 
 // Keep these in step with app_update_channel.go. Interop tests check both.
 export const updateManifestUrls = Object.freeze({ ...MANIFEST_URLS });

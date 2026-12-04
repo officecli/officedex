@@ -13,6 +13,15 @@ const event = (sessionId, seq) => ({
 });
 const stored = item => ({ type: "session.event", sessionId: item.sessionId, event: item });
 const delta = (sessionId, text) => ({ type: "assistant.delta", sessionId, turnId: "turn", delta: text });
+const turnStart = (sessionId, seq, turnId = "ppt") => ({
+  ...event(sessionId, seq), type: "turn.start", payload: { turnId, messageId: `msg-${turnId}`, documentType: "pptx" },
+});
+const turnEnd = (sessionId, seq, turnId = "ppt", outcome = "completed") => ({
+  ...event(sessionId, seq), type: "turn.end", payload: { turnId, outcome },
+});
+const slideFrame = (sessionId, slideIndex, overrides = {}) => ({
+  type: "pptx.vibe_ops", sessionId, taskId: "ppt", slideIndex, svg: "<svg />", phase: "ready", ...overrides,
+});
 const toolRequest = (callId, sessionId = "deck", timeoutMs = 5_000) => ({
   type: "client_tool.request", callId, sessionId, targetFileId: "file", tool: "presentation.snapshot", args: {}, timeoutMs,
 });
@@ -101,15 +110,16 @@ test("accepts the Shell's first-frame handshake and replays only matching events
   subscribe(other.ws, "other");
   await Promise.all([waitForMessages(deck, 1), roundTrip(other.ws)]);
 
-  const slide = { type: "pptx.vibe_ops", sessionId: "deck", taskId: "ppt", slideIndex: 0, svg: "<svg />", phase: "ready" };
+  const slide = slideFrame("deck", 0);
+  const start = stored(turnStart("deck", 4));
   const artifact = { type: "artifact.changed", fileId: "file", filePath: "/output/deck.pptx", sha256: "b".repeat(64), source: "harness" };
   publish(stored(event("deck", 3)));
-  publish(stored(event("deck", 4)));
+  publish(start);
   publish(slide);
   publish(delta("other", "live"));
   publish(artifact);
   await Promise.all([deck, other, idle].map(({ ws }) => roundTrip(ws)));
-  assert.deepEqual(deck.messages, [stored(event("deck", 3)), stored(event("deck", 4)), slide, artifact]);
+  assert.deepEqual(deck.messages, [stored(event("deck", 3)), start, slide, artifact]);
   assert.deepEqual(other.messages, [delta("other", "live"), artifact]);
   assert.deepEqual(idle.messages, []);
 
@@ -155,6 +165,145 @@ test("queues live frames during replay and delivers overlapping persisted events
   assert.deepEqual(client.messages, [stored(event("deck", 2)), delta("deck", "while reading"), stored(event("deck", 3))]);
 });
 
+test("a reconnect receives the latest active slide once, after journal catch-up, and only for its conversation",
+  { timeout: 5_000 }, async t => {
+    const reading = Promise.withResolvers();
+    const snapshot = Promise.withResolvers();
+    let deckReads = 0;
+    const { base, publish } = await setup(t, {
+      readEvents(id) {
+        if (id !== "deck") return [event(id, 1)];
+        if (++deckReads === 1) return [event(id, 1)];
+        reading.resolve();
+        return snapshot.promise;
+      },
+    });
+    const first = await connect(base, ["officedex", token]);
+    subscribe(first.ws, "deck");
+    await waitForMessages(first, 1);
+    const start = turnStart("deck", 2);
+    publish(stored(start));
+    publish(slideFrame("deck", 0));
+    await waitForMessages(first, 3);
+    const closed = once(first.ws, "close");
+    first.ws.close();
+    await closed;
+
+    const other = await connect(base, ["officedex", token]);
+    subscribe(other.ws, "other");
+    await waitForMessages(other, 1);
+    // Use the same turn ID in the other conversation to exercise both parts of the key.
+    const otherStart = stored(turnStart("other", 2));
+    const otherSlide = slideFrame("other", 99);
+    publish(otherStart);
+    publish(otherSlide);
+    publish(slideFrame("deck", 1));
+    publish(slideFrame("deck", 2));
+
+    const reconnect = await connect(base, ["officedex", token]);
+    subscribe(reconnect.ws, "deck", 1);
+    await reading.promise;
+    const during = stored(event("deck", 3));
+    const latest = slideFrame("deck", 4);
+    publish(slideFrame("deck", 3));
+    publish(during);
+    publish(latest);
+    snapshot.resolve([event("deck", 1), start, during.event]);
+    await waitForMessages(reconnect, 3);
+    await Promise.all([roundTrip(reconnect.ws), roundTrip(other.ws)]);
+    assert.deepEqual(reconnect.messages, [stored(start), during, latest]);
+    assert.deepEqual(other.messages, [stored(event("other", 1)), otherStart, otherSlide]);
+
+    const live = slideFrame("deck", 5);
+    publish(live);
+    await waitForMessages(reconnect, 4);
+    assert.deepEqual(reconnect.messages.at(-1), live);
+  });
+
+test("finishing during journal replay clears the preview and rejects late frames from that turn",
+  { timeout: 5_000 }, async t => {
+    const snapshot = Promise.withResolvers();
+    const start = turnStart("deck", 1);
+    const end = turnEnd("deck", 2, "ppt", "stopped");
+    let read = 0;
+    const { base, publish } = await setup(t, {
+      readEvents: () => ++read === 1 ? snapshot.promise : [start, end],
+    });
+    publish(stored(start));
+    publish(slideFrame("deck", 0));
+    const client = await connect(base, ["officedex", token]);
+    subscribe(client.ws, "deck");
+    await roundTrip(client.ws);
+    publish(slideFrame("deck", 1));
+    publish(stored(end));
+    publish(slideFrame("deck", 2));
+    snapshot.resolve([start]);
+    await waitForMessages(client, 2);
+    await roundTrip(client.ws);
+    assert.deepEqual(client.messages, [stored(start), stored(end)]);
+
+    const reconnect = await connect(base, ["officedex", token]);
+    subscribe(reconnect.ws, "deck", end.seq);
+    await roundTrip(reconnect.ws);
+    assert.deepEqual(reconnect.messages, []);
+
+    const next = stored(turnStart("deck", 3, "next"));
+    const current = slideFrame("deck", 0, { taskId: "next" });
+    publish(next);
+    publish(stored(end));
+    publish(slideFrame("deck", 3));
+    publish(current);
+    await waitForMessages(reconnect, 2);
+    await roundTrip(reconnect.ws);
+    assert.deepEqual(reconnect.messages, [next, current]);
+  });
+
+test("a finish found in the journal prevents replay even when it is at the requested cursor",
+  { timeout: 5_000 }, async t => {
+    const start = turnStart("deck", 1);
+    const end = turnEnd("deck", 2);
+    const { base, publish } = await setup(t, { readEvents: () => [start, end] });
+    publish(stored(start));
+    publish(slideFrame("deck", 0));
+    const client = await connect(base, ["officedex", token]);
+    subscribe(client.ws, "deck", end.seq);
+    await roundTrip(client.ws);
+    publish(slideFrame("deck", 1));
+    await roundTrip(client.ws);
+    assert.deepEqual(client.messages, []);
+  });
+
+test("preview retention caps active conversations and replaces oversize SVGs with a small warning",
+  { timeout: 5_000 }, async t => {
+    const { base, publish } = await setup(t, { readEvents: id => [turnStart(id, 1)] });
+    for (let index = 0; index <= 32; index++) {
+      const id = `deck-${index}`;
+      publish(stored(turnStart(id, 1)));
+      publish(slideFrame(id, 0));
+    }
+    const live = await connect(base, ["officedex", token]);
+    subscribe(live.ws, "deck-32");
+    await waitForMessages(live, 2);
+    assert.deepEqual(live.messages, [stored(turnStart("deck-32", 1)), slideFrame("deck-32", 0)]);
+    publish(slideFrame("deck-32", 1, { svg: "\u4e2d".repeat(400_000) }));
+    const oversized = {
+      type: "pptx.vibe_ops", sessionId: "deck-32", taskId: "ppt", slideIndex: 1, phase: "ready", reason: "svg-too-large",
+    };
+    await waitForMessages(live, 3);
+    assert.deepEqual(live.messages.at(-1), oversized);
+
+    const reconnect = await connect(base, ["officedex", token]);
+    subscribe(reconnect.ws, "deck-0");
+    subscribe(reconnect.ws, "deck-32");
+    await waitForMessages(reconnect, 3);
+    await roundTrip(reconnect.ws);
+    assert.deepEqual(reconnect.messages, [stored(turnStart("deck-0", 1)), stored(turnStart("deck-32", 1)), oversized]);
+    const fresh = slideFrame("deck-0", 2);
+    publish(fresh);
+    await waitForMessages(reconnect, 4);
+    assert.deepEqual(reconnect.messages.at(-1), fresh);
+  });
+
 test("unsubscribe discards unfinished replay and its queued live frames", { timeout: 5_000 }, async t => {
   const snapshot = Promise.withResolvers();
   const { base, publish } = await setup(t, { readEvents: () => snapshot.promise });
@@ -194,6 +343,36 @@ test("rejects missing and invalid first-frame authentication without reading eve
   const { ws } = await connect(base);
   assert.equal((await once(ws, "close"))[0], 1008);
   assert.equal(reads, 0);
+});
+
+test("the reserved workspace subscription receives artifact changes without session replay or dispatch", { timeout: 5_000 }, async t => {
+  const reads = [];
+  const { base, publish } = await setup(t, { readEvents: id => {
+    reads.push(id);
+    return [event(id, 1)];
+  } });
+  const id = "workspace-artifacts";
+  const client = await connect(base, ["officedex", token]);
+  subscribe(client.ws, id);
+  await roundTrip(client.ws);
+
+  assert.throws(() => publish(toolRequest("call", id)), /No editor is subscribed/);
+  publish(stored(event(id, 2)));
+  publish({ type: "pptx.vibe_ops", sessionId: id, taskId: "deck", slideIndex: 0, svg: "<svg />", phase: "ready" });
+  const artifact = { type: "artifact.changed", fileId: "file", filePath: "/output/deck.pptx",
+    sha256: "b".repeat(64), source: "officecli" };
+  publish(artifact);
+  await waitForMessages(client, 1);
+  await roundTrip(client.ws);
+  assert.deepEqual(client.messages, [artifact]);
+  assert.deepEqual(reads, []);
+
+  send(client.ws, { type: "session.unsubscribe", sessionId: id });
+  await roundTrip(client.ws);
+  publish(artifact);
+  await roundTrip(client.ws);
+  assert.deepEqual(client.messages, [artifact]);
+  await expectPolicyClose(client.ws, { type: "session.subscribe", sessionId: "WORKSPACE-ARTIFACTS" });
 });
 
 test("accepts tool results for delivered requests and supplies the verified session to the handler", { timeout: 5_000 }, async t => {

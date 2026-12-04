@@ -12,7 +12,7 @@ const token = "a".repeat(64);
 const file = { id: "file", folderId: "local", name: "Notes.docx", type: "doc" };
 const replacement = { callId: "provider-call", name: "word_replaceSelection", args: { text: "Updated" } };
 
-async function start(t, complete, { userData, findFile = id => id === file.id ? file : undefined } = {}) {
+async function start(t, complete, { userData, findFile = id => id === file.id ? file : undefined, generate } = {}) {
   if (!userData) {
     userData = await mkdtemp(path.join(tmpdir(), "officedex-v2-dev-editor-agent-"));
     t.after(() => rm(userData, { recursive: true, force: true }));
@@ -20,7 +20,7 @@ async function start(t, complete, { userData, findFile = id => id === file.id ? 
   const sessions = createSessions(userData, {
     onEvent: event => gateway.publish({ type: "session.event", sessionId: event.sessionId, event }),
     publish: request => gateway.publish(request),
-    findFile, complete,
+    findFile, complete, generate,
   });
   const gateway = await startGateway({
     token, routes: [sessions.route], readEvents: sessions.readEvents, onToolResult: sessions.receiveToolResult,
@@ -63,6 +63,47 @@ async function start(t, complete, { userData, findFile = id => id === file.id ? 
   }
   return { close, open, request, fetchRoute, userData };
 }
+
+test("editing after cross-format generation still targets the current turn's explicit file", { timeout: 5000 }, async t => {
+  const deck = { id: "deck", folderId: "local", path: "/deck.pptx", name: "Deck.pptx", type: "slides" };
+  const lookups = [];
+  let calls = 0;
+  const host = await start(t, async ({ tools }) => {
+    assert.deepEqual(tools.map(tool => tool.name), ["word_readSelection", "word_replaceSelection", "word_replaceExact"]);
+    return ++calls === 1 ? { text: "Proposed replacement", calls: [replacement] } : { text: "Completed" };
+  }, {
+    async generate({ options }) {
+      assert.equal(options.documentType, "pptx");
+      return { artifact: deck, announce() {} };
+    },
+    findFile(id) {
+      lookups.push(id);
+      return [file, deck].find(item => item.id === id);
+    },
+  });
+  const { id } = await host.request("", { title: "Notes", folderId: "local", documentType: "docx" });
+  const editor = await host.open(id);
+  const turns = `/${id}/turns`;
+  await host.request(turns, { messageId: "new-deck", text: "Generate a deck", generation: { kind: "pptx" } });
+  const generated = (await editor.event("turn.end")).payload;
+  assert.equal(generated.outcome, "completed");
+  assert.equal((await host.request(`/${id}/projection`)).documentType, "pptx");
+  assert.deepEqual(lookups, []);
+  assert.equal(calls, 0);
+
+  await host.request(turns, { messageId: "word-edit", text: "Replace the selection with Updated",
+    reference: { fileId: file.id, label: "Selection", text: "Original" } });
+  const { payload: gate } = await editor.event("gate.requested");
+  await host.request(`/${id}/gates/${encodeURIComponent(gate.gateId)}/resolve`, { messageId: "approve-edit", optionId: "approve" });
+  const command = await editor.waitFor(message => message.type === "client_tool.request");
+  assert.equal(command.targetFileId, file.id);
+  assert.equal(command.tool, "word.replaceSelection");
+  editor.send({ type: "client_tool.result", callId: command.callId, ok: true, result: { saved: true } });
+  const { event: ended } = await editor.waitFor(message =>
+    message.event?.type === "turn.end" && message.event.payload.turnId === gate.turnId);
+  assert.equal(ended.payload.outcome, "completed");
+  assert.ok(lookups.length > 0 && lookups.every(id => id === file.id));
+});
 
 for (const [label, outcome, projected] of [
   ["saved", { result: { noChanges: false }, saved: true }, "completed"],

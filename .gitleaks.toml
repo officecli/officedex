@@ -27,7 +27,7 @@ keywords = ["aichatoffice-test"]
 # URL from the bucket name; the point of the rule is to keep it out of docs.
 paths = [
   '''^app_update_channel\.go$''',
-  '''^scripts/update-channel\.mjs$''',
+  '''^packages/contracts/src/update-feeds\.mjs$''',
   '''^scripts/obs-client\.mjs$''',
   '''^scripts/.*\.test\.mjs$''',
 ]

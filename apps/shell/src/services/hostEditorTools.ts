@@ -1,11 +1,12 @@
 import { isEditorClientToolName, parseEditorClientTool, type EditorClientTool } from "@officedex/contracts/editor-bridge";
-import type { ClientStreamMsg, ClientToolResult } from "@officedex/contracts/stream-protocol";
+import { maxPresentationPreviewSvgBytes, type ClientStreamMsg, type ClientToolResult, type PresentationPreviewFrame } from "@officedex/contracts/stream-protocol";
 import type { FileMeta } from "../shared/uiPort";
 import { checkedHostOrigin, type HostConnection } from "./hostHttp";
 import { reportHostSessionDisconnected, reportHostSessionEvent, reportHostSessionSubscribed } from "./hostSessions";
 
 type ExecuteClientTool = (targetFileId: string, callId: string, operation: EditorClientTool) => Promise<unknown>;
 export type ActiveClientEditor = Pick<FileMeta, "id" | "type"> & { execute: ExecuteClientTool };
+export type HostSlide = PresentationPreviewFrame;
 
 const reconnectMinMs = 250;
 const reconnectMaxMs = 4_000;
@@ -13,6 +14,8 @@ const maxCallIds = 4_096;
 const maxResultBytes = 1024 * 1024;
 const maxTimeoutMs = 2 ** 31 - 1;
 const recentCallMs = 60_000;
+// The gateway delivers global artifact notifications to authenticated subscribers.
+const workspaceSubscription = "workspace-artifacts";
 const encoder = new TextEncoder();
 const retiring = new Map<string, Promise<void>>();
 
@@ -46,14 +49,20 @@ function resultFrame(result: ClientToolResult) {
 
 interface SubscribeOptions {
   connection: () => Promise<HostConnection>;
-  sessionId: string;
+  sessionId: string | null;
   activeEditor: () => ActiveClientEditor | null;
   seenCalls: Map<string, number>;
+  onSlide?: (slide: HostSlide) => void;
+  onSlideArtifact?: (taskId: string) => void;
+  onSlideEnd?: (taskId: string, completed: boolean) => void;
+  onArtifact?: (fileId: string) => void;
 }
 
 /** On navigation, finish acknowledged work on its original socket before unsubscribing. */
-export function subscribeHostEditorTools({ connection, sessionId, activeEditor, seenCalls }: SubscribeOptions): () => void {
-  if (!validSessionId(sessionId)) return () => {};
+export function subscribeHostEditorTools({ connection, sessionId: conversationId, activeEditor, seenCalls,
+  onSlide, onSlideArtifact, onSlideEnd, onArtifact }: SubscribeOptions): () => void {
+  if (conversationId === workspaceSubscription || (conversationId !== null && !validSessionId(conversationId))) return () => {};
+  const sessionId = conversationId ?? workspaceSubscription;
   let disposed = false;
   let socket: WebSocket | undefined;
   let socketClosure: Promise<void> | undefined;
@@ -156,12 +165,51 @@ export function subscribeHostEditorTools({ connection, sessionId, activeEditor, 
         if (disposed || !subscribed || !current(stream) || typeof event.data !== "string") return;
         let msg: unknown;
         try { msg = JSON.parse(event.data); } catch { return; }
-        if (!object(msg) || msg.sessionId !== sessionId) return;
+        if (!object(msg)) return;
+        if (msg.type === "artifact.changed") {
+          // The installed editor resolves its own registered path. Never open
+          // or import the path included in a notification.
+          if (typeof msg.fileId === "string" && msg.fileId.trim() && msg.fileId.length <= 256 &&
+              typeof msg.filePath === "string" && msg.filePath.length > 0 &&
+              typeof msg.sha256 === "string" && /^[a-f\d]{64}$/i.test(msg.sha256) &&
+              (msg.source === "harness" || msg.source === "officecli" || msg.source === "sandbox")) onArtifact?.(msg.fileId);
+          return;
+        }
+        if (!conversationId || msg.sessionId !== conversationId) return;
+        if (msg.type === "pptx.vibe_ops") {
+          const { taskId, slideIndex, svg, phase } = msg;
+          if (typeof taskId === "string" && taskId.trim() && taskId.length <= 128 &&
+              coordinate(slideIndex) && slideIndex < Number.MAX_SAFE_INTEGER &&
+              (phase === "draft" || phase === "ready" || phase === "repairing")) {
+            const slide = { type: "pptx.vibe_ops", sessionId, taskId, slideIndex, phase } as const;
+            if (msg.reason === "svg-too-large" && svg === undefined) {
+              retryMs = reconnectMinMs;
+              onSlide?.({ ...slide, reason: "svg-too-large" });
+              return;
+            }
+            if (typeof svg !== "string") return;
+            const oversized = svg.length > maxPresentationPreviewSvgBytes ||
+              encoder.encode(svg).byteLength > maxPresentationPreviewSvgBytes;
+            if (!oversized && !svg.trim()) return;
+            retryMs = reconnectMinMs;
+            onSlide?.(oversized ? { ...slide, reason: "svg-too-large" } : { ...slide, svg });
+          }
+          return;
+        }
         if (msg.type === "session.event" && object(msg.event) && msg.event.schemaVersion === 1 && msg.event.sessionId === sessionId &&
             coordinate(msg.event.seq) && msg.event.seq > 0 &&
             (msg.event.seq > afterSeq || (!confirmed && msg.event.seq === afterSeq))) {
           afterSeq = msg.event.seq;
           retryMs = reconnectMinMs;
+          const payload = msg.event.payload;
+          if (object(payload) && typeof payload.turnId === "string") {
+            if (msg.event.type === "artifact.changed" && typeof payload.fileId === "string" && payload.fileId.trim() &&
+                typeof payload.name === "string" && /\.pptx$/i.test(payload.name)) {
+              onSlideArtifact?.(payload.turnId);
+            } else if (msg.event.type === "turn.end") {
+              onSlideEnd?.(payload.turnId, payload.outcome === "completed");
+            }
+          }
           if (confirmed) reportHostSessionEvent(sessionId, stream);
           else {
             confirmed = true;

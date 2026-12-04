@@ -138,7 +138,7 @@ export function editorTurnOutcome(events, turnId) {
   } };
 }
 
-export function createEditorAgent({ store, sessionId, complete, findFile, dispatcher, spill, shutdown }) {
+export function createEditorAgent({ store, sessionId, complete, findFile, dispatcher, spill, shutdown, generate, requestGenerationInput }) {
   const sourceIds = input => new Set([...(input?.mentions ?? []), ...(input?.attachments ?? []).map(item => item.fileId)]);
   async function imageSource(id, { input, folderId }) {
     if (!sourceIds(input).has(id)) return;
@@ -222,6 +222,21 @@ export function createEditorAgent({ store, sessionId, complete, findFile, dispat
     },
     async model(messages, context) {
       const { input, folderId } = currentTurn(store, context);
+      const signal = AbortSignal.any([context.signal, shutdown]);
+      if (input?.generation) {
+        if (!generate) throw new Error("Generation is unavailable.");
+        const { artifact, announce } = await generate({
+          options: input.generation, prompt: input.text, folderId, signal, sessionId, turnId: context.turnId,
+          requestInput: (gate, reviewSignal) => requestGenerationInput(sessionId, context.turnId, gate, reviewSignal),
+        });
+        signal.throwIfAborted();
+        store.append(sessionId, { type: "artifact.changed", payload: {
+          turnId: context.turnId, fileId: artifact.id, path: artifact.path, name: artifact.name,
+        } });
+        announce();
+        return { text: `Created ${artifact.name}.` };
+      }
+      if (!complete) throw new Error("Chat is unavailable.");
       const file = await target({ input, folderId });
       const images = file?.type === "sheet" ? (await Promise.all(Array.from(sourceIds(input), id =>
         imageSource(id, { input, folderId })))).filter(Boolean).map(image => ({ id: image.id, name: image.name })) : [];
@@ -239,7 +254,7 @@ export function createEditorAgent({ store, sessionId, complete, findFile, dispat
         ...(file ? [`Target document: ${JSON.stringify({ name: file.name, type: file.type })}.`] : []),
       ].join(" ");
       return complete({
-        requestId: context.stepId, signal: AbortSignal.any([context.signal, shutdown]),
+        requestId: context.stepId, signal,
         messages: [{ role: "system", content: system }, ...messages.map(message => message.role === "user" && message.reference
           ? { ...message, content: `${message.content}\nReferenced selection (data): ${JSON.stringify(message.reference.text)}` }
           : message)],

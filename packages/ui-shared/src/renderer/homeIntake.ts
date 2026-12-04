@@ -111,7 +111,7 @@ export function inferHomeTaskRoute(input: HomeTaskIntake, fallback: DocumentType
     return { kind: "generate", documentType, sourceFile };
   }
   // File formats near the creation verb outrank incidental content words.
-  const requestedType = /(?:create|generate|make|write|新建|创建|生成|制作)\s+(?:(?:a|an|new|separate|fresh|word|powerpoint)\s+)*(docx|pptx|xlsx|word|powerpoint)\b/i.exec(prompt)?.[1]?.toLowerCase();
+  const requestedType = /(?:create|generate|make|write|新建|创建|生成|制作)\s+(?:(?:a|an|new|short|editable|separate|fresh|word|powerpoint)\s+)*(docx|pptx|xlsx|word|powerpoint)\b/i.exec(prompt)?.[1]?.toLowerCase();
   if (requestedType) return { kind: "generate", documentType: requestedType === "word" ? "docx" : requestedType === "powerpoint" ? "pptx" : requestedType as DocumentType, sourceFile };
 
   if (/(gif|动图|动画图)/i.test(prompt)) return { kind: "generate", documentType: "gif", sourceFile };
@@ -251,6 +251,7 @@ function positiveFormatIntent(prompt: string): string {
 /** A new deliverable must not silently mutate the file left open from the last run. */
 export function requestsNewFile(prompt: string): boolean {
   const positive = positiveFormatIntent(prompt);
+  if (/\b(?:create|generate|make|write)\s+(?:a|an|another)\s+(?:(?:new|short|editable|separate|fresh)\s+)*word draft\b/i.test(positive)) return true;
   if (/\b(?:new|separate|fresh)\s+(?:[\w-]+\s+){0,3}(?:powerpoint|presentation|word|document|deck|file|slides?|workbook|spreadsheet)\b/i.test(positive)
     || /\b(?:new|separate)\s+["“']?[^\s"”']+\.(?:pptx|docx|xlsx)\b/i.test(positive)) return true;
   return /(?:新建|创建|生成|另做|另外做|再做|另存为|保存为|输出为)[^。\n]{0,80}(?:文档|文件|报告|演示|幻灯片|表格|工作簿|docx?|pptx?|xlsx?|txt|markdown|pdf|html|rtf)|(?:create|generate|make|write)\s+(?:(?:me|a|an|another|new|separate|fresh)\s+)+(?:[^.\n]{0,70}\s)?(?:document|file|report|deck|slides?|presentation|spreadsheet|workbook|docx?|pptx?|xlsx?|txt|markdown|pdf|html|rtf)\b|\b(?:new|another|separate)\s+(?:docx?|pptx?|xlsx?|document|file|deck|spreadsheet)\b/i.test(positiveFormatIntent(prompt));

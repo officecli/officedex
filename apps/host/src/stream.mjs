@@ -1,6 +1,7 @@
 import { STATUS_CODES } from "node:http";
 import { WebSocket, WebSocketServer } from "ws";
-import { checkSessionId } from "../../../packages/harness-core/src/session-store.ts";
+import { maxPresentationPreviewSvgBytes } from "../../../packages/contracts/src/stream-protocol.ts";
+import { checkConversationId, workspaceArtifactsSubscription } from "./session-id.mjs";
 
 /** @typedef {import("../../../packages/contracts/src/stream-protocol").ServerStreamMsg} ServerStreamMsg */
 /** @typedef {import("../../../packages/contracts/src/stream-protocol").ClientToolResult} ClientToolResult */
@@ -12,6 +13,7 @@ const authTimeoutMs = 2_000;
 const maxPayload = 1024 * 1024;
 const maxQueuedBytes = 16 * 1024 * 1024;
 const maxSubscriptions = 64;
+const maxCachedPreviews = 32;
 
 function rejectUpgrade(socket, status) {
   socket.once("error", () => socket.destroy());
@@ -23,8 +25,8 @@ function object(value) {
 }
 
 function sessionIdIsValid(id) {
-  if (typeof id !== "string") return false;
-  try { checkSessionId(id); } catch { return false; }
+  if (id === workspaceArtifactsSubscription) return true;
+  try { checkConversationId(id); } catch { return false; }
   return true;
 }
 
@@ -57,7 +59,26 @@ export function attachStream(server, { authorizeRequest, validToken, readEvents,
   });
   const clients = new Map();
   const toolRequests = new Map();
+  const presentationTurns = new Map();
+  const latestPreviews = new Map();
   let closing;
+
+  function clearFinishedPreview(event) {
+    if (event.type === "turn.end" && presentationTurns.get(event.sessionId) === event.payload.turnId) {
+      presentationTurns.delete(event.sessionId);
+      latestPreviews.delete(event.sessionId);
+    }
+  }
+
+  function trackPresentation(event) {
+    if (event.type === "turn.start" && event.payload.documentType === "pptx") {
+      const { sessionId, payload: { turnId } } = event;
+      if (presentationTurns.get(sessionId) === turnId) return;
+      // The queue admits only one presentation turn per conversation.
+      presentationTurns.set(sessionId, turnId);
+      latestPreviews.delete(sessionId);
+    } else clearFinishedPreview(event);
+  }
 
   function forgetToolRequest(request) {
     clearTimeout(request.timer);
@@ -113,8 +134,9 @@ export function attachStream(server, { authorizeRequest, validToken, readEvents,
   async function subscribe(socket, state, sessionId, afterSeq) {
     unsubscribe(state, sessionId);
     if (state.subscriptions.size >= maxSubscriptions) return socket.close(1008);
-    const sub = { seq: afterSeq, pending: [], queuedBytes: 0 };
+    const sub = { seq: afterSeq, pending: sessionId === workspaceArtifactsSubscription ? null : [], queuedBytes: 0 };
     state.subscriptions.set(sessionId, sub);
+    if (!sub.pending) return; // The workspace subscription has no journal.
     const current = () => socket.readyState === WebSocket.OPEN && state.subscriptions.get(sessionId) === sub;
     try {
       // Register first so publishes during a journal read can be sent after replay.
@@ -122,7 +144,9 @@ export function attachStream(server, { authorizeRequest, validToken, readEvents,
       if (!current()) return;
       for (const event of events) {
         if (!current()) return;
-        if (event.sessionId !== sessionId || event.seq <= sub.seq) continue;
+        if (event.sessionId !== sessionId) continue;
+        clearFinishedPreview(event);
+        if (event.seq <= sub.seq) continue;
         send(socket, sub, encode({ type: "session.event", sessionId, event }));
       }
       const pending = sub.pending;
@@ -130,6 +154,8 @@ export function attachStream(server, { authorizeRequest, validToken, readEvents,
       state.queuedBytes -= sub.queuedBytes;
       sub.queuedBytes = 0;
       for (const frame of pending) send(socket, sub, frame);
+      const preview = latestPreviews.get(sessionId);
+      if (preview) send(socket, sub, encode(preview));
     } catch {
       if (current()) socket.close(1011);
     }
@@ -215,7 +241,14 @@ export function attachStream(server, { authorizeRequest, validToken, readEvents,
     publish(message) {
       const global = message.type === "artifact.changed";
       const { sessionId } = message;
-      if (message.type === "session.event" && message.event.sessionId !== sessionId) return;
+      if (sessionId === workspaceArtifactsSubscription) {
+        if (message.type === "client_tool.request") throw new Error("No editor is subscribed to this session.");
+        return;
+      }
+      if (message.type === "session.event") {
+        if (message.event.sessionId !== sessionId) return;
+        trackPresentation(message.event);
+      }
       if (message.type === "client_tool.request") {
         let recipient;
         for (const [socket, state] of clients) {
@@ -237,12 +270,25 @@ export function attachStream(server, { authorizeRequest, validToken, readEvents,
         }
         return;
       }
+      const isPreview = message.type === "pptx.vibe_ops";
+      if (isPreview) {
+        if (presentationTurns.get(sessionId) !== message.taskId) return;
+        if ("svg" in message && Buffer.byteLength(message.svg) > maxPresentationPreviewSvgBytes) {
+          const { type, taskId, slideIndex, phase } = message;
+          message = { type, sessionId, taskId, slideIndex, phase, reason: "svg-too-large" };
+        }
+        latestPreviews.delete(sessionId);
+        latestPreviews.set(sessionId, message);
+        if (latestPreviews.size > maxCachedPreviews) latestPreviews.delete(latestPreviews.keys().next().value);
+      }
       let frame;
       for (const [socket, state] of clients) {
         if (!state.authenticated || socket.readyState !== WebSocket.OPEN) continue;
         // Artifact invalidations are workspace-wide and have no sessionId on the wire.
         const sub = global ? undefined : state.subscriptions.get(sessionId);
         if (global ? !state.subscriptions.size : !sub) continue;
+        // Catching up subscribers get the current preview once after journal replay.
+        if (isPreview && sub?.pending) continue;
         frame ??= encode(message);
         if (sub?.pending) {
           if (frame.seq !== undefined && frame.seq <= sub.seq) continue;
@@ -262,6 +308,8 @@ export function attachStream(server, { authorizeRequest, validToken, readEvents,
       if (closing) return closing;
       server.off("upgrade", upgrade);
       closing = new Promise(resolve => wss.close(resolve));
+      presentationTurns.clear();
+      latestPreviews.clear();
       for (const request of toolRequests.values()) forgetToolRequest(request);
       for (const socket of clients.keys()) socket.terminate();
       return closing;

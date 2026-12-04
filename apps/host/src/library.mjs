@@ -1,7 +1,7 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
-  closeSync, constants, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readSync, readdirSync,
-  realpathSync, rmdirSync, unlinkSync, writeFileSync, writeSync,
+  closeSync, constants, fstatSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, readSync, readdirSync,
+  realpathSync, rmSync, rmdirSync, unlinkSync, writeFileSync, writeSync,
 } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -116,7 +116,7 @@ function regularFile(file) {
   return entry;
 }
 
-function copyContents(source, expected, destination) {
+function copyContents(source, expected, destination, hash) {
   const descriptor = openSync(source, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const actual = fstatSync(descriptor);
@@ -128,6 +128,7 @@ function copyContents(source, expected, destination) {
     while (remaining > 0) {
       const bytes = readSync(descriptor, buffer, 0, Math.min(buffer.length, remaining), null);
       if (bytes === 0) throw failure(409, "Copy source changed");
+      hash?.update(buffer.subarray(0, bytes));
       for (let offset = 0; offset < bytes;) {
         const count = writeSync(destination, buffer, offset, bytes - offset);
         if (count === 0) throw failure(500, "Incomplete document copy");
@@ -227,6 +228,9 @@ export function createLibrary(root, { authorizeSource = () => false, pickSource 
       ) STRICT;
       CREATE INDEX IF NOT EXISTS files_by_folder ON files(folder_id);
       `);
+      if (!db.prepare("PRAGMA table_info(files)").all().some(column => column.name === "artifact_task_id")) {
+        db.exec("ALTER TABLE files ADD COLUMN artifact_task_id TEXT");
+      }
       db.prepare("INSERT OR IGNORE INTO folders (id, name, path) VALUES (?, ?, ?)").run(defaultId, "OfficeDex", workspace);
     });
   } catch (error) {
@@ -309,6 +313,7 @@ export function createLibrary(root, { authorizeSource = () => false, pickSource 
     return { id: row.id, name: row.name, type: row.type, folderId: row.folder_id,
       ...(validPath ? { path: validPath } : { missing: true }),
       ...(lastFailure ? { failure: JSON.parse(lastFailure.payload) } : {}),
+      ...(row.artifact_task_id ? { artifactTaskId: row.artifact_task_id } : {}),
       createdAt: row.created_at, updatedAt: row.updated_at, lastOpenedAt: row.last_opened_at,
       pinned: Boolean(row.pinned), dirty: dirty.has(row.id) };
   }
@@ -326,11 +331,11 @@ export function createLibrary(root, { authorizeSource = () => false, pickSource 
     }, () => { if (created) rmdirSync(target); });
   }
 
-  function registerFile(target, type, folderId, opened, external = false, reuseExisting = false) {
+  function registerFile(target, type, folderId, opened, external = false, reuseExisting = false, artifactTaskId = null) {
     const now = Date.now();
-    db.prepare(`INSERT INTO files (id, name, path, type, folder_id, created_at, updated_at, last_opened_at, external)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ${reuseExisting ? "ON CONFLICT(path) DO NOTHING" : ""}`)
-      .run(randomUUID(), path.basename(target), target, type, folderId, now, now, opened ? now : null, Number(external));
+    db.prepare(`INSERT INTO files (id, name, path, type, folder_id, created_at, updated_at, last_opened_at, external, artifact_task_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ${reuseExisting ? "ON CONFLICT(path) DO NOTHING" : ""}`)
+      .run(randomUUID(), path.basename(target), target, type, folderId, now, now, opened ? now : null, Number(external), artifactTaskId);
     if (opened) db.prepare("UPDATE files SET last_opened_at = ? WHERE path = ?").run(now, target);
     return fileBody(db.prepare("SELECT * FROM files WHERE path = ?").get(target));
   }
@@ -369,7 +374,7 @@ export function createLibrary(root, { authorizeSource = () => false, pickSource 
   function createFile(prepare) {
     let created;
     return transaction(() => {
-      const { directory, name, type, folderId, external, unique, write } = prepare();
+      const { directory, name, type, folderId, external, unique, write, artifactTaskId } = prepare();
       const ext = path.extname(name);
       const stem = path.basename(name, ext);
       for (let i = 1; i <= (unique ? 999 : 1); i++) {
@@ -386,7 +391,7 @@ export function createLibrary(root, { authorizeSource = () => false, pickSource 
         created = candidate;
         try { write(descriptor); }
         finally { closeSync(descriptor); }
-        return registerFile(realpathSync(candidate), type, folderId, false, external);
+        return registerFile(realpathSync(candidate), type, folderId, false, external, false, artifactTaskId);
       }
       throw failure(409, "No free document name");
     }, () => { if (created) unlinkSync(created); });
@@ -404,6 +409,39 @@ export function createLibrary(root, { authorizeSource = () => false, pickSource 
         write: descriptor => copyContents(source, expected, descriptor),
       };
     });
+  }
+
+  function stageGeneration(folderId, turnId) {
+    const project = folder(folderId);
+    const artifactTaskId = recordId(turnId);
+    confined(project.path, "directory");
+    realDirectory(versionedRoot);
+    const directory = mkdtempSync(path.join(versionedRoot, ".generation-"));
+    return {
+      directory,
+      register(filePath, documentType) {
+        const source = absoluteFilePath(filePath);
+        const relative = path.relative(directory, source);
+        if (!relative || outsideDirectory(relative) || realpathSync(source) !== source) {
+          throw failure(403, "Generated output is outside its staging directory");
+        }
+        const expected = regularFile(source);
+        if (!expected.size) throw failure(422, "Generated output is empty");
+        const name = safeName(path.basename(source));
+        const type = extensionType(name, true);
+        const expectedType = { docx: "doc", report: "doc", xlsx: "sheet", pptx: "slides", img: "image", gif: "image" }[documentType];
+        if (!expectedType || type !== expectedType || (documentType === "gif" && path.extname(name).toLowerCase() !== ".gif")) {
+          throw failure(415, "Generated output has the wrong file type");
+        }
+        const hash = createHash("sha256");
+        const artifact = createFile(() => ({
+          directory: confined(folder(project.id).path, "directory"), name, type, folderId: project.id, unique: true, artifactTaskId,
+          write: descriptor => copyContents(source, expected, descriptor, hash),
+        }));
+        return { artifact, sha256: hash.digest("hex") };
+      },
+      close() { rmSync(directory, { recursive: true, force: true }); },
+    };
   }
 
   function recoveryDirectory() {
@@ -501,6 +539,7 @@ export function createLibrary(root, { authorizeSource = () => false, pickSource 
 
   return {
     close() { db.close(); },
+    stageGeneration,
     async route({ method, pathname, body, searchParams }) {
       const drafts = /^\/v1\/files\/drafts(?:\/([^/]+)\/restore)?\/?$/.exec(pathname);
       const fileAction = /^\/v1\/files\/([^/]+)\/(path|open|duplicate)\/?$/.exec(pathname);

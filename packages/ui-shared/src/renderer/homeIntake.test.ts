@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { inferHomeTaskRoute, outputFileStem, outputTypeIsUnstated, requestedFileName, unsupportedOutputFormat } from "./homeIntake";
+import { inferHomeTaskRoute, outputFileStem, outputTypeIsUnstated, requestedFileName, requestsNewFile, unsupportedOutputFormat } from "./homeIntake";
 
 describe("inferHomeTaskRoute", () => {
+  it("routes an editable Word draft with excluded images to new document generation", () => {
+    const prompt = "Create a short editable Word draft titled Orchard Project. Do not use the web, images, or attachments.";
+    expect(requestsNewFile(prompt)).toBe(true);
+    expect(inferHomeTaskRoute({ prompt })).toMatchObject({ kind: "generate", documentType: "docx" });
+    expect(requestsNewFile("Do not create a Word draft. Review the open file.")).toBe(false);
+  });
   it("keeps a selected PPT template as pptx even when the prompt looks like a Word brief", () => {
     expect(inferHomeTaskRoute({
       prompt: "制作一份品牌新品发布方案，呈现产品故事、核心卖点和上市计划。",

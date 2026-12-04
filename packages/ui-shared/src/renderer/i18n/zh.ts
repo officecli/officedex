@@ -1475,6 +1475,7 @@ export const zh: Record<string, string> = {
   "pptx.stage.stepHeading.export": "正在导出文件",
   "pptx.stage.liveDrawing": "实时绘制",
   "pptx.stage.slideNumber": "第 {slide} 页",
+  "pptx.stage.previewTooLarge": "第 {slide} 页过大，无法实时预览。生成完成后可打开演示文稿查看。",
   "pptx.failure.title.plan": "内容规划未完成",
   "pptx.failure.title.content": "正文生成未完成",
   "pptx.failure.title.render": "排版绘制未完成",

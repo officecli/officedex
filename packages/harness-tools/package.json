@@ -2,6 +2,9 @@
   "name": "@officedex/harness-tools",
   "private": true,
   "type": "module",
-  "exports": { "./editor-requests": "./src/editor-requests.ts" },
+  "exports": {
+    "./editor-requests": "./src/editor-requests.ts",
+    "./officecli-generation": "./src/officecli-generation.mjs"
+  },
   "scripts": { "test": "node --experimental-strip-types --test test/*.test.mjs" }
 }

@@ -61,10 +61,12 @@ async function openRegular(path, before) {
 }
 
 /** The Host's native picker may authorize external paths by their canonical spelling. */
-export function createTemplates(root, { authorizeSource = () => false } = {}) {
+export function createTemplates(root, { authorizeSource = () => false, learnTemplate } = {}) {
   const suppliedRoot = resolve(root);
   let dataRoot;
-  let pending = Promise.resolve();
+  let catalog = Promise.resolve();
+  let imports = Promise.resolve();
+  const shutdown = new AbortController();
 
   async function directories() {
     if (!dataRoot) await mkdir(suppliedRoot, { recursive: true, mode: 0o700 });
@@ -100,6 +102,7 @@ export function createTemplates(root, { authorizeSource = () => false } = {}) {
   }
 
   async function importTemplate({ userData, library }, body) {
+    shutdown.signal.throwIfAborted();
     const sourcePath = body?.sourcePath;
     if (!object(body) || typeof sourcePath !== "string" || !isAbsolute(sourcePath) ||
         sourcePath.includes("\0") || sourcePath.split(/[\\/]/).some(part => part === "." || part === "..") ||
@@ -140,7 +143,8 @@ export function createTemplates(root, { authorizeSource = () => false } = {}) {
             hash.update(chunk);
             yield chunk;
           }
-        }, createWriteStream(join(staging, "source.pptx"), { flags: "wx", mode: 0o600, flush: true }));
+        }, createWriteStream(join(staging, "source.pptx"), { flags: "wx", mode: 0o600, flush: true }),
+        { signal: shutdown.signal });
       } finally {
         await handle.close();
       }
@@ -150,6 +154,39 @@ export function createTemplates(root, { authorizeSource = () => false } = {}) {
         supportedPageTypes: [], assetCounts: { logo: 0, icons: 0, images: 0, decorative: 0 },
         warnings: [], createdAt: now, updatedAt: now,
       };
+      if (learnTemplate) {
+        shutdown.signal.throwIfAborted();
+        let learned;
+        try {
+          learned = await learnTemplate(join(staging, "source.pptx"), shutdown.signal);
+        } catch (cause) {
+          shutdown.signal.throwIfAborted();
+          summary.status = "failed";
+          summary.warnings.push(cause?.message?.startsWith("This OfficeCLI build lacks template analysis")
+            ? cause.message : "Template analysis failed. Check the source, Offline Kit, and OfficeCLI provider.");
+        }
+        if (learned) {
+          const { facts, analysis } = learned;
+          await mkdir(join(staging, "skill"), { mode: 0o700 });
+          const files = [
+            ["template-facts.json", facts],
+            ["visual-profile.json", analysis.visualProfile ?? {}],
+            ["layout-library.json", { version: 1, status: "llm", pageCount: facts.pageCount, layouts: analysis.layouts ?? [] }],
+            ["skill/handbook.json", analysis.handbook],
+          ];
+          for (const [file, value] of files) {
+            await writeFile(join(staging, file), JSON.stringify(value), { flag: "wx", mode: 0o600, flush: true });
+          }
+          summary.status = "ready";
+          summary.pageCount = facts.pageCount;
+          for (const slide of facts.slides) {
+            for (const picture of slide.pictures) summary.assetCounts[picture.logo ? "logo" : "images"]++;
+          }
+          summary.warnings.push(...facts.warnings);
+        }
+        summary.updatedAt = new Date().toISOString();
+      }
+      shutdown.signal.throwIfAborted();
       await writeFile(join(staging, summaryFile), JSON.stringify(summary), { flag: "wx", mode: 0o600, flush: true });
       await rename(staging, dir);
       return { status: 201, body: { ...summary, localAssetDir: dir } };
@@ -207,6 +244,10 @@ export function createTemplates(root, { authorizeSource = () => false } = {}) {
   }
 
   return {
+    async close() {
+      shutdown.abort();
+      await Promise.all([catalog, imports]);
+    },
     async route({ method, pathname, body }) {
       let id;
       if (pathname === collection) {
@@ -223,9 +264,13 @@ export function createTemplates(root, { authorizeSource = () => false } = {}) {
       } else {
         return undefined;
       }
-      // A single Host instance owns the library. Serialize reads and mutations through it.
-      const task = pending.then(() => dispatch({ method, id, body }));
-      pending = task.catch(() => {});
+      if (shutdown.signal.aborted) throw error(503, "Template library is closing");
+      // Imports analyze a private copy and atomically publish a new ID. Catalog
+      // operations can continue while that work is in progress.
+      const importing = method === "POST";
+      const task = (importing ? imports : catalog).then(() => dispatch({ method, id, body }));
+      if (importing) imports = task.catch(() => {});
+      else catalog = task.catch(() => {});
       try { return await task; }
       catch (cause) {
         if (Number.isInteger(cause?.status)) throw cause;

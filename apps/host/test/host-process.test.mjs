@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { fork } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 import { WebSocket } from "ws";
 
 test("Desktop bootstrap opens the file library on a private port and disconnect releases it", { timeout: 15000 }, async t => {
@@ -70,4 +72,297 @@ test("Desktop bootstrap opens the file library on a private port and disconnect 
   child.disconnect();
   assert.deepEqual(await closed, [0, null]);
   await assert.rejects(fetch(endpoint));
+});
+
+async function specialistHost(t, scenario = "success") {
+  const root = await mkdtemp(join(await realpath(tmpdir()), "officedex-host-generation-"));
+  const token = randomBytes(32).toString("hex");
+  const binary = join(root, "officecli-fixture");
+  const cliHome = join(root, "cli");
+  const log = join(root, "bridge.jsonl");
+  const bridge = fileURLToPath(new URL("../../../packages/harness-tools/test/fixtures/officecli-bridge.cjs", import.meta.url));
+  const sh = value => `'${value.replaceAll("'", "'\\''")}'`;
+  await mkdir(cliHome);
+  await writeFile(binary, `#!/bin/sh\nCLI_SCENARIO=${sh(scenario)} CLI_TEST_LOG=${sh(log)} exec ${sh(process.execPath)} ${sh(bridge)} "$@"\n`, { mode: 0o700 });
+  const child = fork(new URL("../main.mjs", import.meta.url), [], {
+    execArgv: [], stdio: ["ignore", "ignore", "inherit", "ipc"],
+    env: { ...process.env, OFFICEDEX_DEV_OFFICECLI_BINARY: binary, OFFICEDEX_DEV_OFFICECLI_HOME: cliHome },
+  });
+  const closed = once(child, "exit");
+  t.after(async () => {
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGTERM");
+    await closed;
+    await rm(root, { recursive: true, force: true });
+  });
+  const userData = join(root, "data");
+  child.send({ type: "host:bootstrap", HOST_AUTH_TOKEN: token, userData });
+  const [{ type, port }] = await Promise.race([once(child, "message"), closed.then(() => { throw new Error("Host exited early"); })]);
+  assert.equal(type, "host:ready");
+  const authority = `127.0.0.1:${port}`;
+  const request = (path, body, authorized = true) => fetch(`http://${authority}${path}`, {
+    method: body ? "POST" : "GET",
+    headers: { ...(authorized && { authorization: `Bearer ${token}` }), ...(body && { "content-type": "application/json" }) },
+    body: body && JSON.stringify(body),
+  });
+  const socket = new WebSocket(`ws://${authority}/v1/stream`, ["officedex", token]);
+  t.after(() => socket.terminate());
+  await once(socket, "open");
+  const readBridgeLog = async () => (await readFile(log, "utf8")).split("\n").filter(Boolean).map(line => JSON.parse(line));
+  const readCalls = async () => (await readBridgeLog()).map(line => line.request).filter(Boolean);
+  return { request, socket, userData, readBridgeLog, readCalls };
+}
+
+test("the normal Host entry delivers specialist artifacts through the authenticated library and stream", { timeout: 15_000 }, async t => {
+  const { request, socket, readCalls } = await specialistHost(t);
+  const run = async (documentType, generation, conversationType = documentType) => {
+    const { id } = await (await request("/v1/sessions", { title: documentType, folderId: "folder:default",
+      documentType: conversationType })).json();
+    const frames = [];
+    let subscribed;
+    let completed;
+    const ready = new Promise(resolve => { subscribed = resolve; });
+    const finished = new Promise(resolve => { completed = resolve; });
+    const receive = data => {
+      const message = JSON.parse(data);
+      if (message.type === "artifact.changed" || message.sessionId === id) frames.push(message);
+      if (message.sessionId === id && message.event?.type === "session.created") subscribed();
+      if (message.sessionId === id && message.event?.type === "turn.end") completed(message.event.payload);
+    };
+    socket.on("message", receive);
+    try {
+      socket.send(JSON.stringify({ type: "session.subscribe", sessionId: id }));
+      await ready;
+      const route = `/v1/sessions/${id}/turns`;
+      const input = { messageId: "one-run", text: "Create a draft", generation };
+      assert.equal((await request(route, input, false)).status, 401);
+      assert.equal((await request(route, { ...input, generation: { ...generation, outputDir: "/ungranted" } })).status, 400);
+      if (documentType === "pptx") {
+        for (const invalid of [
+          { slideCount: 31 }, { fileName: "a".repeat(81) }, { enableWebSearch: "yes" },
+          { generationMode: "best" }, { documentType: "docx" }, { documentType: null },
+        ]) {
+          assert.equal((await request(route, { ...input, generation: { ...generation, ...invalid } })).status, 400);
+        }
+        for (const editorInput of [
+          { mentions: ["word-file"] },
+          { attachments: [{ fileId: "word-file", name: "Notes.docx" }] },
+          { reference: { fileId: "word-file", label: "Selection", text: "Original" } },
+        ]) {
+          assert.equal((await request(route, { ...input, ...editorInput })).status, 400);
+        }
+      }
+      if (documentType === "img") {
+        assert.equal((await request(route, { ...input, generation: { ...generation, generationMode: "plan" } })).status, 400);
+      }
+      const accepted = await request(route, input);
+      assert.equal(accepted.status, 202);
+      const { seq } = await accepted.json();
+      assert.deepEqual(await (await request(route, input)).json(), { kind: "accepted", seq });
+      assert.equal((await request(route, { ...input, text: "Different request" })).status, 409);
+      const end = await finished;
+      assert.equal(end.outcome, "completed", end.error);
+      const artifact = frames.find(frame => frame.type === "artifact.changed");
+      const durable = frames.find(frame => frame.event?.type === "artifact.changed").event;
+      assert.equal(artifact.fileId, durable.payload.fileId);
+      assert.equal(artifact.source, "officecli");
+      assert.equal(frames.find(frame => frame.event?.type === "turn.start").event.payload.documentType, documentType);
+      if (documentType === "pptx") {
+        assert.equal((await (await request(`/v1/sessions/${id}/projection`)).json()).documentType, documentType);
+      }
+      const file = `/v1/files/${artifact.fileId}`;
+      assert.equal((await request(`${file}/path`, undefined, false)).status, 401);
+      const indexed = await (await request(file)).json();
+      assert.equal(indexed.path, artifact.filePath);
+      assert.equal(indexed.artifactTaskId, end.turnId);
+      assert.equal(artifact.sha256, createHash("sha256").update(await readFile(indexed.path)).digest("hex"));
+      assert.match(indexed.path, /\/workspace\//);
+      const slides = frames.filter(frame => frame.type === "pptx.vibe_ops");
+      if (documentType === "pptx") {
+        assert.deepEqual(slides.map(frame => [frame.sessionId, frame.taskId, frame.slideIndex, frame.phase]),
+          [[id, end.turnId, 0, "ready"], [id, end.turnId, 2, "ready"]]);
+        assert.ok(frames.indexOf(slides[1]) < frames.indexOf(artifact));
+      } else assert.deepEqual(slides, []);
+    } finally {
+      socket.off("message", receive);
+    }
+  };
+  await run("pptx", { kind: "pptx", documentType: "pptx", includeImages: false, enableWebSearch: true, generationMode: "fast" }, "docx");
+  await run("img", { kind: "image", ratio: "portrait" });
+  await run("gif", { kind: "gif", fps: 12 });
+  await run("docx", { kind: "document" });
+  await run("xlsx", { kind: "document" });
+  const invocations = (await readCalls()).filter(frame => frame.method === "task/invoke");
+  assert.deepEqual(invocations.map(frame => frame.params.args.document_type), ["pptx", "img", "gif", "docx", "xlsx"]);
+  assert.equal(invocations[0].params.args.enable_images, false);
+  assert.equal(invocations[0].params.args.enable_web_search, true);
+  assert.equal(invocations[0].params.args.mode, "fast");
+  assert.equal(invocations[0].params.interactive, false);
+});
+
+test("plan review reaches the live specialist through durable Host replies", { timeout: 10_000 }, async t => {
+  const { request, socket, readCalls } = await specialistHost(t, "review");
+  const { id } = await (await request("/v1/sessions", {
+    title: "Board notes", folderId: "folder:default", documentType: "docx",
+  })).json();
+  const base = `/v1/sessions/${id}`;
+  const subscribed = Promise.withResolvers();
+  const first = Promise.withResolvers();
+  const second = Promise.withResolvers();
+  const ended = Promise.withResolvers();
+  const events = [];
+  socket.on("message", data => {
+    const { event } = JSON.parse(data);
+    if (event?.sessionId !== id) return;
+    events.push(event);
+    if (event.type === "session.created") subscribed.resolve();
+    if (event.type === "gate.requested") {
+      (event.payload.question.options.length ? second : first).resolve(event.payload);
+    }
+    if (event.type === "turn.end") ended.resolve(event.payload);
+  });
+  socket.send(JSON.stringify({ type: "session.subscribe", sessionId: id }));
+  await subscribed.promise;
+  assert.equal((await request(`${base}/turns`, {
+    messageId: "draft", text: "Create board notes", generation: { kind: "document", generationMode: "plan" },
+  })).status, 202);
+  const question = await first.promise;
+  assert.equal((await (await request(`${base}/projection`)).json()).question.id, question.gateId);
+  assert.deepEqual(await (await request("/v1/files")).json(), []);
+  assert.equal((await request(`${base}/turns`, { messageId: "audience", text: "Board members" })).status, 202);
+  const plan = await second.promise;
+  assert.equal(plan.question.text, "# Proposed draft");
+  assert.equal(plan.turnId, question.turnId);
+  const route = `${base}/gates/${encodeURIComponent(plan.gateId)}/resolve`;
+  const input = { messageId: "approve", optionId: "approve" };
+  assert.equal((await request(route, input, false)).status, 401);
+  const accepted = await request(route, input);
+  assert.equal(accepted.status, 202);
+  assert.deepEqual(await (await request(route, input)).json(), await accepted.json());
+  const end = await ended.promise;
+  assert.equal(end.outcome, "completed", end.error);
+  const calls = await readCalls();
+  const invoke = calls.find(call => call.method === "task/invoke");
+  assert.equal(invoke.params.interactive, true);
+  assert.equal(invoke.params.args.mode, "best");
+  assert.equal(invoke.params.args.generation_mode, "plan");
+  assert.equal(calls.filter(call => call.method === "task/invoke").length, 1);
+  assert.equal(calls.filter(call => call.method === "task/respond").length, 2);
+  const approvals = events.filter(event => event.type === "gate.resolved");
+  assert.deepEqual(approvals.map(event => event.payload.replyId), ["audience", "approve"]);
+  assert.ok(approvals[1].seq < events.find(event => event.type === "artifact.changed").seq);
+  assert.equal((await (await request("/v1/files")).json()).length, 1);
+});
+
+test("cancel at a pending plan review stops its specialist and rejects late answers", { timeout: 10_000 }, async t => {
+  const { request, socket, readCalls, userData } = await specialistHost(t, "review");
+  const { id } = await (await request("/v1/sessions", {
+    title: "Cancelable plan", folderId: "folder:default", documentType: "pptx",
+  })).json();
+  const subscribed = Promise.withResolvers();
+  const review = Promise.withResolvers();
+  const ended = Promise.withResolvers();
+  socket.on("message", data => {
+    const { event } = JSON.parse(data);
+    if (event?.sessionId !== id) return;
+    if (event.type === "session.created") subscribed.resolve();
+    if (event.type === "gate.requested") review.resolve(event.payload);
+    if (event.type === "turn.end") ended.resolve(event.payload);
+  });
+  socket.send(JSON.stringify({ type: "session.subscribe", sessionId: id }));
+  await subscribed.promise;
+  const base = `/v1/sessions/${id}`;
+  assert.equal((await request(`${base}/turns`, {
+    messageId: "draft", text: "Draft a deck", generation: { kind: "pptx", generationMode: "plan" },
+  })).status, 202);
+  const { turnId, gateId } = await review.promise;
+  const cancel = `${base}/turns/${turnId}/cancel`;
+  assert.deepEqual(await (await request(cancel, {})).json(), { kind: "stopped" });
+  assert.deepEqual(await ended.promise, { turnId, outcome: "stopped" });
+  assert.deepEqual(await (await request(cancel, {})).json(), { kind: "stopped" });
+  assert.equal((await request(`${base}/gates/${encodeURIComponent(gateId)}/resolve`, {
+    messageId: "late", optionId: "approve",
+  })).status, 409);
+  let calls;
+  for (let attempt = 0; attempt < 50; attempt++) {
+    calls = await readCalls();
+    if (calls.some(frame => frame.method === "task/cancel") &&
+        !(await readdir(join(userData, "v2"))).some(name => name.startsWith(".generation-"))) break;
+    await delay(25);
+  }
+  assert.equal(calls.filter(call => call.method === "task/cancel").length, 1);
+  assert.equal(calls.filter(call => call.method === "task/respond").length, 0);
+  assert.deepEqual((await readdir(join(userData, "v2"))).filter(name => name.startsWith(".generation-")), []);
+  assert.deepEqual(await (await request("/v1/files")).json(), []);
+});
+
+test("stopping generation cancels its specialist and leaves queued input and artifacts untouched", { timeout: 10_000 }, async t => {
+  const { request, socket, readCalls } = await specialistHost(t, "hang");
+  const { id } = await (await request("/v1/sessions", {
+    title: "Cancelable deck", folderId: "folder:default", documentType: "pptx",
+  })).json();
+  const frames = [];
+  let ready;
+  let streaming;
+  let stopped;
+  const subscribed = new Promise(resolve => { ready = resolve; });
+  const slide = new Promise(resolve => { streaming = resolve; });
+  const ended = new Promise(resolve => { stopped = resolve; });
+  socket.on("message", data => {
+    const frame = JSON.parse(data);
+    frames.push(frame);
+    if (frame.event?.type === "session.created") ready();
+    if (frame.type === "pptx.vibe_ops") streaming(frame);
+    if (frame.event?.type === "turn.end") stopped(frame.event.payload);
+  });
+  socket.send(JSON.stringify({ type: "session.subscribe", sessionId: id }));
+  await subscribed;
+  const route = `/v1/sessions/${id}/turns`;
+  for (const messageId of ["running", "queued"]) {
+    assert.equal((await request(route, { messageId, text: "Draft", generation: { kind: "pptx" } })).status, 202);
+  }
+  const { taskId } = await slide;
+  const cancel = await request(`${route}/${taskId}/cancel`, {});
+  assert.deepEqual(await cancel.json(), { kind: "stopped" });
+  assert.deepEqual(await ended, { turnId: taskId, outcome: "stopped" });
+  let calls;
+  for (let attempt = 0; attempt < 40; attempt++) {
+    calls = await readCalls();
+    if (calls.some(frame => frame.method === "task/cancel")) break;
+    await delay(25);
+  }
+  assert.equal(calls.filter(frame => frame.method === "task/invoke").length, 1);
+  assert.equal(calls.filter(frame => frame.method === "task/cancel").length, 1);
+  assert.deepEqual(await (await request("/v1/files")).json(), []);
+  assert.ok(!frames.some(frame => frame.type === "artifact.changed" || frame.event?.type === "artifact.changed"));
+});
+
+test("an abnormal specialist exit removes staging and bridge runtime directories", { timeout: 10_000 }, async t => {
+  const { request, socket, readBridgeLog, userData } = await specialistHost(t, "early-exit");
+  const { id } = await (await request("/v1/sessions", {
+    title: "Failed deck", folderId: "folder:default", documentType: "pptx",
+  })).json();
+  const subscribed = Promise.withResolvers();
+  const ended = Promise.withResolvers();
+  const artifacts = [];
+  socket.on("message", data => {
+    const frame = JSON.parse(data);
+    if (frame.event?.type === "session.created") subscribed.resolve();
+    if (frame.event?.type === "turn.end") ended.resolve(frame.event.payload);
+    if (frame.type === "artifact.changed" || frame.event?.type === "artifact.changed") artifacts.push(frame);
+  });
+  socket.send(JSON.stringify({ type: "session.subscribe", sessionId: id }));
+  await subscribed.promise;
+  assert.equal((await request(`/v1/sessions/${id}/turns`, {
+    messageId: "fail", text: "Create a deck", generation: { kind: "pptx" },
+  })).status, 202);
+
+  const end = await ended.promise;
+  assert.equal(end.outcome, "failed");
+  const log = await readBridgeLog();
+  const opening = log.find(entry => entry.request?.method === "session/open");
+  assert.ok(opening?.runtimeDir);
+  await assert.rejects(lstat(opening.runtimeDir), { code: "ENOENT" });
+  assert.deepEqual((await readdir(join(userData, "v2"))).filter(name => name.startsWith(".generation-")), []);
+  assert.deepEqual(await (await request("/v1/files")).json(), []);
+  assert.deepEqual(artifacts, []);
 });

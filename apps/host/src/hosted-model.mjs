@@ -22,6 +22,17 @@ function token(value) {
   return value.trim();
 }
 
+export async function readHostOfficeCliProvider(configPath) {
+  const config = await readJson(configPath);
+  const license = config?.license;
+  if ((config !== undefined && (!config || typeof config !== "object" || Array.isArray(config))) ||
+      (license !== undefined && (!license || typeof license !== "object" || Array.isArray(license)))) {
+    throw new HostedError("credential_unavailable");
+  }
+  const licenseApiKey = token(license?.api_key);
+  return { mode: "hosted", licenseApiKey, sessionToken: licenseApiKey ? undefined : token(license?.session_token) };
+}
+
 async function platformData(fetch, baseUrl, endpoint, bearer, body, signal) {
   signal?.throwIfAborted();
   const timeout = AbortSignal.timeout(20_000);
@@ -68,14 +79,7 @@ function hostedModel({ binary, configPath, licenseStatePath, baseUrl, cliEnv, fe
     let credentials;
     try {
       request.signal?.throwIfAborted();
-      const config = await readJson(configPath);
-      const license = config?.license;
-      if ((config !== undefined && (!config || typeof config !== "object" || Array.isArray(config))) ||
-          (license !== undefined && (!license || typeof license !== "object" || Array.isArray(license)))) {
-        throw new HostedError("credential_unavailable");
-      }
-      const apiKey = token(license?.api_key);
-      const session = apiKey ? undefined : token(license?.session_token);
+      const { licenseApiKey: apiKey, sessionToken: session } = await readHostOfficeCliProvider(configPath);
       let userId;
       if (session) {
         const identity = await platformData(fetch, baseUrl, "/api/cli/session", session, undefined, request.signal);
@@ -112,47 +116,46 @@ function hostedModel({ binary, configPath, licenseStatePath, baseUrl, cliEnv, fe
   };
 }
 
+export function resolveHostOfficeCli(env) {
+  const bundle = path.resolve(path.dirname(process.execPath), "../Resources");
+  const packaged = process.platform === "darwin" &&
+    path.basename(path.dirname(bundle)).toLowerCase() === "contents" &&
+    path.basename(path.dirname(path.dirname(bundle))).toLowerCase() === "officedex.app";
+  const isolatedHome = packaged ? undefined : env.OFFICEDEX_DEV_OFFICECLI_HOME;
+  const devBinary = packaged ? undefined : env.OFFICEDEX_DEV_OFFICECLI_BINARY;
+  if ((isolatedHome && !path.isAbsolute(isolatedHome)) ||
+      (devBinary && (!path.isAbsolute(devBinary) || !isolatedHome))) {
+    throw new Error("A development OfficeCLI binary requires absolute binary and isolated home paths.");
+  }
+  const binary = packaged ? path.join(bundle, "officecli", "officecli") : devBinary ||
+    fileURLToPath(new URL("../../../build/officecli/officecli", import.meta.url));
+  try {
+    accessSync(binary, constants.X_OK);
+    if (!statSync(binary).isFile()) throw new Error();
+  } catch {
+    throw new Error("OfficeCLI is not installed with this build.");
+  }
+  const home = isolatedHome || homedir();
+  const configRoot = process.platform === "darwin"
+    ? path.join(home, "Library", "Application Support")
+    : path.join(home, ".config");
+  const dev = isolatedHome && env.OFFICE_CLI_PROFILE?.trim().toLowerCase() === "dev";
+  const configPath = dev ? path.join(home, ".config", "officecli-dev", "config.json") :
+    path.join(configRoot, "officecli", "config.json");
+  return {
+    bundle, packaged, isolatedHome, binary, configPath,
+    licenseStatePath: path.join(configRoot, "officecli", "license-state.json"),
+    baseUrl: dev ? "https://officecli.shimodev.com" : "https://platform.officecli.io",
+    cliEnv: { OFFICECLI_SKIP_SKILL_PREFLIGHT: "1", OFFICECLI_SKIP_PUBLISH_SETUP: "1", OFFICECLI_SKIP_UPDATE_CHECK: "1",
+      OFFICE_CLI_RUNTIME_MODE: "hosted",
+      ...(isolatedHome && { HOME: home, XDG_CONFIG_HOME: path.join(home, ".config") }) },
+  };
+}
+
 export function createHostModel(env = process.env, fetch = globalThis.fetch) {
   let runtime;
   return async request => {
-    if (!runtime) {
-      const bundle = path.resolve(path.dirname(process.execPath), "../Resources");
-      const packaged = process.platform === "darwin" &&
-        path.basename(path.dirname(bundle)).toLowerCase() === "contents" &&
-        path.basename(path.dirname(path.dirname(bundle))).toLowerCase() === "officedex.app";
-      const isolatedHome = packaged ? undefined : env.OFFICEDEX_DEV_OFFICECLI_HOME;
-      const devBinary = packaged ? undefined : env.OFFICEDEX_DEV_OFFICECLI_BINARY;
-      if ((isolatedHome && !path.isAbsolute(isolatedHome)) ||
-          (devBinary && (!path.isAbsolute(devBinary) || !isolatedHome))) {
-        throw new Error("A development OfficeCLI binary requires absolute binary and isolated home paths.");
-      }
-      const candidates = packaged ? [path.join(bundle, "officecli", "officecli")] : devBinary ? [devBinary] : [
-        fileURLToPath(new URL("../../../build/officecli/officecli", import.meta.url)),
-      ];
-      const binary = candidates.find(candidate => {
-        if (!candidate) return false;
-        try {
-          accessSync(candidate, constants.X_OK);
-          return statSync(candidate).isFile();
-        }
-        catch { return false; }
-      });
-      if (!binary) throw new Error("Hosted model unavailable. OfficeCLI is not installed with this build.");
-      const home = isolatedHome || homedir();
-      const configRoot = process.platform === "darwin"
-        ? path.join(home, "Library", "Application Support")
-        : path.join(home, ".config");
-      const dev = isolatedHome && env.OFFICE_CLI_PROFILE?.trim().toLowerCase() === "dev";
-      const configPath = dev ? path.join(home, ".config", "officecli-dev", "config.json") :
-        path.join(configRoot, "officecli", "config.json");
-      runtime = hostedModel({
-        binary, configPath, licenseStatePath: path.join(configRoot, "officecli", "license-state.json"),
-        baseUrl: dev ? "https://officecli.shimodev.com" : "https://platform.officecli.io", fetch,
-        cliEnv: { OFFICECLI_SKIP_SKILL_PREFLIGHT: "1", OFFICECLI_SKIP_PUBLISH_SETUP: "1", OFFICECLI_SKIP_UPDATE_CHECK: "1",
-          OFFICE_CLI_RUNTIME_MODE: "hosted",
-          ...(isolatedHome && { HOME: home, XDG_CONFIG_HOME: path.join(home, ".config") }) },
-      });
-    }
+    runtime ??= hostedModel({ ...resolveHostOfficeCli(env), fetch });
     return runtime(request);
   };
 }

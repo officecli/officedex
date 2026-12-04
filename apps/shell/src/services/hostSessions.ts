@@ -77,9 +77,18 @@ export function createHostSessionReader(request: HostRequest): Pick<AgentPort, "
 }
 
 type EditorDocument = "docx" | "xlsx" | "pptx";
+type MediaDocument = "img" | "gif";
+type GenerationMode = Pick<SendInput, "generationMode">;
+type OfficeGeneration =
+  | (GenerationMode & { kind: "pptx"; documentType: "pptx"; templateId?: string; includeImages: boolean; enableWebSearch?: true })
+  | (GenerationMode & { kind: "document"; documentType: "docx" | "xlsx" })
+  | { kind: "image"; documentType: "img"; ratio?: "square" | "landscape" | "portrait"; size?: string; style?: string }
+  | { kind: "gif"; documentType: "gif"; fps?: number };
 type Turn = Pick<SendInput, "text" | "mentions" | "attachments" | "reference">;
 type Answer = Parameters<AgentPort["answer"]>[0];
 type ProjectionListener = (event: AgentEvent) => void;
+
+export const hostMediaTextOnly = "Image and GIF generation in this desktop build use a text prompt. Remove the references and start a new image.";
 
 export function isWorkbookImageName(name: string) {
   return /\.(png|jpe?g|gif)$/i.test(name);
@@ -128,7 +137,7 @@ export function createHostSessions(request: HostRequest, legacy: AgentPort) {
   const onEvent = (id: string) => { void refresh(id); };
 
   async function prepare({ key, sessionId, folderId, title, documentType }: {
-    key: string; sessionId?: string; folderId: string; title: string; documentType: EditorDocument;
+    key: string; sessionId?: string; folderId: string; title: string; documentType: EditorDocument | MediaDocument;
   }) {
     if (sessionId) {
       const existing = await reader.openConversation(folderId, sessionId);
@@ -229,7 +238,9 @@ export function createHostSessions(request: HostRequest, legacy: AgentPort) {
       };
     },
   };
-  return { agent, prepare, send, answer, cancel, importWorkbookImage,
+  const generate = (id: string, text: string, generation: OfficeGeneration, isVisible: () => boolean) =>
+    post(id, "turns", { text, generation }, isVisible);
+  return { agent, prepare, send, generate, answer, cancel, importWorkbookImage,
     owns: (task: AgentTask) => folders.get(task.conversationId ?? task.id) === task.folderId };
 }
 

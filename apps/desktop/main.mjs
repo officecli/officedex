@@ -7,6 +7,7 @@ import { HostSupervisor } from "./host-supervisor.mjs";
 import { documentPath } from "./activation.mjs";
 import { connectHost } from "./host-channel.mjs";
 import { attachNativeFileGrants } from "./native-file-grants.mjs";
+import { attachTemplateReader } from "./template-reader.mjs";
 import { OfflineService } from "../../packages/kit-host/src/offline-service.mjs";
 import { ResourceCache } from "../../packages/kit-host/src/resources.mjs";
 import { publishFile } from "../../packages/kit-host/src/recovery.mjs";
@@ -83,6 +84,7 @@ async function start() {
   const hostLauncher = {
     launchHost(...args) {
       const launched = supervisor.launchHost(...args);
+      attachTemplateReader(launched.child, dataDir, service);
       nativeFiles = attachNativeFileGrants(launched.child, async () => {
         const result = await chooseFiles(false);
         return result.canceled ? null : result.filePaths[0];

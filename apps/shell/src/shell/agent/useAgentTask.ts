@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { usePort } from "../port/PortContext";
-import { reviewRequestedBy } from "@officedex/ui-shared/requestIntent";
+import { instructionText, reviewRequestedBy } from "@officedex/ui-shared/requestIntent";
 import { requestsNewFile, inferHomeTaskRoute } from "@officedex/ui-shared/homeIntake";
 import { translate } from "@officedex/ui-shared/i18n";
 import type { AgentMessage, AgentOutlinePage, AgentTask, InputFileReplacement } from "../../shared/uiPort";
-import { hostEditorSessions, isWorkbookImageName } from "../../services/hostSessions";
+import { imageDimensions, imageSizeProblem, imageStyleText, ratioBucket } from "../../shared/imageGeneration";
+import { hostEditorSessions, hostMediaTextOnly, isWorkbookImageName } from "../../services/hostSessions";
+import { planModeRequested } from "../../services/planMode";
 import { useShell } from "../state/ShellContext";
 import { newConversationId } from "../state/libraryMeta";
 import { rememberConfirmedSuggestion } from "./confirmedSuggestions";
@@ -82,6 +84,21 @@ export function inPlaceEditorFor(
 
 export function hasExplicitFileTargets(submission: Pick<ComposerSubmission, "attachments" | "mentions" | "reference" | "activeFileId">): boolean {
   return submission.attachments.length > 0 || submission.mentions.filter(mention => mention.kind === "file").length > 1 || Boolean(submission.reference && submission.reference.fileId !== submission.activeFileId);
+}
+
+function mediaOutput(submission: ComposerSubmission) {
+  if (submission.documentType === "img" || submission.imageGeneration) return "img";
+  if (submission.documentType) return;
+  const instruction = instructionText(submission.text).trim();
+  const creation = /^(?:(?:please|can you|could you|would you)\s+)*(?:create|generate|make|draw|render|design|animate)\s+(.+)/i.exec(instruction);
+  const deliverable = creation?.[1].split(/\b(?:about|with|using|from|of|for)\b|[.!?\n]/i, 1)[0];
+  const format = deliverable?.match(/\b(?:gif|image|picture|poster|banner|illustration|report|document|docx|word|pptx?|powerpoint|slides?|presentation|deck|workbook|spreadsheet|xlsx|excel)\b/i)?.[0];
+  const chinese = /^(?:(?:请|帮我|给我|能否|可以)\s*)*(?:新建|创建|生成|制作|绘制|画)\s*([^。！？，\n]+)/.exec(instruction);
+  const chineseDeliverable = chinese?.[1].split(/(?:关于|包含|使用|并)/, 1)[0];
+  const chineseFormat = chineseDeliverable?.match(/动图|动画图|gif|图片|插画|海报|封面|配图|报告|文档|幻灯片|演示|表格|工作簿/i)?.[0];
+  const requested = format ?? chineseFormat ?? "";
+  if (/^(?:gif|动图|动画图)$/i.test(requested)) return "gif";
+  if (/^(?:image|picture|poster|banner|illustration|图片|插画|海报|封面|配图)$/i.test(requested)) return "img";
 }
 
 export function useAgentTask() {
@@ -274,8 +291,82 @@ export function useAgentTask() {
       const target = !explicitTargets && submission.activeFileId
         ? (files.find((file) => file.id === submission.activeFileId) ?? null)
         : null;
-      const route = inferHomeTaskRoute({ prompt: submission.text });
+      const route = inferHomeTaskRoute({ prompt: submission.text, documentType: submission.documentType });
       const newFile = Boolean(submission.documentType) || requestsNewFile(submission.text) || route.kind === "unsupported_format";
+      const outputType = submission.documentType ?? (route.kind === "generate" ? route.documentType : undefined);
+      const media = hostEditor && route.kind !== "unsupported_format" && mediaOutput(submission);
+      if (hostEditor && media) {
+        const folderId = submission.folderId || scopeFolderId;
+        await attempt(async () => {
+          const image = submission.imageGeneration;
+          if (submission.mentions.length || submission.attachments.length || submission.reference ||
+              image?.baseFileId || image?.references?.length) {
+            throw new Error(hostMediaTextOnly);
+          }
+          const dimension = image && image.ratio !== "auto" ? imageDimensions(image) : undefined;
+          if (dimension) {
+            const problem = imageSizeProblem(...dimension);
+            if (problem) throw new Error(problem);
+          }
+          const style = image ? imageStyleText(image) : "";
+          const rate = media === "gif" ? /(?:^|[^\w.+-])([+-]?(?:\d+(?:\.\d+)?|\.\d+))\s*(?:fps\b|frames?\s+per\s+second\b|帧\s*[/／]\s*秒)/i
+            .exec(instructionText(submission.text)) : null;
+          const fps = rate ? Number(rate[1]) : undefined;
+          if (fps !== undefined && (!Number.isInteger(fps) || fps < 4 || fps > 24)) {
+            throw new Error("Choose a GIF frame rate from 4 to 24 fps.");
+          }
+          const existing = !submission.newConversation && media === "img" && task?.documentType === "img" &&
+            task.folderId === folderId && task.conversationId === conversationId ? conversationId ?? undefined : undefined;
+          const prepared = await hostEditor.prepare({
+            key: `${scopeKey}:${folderId}:${media}`, sessionId: existing, folderId, documentType: media,
+            title: shellState.pendingChatName || submission.text.trim().slice(0, 80),
+          });
+          if (visibleScope.current !== scopeKey) throw new Error("The conversation changed before generation started.");
+          const id = conversationKey(prepared);
+          dispatch({ type: "resume-chat", chat: { folderId, conversationId: id }, fileId: null });
+          dispatch({ type: "enter-stage" });
+          const isVisible = () => visibleScope.current === `conversation:${folderId}:${id}`;
+          if (media === "gif") {
+            await hostEditor.generate(id, submission.text, { kind: "gif", documentType: "gif", ...(fps !== undefined && { fps }) }, isVisible);
+            return;
+          }
+          const longStyle = [...style].length > 64;
+          const text = longStyle ? `${submission.text}\n\nImage direction: ${style}` : submission.text;
+          const count = Math.min(4, Math.max(1, Math.round(image?.count ?? 1) || 1));
+          for (let index = 0; index < count; index += 1) {
+            await hostEditor.generate(id, text, {
+              kind: "image", documentType: "img",
+              ...(dimension && { ratio: ratioBucket(...dimension), size: dimension.join("x") }),
+              ...(style && !longStyle && { style }),
+            }, isVisible);
+          }
+        });
+        return;
+      }
+      if (hostEditor && newFile && !explicitTargets && !submission.imageGeneration &&
+          (outputType === "docx" || outputType === "xlsx" || outputType === "pptx")) {
+        const folderId = submission.folderId || scopeFolderId;
+        const generationMode = submission.generationMode ?? (planModeRequested() ? "plan" : undefined);
+        const mode = generationMode ? { generationMode } : {};
+        await attempt(async () => {
+          const defaults = outputType === "pptx" ? (await port.preferences.read()).defaults : undefined;
+          const textOnly = /(?:no|without|do not (?:add|include|create|generate))\s+(?:any\s+)?images?\b|不要(?:添加|生成|包含)?图片|无图片|纯文字/i.test(submission.text);
+          const existing = submission.newConversation ? undefined : submission.conversationId ?? conversationId ?? undefined;
+          const task = await hostEditor.prepare({
+            key: `${scopeKey}:${folderId}:${outputType}`, sessionId: existing, folderId, documentType: outputType,
+            title: shellState.pendingChatName || submission.text.trim().slice(0, 80),
+          });
+          if (visibleScope.current !== scopeKey) throw new Error("The conversation changed before generation started.");
+          const id = conversationKey(task);
+          dispatch({ type: "resume-chat", chat: { folderId, conversationId: id }, fileId: null });
+          dispatch({ type: "enter-stage" });
+          await hostEditor.generate(id, submission.text, outputType === "pptx"
+            ? { kind: "pptx", documentType: outputType, templateId: submission.pptxTemplate?.id, ...mode,
+                includeImages: !textOnly && defaults!.enableImages, ...(defaults!.enableWebSearch && { enableWebSearch: true }) }
+            : { kind: "document", documentType: outputType, ...mode }, () => visibleScope.current === `conversation:${folderId}:${id}`);
+        });
+        return;
+      }
       const hostFile = hostEditor && canvas?.executeClientTool
         ? files.find(file => file.id === submission.activeFileId && file.folderId === scopeFolderId)
         : undefined;
@@ -481,6 +572,7 @@ export function useAgentTask() {
       port,
       canvas,
       files,
+      task,
       reload,
       kind,
       fileId,

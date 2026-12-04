@@ -10,6 +10,7 @@ import { WebSocket } from "ws";
 import { createSessionDisk } from "../../../packages/harness-core/src/session-disk.ts";
 import { SessionStore } from "../../../packages/harness-core/src/session-store.ts";
 import { startGateway } from "../src/gateway.mjs";
+import { createGeneration } from "../src/generation.mjs";
 import { createSessions } from "../src/sessions.mjs";
 
 const routeRoot = "/v1/sessions";
@@ -99,6 +100,23 @@ test("lists recent conversations by last change and expands individual runs on r
   assert.equal(projection.logicalTaskId, "draft");
 });
 
+test("keeps the workspace artifact subscription out of the conversation API", async t => {
+  const { userData, store } = fixture(t);
+  createInStore(store, "workspace-artifacts", "local");
+  createInStore(store, "deck", "local");
+  const sessions = createSessions(userData);
+
+  assert.deepEqual((await request(sessions, "GET")).body.map(row => row.id), ["deck"]);
+  for (const id of ["workspace-artifacts", "WORKSPACE-ARTIFACTS", "workspace%2Dartifacts"]) {
+    await assert.rejects(request(sessions, "GET", `/${id}/projection`), { status: 400 });
+    await assert.rejects(request(sessions, "POST", `/${id}/turns`, {
+      messageId: "m", text: "Generate", generation: { kind: "pptx" },
+    }), { status: 400 });
+  }
+  assert.throws(() => sessions.readEvents("workspace-artifacts"), /Invalid session id/);
+  assert.equal(store.read("workspace-artifacts").length, 1);
+});
+
 test("turn input persists once, stays unclaimed, and is held after restart", async t => {
   const { userData, store } = fixture(t);
   createInStore(store, "s", "local");
@@ -130,6 +148,45 @@ test("turn input persists once, stays unclaimed, and is held after restart", asy
   assert.deepEqual(reopened.queueAction("s"), { kind: "hold", reason: "restored" });
   assert.equal(reopened.queueAction("s", "continue").message.messageId, "m1");
   assert.deepEqual(reopened.readEvents("s").map(event => event.type), ["session.created", "user.message", "user.message"]);
+});
+
+test("a stale generation revision returns HTTP 409 and the same input can be retried", { timeout: 5_000 }, async t => {
+  const { userData, store } = fixture(t);
+  createInStore(store, "deck", "local", { documentType: "pptx" });
+  const append = SessionStore.prototype.append;
+  t.mock.method(SessionStore.prototype, "append", function (id, input, expectedSeq) {
+    if (input.type === "user.message" && expectedSeq === 1) {
+      append.call(store, id, { type: "system.message", payload: { text: "Concurrent update" } });
+    }
+    return append.call(this, id, input, expectedSeq);
+  });
+
+  let runs = 0;
+  const ended = Promise.withResolvers();
+  const sessions = createSessions(userData, {
+    onEvent: event => { if (event.type === "turn.end") ended.resolve(event.payload); },
+    async generate() {
+      runs++;
+      return { artifact: { id: "file", path: "/generated.pptx", name: "generated.pptx" }, announce() {} };
+    },
+  });
+  t.after(() => sessions.close());
+  const token = randomBytes(32).toString("hex");
+  const gateway = await startGateway({ token, routes: [sessions.route], readEvents: sessions.readEvents });
+  t.after(() => gateway.close());
+  const post = () => fetch(`http://127.0.0.1:${gateway.port}${routeRoot}/deck/turns`, {
+    method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ messageId: "m", text: "Generate", generation: { kind: "pptx" } }),
+  });
+
+  assert.equal((await post()).status, 409);
+  assert.deepEqual(sessions.readEvents("deck").map(event => event.type), ["session.created", "system.message"]);
+  assert.equal(runs, 0);
+  const retried = await post();
+  assert.equal(retried.status, 202);
+  assert.deepEqual(await retried.json(), { kind: "accepted", seq: 3 });
+  assert.equal((await ended.promise).outcome, "completed");
+  assert.equal(runs, 1);
 });
 
 test("resolves the requested outline gate without creating a turn or republishing a replayed reply", async t => {
@@ -166,6 +223,120 @@ test("resolves the requested outline gate without creating a turn or republishin
   assert.equal(projection.status, "working");
   assert.deepEqual(projection.outline, [{ slide: 1, title: "Reordered", state: "queued" }]);
   assert.equal(reopened.readEvents("s").at(-1).type, "gate.resolved");
+});
+
+test("presentation plan journals reviews and sends edited outlines in original slide IDs", { timeout: 5000 }, async t => {
+  const { userData, store } = fixture(t);
+  createInStore(store, "plan", "local", { documentType: "pptx" });
+  const turn = "/plan/turns";
+  const brief = Promise.withResolvers();
+  const outline = Promise.withResolvers();
+  const ended = Promise.withResolvers();
+  const artifact = { id: "file", path: "/generated.pptx", name: "generated.pptx" };
+  const answers = [];
+  const published = [];
+  let runs = 0;
+  const generate = createGeneration({
+    library: { stageGeneration: () => ({
+      directory: userData, close() {}, register: () => ({ artifact, sha256: "digest" }),
+    }) },
+    publish: message => published.push(message),
+    openRunner: async () => ({
+      async generatePptx({ generationMode }, { signal, onInput }) {
+        runs++;
+        assert.equal(generationMode, "plan");
+        const confirm = await onInput({ type: "task.question", signal, payload: {
+          kind: "pptx_brief", question: "Review the brief.", brief: { audience: { value: "Board" }, pages: 3 },
+          options: [{ label: "Start" }], allow_freeform: true,
+        } });
+        answers.push({ confirm, last: store.read("plan").at(-1) });
+        const approve = await onInput({
+          type: "task.question", signal, payload: { kind: "pptx_outline_gate", question: "Review the outline." },
+          outline: { slides: [{ slide: 1, headline: "Intro" }, { slide: 2, headline: "Costs" }, { slide: 3, headline: "Decisions" }] },
+        });
+        answers.push({ approve, last: store.read("plan").at(-1) });
+        return { filePath: artifact.path, documentType: "pptx" };
+      },
+    }),
+  });
+  const sessions = createSessions(userData, { generate, onEvent(event) {
+    if (event.type === "gate.requested") {
+      (event.payload.kind === "pptx_brief" ? brief : outline).resolve(event.payload);
+    }
+    if (event.type === "turn.end") ended.resolve(event.payload);
+  } });
+  t.after(() => sessions.close());
+  const body = { messageId: "m", text: "Generate", generation: { kind: "pptx", generationMode: "plan" } };
+  const accepted = await request(sessions, "POST", turn, body);
+  assert.equal(accepted.status, 202);
+  assert.deepEqual(await request(sessions, "POST", turn, body), accepted);
+  await assert.rejects(request(sessions, "POST", turn, { ...body, generation: { kind: "pptx", generationMode: "fast" } }), { status: 409 });
+  const first = await brief.promise;
+  const firstRoute = `/plan/gates/${encodeURIComponent(first.gateId)}/resolve`;
+  assert.equal(store.read("plan").find(event => event.type === "user.message").payload.generation.generationMode, "plan");
+  assert.deepEqual(first.question.details, [{ label: "Audience", value: "Board" }, { label: "Pages", value: "3" }]);
+  assert.deepEqual(answers, []);
+  assert.deepEqual(published, []);
+  const briefReply = { messageId: "brief-reply", text: '{"audience":"Investors"}' };
+  const append = SessionStore.prototype.append;
+  const failSave = t.mock.method(SessionStore.prototype, "append", function (id, input, seq) {
+    if (input.type === "gate.resolved") throw new Error("Session revision conflict");
+    return append.call(this, id, input, seq);
+  });
+  await assert.rejects(request(sessions, "POST", firstRoute, briefReply), { status: 409 });
+  assert.deepEqual(answers, []);
+  assert.equal(store.read("plan").at(-1).type, "gate.requested");
+  failSave.mock.restore();
+  const briefReceipt = await request(sessions, "POST", firstRoute, briefReply);
+  assert.equal(briefReceipt.status, 202);
+  const second = await outline.promise;
+  assert.equal(second.turnId, first.turnId);
+  assert.notEqual(second.gateId, first.gateId);
+  assert.deepEqual(await request(sessions, "POST", firstRoute, briefReply), briefReceipt);
+  assert.equal(answers[0].last.type, "gate.resolved");
+  assert.deepEqual(answers[0].confirm, { optionId: undefined, answer: briefReply.text });
+  const secondRoute = `/plan/gates/${encodeURIComponent(second.gateId)}/resolve`;
+  const projection = (await request(sessions, "GET", "/plan/projection")).body;
+  assert.deepEqual(projection.outline.map(page => page.title), ["Intro", "Costs", "Decisions"]);
+  assert.deepEqual(published, []);
+  await assert.rejects(request(sessions, "POST", secondRoute, {
+    messageId: "invalid", optionId: "approve", outline: [{ slide: 4, title: "Unknown" }],
+  }), { status: 400 });
+  assert.equal((await request(sessions, "POST", secondRoute, {
+    messageId: "outline-reply", optionId: "approve", outline: [{ slide: 3, title: "Decision first" }, { slide: 1, title: "Intro last" }],
+  })).status, 202);
+  assert.deepEqual(await ended.promise, { turnId: first.turnId, outcome: "completed" });
+  assert.equal(answers[1].last.type, "gate.resolved");
+  assert.deepEqual(answers[1].approve, {
+    optionId: "approve", answer: JSON.stringify({ slides: [
+      { slide: 3, headline: "Decision first" }, { slide: 1, headline: "Intro last" },
+    ] }),
+  });
+  assert.equal(runs, 1);
+  assert.equal(published[0].type, "artifact.changed");
+  assert.equal(store.read("plan").filter(event => event.type === "gate.resolved").length, 2);
+});
+
+test("an interrupted generation gate can be stopped after restart", async t => {
+  const { userData, store } = fixture(t);
+  createInStore(store, "plan", "local", { documentType: "pptx" });
+  startTurn(store, "plan", "deck", "pptx");
+  const gateId = "deck:generation:review";
+  store.append("plan", { type: "gate.requested", payload: {
+    turnId: "deck", gateId, kind: "question",
+    question: { id: gateId, text: "Review", allowFreeform: true, options: [{ id: "approve", label: "Approve" }] },
+  } });
+  const generate = t.mock.fn();
+  const sessions = createSessions(userData, { generate });
+  t.after(() => sessions.close());
+  assert.equal((await request(sessions, "GET", "/plan/projection")).body.question.id, gateId);
+  await assert.rejects(request(sessions, "POST", `/plan/gates/${encodeURIComponent(gateId)}/resolve`, {
+    messageId: "stale", optionId: "approve",
+  }), { status: 409, message: /Generation was interrupted/ });
+  assert.deepEqual(await request(sessions, "POST", "/plan/turns/deck/cancel"), { status: 200, body: { kind: "stopped" } });
+  assert.equal((await request(sessions, "GET", "/plan/projection")).body.question, null);
+  assert.equal(store.read("plan").at(-1).payload.outcome, "stopped");
+  assert.equal(generate.mock.callCount(), 0);
 });
 
 test("rejects malformed input and avoids creating sessions for read or write misses", async t => {
