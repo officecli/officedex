@@ -208,7 +208,9 @@ async function call(method, fields = {}) {
   if (!documentPort) throw new Error("Document port unavailable");
   const id = crypto.randomUUID();
   const reply = Promise.withResolvers();
-  const timer = setTimeout(() => reply.reject(new Error(`${method} timed out`)), 15000);
+  // A disk operation can consume the Kit's whole 60s request deadline.
+  const timeout = method === "save" || method === "exportCopy" ? 90000 : 15000;
+  const timer = setTimeout(() => reply.reject(new Error(`${method} timed out`)), timeout);
   pendingCalls.set(id, reply);
   try {
     documentPort.postMessage({ id, method, ...fields });
@@ -257,10 +259,11 @@ export class EditQueue {
     throw new Error("Document changed while refreshing the editor");
   }
 
-  async save() {
+  async save(copyToken) {
     const revision = this.#revision;
     await this.drain();
-    await this.#send("save");
+    if (copyToken === undefined) await this.#send("save");
+    else await this.#send("exportCopy", { copyToken });
     return revision === this.#revision;
   }
 }
@@ -328,6 +331,11 @@ globalThis.window?.addEventListener("message", async function connect(e) {
         throw error;
       }
       return;
+    }
+    if (data.method === "exportCopy") {
+      if (typeof data.copyToken !== "string") throw new Error("Missing copy request");
+      if (mode === "edit") await activeBridge.prepare();
+      return { complete: await changes.save(data.copyToken) };
     }
     if (data.method === "saveIntent") {
       await activeBridge.prepare();

@@ -77,6 +77,43 @@ export async function verifySheet(editor) {
     await bridge.execute({ method: "setZoom", zoom: initialZoom });
     const chart = await sheet.charts.addFromSelection({ chart: { title: "OfficeDex QA" } });
     if (!chart?.chartId) throw new Error("No chart from the selected data");
-    return { chartId: chart.chartId, chartType: chart.chartType, value: 12 };
+    const workbook = editor.api.sheet.workbook;
+    const originalId = sheet.id;
+    workbook.addWorksheet("P109 Ops");
+    const added = workbook.getWorksheets().find(item => item.name === "P109 Ops");
+    if (!added) throw new Error("Worksheet was not added");
+    workbook.setActiveWorksheet(added.id);
+    const scratch = workbook.getActiveWorksheet();
+    const loadedBy = performance.now() + 5000;
+    for (;;) {
+      try { scratch.rename("P109 Matrix"); break; }
+      catch (error) {
+        if (!/加载中|loading/i.test(error.message) || performance.now() >= loadedBy) throw error;
+        await new Promise(resolve => setTimeout(resolve, 50));
+      }
+    }
+    if (workbook.getWorksheetById(added.id).name !== "P109 Matrix") throw new Error("Sheet rename failed");
+    const cell = (row, column) => scratch.getRange({ type: "cells", row, column, rowCount: 1, columnCount: 1 });
+    cell(1, 1).setValue([[{ type: "primitive", value: 42 }]]);
+    scratch.addRows(1, 1, "up");
+    if (cell(2, 1).getValue()[0][0]?.value !== 42) throw new Error("Row insertion did not move B2");
+    scratch.deleteRows(1, 1);
+    scratch.addColumns(1, 1, "left");
+    if (cell(1, 2).getValue()[0][0]?.value !== 42) throw new Error("Column insertion did not move B2");
+    scratch.deleteColumns(1, 1);
+    if (cell(1, 1).getValue()[0][0]?.value !== 42) throw new Error("Deletion did not restore B2");
+    scratch.getCell(1, 2).setCellFormula("=B2+1");
+    cell(0, 0).setData([[{ text: "Formatted", bold: true, background: "#00ff00" }]]);
+    await editor.prepare();
+    const formatted = cell(0, 0).getData()[0][0];
+    const used = scratch.getUsedRange();
+    const formula = scratch.getCell(1, 2).getCellData();
+    if (formatted.background !== "#00ff00" || !used || !String(formula.formula).includes("B2+1")) {
+      throw new Error(`Sheet readback differs: ${JSON.stringify({ formatted, formula, address: used?.address })}`);
+    }
+    scratch.setColumnsWidth([{ column: 1, width: 184 }]);
+    scratch.setFrozenRowCount(1);
+    workbook.setActiveWorksheet(originalId);
+    return { chartId: chart.chartId, chartType: chart.chartType, value: 12, scratchSheet: scratch.name };
   } finally { release(); }
 }

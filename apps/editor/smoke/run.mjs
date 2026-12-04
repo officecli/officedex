@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { _electron as electron } from "@playwright/test";
+import { strFromU8, unzipSync } from "fflate";
 import { KitClient } from "../../../packages/kit-host/src/client.mjs";
 import { verifyOfficeJs, verifySheet } from "./office-js.mjs";
 import { verifyDocumentPort } from "./document-port.mjs";
@@ -170,6 +171,37 @@ try {
       const media = await kit.request("open-media-read", { documentId, reference: stored.reference, purpose: "display" });
       assert.equal(media.bytes.readUInt32BE(16), 3);
       assert.equal(media.bytes.readUInt32BE(20), 4);
+      const changes = await page.evaluate(async () => {
+        await window.editor.prepare();
+        return window.changes.map(change => change.body);
+      });
+      for (const body of changes) await kit.request("change", { documentId, body });
+      const exported = path.join(work, "sheet-matrix.xlsx");
+      await kit.request("export", { documentId, target: exported });
+      const parts = Object.entries(unzipSync(await readFile(exported))).filter(([name]) =>
+        name === "xl/styles.xml" || /^xl\/worksheets\/sheet\d+\.xml$/.test(name));
+      const matrix = await page.evaluate(parts => {
+        const parse = xml => new DOMParser().parseFromString(xml, "application/xml");
+        const styles = parse(parts.find(([name]) => name === "xl/styles.xml")[1]);
+        for (const [name, xml] of parts) {
+          if (!name.startsWith("xl/worksheets/")) continue;
+          const worksheet = parse(xml);
+          const formula = worksheet.querySelector('c[r="C2"] f')?.textContent;
+          if (!formula?.includes("B2+1")) continue;
+          const style = Number(worksheet.querySelector('c[r="A1"]')?.getAttribute("s"));
+          const xf = styles.querySelector("cellXfs")?.children[style];
+          const font = styles.querySelector("fonts")?.children[Number(xf?.getAttribute("fontId"))];
+          const col = [...worksheet.querySelectorAll("col")].find(col =>
+            Number(col.getAttribute("min")) <= 2 && Number(col.getAttribute("max")) >= 2);
+          return { formula, bold: Boolean(font?.querySelector("b")), width: Number(col?.getAttribute("width")),
+            frozenRows: Number(worksheet.querySelector("pane")?.getAttribute("ySplit")) };
+        }
+      }, parts.map(([name, bytes]) => [name, strFromU8(bytes)]));
+      assert.ok(matrix, "Saved sheet lacks the formula at C2");
+      assert.equal(matrix.bold, true);
+      assert.ok(matrix.width > 15, `Expected a widened column, got ${matrix.width}`);
+      assert.equal(matrix.frozenRows, 1);
+      result.exportedMatrix = matrix;
     }
     await page.evaluate(() => window.editor.destroy());
     if (suite === "presentation" && process.argv.includes("--probe-compact")) {
