@@ -4,7 +4,13 @@
   "type": "module",
   "exports": {
     "./editor-requests": "./src/editor-requests.ts",
-    "./officecli-generation": "./src/officecli-generation.mjs"
+    "./officecli-generation": "./src/officecli-generation.mjs",
+    "./workspace-search": "./src/workspace-search.mjs"
   },
-  "scripts": { "test": "node --experimental-strip-types --test test/*.test.mjs" }
+  "scripts": {
+    "test": "node --experimental-strip-types --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@vscode/ripgrep": "1.18.0"
+  }
 }

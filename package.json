@@ -12,6 +12,7 @@
     "url": "https://github.com/officecli/officedex/issues"
   },
   "type": "module",
+  "workspaces": ["packages/harness-tools"],
   "officecliVersion": "0.2.121",
   "officecliSourceRevision": "56b157e7a2549e3f4290cc2b14c3d358a8b7e468",
   "scripts": {

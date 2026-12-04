@@ -212,7 +212,10 @@ export function createLibrary(root, { authorizeSource = () => false, pickSource 
     transaction(() => {
       db.exec(`
       CREATE TABLE IF NOT EXISTS folders (
-        id TEXT PRIMARY KEY, name TEXT NOT NULL, path TEXT NOT NULL UNIQUE
+        id TEXT PRIMARY KEY, name TEXT NOT NULL, path TEXT NOT NULL UNIQUE, fs_identity TEXT
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS retired_project_paths (
+        path TEXT PRIMARY KEY, fs_identity TEXT
       ) STRICT;
       CREATE TABLE IF NOT EXISTS files (
         id TEXT PRIMARY KEY, name TEXT NOT NULL, path TEXT NOT NULL UNIQUE,
@@ -231,7 +234,17 @@ export function createLibrary(root, { authorizeSource = () => false, pickSource 
       if (!db.prepare("PRAGMA table_info(files)").all().some(column => column.name === "artifact_task_id")) {
         db.exec("ALTER TABLE files ADD COLUMN artifact_task_id TEXT");
       }
-      db.prepare("INSERT OR IGNORE INTO folders (id, name, path) VALUES (?, ?, ?)").run(defaultId, "OfficeDex", workspace);
+      for (const table of ["folders", "retired_project_paths"]) {
+        if (db.prepare(`PRAGMA table_info(${table})`).all().some(column => column.name === "fs_identity")) continue;
+        db.exec(`ALTER TABLE ${table} ADD COLUMN fs_identity TEXT`);
+        const update = db.prepare(`UPDATE ${table} SET fs_identity = ? WHERE path = ?`);
+        for (const row of db.prepare(`SELECT path FROM ${table}`).all()) {
+          const identity = availablePath(() => projectIdentity(row.path, table === "folders" && row.path === workspace));
+          if (identity) update.run(identity, row.path);
+        }
+      }
+      db.prepare("INSERT OR IGNORE INTO folders (id, name, path, fs_identity) VALUES (?, ?, ?, ?)")
+        .run(defaultId, "OfficeDex", workspace, projectIdentity(workspace, true));
     });
   } catch (error) {
     db.close();
@@ -293,6 +306,52 @@ export function createLibrary(root, { authorizeSource = () => false, pickSource 
     return row;
   }
 
+  function projectIdentity(indexed, isDefault) {
+    const root = confined(indexed, "directory");
+    if (root !== indexed || (isDefault ? root !== workspace : path.dirname(root) !== workspace)) {
+      throw failure(403, "The project folder has changed");
+    }
+    const entry = lstatSync(root, { bigint: true });
+    if (!entry.isDirectory()) throw failure(403, "The project folder has changed");
+    return `${entry.dev}:${entry.ino}:${entry.birthtimeNs}`;
+  }
+
+  function resolveFsGrant(folderId) {
+    const project = folder(folderId);
+    const root = project.path;
+    const isDefault = project.id === defaultId;
+    const rootIdentity = projectIdentity(root, isDefault);
+    if (rootIdentity !== project.fs_identity) throw failure(403, "The project folder has changed");
+    const withinProject = candidate => {
+      const relative = path.relative(root, candidate);
+      return relative !== "" && !outsideDirectory(relative);
+    };
+    const excludedPaths = new Set([versionedRoot, recovery]);
+    if (isDefault) {
+      const projects = db.prepare(`SELECT path, fs_identity FROM folders WHERE id <> ?
+        UNION SELECT path, fs_identity FROM retired_project_paths`).all(defaultId);
+      // A missing project may have moved anywhere inside the larger default grant.
+      for (const row of projects) {
+        if (!row.fs_identity || availablePath(() => projectIdentity(row.path, false)) !== row.fs_identity) {
+          throw failure(403, "An indexed project folder is unavailable");
+        }
+        excludedPaths.add(row.path);
+      }
+    }
+    const protectedPaths = new Set();
+    for (const row of db.prepare("SELECT path, folder_id, external FROM files").iterate()) {
+      if (!withinProject(row.path)) continue;
+      if (row.folder_id !== project.id || row.external) excludedPaths.add(row.path);
+      else protectedPaths.add(row.path);
+    }
+    return {
+      root,
+      excludedPaths: [...excludedPaths].sort(),
+      protectedPaths: [...protectedPaths].sort(),
+      rootIdentity,
+    };
+  }
+
   function availablePath(validate) {
     try { return validate(); }
     catch (error) {
@@ -326,7 +385,9 @@ export function createLibrary(root, { authorizeSource = () => false, pickSource 
     return transaction(() => {
       mkdirSync(target, { mode: 0o700 });
       created = true;
-      db.prepare("INSERT INTO folders (id, name, path) VALUES (?, ?, ?)").run(id, name, realpathSync(target));
+      const canonical = realpathSync(target);
+      db.prepare("INSERT INTO folders (id, name, path, fs_identity) VALUES (?, ?, ?, ?)")
+        .run(id, name, canonical, projectIdentity(canonical, false));
       return folderBody(folder(id));
     }, () => { if (created) rmdirSync(target); });
   }
@@ -540,6 +601,7 @@ export function createLibrary(root, { authorizeSource = () => false, pickSource 
   return {
     close() { db.close(); },
     stageGeneration,
+    resolveFsGrant,
     async route({ method, pathname, body, searchParams }) {
       const drafts = /^\/v1\/files\/drafts(?:\/([^/]+)\/restore)?\/?$/.exec(pathname);
       const fileAction = /^\/v1\/files\/([^/]+)\/(path|open|duplicate)\/?$/.exec(pathname);
@@ -599,11 +661,14 @@ export function createLibrary(root, { authorizeSource = () => false, pickSource 
           if (resource === "folders") {
             if (key === defaultId) throw failure(409, "The default folder is fixed");
             return transaction(() => {
-              folder(key);
+              const project = folder(key);
               if (method === "PATCH") {
                 db.prepare("UPDATE folders SET name = ? WHERE id = ?").run(safeName(body.name), key);
                 return { status: 200, body: folderBody(folder(key)) };
               }
+              // Removing a project from the library leaves its directory on disk.
+              db.prepare("INSERT OR IGNORE INTO retired_project_paths (path, fs_identity) VALUES (?, ?)")
+                .run(project.path, project.fs_identity);
               db.prepare("UPDATE files SET folder_id = ? WHERE folder_id = ?").run(defaultId, key);
               db.prepare("DELETE FROM folders WHERE id = ?").run(key);
               return { status: 204, body: undefined };

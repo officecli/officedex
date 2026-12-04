@@ -1,0 +1,102 @@
+import { createHash } from "node:crypto";
+import path from "node:path";
+import { editPolicy } from "../../../packages/harness-core/src/edit-policy.ts";
+
+const writeTool = "fs_write";
+const unavailable = "The project folder is unavailable. Open a session in an available project.";
+const grantChanged = "Project file permissions changed during review. Request the write again.";
+const managedOfficeExtensions = new Set([".docx", ".xlsx", ".pptx"]);
+
+export function createAgentFiles({ resolveFsGrant, fsToolDefinitions, createFsTools }) {
+  const writeParameters = fsToolDefinitions.find(({ name }) => name === writeTool).parameters;
+
+  function grantFor(folderId) {
+    try {
+      return resolveFsGrant(folderId);
+    } catch (error) {
+      if ([400, 403, 404].includes(error.status) || ["ENOENT", "ENOTDIR"].includes(error.code)) return;
+      throw error;
+    }
+  }
+
+  function approvalId(call, folderId, grant) {
+    // Persist the binding in the selected option so it survives a Host restart.
+    const revision = createHash("sha256").update(JSON.stringify([folderId, grant, call.callId])).digest("hex");
+    return `approve-${revision}`;
+  }
+
+  function checkApproval(events, turnId, call, expected, required) {
+    const reply = events.findLast(event => event.type === "assistant.message" && event.payload.turnId === turnId);
+    const index = reply?.payload.calls?.findIndex(item => item.callId === call.callId);
+    if (index === undefined || index < 0) throw new Error("Cannot locate the filesystem call under review.");
+    const gateId = `${turnId}:${reply.seq}:${index}`;
+    const resolved = events.find(event => event.type === "gate.resolved" && event.payload.gateId === gateId);
+    const actual = resolved?.payload.optionId;
+    if ((required || actual?.startsWith("approve-")) && actual !== expected) throw new Error(grantChanged);
+  }
+
+  return {
+    names: fsToolDefinitions.map(({ name }) => name),
+    available({ input, folderId }) {
+      if (!grantFor(folderId)) return [];
+      return fsToolDefinitions.filter(({ name }) => name !== writeTool || !editPolicy(input?.text ?? "", "review").readOnly);
+    },
+    review(call, { input, folderId, events }, { turnId }) {
+      const grant = grantFor(folderId);
+      if (!grant) throw new Error(unavailable);
+      if (call.name !== writeTool) return;
+      if (editPolicy(input?.text ?? "", "review").readOnly) throw new Error("This request does not permit file changes.");
+      const args = call.args;
+      if (!args || Object.keys(args).some(key => !Object.hasOwn(writeParameters.properties, key)) ||
+          typeof args.content !== "string" || !args.content.isWellFormed() ||
+          (args.overwrite !== undefined && typeof args.overwrite !== "boolean")) {
+        throw new Error("Invalid filesystem write arguments.");
+      }
+      const relative = args.path;
+      if (typeof relative !== "string" || !relative || path.isAbsolute(relative) ||
+          /[:\\\x00-\x1f\x7f]/.test(relative) || relative.split("/").some(component => !component || component === ".." || component === ".")) {
+        throw new Error("Expected a relative path inside the project folder.");
+      }
+      if (managedOfficeExtensions.has(path.posix.extname(relative).toLowerCase())) {
+        throw new Error("Use the OfficeDex document tools to change Office documents.");
+      }
+      const candidate = path.resolve(grant.root, relative);
+      const isAtOrBelow = root => {
+        const key = value => value.normalize("NFC").toLowerCase();
+        const subpath = path.relative(key(root), key(candidate));
+        return subpath === "" || (!path.isAbsolute(subpath) && subpath !== ".." && !subpath.startsWith(`..${path.sep}`));
+      };
+      if (grant.excludedPaths.some(isAtOrBelow) || grant.protectedPaths.some(isAtOrBelow)) {
+        throw new Error("This project does not grant write access to that file.");
+      }
+      const detail = JSON.stringify(args);
+      if (detail.length > 64_000) throw new Error("This write is too large to review in one step.");
+      const approveOption = approvalId(call, folderId, grant);
+      checkApproval(events, turnId, call, approveOption, false);
+      return {
+        kind: "edit_review", approveOption,
+        question: {
+          id: "", text: `Write ${relative} in this project?`, allowFreeform: false,
+          details: [{ label: "Proposed write", value: detail }],
+          options: [{ id: approveOption, label: "Apply" }, { id: "reject", label: "Reject" }],
+        },
+      };
+    },
+    async execute(call, { folderId, events }, context) {
+      const grant = grantFor(folderId);
+      if (!grant) throw new Error(unavailable);
+      if (call.name === writeTool) {
+        checkApproval(events, context.turnId, call, approvalId(call, folderId, grant), true);
+      }
+      const tools = await createFsTools(grant);
+      if (JSON.stringify(grantFor(folderId)) !== JSON.stringify(grant)) throw new Error("Project file permissions changed. Request the operation again.");
+      const tool = tools.get(call.name);
+      if (!tool) throw new Error("This filesystem tool is unavailable.");
+      const result = await tool.execute(call, context);
+      if (call.name !== writeTool && JSON.stringify(grantFor(folderId)) !== JSON.stringify(grant)) {
+        throw new Error("Project file permissions changed. Request the operation again.");
+      }
+      return result;
+    },
+  };
+}

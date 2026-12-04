@@ -163,7 +163,7 @@ function individualSummaries(events) {
   });
 }
 
-export function createSessions(userData, { onEvent, publish, complete, findFile, generate } = {}) {
+export function createSessions(userData, { onEvent, publish, complete, findFile, generate, agentFiles } = {}) {
   ensureDirectory(userData);
   const versioned = path.join(fs.realpathSync(userData), "v2");
   ensureDirectory(versioned);
@@ -242,7 +242,7 @@ export function createSessions(userData, { onEvent, publish, complete, findFile,
   function agentFor(id) {
     let agent = agents.get(id);
     if (!agent) {
-      agent = createEditorAgent({ store, sessionId: id, complete, findFile, dispatcher, generate, requestGenerationInput,
+      agent = createEditorAgent({ store, sessionId: id, complete, findFile, dispatcher, generate, requestGenerationInput, agentFiles,
         spill: createSpillStore(path.join(root, id), fs.promises), shutdown: shutdown.signal });
       agents.set(id, agent);
     }

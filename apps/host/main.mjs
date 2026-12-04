@@ -1,4 +1,6 @@
 import { isAbsolute } from "node:path";
+import { createFsTools, fsToolDefinitions } from "../../packages/harness-tools/src/fs-tools.mjs";
+import { createAgentFiles } from "./src/agent-files.mjs";
 import { startGateway } from "./src/gateway.mjs";
 import { createLibrary } from "./src/library.mjs";
 import { createSessions } from "./src/sessions.mjs";
@@ -47,6 +49,7 @@ process.once("message", async boot => {
     const sessions = createSessions(boot.userData, {
       onEvent: event => gateway?.publish({ type: "session.event", sessionId: event.sessionId, event }),
       publish, generate,
+      agentFiles: createAgentFiles({ resolveFsGrant: library.resolveFsGrant, fsToolDefinitions, createFsTools }),
       complete: request => settings.complete(request, hostedComplete),
       async findFile(id) {
         try {
