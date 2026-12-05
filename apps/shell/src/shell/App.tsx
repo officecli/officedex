@@ -33,6 +33,7 @@ import { mountTooltips } from "./kit/tooltips";
 import { AssetsPage } from "./pages/AssetsPage";
 import { ChatEmpty } from "./pages/ChatEmpty";
 import { FeatureHighlights } from "./pages/FeatureHighlights";
+import { StartupDraftRecovery } from "./pages/DraftRecovery";
 import { Home, useCreateOfType } from "./pages/Home";
 import { ImageCreatePage } from "./pages/ImageCreatePage";
 import { LocalPage } from "./pages/LocalPage";
@@ -86,6 +87,7 @@ export function App({ hostConnection }: { hostConnection?: () => Promise<HostCon
   return (
     <AgentProvider>
       <Workspace hostConnection={hostConnection} />
+      {hostConnection && <StartupDraftRecovery />}
     </AgentProvider>
   );
 }

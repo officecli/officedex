@@ -39,8 +39,15 @@ function recordId(value) {
   return value;
 }
 
-function routeId(value) {
-  try { return recordId(decodeURIComponent(value)); }
+function documentId(value) {
+  // 1.x encoded the original absolute path in the stable document ID.
+  if (typeof value === "string" && value.length <= 12_288 &&
+      /^document:(?:[A-Za-z0-9_.~!$&'()*+,:;=@-]|%[0-9a-fA-F]{2})+$/.test(value)) return value;
+  return recordId(value);
+}
+
+function routeId(value, validate = recordId) {
+  try { return validate(decodeURIComponent(value)); }
   catch { throw failure(400, "Invalid library ID"); }
 }
 
@@ -103,6 +110,17 @@ function absoluteFilePath(value) {
     throw failure(400, "Expected an absolute path without traversal");
   }
   return path.normalize(value);
+}
+
+function legacyPath(value) {
+  if (typeof value !== "string" || !path.isAbsolute(value) || value.includes("\0") ||
+      (path.sep === "/" && value.includes("\\")) || value.split(/[/\\]/).includes("..")) return;
+  return path.resolve(value);
+}
+
+function legacyTime(value) {
+  const stamp = typeof value === "string" && value ? Date.parse(value) : NaN;
+  return Number.isSafeInteger(stamp) ? stamp : null;
 }
 
 function outsideDirectory(relative) {
@@ -234,6 +252,9 @@ export function createLibrary(root, { authorizeSource = () => false, pickSource 
       if (!db.prepare("PRAGMA table_info(files)").all().some(column => column.name === "artifact_task_id")) {
         db.exec("ALTER TABLE files ADD COLUMN artifact_task_id TEXT");
       }
+      if (!db.prepare("PRAGMA table_info(files)").all().some(column => column.name === "pending_grant")) {
+        db.exec("ALTER TABLE files ADD COLUMN pending_grant INTEGER NOT NULL DEFAULT 0 CHECK (pending_grant IN (0, 1))");
+      }
       for (const table of ["folders", "retired_project_paths"]) {
         if (db.prepare(`PRAGMA table_info(${table})`).all().some(column => column.name === "fs_identity")) continue;
         db.exec(`ALTER TABLE ${table} ADD COLUMN fs_identity TEXT`);
@@ -242,6 +263,10 @@ export function createLibrary(root, { authorizeSource = () => false, pickSource 
           const identity = availablePath(() => projectIdentity(row.path, table === "folders" && row.path === workspace));
           if (identity) update.run(identity, row.path);
         }
+      }
+      const folderColumns = new Set(db.prepare("PRAGMA table_info(folders)").all().map(column => column.name));
+      for (const column of ["created_at", "updated_at", "last_active_at"]) {
+        if (!folderColumns.has(column)) db.exec(`ALTER TABLE folders ADD COLUMN ${column} INTEGER`);
       }
       db.prepare("INSERT OR IGNORE INTO folders (id, name, path, fs_identity) VALUES (?, ?, ?, ?)")
         .run(defaultId, "OfficeDex", workspace, projectIdentity(workspace, true));
@@ -284,6 +309,7 @@ export function createLibrary(root, { authorizeSource = () => false, pickSource 
   }
 
   function indexedPath(row) {
+    if (row.pending_grant) throw failure(403, "Open this external document with the native picker to authorize its path");
     return row.external ? grantedPath(row.path) : confined(row.path, "file");
   }
 
@@ -295,13 +321,15 @@ export function createLibrary(root, { authorizeSource = () => false, pickSource 
   }
 
   function folder(id) {
-    const row = db.prepare("SELECT * FROM folders WHERE id = ?").get(recordId(id));
+    const key = recordId(id);
+    const row = key === defaultId ? db.prepare("SELECT * FROM folders WHERE path = ?").get(workspace)
+      : db.prepare("SELECT * FROM folders WHERE id = ?").get(key);
     if (!row) throw failure(404, "Folder not found");
     return row;
   }
 
   function file(id) {
-    const row = db.prepare("SELECT * FROM files WHERE id = ?").get(recordId(id));
+    const row = db.prepare("SELECT * FROM files WHERE id = ?").get(documentId(id));
     if (!row) throw failure(404, "Document not found");
     return row;
   }
@@ -319,7 +347,7 @@ export function createLibrary(root, { authorizeSource = () => false, pickSource 
   function resolveFsGrant(folderId) {
     const project = folder(folderId);
     const root = project.path;
-    const isDefault = project.id === defaultId;
+    const isDefault = root === workspace;
     const rootIdentity = projectIdentity(root, isDefault);
     if (rootIdentity !== project.fs_identity) throw failure(403, "The project folder has changed");
     const withinProject = candidate => {
@@ -328,10 +356,12 @@ export function createLibrary(root, { authorizeSource = () => false, pickSource 
     };
     const excludedPaths = new Set([versionedRoot, recovery]);
     if (isDefault) {
-      const projects = db.prepare(`SELECT path, fs_identity FROM folders WHERE id <> ?
-        UNION SELECT path, fs_identity FROM retired_project_paths`).all(defaultId);
+      const projects = db.prepare(`SELECT path, fs_identity FROM folders WHERE path <> ? AND
+        (fs_identity IS NOT NULL OR path NOT IN (SELECT path FROM retired_project_paths))
+        UNION SELECT path, fs_identity FROM retired_project_paths`).all(workspace);
       // A missing project may have moved anywhere inside the larger default grant.
       for (const row of projects) {
+        if (!withinProject(row.path)) continue;
         if (!row.fs_identity || availablePath(() => projectIdentity(row.path, false)) !== row.fs_identity) {
           throw failure(403, "An indexed project folder is unavailable");
         }
@@ -354,7 +384,7 @@ export function createLibrary(root, { authorizeSource = () => false, pickSource 
 
   function resolveScriptFile(id, folderId) {
     const row = file(id);
-    if (!row.external || row.folder_id !== folderId) return;
+    if (!row.external || row.pending_grant || row.folder_id !== folder(folderId).id) return;
     const target = indexedPath(row);
     const relative = path.relative(dataRoot, target);
     if (!outsideDirectory(relative)) return;
@@ -364,15 +394,24 @@ export function createLibrary(root, { authorizeSource = () => false, pickSource 
   function availablePath(validate) {
     try { return validate(); }
     catch (error) {
-      if ([400, 403, 404].includes(error.status) || ["ENOENT", "ENOTDIR"].includes(error.code)) return undefined;
+      if ([400, 403, 404].includes(error.status) ||
+          ["ENOENT", "ENOTDIR", "EACCES", "EPERM"].includes(error.code)) return undefined;
       throw error;
     }
   }
 
   function folderBody(row) {
+    const present = availablePath(() => {
+      if (workspaceRelative(row.path) !== undefined) return confined(row.path, "directory");
+      realDirectory(row.path);
+      return row.path;
+    });
     return { id: row.id, name: row.name, path: row.path,
-      ...(row.id === defaultId ? { isDefault: true } : {}),
-      ...(!availablePath(() => confined(row.path, "directory")) ? { missing: true } : {}) };
+      ...(row.path === workspace ? { isDefault: true } : {}),
+      ...(!present ? { missing: true } : {}),
+      ...(row.created_at == null ? {} : { createdAt: row.created_at }),
+      ...(row.updated_at == null ? {} : { updatedAt: row.updated_at }),
+      ...(row.last_active_at == null ? {} : { lastActiveAt: row.last_active_at }) };
   }
 
   function fileBody(row) {
@@ -384,6 +423,101 @@ export function createLibrary(root, { authorizeSource = () => false, pickSource 
       ...(row.artifact_task_id ? { artifactTaskId: row.artifact_task_id } : {}),
       createdAt: row.created_at, updatedAt: row.updated_at, lastOpenedAt: row.last_opened_at,
       pinned: Boolean(row.pinned), dirty: dirty.has(row.id) };
+  }
+
+  // Startup-only import. Existing v2 rows win collisions so a retry keeps their edits and grants.
+  function importLegacy(tables) {
+    requestBody(tables);
+    const rows = name => {
+      const value = Object.hasOwn(tables, name) ? tables[name] : [];
+      if (!Array.isArray(value)) throw failure(400, `Expected legacy ${name} rows`);
+      return value;
+    };
+    const workspaceRows = rows("workspaces");
+    const mergedFiles = new Map();
+    const normalizePath = (value, kind) => {
+      const absolute = legacyPath(value);
+      if (!absolute) return;
+      const relative = workspaceRelative(absolute);
+      if (relative === undefined) return absolute;
+      const target = path.join(workspace, relative);
+      return availablePath(() => confined(target, kind)) ?? target;
+    };
+    for (const row of rows("documents")) {
+      const target = normalizePath(row?.file_path, "file");
+      if (target && !mergedFiles.has(target)) mergedFiles.set(target, { document: row });
+    }
+    for (const row of rows("recent_files")) {
+      const target = normalizePath(row?.file_path, "file");
+      if (!target) continue;
+      const entry = mergedFiles.get(target) ?? {};
+      if (!entry.recent || (legacyTime(row.last_opened_at) ?? -Infinity) >
+          (legacyTime(entry.recent.last_opened_at) ?? -Infinity)) entry.recent = row;
+      mergedFiles.set(target, entry);
+    }
+    for (const row of rows("artifacts")) {
+      const entry = mergedFiles.get(normalizePath(row?.file_path, "file"));
+      if (entry && !entry.artifact) entry.artifact = row;
+    }
+
+    return transaction(() => {
+      const counts = { folders: 0, files: 0 };
+      const aliases = new Map();
+      const folderAt = db.prepare("SELECT * FROM folders WHERE path = ?");
+      const folderById = db.prepare("SELECT * FROM folders WHERE id = ?");
+      const retired = db.prepare("SELECT 1 FROM retired_project_paths WHERE path = ?");
+      const insertFolder = db.prepare(`INSERT INTO folders (id, name, path, fs_identity, created_at, updated_at, last_active_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)`);
+      for (const row of workspaceRows) {
+        const target = normalizePath(row?.path, "directory");
+        const id = availablePath(() => recordId(row?.id));
+        if (!target || !id || id === defaultId) continue;
+        const existing = folderAt.get(target);
+        const byId = folderById.get(id);
+        const name = typeof row.name === "string" && row.name.trim() ? row.name : path.basename(target) || "Workspace";
+        const times = [legacyTime(row.created_at), legacyTime(row.updated_at), legacyTime(row.last_active_at)];
+        if (existing?.id === defaultId && !byId) {
+          db.exec("PRAGMA defer_foreign_keys = ON");
+          db.prepare(`UPDATE folders SET id = ?, name = ?, created_at = ?, updated_at = ?, last_active_at = ?
+            WHERE id = ?`).run(id, name, ...times, defaultId);
+          db.prepare("UPDATE files SET folder_id = ? WHERE folder_id = ?").run(id, defaultId);
+          counts.folders++;
+        } else if (existing || byId) {
+          aliases.set(id, existing?.id ?? byId.id);
+          continue;
+        } else {
+          const identity = workspaceRelative(target) !== undefined && !retired.get(target)
+            ? availablePath(() => projectIdentity(target, false)) ?? null : null;
+          insertFolder.run(id, name, target, identity, ...times);
+          counts.folders++;
+        }
+        aliases.set(id, id);
+      }
+      const defaultFolderId = folder(defaultId).id;
+      const insertFile = db.prepare(`INSERT INTO files
+        (id, name, path, type, folder_id, created_at, updated_at, last_opened_at, pinned, external, artifact_task_id, pending_grant)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`);
+      for (const [target, { document, recent, artifact }] of mergedFiles) {
+        const extension = path.extname(target).toLowerCase();
+        const type = officeTypes.get(extension) ?? (imageExtensions.has(extension) ? "image" : undefined);
+        if (!type) continue;
+        const id = document ? availablePath(() => documentId(document.id))
+          : `legacy-file:${createHash("sha256").update(target).digest("hex")}`;
+        if (!id) continue;
+        const folderId = aliases.get(document?.workspace_id) ?? aliases.get(recent?.workspace_id) ?? defaultFolderId;
+        const external = Number(workspaceRelative(target) === undefined);
+        const metadata = document ?? recent;
+        const name = typeof metadata.file_name === "string" && metadata.file_name.trim() ? metadata.file_name : path.basename(target);
+        const opened = legacyTime(recent?.last_opened_at);
+        const updated = legacyTime(document?.updated_at) ?? legacyTime(artifact?.synced_at) ?? opened ?? 0;
+        const created = legacyTime(document?.created_at) ?? updated;
+        const task = document?.current_artifact_task_id || recent?.task_id || artifact?.task_id;
+        counts.files += Number(insertFile.run(id, name, target, type, folderId, created, updated, opened,
+          Number(document?.pinned === 1 || document?.pinned === true), external,
+          typeof task === "string" && task ? task : null, external).changes);
+      }
+      return counts;
+    });
   }
 
   function addFolder(body) {
@@ -414,6 +548,7 @@ export function createLibrary(root, { authorizeSource = () => false, pickSource 
     const source = await importSource(value);
     return transaction(() => {
       const target = indexedPath(source);
+      if (source.external) db.prepare("UPDATE files SET pending_grant = 0 WHERE path = ? AND pending_grant = 1").run(target);
       return registerFile(target, extensionType(target, allowImages),
         folder(folderId ?? defaultId).id, opened, source.external, true);
     });
@@ -548,7 +683,7 @@ export function createLibrary(root, { authorizeSource = () => false, pickSource 
       return {
         directory: confined(workspace, "directory"),
         name: generatedName(path.basename(name, ext), `-recovered-${Date.now()}`, ext),
-        type: extensionType(name, false), folderId: defaultId, unique: true,
+        type: extensionType(name, false), folderId: folder(defaultId).id, unique: true,
         write: descriptor => copyContents(source, expected, descriptor),
       };
     });
@@ -609,6 +744,7 @@ export function createLibrary(root, { authorizeSource = () => false, pickSource 
 
   return {
     close() { db.close(); },
+    importLegacy,
     stageGeneration,
     resolveFsGrant,
     resolveScriptFile,
@@ -626,7 +762,7 @@ export function createLibrary(root, { authorizeSource = () => false, pickSource 
         }
         if (fileAction) {
           const [, segment, action] = fileAction;
-          const id = routeId(segment);
+          const id = routeId(segment, documentId);
           if (action === "path" && method === "GET") return { status: 200, body: indexedPath(file(id)) };
           if (action === "open" && method === "POST") return { status: 200, body: openFile(id) };
           if (action === "duplicate" && method === "POST") return { status: 201, body: duplicateFile(id) };
@@ -647,10 +783,10 @@ export function createLibrary(root, { authorizeSource = () => false, pickSource 
           }
           return { status: 200, body: await importFile(body.path, defaultId, true, true) };
         }
-        const id = segment === undefined ? undefined : routeId(segment);
+        const id = segment === undefined ? undefined : routeId(segment, resource === "files" ? documentId : recordId);
         if (method === "GET") {
           if (resource === "folders") return { status: 200, body: id ? folderBody(folder(id)) :
-            db.prepare("SELECT * FROM folders ORDER BY (id = ?) DESC, name, id").all(defaultId).map(folderBody) };
+            db.prepare("SELECT * FROM folders ORDER BY (path = ?) DESC, name, id").all(workspace).map(folderBody) };
           if (id) return { status: 200, body: fileBody(file(id)) };
           const filter = searchParams?.get("folderId");
           const order = " ORDER BY last_opened_at DESC, updated_at DESC, id";
@@ -667,11 +803,11 @@ export function createLibrary(root, { authorizeSource = () => false, pickSource 
         }
         if (method === "PATCH" || method === "DELETE") {
           if (method === "PATCH" || !id) body = requestBody(body);
-          const key = id ?? recordId(body.id);
+          const key = id ?? (resource === "files" ? documentId(body.id) : recordId(body.id));
           if (resource === "folders") {
-            if (key === defaultId) throw failure(409, "The default folder is fixed");
             return transaction(() => {
               const project = folder(key);
+              if (project.path === workspace) throw failure(409, "The default folder is fixed");
               if (method === "PATCH") {
                 db.prepare("UPDATE folders SET name = ? WHERE id = ?").run(safeName(body.name), key);
                 return { status: 200, body: folderBody(folder(key)) };
@@ -679,7 +815,7 @@ export function createLibrary(root, { authorizeSource = () => false, pickSource 
               // Removing a project from the library leaves its directory on disk.
               db.prepare("INSERT OR IGNORE INTO retired_project_paths (path, fs_identity) VALUES (?, ?)")
                 .run(project.path, project.fs_identity);
-              db.prepare("UPDATE files SET folder_id = ? WHERE folder_id = ?").run(defaultId, key);
+              db.prepare("UPDATE files SET folder_id = ? WHERE folder_id = ?").run(folder(defaultId).id, key);
               db.prepare("DELETE FROM folders WHERE id = ?").run(key);
               return { status: 204, body: undefined };
             });

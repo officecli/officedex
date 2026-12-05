@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { constants, createWriteStream } from "node:fs";
-import { lstat, mkdir, mkdtemp, open, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, open, opendir, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { basename, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { fileFingerprint, isAssetId } from "../../../packages/contracts/src/native-assets.ts";
@@ -9,6 +9,8 @@ import { TemplateLearningError } from "./template-learning.mjs";
 const collection = "/v1/pptx-templates";
 const templateId = /^tpl-[a-z0-9][a-z0-9-]{0,122}$/;
 const summaryFile = "template.json";
+const maxLegacyMetadata = 1024 * 1024;
+const maxLegacyEntries = 8192;
 const error = (status, message, cause) => Object.assign(new Error(message, { cause }), { status });
 const ok = body => ({ status: 200, body });
 const noContent = { status: 204, body: undefined };
@@ -61,6 +63,109 @@ async function openRegular(path, fingerprint) {
   }
 }
 
+async function canonicalDirectory(directory) {
+  try { return (await inspect(directory))?.isDirectory() && await realpath(directory) === directory; }
+  catch (cause) {
+    if (cause.code === "ENOENT" || cause.code === "ENOTDIR") return false;
+    throw cause;
+  }
+}
+
+async function safeLegacyTree(directory) {
+  const pending = [directory];
+  let remaining = maxLegacyEntries;
+  while (pending.length) {
+    const current = pending.pop();
+    if (!await canonicalDirectory(current)) return false;
+    for await (const entry of await opendir(current)) {
+      if (--remaining < 0) return false;
+      const path = join(current, entry.name);
+      const stat = await inspect(path);
+      if (stat?.isDirectory()) pending.push(path);
+      else if (!stat || !fileFingerprint(stat)) return false;
+    }
+  }
+  return true;
+}
+
+async function readSmallJson(path) {
+  const stat = await inspect(path);
+  if (!stat) return;
+  const fingerprint = fileFingerprint(stat);
+  if (!fingerprint || stat.size > maxLegacyMetadata) throw error(403, "Unsafe template metadata");
+  const handle = await openRegular(path, fingerprint);
+  try {
+    const bytes = Buffer.alloc(Number(stat.size));
+    const result = await handle.read({ buffer: bytes });
+    if (result.bytesRead !== bytes.length || fileFingerprint(await handle.stat({ bigint: true })) !== fingerprint) {
+      throw error(409, "Template metadata changed while reading");
+    }
+    return JSON.parse(bytes.toString("utf8"));
+  } finally {
+    await handle.close();
+  }
+}
+
+async function legacyMetadata(path) {
+  try {
+    const value = await readSmallJson(path);
+    return object(value) ? value : undefined;
+  } catch (cause) {
+    if (cause instanceof SyntaxError || cause.status === 403) return;
+    throw cause;
+  }
+}
+
+const nonNegativeInteger = value => Number.isSafeInteger(value) && value >= 0 ? value : 0;
+const label = value => typeof value === "string" && value.length <= 512 && value.trim() && !/[\x00-\x1f\x7f]/.test(value)
+  ? value.trim() : undefined;
+const labels = value => Array.isArray(value) ? value.slice(0, 128).map(label).filter(Boolean) : [];
+
+function legacyDate(value, fallback) {
+  const parsed = typeof value === "string" ? Date.parse(value) : NaN;
+  return Number.isFinite(parsed) ? new Date(parsed).toISOString() : fallback;
+}
+
+async function nonemptyFile(path) {
+  const stat = await inspect(path);
+  return stat?.isFile() && stat.nlink === 1n && stat.size > 0n;
+}
+
+async function readLegacyPackage(directory, id) {
+  const root = await inspect(directory);
+  if (!root?.isDirectory() || !await safeLegacyTree(directory)) return;
+  const source = await inspect(join(directory, "source.pptx"));
+  if (!source || !fileFingerprint(source) || !source.size) return;
+  const metadata = await legacyMetadata(join(directory, summaryFile));
+  const summary = metadata && (metadata.id === undefined || metadata.id === id) ? metadata : {};
+  const analysis = await legacyMetadata(join(directory, "analysis.json"));
+  const skill = join(directory, "skill");
+  const mop = join(directory, "source.mop");
+  const handbook = (await inspect(skill))?.isDirectory() && await legacyMetadata(join(skill, "handbook.json"));
+  const pages = Array.isArray(handbook?.pages) ? handbook.pages.filter(page => nonNegativeInteger(page?.index) > 0) : [];
+  const ready = pages.length > 0 && (await inspect(mop))?.isDirectory() &&
+    await nonemptyFile(join(mop, "content.json")) && await nonemptyFile(join(skill, "SKILL.md"));
+  const originalName = label(summary.sourceFileName);
+  const sourceFileName = originalName && !/[\\/]/.test(originalName) && extname(originalName).toLowerCase() === ".pptx"
+    ? originalName : "source.pptx";
+  const warnings = [...new Set([...labels(summary.warnings), ...labels(analysis?.warnings)])];
+  if (!ready) warnings.push("The legacy template has no usable learned package. Import its source again to use it for generation.");
+  const pageCount = nonNegativeInteger(summary.pageCount) || nonNegativeInteger(analysis?.pageCount) || pages.length;
+  return {
+    id, name: label(summary.name) ?? (sourceFileName === "source.pptx" ? id : basename(sourceFileName, extname(sourceFileName))),
+    sourceFileName, localAssetDir: directory, status: ready ? "ready" : "imported",
+    ...(typeof summary.sourceSha256 === "string" && /^[a-f0-9]{64}$/i.test(summary.sourceSha256) && { sourceSha256: summary.sourceSha256 }),
+    version: nonNegativeInteger(summary.version) || 1,
+    ...(pageCount > 0 && { pageCount }),
+    supportedPageTypes: [...new Set([...labels(summary.supportedPageTypes), ...pages.map(page => label(page.pageKind)).filter(Boolean)])],
+    assetCounts: Object.fromEntries(["logo", "icons", "images", "decorative"]
+      .map(key => [key, nonNegativeInteger(summary.assetCounts?.[key])])),
+    warnings,
+    createdAt: legacyDate(summary.createdAt, new Date(Number(source.birthtimeMs)).toISOString()),
+    updatedAt: legacyDate(summary.updatedAt, new Date(Number(source.mtimeMs)).toISOString()),
+  };
+}
+
 /** The Host's native picker may authorize external paths by their canonical spelling. */
 export function createTemplates(root, { authorizeSource = () => false, consumeTemplateSource = () => undefined, learnTemplate } = {}) {
   const suppliedRoot = resolve(root);
@@ -101,6 +206,65 @@ export function createTemplates(root, { authorizeSource = () => false, consumeTe
     } finally {
       await handle.close();
     }
+  }
+
+  async function legacyLibraries(userData) {
+    // Section 4.5 and the physical location used by the 1.x importer.
+    const candidates = [join(userData, "pptx-templates"), join(userData, "workspace", "ppt-templates")];
+    const roots = [];
+    for (const directory of candidates) {
+      if (await canonicalDirectory(directory)) roots.push(directory);
+    }
+    return roots;
+  }
+
+  async function readLegacyTemplate(roots, id) {
+    for (const root of roots) {
+      try {
+        const summary = await readLegacyPackage(join(root, id), id);
+        if (summary) return summary;
+      } catch (cause) {
+        if (cause.code !== "ENOENT" && cause.code !== "ENOTDIR" && cause.status !== 409) throw cause;
+      }
+    }
+  }
+
+  function overlayDirectory(library) {
+    return join(library, ".legacy");
+  }
+
+  async function readOverlay(library, id) {
+    const directory = overlayDirectory(library);
+    if (!await inspect(directory)) return;
+    if (!await canonicalDirectory(directory)) throw error(403, "Unsafe legacy template overlay");
+    const record = await readSmallJson(join(directory, `${id}.json`));
+    if (record === undefined) return;
+    if (!object(record)) throw error(500, "Invalid legacy template overlay");
+    if (record.deleted === true) return { deleted: true };
+    if (!label(record.name) || !legacyDate(record.updatedAt, undefined)) throw error(500, "Invalid legacy template overlay");
+    return { name: record.name, updatedAt: record.updatedAt };
+  }
+
+  async function writeOverlay(library, id, value) {
+    const directory = overlayDirectory(library);
+    await ensureDirectory(directory);
+    if (!await canonicalDirectory(directory)) throw error(403, "Unsafe legacy template overlay");
+    const staging = await mkdtemp(join(directory, ".pending-"));
+    try {
+      const file = join(staging, summaryFile);
+      await writeFile(file, JSON.stringify(value), { flag: "wx", mode: 0o600, flush: true });
+      await rename(file, join(directory, `${id}.json`));
+    } finally {
+      await rm(staging, { recursive: true, force: true });
+    }
+  }
+
+  async function visibleLegacyTemplate(library, roots, id) {
+    if (!roots.length) return;
+    const overlay = await readOverlay(library, id);
+    if (overlay?.deleted) return;
+    const summary = await readLegacyTemplate(roots, id);
+    if (summary) return { ...summary, ...overlay };
   }
 
   async function importTemplate({ userData, library }, body) {
@@ -220,7 +384,6 @@ export function createTemplates(root, { authorizeSource = () => false, consumeTe
 
   async function removeTemplate(library, id) {
     const dir = join(library, id);
-    if (!await readTemplate(library, id)) return noContent;
     const staging = await mkdtemp(join(library, ".delete-"));
     try {
       await rename(dir, join(staging, id));
@@ -232,9 +395,9 @@ export function createTemplates(root, { authorizeSource = () => false, consumeTe
 
   async function dispatch({ method, id, body }) {
     const location = await directories();
-    const { library } = location;
+    const { library, userData } = location;
     if (method === "POST") return importTemplate(location, body);
-    if (method === "DELETE") return removeTemplate(library, id);
+    const roots = await legacyLibraries(userData);
     if (!id) {
       const entries = await readdir(library, { withFileTypes: true });
       const summaries = [];
@@ -243,17 +406,37 @@ export function createTemplates(root, { authorizeSource = () => false, consumeTe
         const summary = await readTemplate(library, entry.name);
         if (summary) summaries.push(summary);
       }
+      const known = new Set(summaries.map(summary => summary.id));
+      for (const root of roots) {
+        for (const entry of await readdir(root, { withFileTypes: true })) {
+          if (!entry.isDirectory() || !templateId.test(entry.name) || known.has(entry.name)) continue;
+          known.add(entry.name);
+          const summary = await visibleLegacyTemplate(library, roots, entry.name);
+          if (summary) summaries.push(summary);
+        }
+      }
       summaries.sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id));
       return ok(summaries);
     }
 
-    const summary = await readTemplate(library, id);
+    const current = await readTemplate(library, id);
+    if (method === "DELETE") {
+      if (await visibleLegacyTemplate(library, roots, id)) await writeOverlay(library, id, { deleted: true });
+      return current ? removeTemplate(library, id) : noContent;
+    }
+    const summary = current ?? await visibleLegacyTemplate(library, roots, id);
     if (!summary) throw error(404, "Unknown template");
     if (method === "GET") return ok(summary);
 
     const name = displayName(body?.name);
     if (summary.name === name) return ok(summary);
-    const { localAssetDir, ...metadata } = { ...summary, name, updatedAt: new Date().toISOString() };
+    const updatedAt = new Date().toISOString();
+    if (!current) {
+      if (!label(name)) throw error(400, "Invalid template name");
+      await writeOverlay(library, id, { name, updatedAt });
+      return ok({ ...summary, name, updatedAt });
+    }
+    const { localAssetDir, ...metadata } = { ...summary, name, updatedAt };
     const staging = await mkdtemp(join(library, ".rename-"));
     try {
       const replacement = join(staging, summaryFile);

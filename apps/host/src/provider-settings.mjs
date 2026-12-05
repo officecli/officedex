@@ -20,6 +20,7 @@ const defaults = {
 
 const error = (status, message) => Object.assign(new Error(message), { status });
 const isObject = value => value !== null && typeof value === "object" && !Array.isArray(value);
+const absoluteDirectory = value => typeof value === "string" && isAbsolute(value) && !/[\x00-\x1f\x7f]/.test(value);
 
 function checkedText(value, label, max = 2048) {
   if (typeof value !== "string" || !value.trim() || value.length > max || /[\x00-\x1f\x7f]/.test(value)) {
@@ -70,7 +71,7 @@ function preferencesOf(base, patch, strict) {
   const result = { ...base };
   const types = {
     updateChannel: value => value === "stable" || value === "beta",
-    workspaceDir: value => value === null || (typeof value === "string" && isAbsolute(value) && !/[\x00-\x1f\x7f]/.test(value)),
+    workspaceDir: value => value === null || absoluteDirectory(value),
     outputDir: value => types.workspaceDir(value),
     onboardingCompletedAt: value => value === null || (typeof value === "string" && !Number.isNaN(Date.parse(value))),
     waiting2048Enabled: value => typeof value === "boolean",
@@ -131,6 +132,40 @@ function preferencesOf(base, patch, strict) {
   return result;
 }
 
+function settingsOf(source, llmProvider) {
+  return {
+    ...preferencesOf(defaults, source, false), llmProvider,
+    selectedModelId: llmProvider && source.selectedModelId !== "official" ? "custom" : "official",
+  };
+}
+
+function storedSettings(source) {
+  const candidate = source.llmProvider;
+  return settingsOf(source, candidate && candidate.type !== "official" ? profileOf(candidate) : null);
+}
+
+function legacyPreferences(source) {
+  const patch = { ...source };
+  const { proxy, imageWatermark } = source;
+  // The 1.x store treats outputDir as a fallback for workspaceDir.
+  patch.workspaceDir = [source.workspaceDir, source.outputDir]
+    .map(value => typeof value === "string" ? value.trim() : null).find(absoluteDirectory) ?? null;
+  delete patch.outputDir;
+  if (typeof source.onboardingCompletedAt === "string") {
+    patch.onboardingCompletedAt = source.onboardingCompletedAt.trim() || null;
+  }
+  if (isObject(proxy)) patch.proxy = { enabled: proxy.enabled ?? false, url: proxy.url ?? "" };
+  if (isObject(imageWatermark)) {
+    const preferenceSource = imageWatermark.preferenceSource;
+    patch.imageWatermark = {
+      showWatermark: imageWatermark.showWatermark ?? defaults.imageWatermark.showWatermark,
+      preferenceSource: typeof preferenceSource === "string" && preferenceSource.trim().toLowerCase() === "user" ?
+        "user" : "system",
+    };
+  }
+  return patch;
+}
+
 async function readSettings(path) {
   try {
     const entry = await lstat(path).catch(cause => { if (cause.code !== "ENOENT") throw cause; });
@@ -183,12 +218,14 @@ export function createProviderSettings(userData, {
   }
 
   async function persist(next) {
+    const data = `${JSON.stringify(next, null, 2)}\n`;
+    if (Buffer.byteLength(data) > maxSettings) throw error(400, "Provider settings exceed the storage limit");
     const { versioned } = await directory(true);
     const staging = join(versioned, `.settings-${randomUUID()}.tmp`);
     const file = await open(staging, "wx", 0o600);
     try {
       try {
-        await file.writeFile(`${JSON.stringify(next, null, 2)}\n`);
+        await file.writeFile(data);
         await file.sync();
       } finally { await file.close(); }
       await rename(staging, join(versioned, "settings.json"));
@@ -196,28 +233,54 @@ export function createProviderSettings(userData, {
     } finally { await rm(staging, { force: true }).catch(() => {}); }
   }
 
+  async function applyLegacy(source) {
+    const candidate = source.llmProvider;
+    let profile = null;
+    if (candidate != null && candidate.type !== "official") {
+      if (!isObject(candidate)) throw error(400, "Expected a model configuration");
+      const { type, baseUrl, model, apiKey } = candidate;
+      if ([baseUrl, model, apiKey].some(value => value != null && value !== "")) {
+        profile = profileOf({ type: type ?? "openai", baseUrl, model });
+        if (typeof apiKey === "string" && apiKey.trim() && apiKey.trim() !== configured) {
+          const key = checkedText(apiKey, "provider key", 16_384);
+          if (Buffer.byteLength(key) > 16_384) throw error(400, "Invalid provider key");
+          const id = credentialId(profile);
+          try {
+            const record = await vault.get(id);
+            // A previous attempt may have stored the key before saving settings.
+            // Any nonzero revision, including a deletion, belongs to the vault.
+            if (record.revision === 0 && !record.value) await vault.set(id, key, 0);
+          } catch {
+            throw error(503, "Unable to import the legacy provider credential");
+          }
+        }
+      }
+    }
+    await persist(settingsOf(legacyPreferences(source), profile));
+  }
+
+  function importLegacy(source) {
+    return serialize(async () => {
+      if (source == null) return false;
+      if (!isObject(source)) throw error(400, "Expected legacy settings");
+      const { versioned } = await directory(true);
+      const stored = await readSettings(join(versioned, "settings.json"));
+      if (stored) {
+        current = storedSettings(stored);
+        return false;
+      }
+      await applyLegacy(source);
+      return true;
+    });
+  }
+
   async function load() {
     if (current) return current;
     const { root, versioned } = await directory(true);
     const stored = await readSettings(join(versioned, "settings.json"));
     const legacy = stored ? undefined : await readSettings(join(root, "settings.json"));
-    const source = stored ?? legacy ?? {};
-    const candidate = source.llmProvider?.type === "official" ? null : source.llmProvider;
-    const llmProvider = candidate ? profileOf(candidate) : null;
-    const next = {
-      ...preferencesOf(defaults, source, false), llmProvider,
-      selectedModelId: llmProvider && source.selectedModelId !== "official" ? "custom" : "official",
-    };
-    if (legacy) {
-      if (llmProvider && typeof candidate.apiKey === "string" && candidate.apiKey.trim()) {
-        const id = credentialId(llmProvider);
-        const record = await vault.get(id);
-        if (record.revision === 0 && !record.value) {
-          await vault.set(id, checkedText(candidate.apiKey, "provider key", 16_384), record.revision);
-        }
-      }
-      await persist(next);
-    } else current = next;
+    if (legacy) await applyLegacy(legacy);
+    else current = storedSettings(stored ?? {});
     return current;
   }
 
@@ -329,6 +392,7 @@ export function createProviderSettings(userData, {
   return {
     close() { if (!credentials) vault.close(); },
     complete,
+    importLegacy,
     resolveProvider: ({ configPath } = {}) => serialize(async () => selectProvider(await load(), configPath, false)),
     resolveGeneration: ({ configPath } = {}) => serialize(async () => selectProvider(await load(), configPath, true)),
     async route({ method, pathname, body }) {

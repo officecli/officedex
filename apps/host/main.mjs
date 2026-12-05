@@ -2,6 +2,8 @@ import { isAbsolute } from "node:path";
 import { createFsTools, fsToolDefinitions } from "../../packages/harness-tools/src/fs-tools.mjs";
 import { createScriptTools, scriptToolDefinitions } from "../../packages/harness-tools/src/script-tools.mjs";
 import { createMcpClient } from "../../packages/harness-tools/src/mcp-client.mjs";
+import { migrateLegacy } from "../../packages/legacy-migration/src/migrate.mjs";
+import { importArchives } from "../../packages/legacy-migration/src/archives.mjs";
 import { createMcpServers } from "./src/mcp-servers.mjs";
 import { createAgentMcp } from "./src/agent-mcp.mjs";
 import { createAgentFiles } from "./src/agent-files.mjs";
@@ -43,6 +45,7 @@ process.once("message", async boot => {
     resources.push(library);
     const settings = createProviderSettings(boot.userData);
     resources.push(settings);
+    await migrateLegacy(boot.userData, { importLibrary: library.importLegacy, importSettings: settings.importLegacy, importArchives });
     const openRunner = createHostGenerationRunner({ getProvider: settings.resolveGeneration });
     const templates = createTemplates(boot.userData, {
       authorizeSource: grants.authorizeSource, consumeTemplateSource: grants.consumeTemplateSource,

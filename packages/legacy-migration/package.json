@@ -1,1 +1,6 @@
-{ "name": "@officedex/legacy-migration", "private": true, "type": "module" }
+{
+  "name": "@officedex/legacy-migration",
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "node --experimental-strip-types --test test/*.test.mjs" }
+}

@@ -18,7 +18,7 @@ import { useComposerSettings } from "../composer/useComposerSettings";
 import { DexFace } from "../dex/DexFace";
 import { openConfirmDialog } from "../kit/dialogs";
 import { notice, openModal } from "../kit/layers";
-import { useLibraryActions } from "../nav/useLibraryActions";
+import { useDraftRecovery } from "./DraftRecovery";
 import { attempt, notBuiltYet } from "../port/reportPortFailure";
 import { SETTINGS_SECTIONS, type SettingsSectionId } from "../state/shellReducer";
 import { useShell } from "../state/ShellContext";
@@ -349,22 +349,9 @@ function General({ settings, save }: { settings: UserSettings; save: (patch: Par
 function Files({ location }: { location: string }) {
   const t = useT();
   const { files } = usePort();
-  const library = useLibraryActions();
-  const { reload } = useShell();
+  const showRecovery = useDraftRecovery();
   const showDrafts = () => void attempt(async () => {
-    const drafts = await files.listDrafts();
-    openModal({ title: t("dx.settings.recovery"), render: (close) => <>
-      <p>{t(drafts.length ? "dx.settings.draftsSafe" : "dx.settings.noDrafts")}</p>
-      {drafts.map((draft) => <div className="dx-row" key={draft.id}>
-        <span>{draft.name} · {new Date(draft.updatedAt).toLocaleString()}</span>
-        <button type="button" className="dx-btn" onClick={() => void attempt(async () => {
-          const fileId = await files.restoreDraftCopy(draft.id);
-          await reload();
-          close();
-          await library.openLocalFile(fileId);
-        })}>{t("dx.menu.restore")}</button>
-      </div>)}
-    </> });
+    showRecovery(await files.listDrafts());
   });
   const missing = (feature: string, key: string) => () => notBuiltYet(feature, t(key));
   return (
