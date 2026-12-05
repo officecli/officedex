@@ -1,6 +1,8 @@
 import { app, autoUpdater, BrowserWindow, dialog, Menu, safeStorage, session, ipcMain, MessageChannelMain } from "electron";
 import { copyFile, mkdtemp, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
+import { get } from "node:http";
+import { performance } from "node:perf_hooks";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { HostSupervisor } from "./host-supervisor.mjs";
@@ -18,6 +20,13 @@ import { attachEditorPort } from "./editor-port.mjs";
 import { attachmentSourceGuard } from "./attachment-source.mjs";
 import { isAttachmentEditId } from "../../packages/contracts/src/editor-bridge.ts";
 import { commandTimeout, editorCommand, libraryPath, libraryRecord, recordId } from "./workspace-editor.mjs";
+
+const startupTiming = process.env.OFFICEDEX_MEASURE_STARTUP === "1";
+const startupClock = () => performance.timeOrigin + performance.now();
+function markStartup(name, detail = {}) {
+  if (startupTiming) process.stdout.write(`officedex-startup ${JSON.stringify({ name, epochMs: startupClock(), ...detail })}\n`);
+}
+markStartup("desktop:entry");
 
 const shell = "https://workspace.officedex.local";
 const shellPage = url => url === shell + "/" || url === shell + "/?deckDemo=1";
@@ -54,10 +63,13 @@ app.on("open-url", (event, url) => { event.preventDefault(); activate([url]); })
 app.on("second-instance", (_event, argv, cwd) => activate(argv, cwd));
 app.on("activate", () => focusWindow?.());
 let exiting = false;
+let quitting = false;
 let closeOfficeCliUpdates;
 app.on("before-quit", event => {
   if (exiting) return;
   event.preventDefault();
+  if (quitting) return;
+  quitting = true;
   Promise.all([service.close(), closeOfficeCliUpdates?.()]).finally(() => supervisor.close()).then(() => {
     exiting = true;
     app.quit();
@@ -69,12 +81,14 @@ app.on("before-quit", event => {
 
 if (!app.requestSingleInstanceLock()) app.quit();
 else app.whenReady().then(start).catch(async error => {
+  if (quitting) return;
   console.error(error);
   await supervisor.close();
   app.exit(1);
 });
 
 async function start() {
+  markStartup("desktop:ready");
   const probe = !app.isPackaged && process.env.OFFICEDEX_DESKTOP_PROBE === "1";
   const legacyTabs = probe || (!app.isPackaged && process.env.OFFICEDEX_TEST_TABS === "1");
   const shellDist = path.join(here, "../shell/dist");
@@ -97,9 +111,11 @@ async function start() {
     ? createOfficeCliUpdater({ userData: dataDir, resourcesPath: process.resourcesPath }) : undefined;
   const hostLauncher = {
     launchHost(entry, bootstrap) {
+      const epochMs = startupTiming ? startupClock() : undefined;
       const launched = supervisor.launchHost(entry, bootstrap, process.execPath, {
         officeCliUserData: officeCliUpdater?.hostEnv.OFFICEDEX_PACKAGED_OFFICECLI_USER_DATA,
       });
+      markStartup("host:spawn", { epochMs, pid: launched.child.pid });
       if (officeCliUpdater) {
         const previous = closeOfficeCliUpdates?.();
         closeOfficeCliUpdates = attachOfficeCliUpdateChannel(launched.child, officeCliUpdater, previous);
@@ -118,9 +134,27 @@ async function start() {
     async loadUpdater() { return (await import("electron-updater")).default.autoUpdater; },
     nativeUpdater: autoUpdater,
   }) : undefined;
-  const connection = probe ? undefined : await connectHost(hostLauncher, hostEntry, dataDir, safeStorage, () => {
-    hostExited = true;
-  }, { currentVersion: app.isPackaged ? app.getVersion() : "dev", updates });
+  let connection;
+  const hostStartup = (async () => {
+    if (probe) return;
+    connection = await connectHost(hostLauncher, hostEntry, dataDir, safeStorage, () => {
+      hostExited = true;
+    }, { currentVersion: app.isPackaged ? app.getVersion() : "dev", updates });
+    if (startupTiming) {
+      markStartup("host:ready");
+      const requestedEpochMs = startupClock();
+      const request = get(new URL("/v1/health", connection.origin), {
+        headers: { authorization: `Bearer ${connection.token}` }, agent: false,
+        signal: AbortSignal.timeout(5_000),
+      }, response => {
+        markStartup("host:health", { requestedEpochMs, status: response.statusCode });
+        response.resume();
+      });
+      request.on("error", () => markStartup("host:health-error", { requestedEpochMs }));
+    }
+  })();
+  // Observe failures during resource setup; startup below still awaits the original promise.
+  void hostStartup.catch(() => {});
   if (app.isPackaged) app.setAsDefaultProtocolClient("officedex");
   async function openFile(file) {
     file = await realpath(file);
@@ -130,7 +164,10 @@ async function start() {
     return opened.sessionId;
   }
   activate(process.argv.slice(1), process.cwd());
-  if (legacyTabs) for (const { file } of pending.splice(0)) await openFile(file);
+  if (legacyTabs) {
+    await hostStartup;
+    for (const { file } of pending.splice(0)) await openFile(file);
+  }
   const catalog = JSON.parse(await readFile(path.join(assets, "resources/catalog.json")));
   const resourceCache = await ResourceCache.open(path.join(assets, "resources"));
   const staticFiles = new Map([
@@ -210,7 +247,9 @@ async function start() {
       }
     });
   }
-  ipcMain.handle("desktop:connection", e => {
+  ipcMain.handle("desktop:connection", async e => {
+    if (!trusted(e)) throw new Error("Host connection unavailable");
+    await hostStartup;
     if (!trusted(e) || !connection || hostExited) throw new Error("Host connection unavailable");
     return connection;
   });
@@ -219,7 +258,7 @@ async function start() {
       event.returnValue = "";
       return;
     }
-    if (legacyTabs || !nativeFiles || hostExited) {
+    if (legacyTabs || !connection || !nativeFiles || hostExited) {
       event.returnValue = legacyTabs && typeof file === "string" && path.isAbsolute(file) ? file : "";
       return;
     }
@@ -232,7 +271,7 @@ async function start() {
   let activeId;
   function workspaceAction(name, action) {
     ipcMain.handle("editor:" + name, (event, ...args) => {
-      if (!trusted(event) || legacyTabs || hostExited) throw new Error("Workspace unavailable");
+      if (!trusted(event) || legacyTabs || !connection || hostExited) throw new Error("Workspace unavailable");
       return action(...args);
     });
   }
@@ -411,7 +450,7 @@ async function start() {
     return reload();
   });
   ipcMain.handle("desktop:take-open-files", async e => {
-    if (!trusted(e) || legacyTabs || !nativeFiles || hostExited) throw new Error("Native open unavailable");
+    if (!trusted(e) || legacyTabs || !connection || !nativeFiles || hostExited) throw new Error("Native open unavailable");
     const granted = new Set();
     let unavailable = false;
     const batch = pending.splice(0);
@@ -527,7 +566,10 @@ async function start() {
     e.senderFrame.postMessage("tabs:port", id, [port2]);
   });
   win.on("closed", () => app.quit());
-  await win.loadURL(shell);
+  if (startupTiming) win.webContents.once("dom-ready", () => markStartup("shell:dom-ready"));
+  markStartup("shell:load-start");
+  const shellLoaded = win.loadURL(shell).then(() => markStartup("shell:load-finish"));
+  await Promise.all([shellLoaded, hostStartup]);
   if (!legacyTabs) return;
   let opening = Promise.resolve();
   openInWindow = file => {

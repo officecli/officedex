@@ -52,3 +52,24 @@ test("only a trusted browser preflight may negotiate the authenticated API", asy
   assert.equal((await send({}, { method: "OPTIONS" })).status, 401);
   assert.equal(hits.length, 0);
 });
+
+test("health is served only through the authenticated loopback gateway", async t => {
+  const { hits, send, authorization } = await fixture(t);
+  const path = "/v1/health";
+  for (const [headers, status] of [
+    [{}, 401], [{ authorization: "Bearer invalid" }, 401],
+    [{ authorization, host: "localhost" }, 403], [{ authorization, origin: "null" }, 403],
+    [{ authorization, origin: "https://example.invalid" }, 403],
+  ]) assert.equal((await send(headers, { path })).status, status);
+  const response = await send({ authorization, origin }, { path });
+  assert.equal(response.status, 200);
+  assert.deepEqual(JSON.parse(response.text), { ok: true });
+  assert.equal(response.headers["cache-control"], "no-store");
+  assert.equal(response.headers["access-control-allow-origin"], origin);
+  assert.equal((await send({ authorization }, { path })).status, 200);
+  assert.equal((await send({ authorization }, { method: "POST", path })).status, 405);
+  assert.equal((await send({ origin, "access-control-request-method": "GET",
+    "access-control-request-headers": "authorization" }, { method: "OPTIONS", path })).status, 204);
+  assert.equal((await send({ authorization }, { path: "/v1/health/other" })).status, 404);
+  assert.equal(hits.length, 1);
+});

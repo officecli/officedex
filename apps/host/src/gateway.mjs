@@ -61,6 +61,10 @@ export async function startGateway({ token, routes, readEvents, onToolResult }) 
       if (!req.url.startsWith("/") || req.url.startsWith("//") || req.url.includes("\\")) throw failure(400);
       const url = new URL(req.url, `http://${authority}`);
       const body = await readJson(req);
+      if (url.pathname === "/v1/health") {
+        res.setHeader("Allow", "GET, OPTIONS");
+        return req.method === "GET" ? send(200, { ok: true }) : send(405);
+      }
       for (const route of routes) {
         const result = await route({ method: req.method, pathname: url.pathname, searchParams: url.searchParams, body });
         if (result) return send(result.status, result.body);

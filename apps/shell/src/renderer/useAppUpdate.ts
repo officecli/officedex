@@ -197,14 +197,17 @@ export function useAppUpdate(api: UpdatePort): UseAppUpdateValue {
   useEffect(() => {
     let live = true;
     const epoch = requestEpoch.current;
+    performance.mark?.("officedex:update-status-start");
     void api.status().then((next) => {
       if (!live || epoch !== requestEpoch.current || observedEventRef.current) return;
+      performance.mark?.("officedex:update-status-finish");
       acceptStatus(next);
       if (next.release) setRelease(next.release);
       if (next.downloadedPath) setPhase("downloaded");
       else if (next.downloading) setPhase("downloading");
     }).catch(reason => {
       if (!live || epoch !== requestEpoch.current || observedEventRef.current) return;
+      performance.mark?.("officedex:update-status-error");
       setError(reason instanceof Error ? reason.message : String(reason));
       setPhase("error");
     });

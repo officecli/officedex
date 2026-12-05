@@ -40,6 +40,12 @@ process.once("message", async boot => {
   try {
     if (boot?.type !== "host:bootstrap" || !/^[\da-f]{64}$/.test(boot.HOST_AUTH_TOKEN) ||
         typeof boot.userData !== "string" || !isAbsolute(boot.userData)) throw new Error("Invalid bootstrap");
+    const desktopUpdates = boot.nativeUpdates === true ? createUpdateClient(process) : undefined;
+    if (desktopUpdates) resources.push(desktopUpdates);
+    const updates = createUpdates(boot.userData, { currentVersion: boot.currentVersion, desktop: desktopUpdates });
+    resources.push(updates);
+    // The feed reads its own profile settings. Start it while the library opens and migrates.
+    if (desktopUpdates) void updates.prime();
     const grants = createFileGrants(process);
     resources.push(grants);
     const library = createLibrary(boot.userData, grants);
@@ -53,9 +59,6 @@ process.once("message", async boot => {
       learnTemplate: createTemplateLearner({ openRunner }),
     });
     resources.push(templates);
-    const desktopUpdates = boot.nativeUpdates === true ? createUpdateClient(process) : undefined;
-    if (desktopUpdates) resources.push(desktopUpdates);
-    const updates = createUpdates(boot.userData, { currentVersion: boot.currentVersion, desktop: desktopUpdates });
     const officeCliUpdates = createOfficeCliUpdateRoutes(process, { supported: boot.officeCliUpdates === true });
     resources.push(officeCliUpdates);
     const mcpServers = createMcpServers(boot.userData, { createClient: createMcpClient });

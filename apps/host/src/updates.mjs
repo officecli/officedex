@@ -164,7 +164,9 @@ export function createUpdates(userData, { currentVersion, channel: bakedChannel 
   const verifyManifest = manifestVerifier(publicKey);
   const versioned = join(userData, "v2");
   const directory = join(versioned, "updates");
+  const lifetime = new AbortController();
   let state;
+  let priming;
   let checking;
   let installing = false;
   const assetKey = `${platform === "win32" ? "windows" : platform}-${arch === "x64" ? "amd64" : arch}`;
@@ -215,7 +217,8 @@ export function createUpdates(userData, { currentVersion, channel: bakedChannel 
     if (checking) return checking;
     checking = (async () => {
       try {
-        const signal = AbortSignal.timeout(15_000);
+        const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(15_000)]);
+        signal.throwIfAborted();
         const [body, signature] = await Promise.all([
           readFeed(fetch, current.manifestUrl, manifestLimit, signal),
           readFeed(fetch, current.signatureUrl, signatureLimit, signal),
@@ -238,6 +241,14 @@ export function createUpdates(userData, { currentVersion, channel: bakedChannel 
   }
 
   return {
+    close() { lifetime.abort(); },
+    prime() {
+      if (typeof currentVersion !== "string" || !versions.test(currentVersion)) return;
+      priming ??= (state ??= initialize()).then(async current => {
+        if (!current.release) await refresh(current);
+      }).catch(() => {});
+      return priming;
+    },
     async route({ method, pathname }) {
       const action = updateRoutes.get(pathname);
       if (!action) return;
@@ -257,6 +268,11 @@ export function createUpdates(userData, { currentVersion, channel: bakedChannel 
       // 1.x development builds use the "dev" sentinel and never poll release channels.
       if (currentVersion === "dev") {
         if (action === "check") current.checkedAt = new Date().toISOString();
+      } else if (action === "status" && priming) {
+        // The first status read consumes the same verification attempt, including failures.
+        const pending = priming;
+        await pending;
+        if (priming === pending) priming = undefined;
       } else if (!installing && (action === "check" || !current.release)) {
         await refresh(current);
       } else if (!readsStatus && checking) {

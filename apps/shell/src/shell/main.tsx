@@ -16,7 +16,7 @@
  * that had to come across with the entry itself rather than as a feature.
  */
 
-import { StrictMode } from "react";
+import { StrictMode, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 
 import { App } from "./App";
@@ -41,6 +41,8 @@ import "./tokens.css";
 
 const container = document.getElementById("shell-root");
 if (!container) throw new Error("shell-root container is missing from index.html");
+const preload = desktopPreload();
+if (preload) performance.mark("officedex:shell-entry");
 
 /*
  * Who draws the window controls, settled before the first render.
@@ -68,9 +70,38 @@ const port = fixture?.port ?? createShellPort();
  * skeleton should be.
  */
 const canvas = fixture?.port ? null : createShellCanvas(port.images);
-const preload = desktopPreload();
 const updates = preload || hasDesktopBackend() ? port.update : null;
 const hostConnection = !fixture?.port && preload ? () => preload.connection() : undefined;
+
+function StartupMarker() {
+  useEffect(() => {
+    if (!preload || performance.getEntriesByName("officedex:shell-interactive").length) return;
+    let frame: number;
+    let previous: HTMLElement | null = null;
+    const deadline = performance.now() + 15_000;
+    function observe() {
+      const welcome = document.querySelector<HTMLSelectElement>(".setup-overlay .setup-language select");
+      const workspace = document.querySelector<HTMLButtonElement>("#shell[data-loaded=true] #dx-sidebar [data-act=new-file]");
+      const control = welcome ?? workspace;
+      if (document.visibilityState === "visible" && control && !control.disabled && !control.closest("[inert]") &&
+          getComputedStyle(control).visibility === "visible") {
+        const { x, y, width, height } = control.getBoundingClientRect();
+        const target = document.elementFromPoint(x + width / 2, y + height / 2);
+        if (width > 0 && height > 0 && control.contains(target)) {
+          if (control === previous) {
+            performance.mark("officedex:shell-interactive", { detail: { surface: welcome ? "welcome" : "workspace" } });
+            return;
+          }
+          previous = control;
+        } else previous = null;
+      } else previous = null;
+      if (performance.now() < deadline) frame = requestAnimationFrame(observe);
+    }
+    frame = requestAnimationFrame(observe);
+    return () => cancelAnimationFrame(frame);
+  }, []);
+  return null;
+}
 
 /*
  * A fixture editor's chrome, for a browser that has no editors.
@@ -156,6 +187,7 @@ const root = fixture?.forceUpdate ? (
           <SelectionProvider>
             <ShellProvider stateOverride={shellStateOverride} persist={!fixture}>
               <App hostConnection={hostConnection} />
+              <StartupMarker />
             </ShellProvider>
           </SelectionProvider>
         </CanvasProvider>

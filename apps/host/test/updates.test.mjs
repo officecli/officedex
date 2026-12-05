@@ -57,6 +57,51 @@ test("accepts the exact Go/Node interop fixture and coalesces concurrent status 
   assert.deepEqual(calls, [updateManifestUrls.stable, updateManifestUrls.stable + ".sig"]);
 });
 
+test("startup prefetch shares signed policy with the first status request", async t => {
+  const calls = [];
+  const started = Promise.withResolvers();
+  const verify = Promise.withResolvers();
+  const service = createUpdates(await setup(t), { ...defaults, async fetch(url, options) {
+    if (url.endsWith(".sig")) started.resolve();
+    return feed(await verify.promise, calls)(url, options);
+  } });
+  const priming = service.prime();
+  await started.promise;
+  const statusRequest = service.route(status);
+  verify.resolve(signed({ mandatory: true }));
+  assert.equal((await statusRequest).body.mandatory, true);
+  await priming;
+  assert.equal(calls.length, 2);
+});
+
+test("a failed startup prefetch keeps the gate closed until a signed check succeeds", async t => {
+  let snapshot = { ...signed(), signature: "invalid" };
+  const calls = [];
+  const service = createUpdates(await setup(t), { ...defaults, fetch: (url, options) => feed(snapshot, calls)(url, options) });
+  await service.prime();
+  assert.deepEqual(await service.route(status), { status: 503 });
+  assert.equal(calls.length, 2);
+  snapshot = signed({ mandatory: true });
+  assert.equal((await service.route(check)).body.mandatory, true);
+  assert.equal(calls.length, 4);
+});
+
+test("shutting down the Host cancels both startup feed requests", async t => {
+  const requests = [];
+  const started = Promise.withResolvers();
+  const service = createUpdates(await setup(t), { ...defaults, fetch(_url, { signal }) {
+    requests.push(signal);
+    if (requests.length === 2) started.resolve();
+    return new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
+  } });
+  const priming = service.prime();
+  await started.promise;
+  service.close();
+  await priming;
+  assert.equal(requests.length, 2);
+  assert.ok(requests.every(signal => signal.aborted));
+});
+
 test("uses the persisted channel and preserves a verified mandatory release across offline restart", async t => {
   const root = await setup(t);
   await writeFile(join(root, "settings.json"), JSON.stringify({ updateChannel: "beta" }));

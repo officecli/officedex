@@ -197,9 +197,13 @@ export function ShellProvider({
 
   useEffect(() => {
     let cancelled = false;
+    performance.mark?.("officedex:workspace-load-start");
     void (async () => {
       await Promise.all([reload(), reloadChats()]);
-      if (!cancelled) setLoaded(true);
+      if (!cancelled) {
+        performance.mark?.("officedex:workspace-load-finish");
+        setLoaded(true);
+      }
     })();
     return () => {
       cancelled = true;

@@ -502,6 +502,11 @@ test("the production Host asks its IPC parent to authorize an open-disk selectio
   const [startup] = await ready;
   assert.equal(startup.type, "host:ready");
   const origin = `http://127.0.0.1:${startup.port}`;
+  const health = await fetch(`${origin}/v1/health`, {
+    headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(5000),
+  });
+  assert.equal(health.status, 200);
+  assert.deepEqual(await health.json(), { ok: true });
   const selected = once(child, "message");
   const response = fetch(`${origin}/v1/files/open-disk`, {
     method: "POST", headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(5000),
