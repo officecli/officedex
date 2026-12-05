@@ -1,7 +1,10 @@
 #!/usr/bin/env node
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { chmod, copyFile, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm } from "node:fs/promises";
+import { chmod, copyFile, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { promisify } from "node:util";
+import { brotliCompress, constants as zlib } from "node:zlib";
+import { maxPackedResourceBytes, packedResourcePath } from "../packages/kit-host/src/resources.mjs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 export const kitVersion = "0.3.0-rc.22";
@@ -11,6 +14,7 @@ import { presentationBundle, presentationHost, presentationVitePackages, verifyP
 import { MAX_RELATIVE_PATH } from "./verify-packaged-runtime.mjs";
 
 const script = fileURLToPath(import.meta.url);
+const compress = promisify(brotliCompress);
 const repo = path.dirname(path.dirname(script));
 const required = ["out", "platform", "arch", "kit", "editor", "officecli", "presentation"];
 const usage = "Usage: node scripts/stage-v2-resources.mjs --out <new-dir> --platform <darwin|win32> " +
@@ -223,12 +227,26 @@ export async function stageV2Resources(options) {
         !["document", "presentation", "sheet"].every(suite => catalog.suites?.[suite]) || !Object.keys(catalog.files).length) {
       throw new Error("Invalid editor resource catalog or missing required suite");
     }
+    const packedDigests = new Set();
     for (const [name, expected] of Object.entries(catalog.files)) {
-      if (name === "catalog.json" || typeof expected !== "string" || !/^sha256-[A-Za-z0-9+/]{43}=$/.test(expected)) {
+      if (name === "catalog.json" || /^officedex-br(?:\/|$)/i.test(name) || typeof expected !== "string" || !/^sha256-[A-Za-z0-9+/]{43}=$/.test(expected)) {
         throw new Error(`Invalid editor resource checksum: ${name}`);
       }
       const destination = await copy(await regular(editor, `resources/${name}`), `offline-editor/resources/${name}`);
       if (`sha256-${await sha256(destination, "base64")}` !== expected) throw new Error(`Editor resource hash mismatch: ${name}`);
+      const { size } = await lstat(destination);
+      if (size < 32768 || size > maxPackedResourceBytes) continue;
+      if (!packedDigests.has(expected)) {
+        const compressed = await compress(await readFile(destination), {
+          params: { [zlib.BROTLI_PARAM_QUALITY]: 5 },
+        });
+        if (compressed.length >= size * 0.9) continue;
+        const packed = path.join(temporary, "offline-editor/resources", packedResourcePath(expected));
+        await mkdir(path.dirname(packed), { recursive: true });
+        await writeFile(packed, compressed, { flag: "wx" });
+        packedDigests.add(expected);
+      }
+      await rm(destination);
     }
     const cli = executable("officecli");
     await copy(await regular(officecli, cli), `officecli/${cli}`, true);

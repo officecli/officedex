@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { access, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -12,6 +12,8 @@ import { fakePortableExecutable } from "./pe-executable.mjs";
 import { stageV2Resources } from "./stage-v2-resources.mjs";
 import { verifyPresentationRuntime } from "./presentation-runtime.mjs";
 import { writePresentationRuntime } from "./test-fixtures/presentation-runtime.mjs";
+import { ResourceCache, packedResourcePath } from "../packages/kit-host/src/resources.mjs";
+import { brotliCompressSync } from "node:zlib";
 
 const script = fileURLToPath(new URL("./stage-v2-resources.mjs", import.meta.url));
 const run = promisify(execFile);
@@ -111,6 +113,44 @@ test("CLI stages exactly the macOS resource roots from explicit artifacts", asyn
   assert.deepEqual(await readFile(path.join(out, relative)), await readFile(path.join(options.kit, "compose-worker")));
   if (process.platform !== "win32") assert.equal((await stat(path.join(out, relative))).mode & 0o777, 0o755);
   await assert.rejects(run(process.execPath, [script, ...args]), /Output already exists/);
+});
+
+test("packed editor assets round-trip by their original URL and catalog digest", async t => {
+  const { options, catalog, put } = await fixture(t);
+  const bytes = Buffer.from("hello from the editor\n".repeat(5000));
+  const opaque = randomBytes(65536);
+  const digest = `sha256-${hash(bytes, "base64")}`;
+  for (const name of ["suite/a.js", "suite/b.js"]) {
+    await put("editor", `resources/${name}`, bytes);
+    catalog.files[name] = digest;
+  }
+  for (const name of ["suite/already-packed-a.bin", "suite/already-packed-b.bin"]) {
+    await put("editor", `resources/${name}`, opaque);
+    catalog.files[name] = `sha256-${hash(opaque, "base64")}`;
+  }
+  await put("editor", "resources/catalog.json", catalog);
+  await stageV2Resources(options);
+  const resources = path.join(options.out, "offline-editor/resources");
+  await assert.rejects(access(path.join(resources, "suite/a.js")), { code: "ENOENT" });
+  await assert.rejects(access(path.join(resources, "suite/b.js")), { code: "ENOENT" });
+  for (const name of ["suite/already-packed-a.bin", "suite/already-packed-b.bin"]) {
+    assert.deepEqual(await readFile(path.join(resources, name)), opaque);
+  }
+  const packed = path.join(resources, packedResourcePath(digest));
+  assert.ok((await stat(packed)).size < bytes.length / 2);
+  const cache = await ResourceCache.open(resources, 0);
+  for (const name of ["suite/a.js", "suite/b.js"]) assert.deepEqual(await cache.read(name), bytes);
+  await writeFile(packed, brotliCompressSync(Buffer.from("wrong bytes")));
+  await assert.rejects(cache.read("suite/a.js"), /hash mismatch/);
+  await writeFile(packed, "invalid brotli stream");
+  await assert.rejects(cache.read("suite/b.js"));
+});
+
+test("catalog entries cannot occupy the private packed-resource directory", async t => {
+  const { options, catalog, put } = await fixture(t);
+  catalog.files["OfficeDex-BR/name"] = `sha256-${hash("other", "base64")}`;
+  await put("editor", "resources/catalog.json", catalog);
+  await assert.rejects(stageV2Resources(options), /Invalid editor resource checksum/);
 });
 
 test("Windows stages target executables and ignores foreign compiler packages", async t => {

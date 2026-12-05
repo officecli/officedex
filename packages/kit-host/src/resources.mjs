@@ -1,6 +1,15 @@
 import { createHash } from "node:crypto";
 import { readFile, realpath } from "node:fs/promises";
 import { join, sep } from "node:path";
+import { promisify } from "node:util";
+import { brotliDecompress } from "node:zlib";
+
+const decompress = promisify(brotliDecompress);
+export const maxPackedResourceBytes = 64 * 1024 * 1024;
+export function packedResourcePath(digest) {
+  if (!/^sha256-[a-zA-Z0-9+/]{43}=$/.test(digest)) throw new Error("Invalid resource digest");
+  return join("officedex-br", Buffer.from(digest.slice(7), "base64").toString("hex"));
+}
 
 export class ResourceCache {
   #entries = new Map();
@@ -45,10 +54,17 @@ export class ResourceCache {
   }
 
   async #load(name) {
-    const file = await realpath(join(this.#root, name));
+    const digest = this.#hashes.get(name);
+    let packed = false;
+    const file = await realpath(join(this.#root, name)).catch(error => {
+      if (error.code !== "ENOENT") throw error;
+      packed = true;
+      return realpath(join(this.#root, packedResourcePath(digest)));
+    });
     if (!file.startsWith(this.#root + sep)) throw new Error("Resource outside editor directory");
-    const bytes = await readFile(file);
-    if ("sha256-" + createHash("sha256").update(bytes).digest("base64") !== this.#hashes.get(name)) {
+    const stored = await readFile(file);
+    const bytes = packed ? await decompress(stored, { maxOutputLength: maxPackedResourceBytes }) : stored;
+    if ("sha256-" + createHash("sha256").update(bytes).digest("base64") !== digest) {
       throw new Error("Editor resource hash mismatch");
     }
     if (bytes.length && bytes.length <= this.#limit) {
