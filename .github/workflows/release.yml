@@ -471,12 +471,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # Refuse to roll a channel back from its signed current version.
+          # Refuse rollback and require identical assets when resuming the current version.
           node --input-type=module <<'JS'
+          import assert from "node:assert/strict";
           import { readFileSync } from "node:fs";
+          import { createRequire } from "node:module";
+          import { dirname } from "node:path";
           import { distManifestPath } from "./scripts/update-channel.mjs";
           import { readBakedPublicKey, verifyManifest } from "./scripts/manifest-signing.mjs";
-          const path = `update-dist/${distManifestPath(process.env.CHANNEL)}`;
+          const manifestPath = distManifestPath(process.env.CHANNEL);
+          const currentPath = `update-dist/${manifestPath}`;
           function readOptional(file) {
             try {
               return readFileSync(file);
@@ -485,18 +489,35 @@ jobs:
               return null;
             }
           }
-          const manifest = readOptional(path);
-          const signature = readOptional(`${path}.sig`);
+          const manifest = readOptional(currentPath);
+          const signature = readOptional(`${currentPath}.sig`);
           if (manifest || signature) {
             if (!manifest || !signature) throw Error("The current feed is missing its manifest or signature");
             verifyManifest(manifest, signature, readBakedPublicKey());
-            const current = JSON.parse(manifest).version;
-            if (!/^\d+\.\d+\.\d+$/.test(current)) throw Error("Unexpected current feed version");
-            const installed = current.split(".").map(BigInt);
+            const current = JSON.parse(manifest);
+            if (!/^\d+\.\d+\.\d+$/.test(current.version)) throw Error("Unexpected current feed version");
+            const installed = current.version.split(".").map(BigInt);
             const next = process.env.VERSION.split(".").map(BigInt);
             const firstChange = installed.findIndex((value, index) => value !== next[index]);
             if (firstChange !== -1 && installed[firstChange] > next[firstChange]) {
-              throw Error(`Refusing to replace the current ${process.env.CHANNEL} feed at ${current} with an older release`);
+              throw Error(`Refusing to replace the current ${process.env.CHANNEL} feed at ${current.version} with an older release`);
+            }
+            if (firstChange === -1) {
+              const preflight = `${process.env.RUNNER_TEMP}/preflight-feeds`;
+              const candidate = JSON.parse(readFileSync(`${preflight}/${manifestPath}`, "utf8"));
+              assert.deepEqual(candidate.assets, current.assets, "The current version already refers to different signed assets");
+              const require = createRequire(new URL("./scripts/v2-packaging/package.json", import.meta.url));
+              const { parseUpdateInfo } = require("electron-updater/out/providers/Provider");
+              const directory = dirname(manifestPath);
+              for (const name of ["latest-mac.yml", "latest.yml"]) {
+                const assets = root => {
+                  const file = `${root}/${directory}/${name}`;
+                  const feed = parseUpdateInfo(readFileSync(file, "utf8"), file, new URL("https://github.com/"));
+                  assert.equal(feed.version, process.env.VERSION, `Unexpected version in ${name}`);
+                  return Object.fromEntries(feed.files.map(({ url, size, sha512 }) => [url, { size, sha512 }]));
+                };
+                assert.deepEqual(assets(preflight), assets("update-dist"), `The current version already refers to different assets in ${name}`);
+              }
             }
           }
           JS
