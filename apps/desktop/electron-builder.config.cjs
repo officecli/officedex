@@ -2,6 +2,7 @@ const { execFile } = require("node:child_process");
 const { readdir, realpath } = require("node:fs/promises");
 const path = require("node:path");
 const { promisify } = require("node:util");
+const { dmgReleaseHooks } = require("./dmg-release.cjs");
 
 const run = promisify(execFile);
 const repo = path.join(__dirname, "../..");
@@ -94,6 +95,8 @@ module.exports = async function desktopBuilderConfig({ env = process.env } = {})
         })),
       },
     },
+    dmg: { sign: true, writeUpdateInfo: false },
+    ...dmgReleaseHooks({ teamId }),
     win: {
       target: ["nsis"],
       executableName: "officedex",

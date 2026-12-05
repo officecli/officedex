@@ -39,6 +39,8 @@ test("desktop release config uses staged paths and preserves macOS bundle identi
   ]);
   assert.deepEqual(settings.protocols, [{ name: "OfficeDex", schemes: ["officedex"] }]);
   assert.deepEqual(settings.mac.target, ["dmg", "zip"]);
+  assert.deepEqual(settings.dmg, { sign: true, writeUpdateInfo: false });
+  assert.equal(typeof settings.artifactBuildCompleted, "function");
   assert.equal(settings.mac.hardenedRuntime, true);
   assert.equal(settings.mac.forceCodeSigning, true);
   assert.equal(settings.mac.identity, "ChuXin Tec Co., Ltd. (Z35T9799TW)");
