@@ -10,8 +10,10 @@ export type ClientToolResult = {
   error?: { code: string; message: string };
 };
 
+/** Offer this protocol followed by the bootstrap token; the Host selects only this protocol. */
+export const hostStreamProtocol = "officedex";
+
 export type ClientStreamMsg =
-  | { type: "auth"; token: string }
   | { type: "session.subscribe"; sessionId: string; afterSeq?: number }
   | { type: "session.unsubscribe"; sessionId: string }
   | ClientToolResult;

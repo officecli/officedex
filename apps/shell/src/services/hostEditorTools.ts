@@ -1,5 +1,5 @@
 import { attachmentEditTimeoutMs, isAttachmentEditId, isEditorClientToolName, parseEditorClientTool, type EditorClientTool } from "@officedex/contracts/editor-bridge";
-import { maxPresentationPreviewSvgBytes, type ClientStreamMsg, type ClientToolResult, type PresentationPreviewFrame } from "@officedex/contracts/stream-protocol";
+import { hostStreamProtocol, maxPresentationPreviewSvgBytes, type ClientStreamMsg, type ClientToolResult, type PresentationPreviewFrame } from "@officedex/contracts/stream-protocol";
 import type { FileMeta } from "../shared/uiPort";
 import { checkedHostOrigin, type HostConnection } from "./hostHttp";
 import { reportHostSessionDisconnected, reportHostSessionEvent, reportHostSessionSubscribed } from "./hostSessions";
@@ -157,7 +157,7 @@ export function subscribeHostEditorTools({ connection, sessionId: conversationId
       url.pathname = "/v1/stream";
       if (previousHost?.origin !== credentials.origin || previousHost.token !== credentials.token) afterSeq = 0;
       previousHost = credentials;
-      const stream = socket = new WebSocket(url);
+      const stream = socket = new WebSocket(url, [hostStreamProtocol, credentials.token]);
       let closed!: () => void;
       const closure = new Promise<void>(resolve => { closed = resolve; });
       socketClosure = closure;
@@ -166,7 +166,6 @@ export function subscribeHostEditorTools({ connection, sessionId: conversationId
       stream.onopen = () => {
         if (disposed || !current(stream) || subscribed) return;
         try {
-          send(stream, { type: "auth", token: credentials.token });
           // Replay the last known frame on reconnect, even when nothing new happened.
           send(stream, { type: "session.subscribe", sessionId, ...(afterSeq > 1 && { afterSeq: afterSeq - 1 }) });
           subscribed = true;

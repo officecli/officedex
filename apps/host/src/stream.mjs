@@ -1,6 +1,6 @@
 import { STATUS_CODES } from "node:http";
 import { WebSocket, WebSocketServer } from "ws";
-import { maxPresentationPreviewSvgBytes } from "../../../packages/contracts/src/stream-protocol.ts";
+import { hostStreamProtocol, maxPresentationPreviewSvgBytes } from "../../../packages/contracts/src/stream-protocol.ts";
 import { checkConversationId, workspaceArtifactsSubscription } from "./session-id.mjs";
 
 /** @typedef {import("../../../packages/contracts/src/stream-protocol").ServerStreamMsg} ServerStreamMsg */
@@ -8,8 +8,6 @@ import { checkConversationId, workspaceArtifactsSubscription } from "./session-i
 /** @typedef {import("../../../packages/contracts/src/session-events").SessionEvent} SessionEvent */
 
 const path = "/v1/stream";
-const protocol = "officedex";
-const authTimeoutMs = 2_000;
 const maxPayload = 1024 * 1024;
 const maxQueuedBytes = 16 * 1024 * 1024;
 const maxSubscriptions = 64;
@@ -55,7 +53,7 @@ export function attachStream(server, { authorizeRequest, validToken, readEvents,
     noServer: true,
     maxPayload,
     closeTimeout: 1_000,
-    handleProtocols: offered => offered.has(protocol) ? protocol : false,
+    handleProtocols: () => hostStreamProtocol,
   });
   const clients = new Map();
   const toolRequests = new Map();
@@ -169,12 +167,6 @@ export function attachStream(server, { authorizeRequest, validToken, readEvents,
     if (!object(message)) return socket.close(1008);
 
     try {
-      if (!state.authenticated) {
-        if (message.type !== "auth" || typeof message.token !== "string" || !validToken(message.token)) return socket.close(1008);
-        state.authenticated = true;
-        clearTimeout(state.authTimer);
-        return;
-      }
       switch (message.type) {
         case "session.subscribe":
         case "session.unsubscribe": {
@@ -209,25 +201,19 @@ export function attachStream(server, { authorizeRequest, validToken, readEvents,
   function upgrade(req, socket, head) {
     if (authorizeRequest(req) !== 0) return rejectUpgrade(socket, 403);
     if (req.url?.split("?", 1)[0] !== path) return rejectUpgrade(socket, 404);
-    if (req.url !== path) return rejectUpgrade(socket, 400);
-    const offered = req.headers["sec-websocket-protocol"];
-    let authenticated = false;
-    if (offered !== undefined) {
-      const names = offered.split(",").map(name => name.trim());
-      if (names[0] !== protocol || names.length > 2) return rejectUpgrade(socket, 403);
-      if (names.length === 2) {
-        const token = names[1];
-        if (!token || token === protocol || !validToken(token)) return rejectUpgrade(socket, 403);
-        authenticated = true;
-      }
-    }
+    if (req.url !== path) return rejectUpgrade(socket, 403);
+    const offers = req.headersDistinct["sec-websocket-protocol"];
+    if (!offers) return rejectUpgrade(socket, 401);
+    if (offers.length !== 1) return rejectUpgrade(socket, 403);
+    const names = offers[0].split(",").map(name => name.trim());
+    if (names[0] !== hostStreamProtocol || names.length > 2) return rejectUpgrade(socket, 403);
+    if (names.length === 1) return rejectUpgrade(socket, 401);
+    if (!validToken(names[1])) return rejectUpgrade(socket, 403);
     wss.handleUpgrade(req, socket, head, client => {
-      const state = { authenticated, subscriptions: new Map(), queuedBytes: 0, authTimer: undefined };
+      const state = { subscriptions: new Map(), queuedBytes: 0 };
       clients.set(client, state);
-      if (!state.authenticated) state.authTimer = setTimeout(() => client.close(1008), authTimeoutMs).unref();
       client.on("error", () => {}); // ws closes the connection after transport errors.
       client.once("close", () => {
-        clearTimeout(state.authTimer);
         for (const sessionId of state.subscriptions.keys()) unsubscribe(state, sessionId);
         clients.delete(client);
       });
@@ -253,7 +239,7 @@ export function attachStream(server, { authorizeRequest, validToken, readEvents,
         let recipient;
         for (const [socket, state] of clients) {
           const sub = state.subscriptions.get(sessionId);
-          if (!sub || !state.authenticated || socket.readyState !== WebSocket.OPEN) continue;
+          if (!sub || socket.readyState !== WebSocket.OPEN) continue;
           if (recipient) throw new Error("Multiple editors are subscribed. Close the extra connections and try again.");
           recipient = { socket, sub };
         }
@@ -283,7 +269,7 @@ export function attachStream(server, { authorizeRequest, validToken, readEvents,
       }
       let frame;
       for (const [socket, state] of clients) {
-        if (!state.authenticated || socket.readyState !== WebSocket.OPEN) continue;
+        if (socket.readyState !== WebSocket.OPEN) continue;
         // Artifact invalidations are workspace-wide and have no sessionId on the wire.
         const sub = global ? undefined : state.subscriptions.get(sessionId);
         if (global ? !state.subscriptions.size : !sub) continue;

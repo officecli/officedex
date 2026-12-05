@@ -23,7 +23,7 @@ class Socket {
   onopen?: () => void;
   onclose?: () => void;
 
-  constructor(readonly url: URL) { sockets.push(this); }
+  constructor(readonly url: URL, readonly protocols: string[]) { sockets.push(this); }
   send(data: string) { this.messages.push(JSON.parse(data)); }
   open() { this.readyState = Socket.OPEN; this.onopen?.(); }
   close() { this.readyState = 3; this.onclose?.(); }
@@ -91,7 +91,8 @@ it("uses App conversation scope and its mounted canvas, then switches the Host s
   const first = await enter(1);
   expect(idle.readyState).toBe(3);
   expect(first.url.href).toBe("ws://127.0.0.1:50123/v1/stream");
-  expect(first.messages).toEqual([{ type: "auth", token: credentials.token }, { type: "session.subscribe", sessionId }]);
+  expect(first.protocols).toEqual(["officedex", credentials.token]);
+  expect(first.messages).toEqual([{ type: "session.subscribe", sessionId }]);
   expect(canvas.mount).toHaveBeenCalledWith(shell.canvasHost());
   expect(canvas.show).toHaveBeenCalledWith(expect.objectContaining({ id: targetFileId }), expect.anything());
   await receive(first, command("wrong-scope", { sessionId: "conversation-b" }));
@@ -100,7 +101,7 @@ it("uses App conversation scope and its mounted canvas, then switches the Host s
   expect(executeClientTool.mock.calls).toEqual([[targetFileId, "right-file", {
     tool: "word.replaceSelection", args: { text: "Revised" },
   }]]);
-  expect(first.messages.slice(2)).toEqual([
+  expect(first.messages.slice(1)).toEqual([
     expect.objectContaining({ callId: "wrong-file", ok: false, error: expect.objectContaining({ code: "editor-unavailable" }) }),
     { type: "client_tool.result", callId: "right-file", ok: true, result: { noChanges: true } },
   ]);
@@ -684,9 +685,8 @@ it("reconnects with its journal cursor and never re-executes or forwards an inte
 
   const second = await enter(1);
   expect(getConnection).toHaveBeenCalledTimes(2);
-  expect(second.messages).toEqual([
-    { type: "auth", token: credentials.token }, { type: "session.subscribe", sessionId, afterSeq: 4 },
-  ]);
+  expect(second.protocols).toEqual(["officedex", credentials.token]);
+  expect(second.messages).toEqual([{ type: "session.subscribe", sessionId, afterSeq: 4 }]);
   const send = vi.fn(async () => Response.json({ kind: "accepted", seq: 6 }));
   const { port } = await renderShell();
   const sessions = createHostSessions(createHostHttp(connection, send), port.agent);
@@ -699,8 +699,8 @@ it("reconnects with its journal cursor and never re-executes or forwards an inte
   await receive(second, command("pending"));
   await act(async () => finish({ applied: true }));
   expect(execute).toHaveBeenCalledTimes(1);
-  expect(second.messages).toHaveLength(2);
-  expect(first.messages).toHaveLength(2);
+  expect(second.messages).toHaveLength(1);
+  expect(first.messages).toHaveLength(1);
 });
 
 it("refuses attachment requests with invalid UUIDs, mismatched calls or a shorter deadline", async () => {
@@ -761,7 +761,7 @@ it("replies exactly once, hides editor errors and releases the stream after tear
   await receive(socket, command("failed-call"));
   await receive(socket, command("failed-call"));
   expect(execute).toHaveBeenCalledTimes(1);
-  expect(socket.messages.slice(2)).toEqual([{
+  expect(socket.messages.slice(1)).toEqual([{
     type: "client_tool.result", callId: "failed-call", ok: false,
     error: { code: "editor-tool-failed", message: "The editor could not complete the tool request." },
   }]);
@@ -780,7 +780,7 @@ it("returns an existing edit receipt to the original conversation after navigati
   await receive(first, command("after-switch"));
   expect(execute).toHaveBeenCalledTimes(1);
   await act(async () => finish({ saved: true }));
-  expect(first.messages.slice(2)).toEqual([
+  expect(first.messages.slice(1)).toEqual([
     { type: "client_tool.result", callId: "in-flight", ok: true, result: { saved: true } },
     { type: "session.unsubscribe", sessionId },
   ]);
@@ -827,7 +827,7 @@ it("drops expired replies and rejects a result larger than the gateway accepts",
     await receive(socket, command("expired", { timeoutMs: 10 }));
     now.mockReturnValue(110);
     await act(async () => finish({ applied: true }));
-    expect(socket.messages).toHaveLength(2);
+    expect(socket.messages).toHaveLength(1);
     await receive(socket, command("oversized"));
     expect(socket.messages.at(-1)).toMatchObject({
       type: "client_tool.result", callId: "oversized", ok: false, error: { code: "result-too-large" },

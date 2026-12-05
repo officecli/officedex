@@ -101,20 +101,18 @@ process.once("message", boot => {
       }
     }
   });
-  const stream = new WebSocketServer({ noServer: true });
+  const stream = new WebSocketServer({ noServer: true, handleProtocols: () => "officedex" });
   server.on("upgrade", (req, socket, head) => {
     if (req.url !== "/v1/stream" || req.headers.origin !== origin ||
         req.headers.host !== `127.0.0.1:${server.address().port}`) return socket.destroy();
+    const offered = req.headers["sec-websocket-protocol"]?.split(",").map(name => name.trim());
+    if (offered?.length !== 2 || offered[0] !== "officedex" || offered[1] !== boot.HOST_AUTH_TOKEN) {
+      return socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+    }
     stream.handleUpgrade(req, socket, head, client => {
-      let authenticated = false;
       client.on("message", bytes => {
         let message;
         try { message = JSON.parse(bytes); } catch { return client.close(1003); }
-        if (!authenticated) {
-          if (message.type !== "auth" || message.token !== boot.HOST_AUTH_TOKEN) return client.close(1008);
-          authenticated = true;
-          return;
-        }
         if (message.type === "session.subscribe" && message.sessionId === task.conversationId) {
           client.send(JSON.stringify({ type: "pptx.vibe_ops", sessionId: task.conversationId, taskId: task.id,
             slideIndex: 1, phase: "ready",

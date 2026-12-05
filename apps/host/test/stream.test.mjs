@@ -4,6 +4,7 @@ import { createServer } from "node:http";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { WebSocket } from "ws";
+import { startGateway } from "../src/gateway.mjs";
 import { attachStream } from "../src/stream.mjs";
 
 const token = "a".repeat(64);
@@ -87,26 +88,21 @@ async function rejected(base, path, { protocols, ...options } = {}) {
   return response.statusCode;
 }
 
-test("validates the upgrade path and the injected Host and Origin policy", { timeout: 5_000 }, async t => {
+test("accepts upgrades only on the exact stream path", { timeout: 5_000 }, async t => {
   const { base } = await setup(t);
-  assert.equal(await rejected(base, "/elsewhere"), 404);
-  assert.equal(await rejected(base, "/v1/stream", { origin: "https://other.example" }), 403);
-  assert.equal(await rejected(base, "/v1/stream", { headers: { host: "localhost" } }), 403);
-  assert.equal(await rejected(base, `/v1/stream?token=${token}`), 400);
-  assert.equal(await rejected(base, "/v1/stream", { protocols: ["officedex", "wrong-token"] }), 403);
-  assert.equal(await rejected(base, "/v1/stream", { protocols: [token] }), 403);
+  const protocols = ["officedex", token];
+  assert.equal(await rejected(base, "/elsewhere", { protocols }), 404);
+  assert.equal(await rejected(base, "/v1/stream?unused=1", { protocols }), 403);
 });
 
-test("accepts the Shell's first-frame handshake and replays only matching events after the cursor", { timeout: 5_000 }, async t => {
+test("replays only matching events after the cursor for authorized clients", { timeout: 5_000 }, async t => {
   const { base, publish } = await setup(t, {
     readEvents: sessionId => sessionId === "deck" ? [event("deck", 1), event("other", 2), event("deck", 3)] : [],
   });
-  const deck = await connect(base);
-  const other = await connect(base);
+  const deck = await connect(base, ["officedex", token]);
+  const other = await connect(base, ["officedex", token]);
   const idle = await connect(base, ["officedex", token]);
-  send(deck.ws, { type: "auth", token });
   subscribe(deck.ws, "deck", 1);
-  send(other.ws, { type: "auth", token });
   subscribe(other.ws, "other");
   await Promise.all([waitForMessages(deck, 1), roundTrip(other.ws)]);
 
@@ -130,16 +126,13 @@ test("accepts the Shell's first-frame handshake and replays only matching events
   assert.equal(deck.messages.length, 4);
 });
 
-test("negotiates only officedex with either a first-frame or a protocol token", { timeout: 5_000 }, async t => {
+test("negotiates only officedex and can subscribe immediately after a successful handshake", { timeout: 5_000 }, async t => {
   const { base } = await setup(t, { readEvents: id => [event(id, 1)] });
-  for (const protocols of [["officedex"], ["officedex", token]]) {
-    const client = await connect(base, protocols);
-    assert.equal(client.ws.protocol, "officedex");
-    if (protocols.length === 1) send(client.ws, { type: "auth", token });
-    subscribe(client.ws, "deck");
-    await waitForMessages(client, 1);
-    assert.deepEqual(client.messages, [stored(event("deck", 1))]);
-  }
+  const client = await connect(base, ["officedex", token]);
+  assert.equal(client.ws.protocol, "officedex");
+  subscribe(client.ws, "deck");
+  await waitForMessages(client, 1);
+  assert.deepEqual(client.messages, [stored(event("deck", 1))]);
 });
 
 test("queues live frames during replay and delivers overlapping persisted events once", { timeout: 5_000 }, async t => {
@@ -331,18 +324,28 @@ test("a failed replay closes the subscription's connection", { timeout: 5_000 },
   assert.deepEqual(messages, []);
 });
 
-test("rejects missing and invalid first-frame authentication without reading events", { timeout: 5_000 }, async t => {
+test("the production gateway returns 401 or 403 before upgrading unauthorized stream requests", { timeout: 5_000 }, async t => {
   let reads = 0;
-  const { base } = await setup(t, { readEvents: () => { reads++; return []; } });
-  for (const protocols of [undefined, ["officedex"]]) {
-    for (const message of [{ type: "auth", token: "incorrect" }, { type: "session.subscribe", sessionId: "deck" }]) {
-      const { ws } = await connect(base, protocols);
-      await expectPolicyClose(ws, message);
-    }
+  const gateway = await startGateway({ token, routes: [], readEvents: () => { reads++; return []; } });
+  t.after(() => gateway.close());
+  const base = `ws://127.0.0.1:${gateway.port}`;
+  const protocols = ["officedex", token];
+  for (const [options, status] of [
+    [{}, 401],
+    [{ protocols: ["officedex"] }, 401],
+    [{ protocols: ["officedex", "b".repeat(64)] }, 403],
+    [{ protocols: [token] }, 403],
+    [{ protocols, origin: "https://other.example" }, 403],
+    [{ protocols, headers: { host: "localhost" } }, 403],
+  ]) {
+    assert.equal(await rejected(base, "/v1/stream", options), status);
   }
-  const { ws } = await connect(base);
-  assert.equal((await once(ws, "close"))[0], 1008);
   assert.equal(reads, 0);
+  const client = await connect(base, protocols);
+  assert.equal(client.ws.protocol, "officedex");
+  subscribe(client.ws, "deck");
+  await roundTrip(client.ws);
+  assert.equal(reads, 1);
 });
 
 test("the reserved workspace subscription receives artifact changes without session replay or dispatch", { timeout: 5_000 }, async t => {
@@ -539,8 +542,8 @@ test("enforces the inbound payload limit and cleans up active clients and the up
   assert.equal((await limited)[0], 1009);
 
   const authenticated = await connect(base, ["officedex", token]);
-  const waiting = await connect(base);
-  const disconnected = [authenticated, waiting].map(({ ws }) => once(ws, "close"));
+  const second = await connect(base, ["officedex", token]);
+  const disconnected = [authenticated, second].map(({ ws }) => once(ws, "close"));
   await close();
   await Promise.all(disconnected);
   await close();
