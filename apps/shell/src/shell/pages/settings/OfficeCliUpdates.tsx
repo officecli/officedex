@@ -10,6 +10,7 @@ export function OfficeCliUpdates({ updates }: { updates: OfficeCliUpdatePort }) 
   const [failed, setFailed] = useState(false);
   const sequence = useRef(0);
   const busy = status?.supported && (status.phase === "checking" || status.phase === "applying");
+  const needsStatus = status === undefined;
 
   useEffect(() => {
     if (request) return;
@@ -17,27 +18,36 @@ export function OfficeCliUpdates({ updates }: { updates: OfficeCliUpdatePort }) 
     const refresh = () => {
       const id = sequence.current;
       void updates.status().then(result => {
-        if (mounted && id === sequence.current) setStatus(result);
+        if (mounted && id === sequence.current) {
+          setStatus(result);
+          setFailed(false);
+        }
       }).catch(() => {
         if (mounted && id === sequence.current) setFailed(true);
       });
     };
-    if (!status || busy) refresh();
+    if (needsStatus || busy) refresh();
     const timer = busy ? setInterval(refresh, 1_000) : undefined;
     return () => {
       mounted = false;
       clearInterval(timer);
     };
-  }, [busy, request, status === undefined, updates]);
+  }, [busy, needsStatus, request, updates]);
 
   async function act(action: "check" | "apply" | "cancel") {
+    let execute: () => Promise<OfficeCliUpdateStatus>;
+    if (action === "apply") {
+      const version = status?.supported ? status.latestVersion : undefined;
+      if (!version) return;
+      execute = () => updates.apply(version);
+    } else {
+      execute = updates[action];
+    }
     const id = ++sequence.current;
     setRequest(action);
     setFailed(false);
     try {
-      const result = action === "apply" && status?.supported && status.latestVersion
-        ? await updates.apply(status.latestVersion)
-        : await updates[action === "cancel" ? "cancel" : "check"]();
+      const result = await execute();
       if (id === sequence.current) setStatus(result);
     } catch {
       if (id === sequence.current) setFailed(true);

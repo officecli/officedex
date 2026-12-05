@@ -29,7 +29,7 @@ export function createOfficeCliUpdateRoutes(channel, { supported }) {
     const id = randomUUID();
     return new Promise((resolve, reject) => {
       // Cancel waits for the installer to exit and release its temporary files.
-      const timeout = action === "apply" ? 195_000 : 55_000;
+      const timeout = action === "apply" || action === "cancel" ? 195_000 : 55_000;
       const timer = setTimeout(() => finish(unavailable()), timeout);
       timer.unref();
       function finish(error, value) {

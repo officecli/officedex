@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { EventEmitter, once } from "node:events";
 import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -322,4 +323,49 @@ test("the authenticated production Host routes drive the independent Desktop upd
     supported: true, phase: "updated", version: "1.2.4", commit: "bbbbbbb", source: "managed",
   });
   assert.equal(JSON.parse(await readFile(pointer, "utf8")).version, "1.2.4");
+});
+
+test("a replacement Host waits for the previous updater operation to stop", async t => {
+  class Channel extends EventEmitter {
+    connected = true;
+    send(message) { this.emit("reply", message); }
+    request(action) {
+      const reply = once(this, "reply");
+      this.emit("message", { type: "host:officecli-update", id: action, action });
+      return reply;
+    }
+  }
+  const first = new Channel();
+  const next = new Channel();
+  const events = [];
+  let entered;
+  let cleanup;
+  const started = new Promise(resolve => { entered = resolve; });
+  const release = new Promise(resolve => { cleanup = resolve; });
+  const updater = {
+    async status() {
+      events.push("status");
+      return { version: "1.2.3", source: "bundled" };
+    },
+    async check({ signal }) {
+      entered();
+      await once(signal, "abort");
+      await release;
+      events.push("cleanup");
+      signal.throwIfAborted();
+    },
+  };
+  const closeFirst = attachOfficeCliUpdateChannel(first, updater);
+  t.after(async () => { cleanup(); await closeFirst(); });
+  void first.request("check");
+  await started;
+  first.connected = false;
+  first.emit("disconnect");
+  const closeNext = attachOfficeCliUpdateChannel(next, updater, closeFirst());
+  t.after(closeNext);
+  const status = next.request("status");
+  assert.deepEqual(events, []);
+  cleanup();
+  assert.equal((await status)[0].value.phase, "idle");
+  assert.deepEqual(events, ["cleanup", "status"]);
 });

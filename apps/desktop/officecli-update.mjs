@@ -49,14 +49,18 @@ function runUpgrade(binary, options) {
       catch (error) { if (error.code !== "ESRCH") child.kill(signal); }
     };
     const abort = () => {
-      if (!child.pid) return;
+      if (!child.pid || killTimer) return;
       kill("SIGTERM");
       killTimer = setTimeout(() => kill("SIGKILL"), 1000).unref();
     };
+    const abortOnSpawn = () => { if (options.signal.aborted) abort(); };
     options.signal.addEventListener("abort", abort, { once: true });
+    child.once("spawn", abortOnSpawn);
+    abortOnSpawn();
     child.once("error", reject);
     child.once("close", code => {
       options.signal.removeEventListener("abort", abort);
+      child.off("spawn", abortOnSpawn);
       clearTimeout(killTimer);
       if (options.signal.aborted) {
         if (child.pid) kill("SIGKILL");
@@ -314,7 +318,7 @@ export function createOfficeCliUpdater({ userData, resourcesPath, platform = pro
   };
 }
 
-export function attachOfficeCliUpdateChannel(child, updater) {
+export function attachOfficeCliUpdateChannel(child, updater, previous = Promise.resolve()) {
   let snapshot;
   let active;
   let closed = false;
@@ -325,7 +329,13 @@ export function attachOfficeCliUpdateChannel(child, updater) {
   }
 
   async function request(action, version) {
-    if (action === "status") return snapshot ?? project(await updater.status(), "idle");
+    if (action === "status") {
+      if (!snapshot) {
+        const initial = project(await updater.status(), "idle");
+        snapshot ??= initial;
+      }
+      return snapshot;
+    }
     if (action === "cancel") {
       active?.controller.abort();
       return active ? await active.done : snapshot ?? project(await updater.status(), "idle");
@@ -358,7 +368,11 @@ export function attachOfficeCliUpdateChannel(child, updater) {
     if (message?.type !== "host:officecli-update" || typeof message.id !== "string" ||
         !["status", "check", "apply", "cancel"].includes(message.action)) return;
     let response;
-    try { response = { ok: true, value: await request(message.action, message.version) }; }
+    try {
+      await previous;
+      if (closed || !child.connected) return;
+      response = { ok: true, value: await request(message.action, message.version) };
+    }
     catch { response = { ok: false }; }
     if (child.connected) child.send({ type: "desktop:officecli-update", id: message.id, ...response }, () => {});
   }
@@ -367,7 +381,7 @@ export function attachOfficeCliUpdateChannel(child, updater) {
     closed = true;
     child.off("message", receive).off("disconnect", close);
     active?.controller.abort();
-    await active?.done;
+    await Promise.all([previous, active?.done]);
   }
 
   child.on("message", receive).once("disconnect", close);

@@ -100,7 +100,10 @@ async function start() {
       const launched = supervisor.launchHost(entry, bootstrap, process.execPath, {
         officeCliUserData: officeCliUpdater?.hostEnv.OFFICEDEX_PACKAGED_OFFICECLI_USER_DATA,
       });
-      if (officeCliUpdater) closeOfficeCliUpdates = attachOfficeCliUpdateChannel(launched.child, officeCliUpdater);
+      if (officeCliUpdater) {
+        const previous = closeOfficeCliUpdates?.();
+        closeOfficeCliUpdates = attachOfficeCliUpdateChannel(launched.child, officeCliUpdater, previous);
+      }
       attachmentSource.attach(launched.child);
       attachTemplateReader(launched.child, dataDir, service);
       nativeFiles = attachNativeFileGrants(launched.child, async () => {
