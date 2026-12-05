@@ -7,7 +7,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { version } from "./fetch-offline-kit.mjs";
+import { kitVersion as version } from "./stage-v2-resources.mjs";
 import { fakePortableExecutable } from "./pe-executable.mjs";
 import { stageV2Resources } from "./stage-v2-resources.mjs";
 

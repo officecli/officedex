@@ -1,11 +1,12 @@
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
-import { mkdir, mkdtemp } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { stageApp } from "./pack-v2-app.mjs";
 import { stageV2Resources } from "./stage-v2-resources.mjs";
+import { tmpdir } from "node:os";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const tools = createRequire(new URL("./v2-packaging/package.json", import.meta.url));
@@ -38,6 +39,20 @@ run(process.execPath, [join(vite, "bin/vite.js"), "build",
 await stageApp(app, { version, platform: process.platform, arch: values.arch });
 await stageV2Resources({ out: resources, platform: process.platform, arch: values.arch,
   kit: values.kit, editor: values.editor, officecli: values.officecli, presentation: values.presentation });
+if (values.arch === process.arch) {
+  const cliHome = await mkdtemp(join(tmpdir(), "officedex-v2-cli-release-"));
+  try {
+    const binary = join(resources, "officecli", process.platform === "win32" ? "officecli.exe" : "officecli");
+    const request = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "capabilities/get", params: {} });
+    const probe = spawnSync(binary, ["agent-bridge"], { encoding: "utf8", timeout: 15000,
+      env: { ...process.env, OFFICECLI_HOME: cliHome }, input: `Content-Length: ${Buffer.byteLength(request)}\r\n\r\n${request}` });
+    const response = probe.stdout?.split("\r\n\r\n")[1];
+    const svg = response && JSON.parse(response).result?.pptx_svg_design;
+    if (probe.status !== 0 || svg?.v1 !== true || svg.contract !== "svg-design/v1") {
+      throw new Error("The bundled OfficeCLI must support svg-design/v1");
+    }
+  } finally { await rm(cliHome, { recursive: true, force: true }); }
+}
 run(process.execPath, [tools.resolve("electron-builder/cli.js"), "--projectDir", app,
   "--config", join(root, "apps/desktop/electron-builder.config.cjs"), process.platform === "darwin" ? "--mac" : "--win",
   ...(values.dir ? ["dir"] : []), `--${values.arch}`, "--publish", "never", "-c.electronVersion=44.12.0",

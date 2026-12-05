@@ -49,12 +49,15 @@ export class HostSupervisor {
     return new KitClient(this.#launch(binary, ["serve", "--work", workDir], { stdio }));
   }
 
-  launchHost(entry, bootstrap, executable = process.execPath) {
+  launchHost(entry, bootstrap, executable = process.execPath, { officeCliUserData } = {}) {
+    const env = { ...process.env, ELECTRON_RUN_AS_NODE: "1" };
+    delete env.OFFICEDEX_PACKAGED_OFFICECLI_USER_DATA;
+    if (officeCliUserData !== undefined) env.OFFICEDEX_PACKAGED_OFFICECLI_USER_DATA = officeCliUserData;
     const child = this.#launch(executable, [entry], { stdio: ["ignore", "ignore", "ignore", "ipc"],
-      env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" } });
+      env });
     const ready = new Promise((resolve, reject) => {
       child.once("error", reject);
-      child.send(bootstrap, error => error ? reject(error) : resolve());
+      child.send({ ...bootstrap, officeCliUpdates: officeCliUserData !== undefined }, error => error ? reject(error) : resolve());
     });
     return { child, bootstrapSent: ready, stop: this.#children.get(child) };
   }

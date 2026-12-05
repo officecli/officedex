@@ -821,6 +821,7 @@ export interface UiPort {
   preferences: import("@officedex/contracts/services").PreferencesPort;
   support: import("@officedex/contracts/services").SupportPort;
   update: import("@officedex/contracts/services").UpdatePort;
+  officeCliUpdates?: import("../services/hostOfficeCliUpdates").OfficeCliUpdatePort;
   setup: import("@officedex/contracts/services").SetupPort;
   account: import("@officedex/contracts/services").AccountPort;
   pptxTemplates?: PptxTemplatePort;

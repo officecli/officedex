@@ -42,6 +42,7 @@ import {
 } from "./settings/dialogs";
 import { Row, Select, Toggle } from "./settings/kit";
 import { McpSettings } from "./settings/McpSettings";
+import { OfficeCliUpdates } from "./settings/OfficeCliUpdates";
 
 const LICENSE_URL = "https://github.com/officecli/officedex/blob/main/LICENSE";
 
@@ -877,7 +878,7 @@ function AboutBody({
   appUpdate,
 }: Parameters<typeof About>[0] & { appUpdate: UseAppUpdateValue }) {
   const t = useT();
-  const { system, update: versionService } = usePort();
+  const { system, update: versionService, officeCliUpdates } = usePort();
   const { dispatch } = useShell();
   const composer = useComposerSettings();
   const [version, setVersion] = useState("");
@@ -965,6 +966,7 @@ function AboutBody({
           {t("dx.settings.checkUpdates")}
         </button>
       </Row>
+      {officeCliUpdates && <OfficeCliUpdates updates={officeCliUpdates} />}
       <Row title={t("dx.settings.activity")} desc={t("dx.settings.activityDesc")}>
         <button type="button" className="dx-btn" data-act="activity" onClick={() => openActivity(t)}>
           {t("dx.settings.activity")}

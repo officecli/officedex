@@ -4,7 +4,7 @@ import { createReadStream } from "node:fs";
 import { chmod, copyFile, lstat, mkdir, mkdtemp, open, readdir, readFile, realpath, rename, rm } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { version as kitVersion } from "./fetch-offline-kit.mjs";
+export const kitVersion = "0.3.0-rc.22";
 import { assertPortableExecutable } from "./pe-executable.mjs";
 import { machoArchitectures, PRESENTATION_PRUNE } from "./stage-presentation-runtime.mjs";
 import { MAX_RELATIVE_PATH } from "./verify-packaged-runtime.mjs";

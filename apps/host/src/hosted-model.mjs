@@ -1,5 +1,5 @@
-import { randomUUID } from "node:crypto";
-import { constants, accessSync, statSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { constants, accessSync, lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -116,19 +116,57 @@ function hostedModel({ binary, configPath, licenseStatePath, baseUrl, cliEnv, fe
   };
 }
 
-export function resolveHostOfficeCli(env) {
-  const bundle = path.resolve(path.dirname(process.execPath), "../Resources");
-  const packaged = process.platform === "darwin" &&
+const engineHashes = new Map();
+
+function engineDigest(binary) {
+  const entry = lstatSync(binary, { bigint: true });
+  if (!entry.isFile() || entry.nlink !== 1n || entry.size < 1n || entry.size > 160n * 1024n * 1024n) throw new Error();
+  const identity = `${entry.dev}:${entry.ino}:${entry.size}:${entry.mtimeNs}:${entry.ctimeNs}`;
+  const cached = engineHashes.get(binary);
+  if (cached?.identity === identity) return cached.sha256;
+  const sha256 = createHash("sha256").update(readFileSync(binary)).digest("hex");
+  if (engineHashes.size >= 8) engineHashes.delete(engineHashes.keys().next().value);
+  engineHashes.set(binary, { identity, sha256 });
+  return sha256;
+}
+
+function managedOfficeCli(userData, bundled, platform, arch) {
+  if (!path.isAbsolute(userData ?? "")) return bundled;
+  try {
+    const root = path.join(realpathSync(userData), "v2", "officecli");
+    if (realpathSync(root) !== root) return bundled;
+    const pointer = path.join(root, "current.json");
+    const info = lstatSync(pointer);
+    if (!info.isFile() || info.nlink !== 1 || info.size > 4096) return bundled;
+    const record = JSON.parse(readFileSync(pointer, "utf8"));
+    if (record.format !== 1 || record.platform !== platform || record.arch !== arch ||
+        !/^[a-f\d]{64}$/.test(record.sha256) || engineDigest(bundled) !== record.bundledSha256) return bundled;
+    const directory = path.join(root, record.sha256);
+    if (!lstatSync(directory).isDirectory()) return bundled;
+    const binary = path.join(directory, path.basename(bundled));
+    accessSync(binary, constants.X_OK);
+    if (engineDigest(binary) === record.sha256) return binary;
+  } catch { /* A damaged user-data runtime must not prevent launching the bundled engine. */ }
+  return bundled;
+}
+
+export function resolveHostOfficeCli(env, { platform = process.platform, arch = process.arch, execPath = process.execPath } = {}) {
+  const windows = platform === "win32";
+  const bundle = path.resolve(path.dirname(execPath), windows ? "resources" : "../Resources");
+  const packaged = (platform === "darwin" &&
     path.basename(path.dirname(bundle)).toLowerCase() === "contents" &&
-    path.basename(path.dirname(path.dirname(bundle))).toLowerCase() === "officedex.app";
+    path.basename(path.dirname(path.dirname(bundle))).toLowerCase() === "officedex.app") ||
+    (windows && path.basename(execPath).toLowerCase() === "officedex.exe");
   const isolatedHome = packaged ? undefined : env.OFFICEDEX_DEV_OFFICECLI_HOME;
   const devBinary = packaged ? undefined : env.OFFICEDEX_DEV_OFFICECLI_BINARY;
   if ((isolatedHome && !path.isAbsolute(isolatedHome)) ||
       (devBinary && (!path.isAbsolute(devBinary) || !isolatedHome))) {
     throw new Error("A development OfficeCLI binary requires absolute binary and isolated home paths.");
   }
-  const binary = packaged ? path.join(bundle, "officecli", "officecli") : devBinary ||
-    fileURLToPath(new URL("../../../build/officecli/officecli", import.meta.url));
+  const name = windows ? "officecli.exe" : "officecli";
+  const binary = packaged ? managedOfficeCli(env.OFFICEDEX_PACKAGED_OFFICECLI_USER_DATA,
+    path.join(bundle, "officecli", name), platform, arch) : devBinary ||
+    fileURLToPath(new URL(`../../../build/officecli/${name}`, import.meta.url));
   try {
     accessSync(binary, constants.X_OK);
     if (!statSync(binary).isFile()) throw new Error();
@@ -136,9 +174,9 @@ export function resolveHostOfficeCli(env) {
     throw new Error("OfficeCLI is not installed with this build.");
   }
   const home = isolatedHome || homedir();
-  const configRoot = process.platform === "darwin"
+  const configRoot = platform === "darwin"
     ? path.join(home, "Library", "Application Support")
-    : path.join(home, ".config");
+    : windows && !isolatedHome ? env.APPDATA || path.join(home, "AppData", "Roaming") : path.join(home, ".config");
   const dev = isolatedHome && env.OFFICE_CLI_PROFILE?.trim().toLowerCase() === "dev";
   const configPath = dev ? path.join(home, ".config", "officecli-dev", "config.json") :
     path.join(configRoot, "officecli", "config.json");
@@ -154,8 +192,14 @@ export function resolveHostOfficeCli(env) {
 
 export function createHostModel(env = process.env, fetch = globalThis.fetch) {
   let runtime;
+  let identity;
   return async request => {
-    runtime ??= hostedModel({ ...resolveHostOfficeCli(env), fetch });
+    const location = resolveHostOfficeCli(env);
+    const nextIdentity = JSON.stringify([location.binary, location.configPath, location.licenseStatePath, location.baseUrl]);
+    if (nextIdentity !== identity) {
+      runtime = hostedModel({ ...location, fetch });
+      identity = nextIdentity;
+    }
     return runtime(request);
   };
 }

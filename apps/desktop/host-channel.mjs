@@ -13,12 +13,32 @@ export function protectSecret(storage, method, value) {
   throw new Error("Unknown credential operation");
 }
 
-export async function connectHost(supervisor, entry, userData, storage, onExit, { currentVersion } = {}) {
+export function attachUpdateChannel(child, updates) {
+  async function onMessage(message) {
+    if (!child.connected || message?.type !== "host:update" || typeof message.id !== "string" ||
+        !["status", "download", "cancel", "install"].includes(message.action)) return;
+    let result;
+    try {
+      result = { ok: true, value: await updates.request(message.action, message.authorization) };
+    } catch {
+      result = { ok: false };
+    }
+    if (child.connected) child.send({ type: "desktop:update", id: message.id, ...result }, () => {});
+  }
+  child.on("message", onMessage);
+  child.once("disconnect", () => {
+    child.off("message", onMessage);
+    updates.close();
+  });
+}
+
+export async function connectHost(supervisor, entry, userData, storage, onExit, { currentVersion, updates } = {}) {
   const token = randomBytes(32).toString("hex");
   const credentials = createCredentialStore(userData, storage);
   const { child, bootstrapSent, stop } = supervisor.launchHost(entry, {
-    type: "host:bootstrap", HOST_AUTH_TOKEN: token, userData, currentVersion,
+    type: "host:bootstrap", HOST_AUTH_TOKEN: token, userData, currentVersion, nativeUpdates: Boolean(updates),
   });
+  if (updates) attachUpdateChannel(child, updates);
   if (onExit) child.once("exit", onExit);
   const ready = new Promise((resolve, reject) => {
     const timer = setTimeout(() => finish(new Error("Host startup timed out")), 30000);

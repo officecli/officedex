@@ -19,8 +19,8 @@ const assetFiles = [
 ];
 
 const require = createRequire(import.meta.url);
+const packaging = createRequire(new URL("./v2-packaging/package.json", import.meta.url));
 function bundler() {
-  const packaging = createRequire(new URL("./v2-packaging/package.json", import.meta.url));
   try { return packaging("esbuild").build; }
   catch (error) {
     if (error.code !== "MODULE_NOT_FOUND") throw error;
@@ -115,6 +115,7 @@ async function stageModules(directory) {
       plugins: [{
         name: "officedex-app-layout",
         setup(context) {
+          context.onResolve({ filter: /^electron-updater$/ }, () => ({ path: packaging.resolve("electron-updater") }));
           context.onResolve({ filter: /^node:url$/ }, args => {
             if (args.importer === join(root, fsWorker)) return { namespace: "unpacked-url", path: "node:url" };
           });
@@ -164,6 +165,9 @@ async function writeDependencyNotices(directory, inputs) {
           for (const name of names.sort()) {
             const file = join(path, name);
             if ((await exists(file))?.isFile()) notices.push(`${name}\n${(await readFile(file, "utf8")).trim()}`);
+          }
+          if (!notices.length && name === "lazy-val" && version === "1.0.5" && license === "MIT") {
+            notices.push(await readFile(new URL("./v2-packaging/lazy-val-LICENSE.txt", import.meta.url), "utf8"));
           }
           if (!notices.length) throw new Error(`Missing license notice for bundled dependency ${display}.`);
           licenses.set(display, notices.join("\n\n"));

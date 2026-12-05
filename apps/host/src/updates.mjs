@@ -12,6 +12,49 @@ const manifestLimit = 1024 * 1024;
 const signatureLimit = 4096;
 const cacheLimit = 2 * manifestLimit;
 const versions = /^v?\d+\.\d+\.\d+(?:[-+][\w.+-]+)?$/;
+const updateRoutes = new Map([
+  ["/v1/update/status", "status"], ["/v1/update/check", "check"], ["/v1/update/download", "download"],
+  ["/v1/update/install", "install"], ["/v1/update/cancel", "cancel"],
+]);
+
+export function createUpdateClient(channel, { timeout = 5_000, installTimeout = 75_000 } = {}) {
+  const pending = new Map();
+  const unavailable = () => new Error("Desktop update service unavailable");
+  let closed = false;
+  function receive(message) {
+    if (message?.type !== "desktop:update") return;
+    pending.get(message.id)?.(message.ok === true ? null : unavailable(), message.value);
+  }
+  function close() {
+    closed = true;
+    channel.off("message", receive).off("disconnect", close);
+    for (const finish of pending.values()) finish(unavailable());
+  }
+  channel.on("message", receive).once("disconnect", close);
+  return {
+    close,
+    async request(action, authorization) {
+      if (closed || !channel.connected || pending.size >= 16) throw unavailable();
+      const id = randomUUID();
+      return await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => finish(unavailable()), action === "install" ? installTimeout : timeout);
+        timer.unref();
+        function finish(error, value) {
+          if (!pending.delete(id)) return;
+          clearTimeout(timer);
+          if (error) reject(error);
+          else resolve(value);
+        }
+        pending.set(id, finish);
+        try {
+          channel.send({ type: "host:update", id, action, authorization }, error => {
+            if (error) finish(unavailable());
+          });
+        } catch { finish(unavailable()); }
+      });
+    },
+  };
+}
 
 function decodeBase64(value) {
   if (typeof value !== "string") throw new Error("Invalid base64");
@@ -54,6 +97,15 @@ function compareVersions(left, right) {
     if (a[i] !== b[i]) return a[i] > b[i] ? 1 : -1;
   }
   return 0;
+}
+
+function installerAsset(value) {
+  if (typeof value?.url !== "string" || typeof value.sha256 !== "string" ||
+      !/^[a-f\d]{64}$/i.test(value.sha256) || !Number.isSafeInteger(value.size) || value.size <= 0) return;
+  const url = URL.parse(value.url);
+  if (url?.protocol === "https:" && !url.username && !url.password && !url.hash) {
+    return { url: url.href, sha256: value.sha256, size: value.size };
+  }
 }
 
 async function readBounded(path, limit) {
@@ -107,12 +159,15 @@ async function ensureDirectory(path, create) {
 }
 
 export function createUpdates(userData, { currentVersion, channel: bakedChannel = "stable",
-  publicKey = releaseUpdateKey, fetch = globalThis.fetch } = {}) {
+  publicKey = releaseUpdateKey, fetch = globalThis.fetch, desktop, platform = process.platform, arch = process.arch,
+  manifestOverride = process.env.OFFICEDEX_UPDATE_MANIFEST_URL } = {}) {
   const verifyManifest = manifestVerifier(publicKey);
   const versioned = join(userData, "v2");
   const directory = join(versioned, "updates");
   let state;
   let checking;
+  let installing = false;
+  const assetKey = `${platform === "win32" ? "windows" : platform}-${arch === "x64" ? "amd64" : arch}`;
 
   async function initialize() {
     const settings = await readBounded(join(userData, "settings.json"), manifestLimit)
@@ -120,23 +175,30 @@ export function createUpdates(userData, { currentVersion, channel: bakedChannel 
     const preferred = settings?.updateChannel;
     const channel = preferred === "stable" || preferred === "beta" ? preferred : bakedChannel;
     if (!Object.hasOwn(updateManifestUrls, channel)) throw new Error("Invalid update channel");
-    const manifestUrl = updateManifestUrls[channel];
+    const override = currentVersion === "dev" ? "" : manifestOverride?.trim();
+    const manifestUrl = URL.parse(override || updateManifestUrls[channel]);
+    if (manifestUrl?.protocol !== "https:" || manifestUrl.username || manifestUrl.password || manifestUrl.hash) {
+      throw new Error("Invalid update manifest URL");
+    }
+    const manifestAddress = manifestUrl.href;
+    const signatureUrl = new URL(manifestUrl);
+    signatureUrl.pathname += ".sig";
     const cachePath = join(directory, `${channel}.json`);
     if (currentVersion !== "dev" && await ensureDirectory(versioned, false) && await ensureDirectory(directory, false)) {
       try {
         const bytes = await readBounded(cachePath, cacheLimit);
         if (bytes) {
           const saved = JSON.parse(bytes.toString("utf8"));
-          if (saved.manifestUrl !== manifestUrl) throw new Error("Unexpected cached update channel");
+          if (saved.manifestUrl !== manifestAddress) throw new Error("Unexpected cached update feed");
           const release = verifyManifest(decodeBase64(saved.manifest), decodeBase64(saved.signature));
-          return { cachePath, channel, manifestUrl, release,
+          return { cachePath, channel, manifestUrl: manifestAddress, signatureUrl: signatureUrl.href, release,
             checkedAt: typeof saved.checkedAt === "string" ? saved.checkedAt : null };
         }
       } catch {
         // A bad snapshot cannot answer status. Try the configured signed feed.
       }
     }
-    return { cachePath, channel, manifestUrl };
+    return { cachePath, channel, manifestUrl: manifestAddress, signatureUrl: signatureUrl.href };
   }
 
   async function save(cachePath, snapshot) {
@@ -156,7 +218,7 @@ export function createUpdates(userData, { currentVersion, channel: bakedChannel 
         const signal = AbortSignal.timeout(15_000);
         const [body, signature] = await Promise.all([
           readFeed(fetch, current.manifestUrl, manifestLimit, signal),
-          readFeed(fetch, current.manifestUrl + ".sig", signatureLimit, signal),
+          readFeed(fetch, current.signatureUrl, signatureLimit, signal),
         ]);
         const release = verifyManifest(body, signature);
         if (current.release && compareVersions(release.version, current.release.version) < 0) {
@@ -177,28 +239,59 @@ export function createUpdates(userData, { currentVersion, channel: bakedChannel 
 
   return {
     async route({ method, pathname }) {
-      if (pathname !== "/v1/update/status" && pathname !== "/v1/update/check") return;
-      const check = pathname === "/v1/update/check";
-      if (method !== (check ? "POST" : "GET")) return { status: 405 };
+      const action = updateRoutes.get(pathname);
+      if (!action) return;
+      if (method !== (action === "status" ? "GET" : "POST")) return { status: 405 };
       if (typeof currentVersion !== "string" || (currentVersion !== "dev" && !versions.test(currentVersion))) {
         return { status: 503 };
       }
-      const current = await (state ??= initialize());
+      const readsStatus = action === "status" || action === "check";
+      const hasInstaller = currentVersion !== "dev" && desktop;
+      if (!readsStatus && !hasInstaller) return;
+      if (action === "cancel") {
+        try { await desktop.request("cancel"); return { status: 204 }; }
+        catch { return { status: 503 }; }
+      }
+      const current = await (state ??= initialize()).catch(() => undefined);
+      if (!current) return { status: 503 };
       // 1.x development builds use the "dev" sentinel and never poll release channels.
       if (currentVersion === "dev") {
-        if (check) current.checkedAt = new Date().toISOString();
-      } else if (check || !current.release) {
+        if (action === "check") current.checkedAt = new Date().toISOString();
+      } else if (!installing && (action === "check" || !current.release)) {
         await refresh(current);
+      } else if (!readsStatus && checking) {
+        await checking;
       }
       if (currentVersion !== "dev" && !current.release) return { status: 503 };
       const release = current.release;
       const available = Boolean(release && compareVersions(release.version, currentVersion) > 0);
       const mandatory = available && (release.mandatory || Boolean(release.minSupportedVersion &&
         compareVersions(currentVersion, release.minSupportedVersion) < 0));
+      const asset = available && installerAsset(release.assets?.[assetKey]);
+      const authorization = asset && {
+        channel: current.channel, manifestUrl: current.manifestUrl, version: release.version, asset,
+      };
+      if (!readsStatus) {
+        if (!authorization || installing) return { status: 409 };
+        if (action === "install") installing = true;
+        try { await desktop.request(action, authorization); return { status: 204 }; }
+        catch { return { status: 503 }; }
+        finally { if (action === "install") installing = false; }
+      }
+      let progress;
+      if (hasInstaller && authorization) {
+        try { progress = await desktop.request("status", authorization); }
+        catch { progress = { lastError: "Desktop update service unavailable" }; }
+      } else if (hasInstaller && available) {
+        progress = { lastError: "No verified installer is available for this platform" };
+      }
       return { status: 200, body: {
         currentVersion, latestVersion: release?.version ?? null, updateAvailable: available, mandatory,
-        downloading: false, downloadedPath: null, lastCheckedAt: current.checkedAt ?? null,
-        lastError: current.error ?? null, notes: release?.notes ?? "", release: available ? release : null,
+        downloading: progress?.downloading ?? false, downloadedPath: progress?.downloadedPath ?? null,
+        ...(progress?.downloading ? { bytesDone: progress.bytesDone, bytesTotal: progress.bytesTotal } : {}),
+        lastCheckedAt: current.checkedAt ?? null,
+        lastError: progress?.lastError ?? (progress?.downloading || progress?.downloadedPath ? null : current.error ?? null),
+        notes: release?.notes ?? "", release: available ? release : null,
         updateChannel: current.channel, manifestUrl: current.manifestUrl,
       } };
     },

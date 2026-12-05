@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, Menu, safeStorage, session, ipcMain, MessageChannelMain } from "electron";
+import { app, autoUpdater, BrowserWindow, dialog, Menu, safeStorage, session, ipcMain, MessageChannelMain } from "electron";
 import { copyFile, mkdtemp, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
@@ -6,6 +6,8 @@ import { fileURLToPath } from "node:url";
 import { HostSupervisor } from "./host-supervisor.mjs";
 import { documentPath } from "./activation.mjs";
 import { connectHost } from "./host-channel.mjs";
+import { createUpdateChannel } from "./update-channel.mjs";
+import { attachOfficeCliUpdateChannel, createOfficeCliUpdater } from "./officecli-update.mjs";
 import { attachNativeFileGrants } from "./native-file-grants.mjs";
 import { assetFilters, createNativeAssets, imageTypes, readImageBytes } from "./native-assets.mjs";
 import { attachTemplateReader } from "./template-reader.mjs";
@@ -52,10 +54,14 @@ app.on("open-url", (event, url) => { event.preventDefault(); activate([url]); })
 app.on("second-instance", (_event, argv, cwd) => activate(argv, cwd));
 app.on("activate", () => focusWindow?.());
 let exiting = false;
+let closeOfficeCliUpdates;
 app.on("before-quit", event => {
   if (exiting) return;
   event.preventDefault();
-  service.close().finally(() => supervisor.close()).then(() => { exiting = true; app.quit(); }).catch(error => {
+  Promise.all([service.close(), closeOfficeCliUpdates?.()]).finally(() => supervisor.close()).then(() => {
+    exiting = true;
+    app.quit();
+  }).catch(error => {
     console.error("Desktop shutdown failed", error.message);
     app.exit(1);
   });
@@ -86,9 +92,15 @@ async function start() {
   const ports = new Map();
   const openingAttachments = new Map();
   const attachmentSource = attachmentSourceGuard(docs, id => ports.get(id), openingAttachments);
+  const officeCliUpdater = app.isPackaged && ["darwin", "win32"].includes(process.platform) &&
+    ["arm64", "x64"].includes(process.arch)
+    ? createOfficeCliUpdater({ userData: dataDir, resourcesPath: process.resourcesPath }) : undefined;
   const hostLauncher = {
-    launchHost(...args) {
-      const launched = supervisor.launchHost(...args);
+    launchHost(entry, bootstrap) {
+      const launched = supervisor.launchHost(entry, bootstrap, process.execPath, {
+        officeCliUserData: officeCliUpdater?.hostEnv.OFFICEDEX_PACKAGED_OFFICECLI_USER_DATA,
+      });
+      if (officeCliUpdater) closeOfficeCliUpdates = attachOfficeCliUpdateChannel(launched.child, officeCliUpdater);
       attachmentSource.attach(launched.child);
       attachTemplateReader(launched.child, dataDir, service);
       nativeFiles = attachNativeFileGrants(launched.child, async () => {
@@ -99,9 +111,13 @@ async function start() {
     },
   };
   let hostExited = false;
+  const updates = app.isPackaged && ["darwin", "win32"].includes(process.platform) ? createUpdateChannel({
+    async loadUpdater() { return (await import("electron-updater")).default.autoUpdater; },
+    nativeUpdater: autoUpdater,
+  }) : undefined;
   const connection = probe ? undefined : await connectHost(hostLauncher, hostEntry, dataDir, safeStorage, () => {
     hostExited = true;
-  }, { currentVersion: app.isPackaged ? app.getVersion() : "dev" });
+  }, { currentVersion: app.isPackaged ? app.getVersion() : "dev", updates });
   if (app.isPackaged) app.setAsDefaultProtocolClient("officedex");
   async function openFile(file) {
     file = await realpath(file);

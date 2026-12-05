@@ -12,6 +12,7 @@ import { createSettingsService } from "../../services/settings";
 import { createHostDesktopServices } from "../../services/hostDesktopServices";
 import { createHostAccount } from "../../services/hostAccount";
 import { createHostUpdate } from "../../services/hostUpdate";
+import { createHostOfficeCliUpdates } from "../../services/hostOfficeCliUpdates";
 import { withHostSessions } from "../../services/hostSessions";
 
 /**
@@ -59,6 +60,7 @@ export function createShellPort(): UiPort {
       setup: { ...desktop.setup, takeNativeOpenFiles: host.takeOpenFiles ?? desktop.setup.takeNativeOpenFiles },
       account: createHostAccount(request, desktop.system),
       update: createHostUpdate(request),
+      officeCliUpdates: createHostOfficeCliUpdates(request),
       models: createHostModels(request, preferences),
       mcp: createHostMcp(request),
       settings: createSettingsService({ getSettings: preferences.read }),

@@ -16,7 +16,8 @@ import { createTemplates } from "./src/templates.mjs";
 import { createFileGrants } from "./src/file-grants.mjs";
 import { createHostModel } from "./src/hosted-model.mjs";
 import { createProviderSettings } from "./src/provider-settings.mjs";
-import { createUpdates } from "./src/updates.mjs";
+import { createUpdateClient, createUpdates } from "./src/updates.mjs";
+import { createOfficeCliUpdateRoutes } from "./src/officecli-updates.mjs";
 import { createGeneration, createHostGenerationRunner, createTemplateLearner } from "./src/generation.mjs";
 
 let gateway;
@@ -52,7 +53,11 @@ process.once("message", async boot => {
       learnTemplate: createTemplateLearner({ openRunner }),
     });
     resources.push(templates);
-    const updates = createUpdates(boot.userData, { currentVersion: boot.currentVersion });
+    const desktopUpdates = boot.nativeUpdates === true ? createUpdateClient(process) : undefined;
+    if (desktopUpdates) resources.push(desktopUpdates);
+    const updates = createUpdates(boot.userData, { currentVersion: boot.currentVersion, desktop: desktopUpdates });
+    const officeCliUpdates = createOfficeCliUpdateRoutes(process, { supported: boot.officeCliUpdates === true });
+    resources.push(officeCliUpdates);
     const mcpServers = createMcpServers(boot.userData, { createClient: createMcpClient });
     resources.push(mcpServers);
     const publish = message => gateway.publish(message);
@@ -82,7 +87,7 @@ process.once("message", async boot => {
     resources.push(sessions);
     if (closing) return;
     gateway = await startGateway({ token: boot.HOST_AUTH_TOKEN,
-      routes: [library, templates, sessions, updates, settings, mcpServers].map(service => request => service.route(request)),
+      routes: [library, templates, sessions, updates, officeCliUpdates, settings, mcpServers].map(service => request => service.route(request)),
       readEvents: sessions.readEvents, onToolResult: sessions.receiveToolResult });
     if (closing) { await gateway.close(); return; }
     process.send({ type: "host:ready", port: gateway.port });
