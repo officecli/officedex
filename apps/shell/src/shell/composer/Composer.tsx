@@ -8,7 +8,7 @@ import { useCanvas } from "../canvas/CanvasContext";
 import { useCanvasSelection, selectionForFile } from "../canvas/SelectionContext";
 import type { PptxTemplateAssetSummary } from "../../shared/pptxTemplates";
 import type { Attachment, FileType, Mention, SendInput } from "../../shared/uiPort";
-import { hostEditorSessions, hostMediaTextOnly, isWorkbookImageName } from "../../services/hostSessions";
+import { canUseImageBase, hostEditorSessions, hostMediaTextOnly, isWorkbookImageName } from "../../services/hostSessions";
 import { FileIcon, Icon, extensionOf } from "../kit/Icon";
 import { openConfirmDialog } from "../kit/dialogs";
 import { notice, openMenu } from "../kit/layers";
@@ -779,7 +779,8 @@ export function Composer({ placement, draftKey = "", imageOnly = false, busy = f
     }
     if (!canSend) return;
     if (mode === "image" && hostEditorSessions(port.agent) &&
-        (image.references.length || mentions.length || attachments.length || reference || (placement !== "home" && editTarget))) {
+        (image.references.length || mentions.length || attachments.length || reference ||
+          (placement !== "home" && editTarget && !canUseImageBase(files.find(file => file.id === editTarget.fileId)?.name)))) {
       notice(hostMediaTextOnly);
       return;
     }

@@ -85,7 +85,7 @@ export function createGeneration({ library, templates, openRunner, publish }) {
         return reviewResponse(gate, answer);
       } }),
     };
-    const stage = library.stageGeneration(folderId, turnId);
+    const stage = library.stageGeneration(folderId, turnId, options.baseFileId);
     try {
       const documentType = typeFor[options.documentType] ?? options.documentType;
       let template;
@@ -110,7 +110,7 @@ export function createGeneration({ library, templates, openRunner, publish }) {
             },
           });
           break;
-        case "image": output = await runner.generateImage({ ...input, ratio, size, style }, { signal }); break;
+        case "image": output = await runner.generateImage({ ...input, ratio, size, style, referenceImage: stage.referenceImage }, { signal }); break;
         case "gif": output = await runner.generateGif({ ...input, fps }, { signal }); break;
         case "document": output = await runner.generateDocument({ ...input, documentType, generationMode }, officeOptions); break;
         default: throw new Error("Unsupported generation format.");

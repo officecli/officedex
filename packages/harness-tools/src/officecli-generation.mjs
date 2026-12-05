@@ -462,7 +462,7 @@ async function readArtifact(documentType, outputDir, { taskId, output }) {
   return { taskId, filePath, documentType, documentName: output.document_name, warnings };
 }
 
-function imageArgs({ ratio, size, style }) {
+function imageArgs({ ratio, size, style, referenceImage }) {
   if (ratio !== undefined && !["square", "portrait", "landscape"].includes(ratio)) {
     throw new Error("Image ratio must be square, portrait, or landscape.");
   }
@@ -472,7 +472,11 @@ function imageArgs({ ratio, size, style }) {
   }
   if (style !== undefined && (typeof style !== "string" || [...style].length > 64 ||
       /[\x00-\x1f\x7f]/.test(style))) throw new Error("Invalid image style.");
-  return { ratio, size, style };
+  if (referenceImage !== undefined && (!absolutePath(referenceImage) ||
+      ![".png", ".jpg", ".jpeg", ".webp"].includes(extname(referenceImage).toLowerCase()))) {
+    throw new Error("Expected a Host-approved PNG, JPEG or WebP reference path.");
+  }
+  return { ratio, size, style, reference_image: referenceImage };
 }
 
 /**
@@ -552,7 +556,7 @@ export function createOfficecliGeneration({ binary, env, cwd, timeoutMs = DEFAUL
       return withBridge(settings, { facts }, options);
     },
 
-    /** @param {GenerationInput & {ratio?: "square"|"landscape"|"portrait", size?: string, style?: string}} input
+    /** @param {GenerationInput & {ratio?: "square"|"landscape"|"portrait", size?: string, style?: string, referenceImage?: string}} input
      * @param {OperationOptions} options */
     async generateImage(input, options = {}) {
       return generate("img", input, options, imageArgs(input));

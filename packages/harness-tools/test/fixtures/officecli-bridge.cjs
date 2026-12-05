@@ -144,6 +144,10 @@ function handle(request) {
     return;
   }
 
+  if (scenario === "image-history" && params.args.prompt === "Fail this edit") {
+    process.stdout.write(Buffer.concat([ack, event(id, "task.failed", { message: "fixture failure" })]));
+    return;
+  }
   complete(id, type, out, ack);
 }
 
@@ -160,7 +164,8 @@ function complete(id, type, out, ack) {
     path = join(out, "result.exe");
     writeFileSync(path, "artifact");
   } else if (scenario !== "missing") {
-    writeFileSync(path, "artifact");
+    writeFileSync(path, scenario === "image-history"
+      ? Buffer.from("UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA", "base64") : "artifact");
   }
   const svg = "<svg><text>\u4e2d\u6587</text></svg>";
   const payload = { ops: [{ op: "slide.svg", slide: 1, svg }] };

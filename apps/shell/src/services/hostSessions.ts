@@ -82,13 +82,16 @@ type GenerationMode = Pick<SendInput, "generationMode">;
 type OfficeGeneration =
   | (GenerationMode & { kind: "pptx"; documentType: "pptx"; templateId?: string; includeImages: boolean; enableWebSearch?: true })
   | (GenerationMode & { kind: "document"; documentType: "docx" | "xlsx" })
-  | { kind: "image"; documentType: "img"; ratio?: "square" | "landscape" | "portrait"; size?: string; style?: string }
+  | { kind: "image"; documentType: "img"; ratio?: "square" | "landscape" | "portrait"; size?: string; style?: string; baseFileId?: string }
   | { kind: "gif"; documentType: "gif"; fps?: number };
 type Turn = Pick<SendInput, "text" | "mentions" | "attachments" | "reference">;
 type Answer = Parameters<AgentPort["answer"]>[0];
 type ProjectionListener = (event: AgentEvent) => void;
 
-export const hostMediaTextOnly = "Image and GIF generation in this desktop build use a text prompt. Remove the references and start a new image.";
+export const hostMediaTextOnly = "Remove the attachments and extra references to continue. To edit a picture, open a PNG, JPEG or WebP in the project.";
+export function canUseImageBase(name: string | undefined) {
+  return /\.(?:png|jpe?g|webp)$/i.test(name ?? "");
+}
 
 export function isWorkbookImageName(name: string) {
   return /\.(png|jpe?g|gif)$/i.test(name);

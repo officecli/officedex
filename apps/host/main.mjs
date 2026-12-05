@@ -70,7 +70,7 @@ process.once("message", async boot => {
     resources.push(attachmentSource);
     const sessions = createSessions(boot.userData, {
       onEvent: event => gateway?.publish({ type: "session.event", sessionId: event.sessionId, event }),
-      publish, generate,
+      publish, generate, baseImageTaskId: library.baseImageTaskId,
       withCleanAttachmentSource: attachmentSource.withCleanSource,
       agentMcp: createAgentMcp(mcpServers),
       agentFiles: createAgentFiles({ resolveFsGrant: library.resolveFsGrant, fsToolDefinitions, createFsTools }),

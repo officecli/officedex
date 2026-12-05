@@ -13,6 +13,7 @@ import { EditorRequests } from "../../../packages/harness-tools/src/editor-reque
 import { isScriptReview } from "./agent-scripts.mjs";
 import { createAttachmentEdits } from "./attachment-edits.mjs";
 import { createEditorAgent, editorTurnOutcome } from "./editor-agent.mjs";
+import { documentId } from "./library.mjs";
 import { checkConversationId } from "./session-id.mjs";
 
 const collection = "/v1/sessions";
@@ -95,10 +96,12 @@ function generationInput(value, sessionType) {
   const formats = generationTypes[value.kind];
   const defaultFormat = formats.length === 1 ? formats[0] : sessionType;
   const format = value.documentType === undefined ? defaultFormat : value.documentType;
-  const { kind, templateId, fileName, slideCount, includeImages, enableWebSearch, ratio, size, style, fps, generationMode } = value;
+  const { kind, templateId, fileName, slideCount, includeImages, enableWebSearch, ratio, size, style, fps, generationMode, baseFileId } = value;
+  if (baseFileId !== undefined) documentId(baseFileId);
   if (!formats.includes(format) ||
       Object.keys(value).some(key => !["kind", "documentType", "templateId", "fileName", "slideCount", "includeImages",
-        "enableWebSearch", "ratio", "size", "style", "fps", "generationMode"].includes(key)) ||
+        "enableWebSearch", "ratio", "size", "style", "fps", "generationMode", "baseFileId"].includes(key)) ||
+      (baseFileId !== undefined && kind !== "image") ||
       (generationMode !== undefined && (!["pptx", "document"].includes(kind) || !["fast", "plan"].includes(generationMode))) ||
       (templateId !== undefined && (kind !== "pptx" || typeof templateId !== "string" || !/^tpl-[a-z0-9][a-z0-9-]{0,122}$/.test(templateId))) ||
       (fileName !== undefined && (!text(fileName) || fileName !== fileName.trim() || [...fileName].length > 80 || Buffer.byteLength(fileName) > 255 ||
@@ -114,7 +117,7 @@ function generationInput(value, sessionType) {
       (fps !== undefined && (kind !== "gif" || !Number.isInteger(fps) || fps < 4 || fps > 24))) {
     throw failure(400, "Invalid generation request");
   }
-  return { kind, documentType: format, templateId, fileName, slideCount, includeImages, enableWebSearch, ratio, size, style, fps, generationMode };
+  return { kind, documentType: format, templateId, fileName, slideCount, includeImages, enableWebSearch, ratio, size, style, fps, generationMode, baseFileId };
 }
 
 function gateInput(body, gateId) {
@@ -165,7 +168,7 @@ function individualSummaries(events) {
   });
 }
 
-export function createSessions(userData, { onEvent, publish, complete, findFile, generate, agentFiles, agentScripts, agentMcp,
+export function createSessions(userData, { onEvent, publish, complete, findFile, generate, baseImageTaskId, agentFiles, agentScripts, agentMcp,
   withCleanAttachmentSource } = {}) {
   ensureDirectory(userData);
   const versioned = path.join(fs.realpathSync(userData), "v2");
@@ -183,6 +186,15 @@ export function createSessions(userData, { onEvent, publish, complete, findFile,
 
   const store = new class extends SessionStore {
     append(id, input, expectedSeq) {
+      if (baseImageTaskId && input.type === "turn.start" && input.payload.documentType === "img") {
+        const events = this.read(id);
+        const generation = events.find(event => event.type === "user.message" &&
+          event.payload.messageId === input.payload.messageId)?.payload.generation;
+        if (generation?.kind === "image" && generation.baseFileId) {
+          const baseTaskId = baseImageTaskId(generation.baseFileId, events[0].payload.folderId);
+          if (baseTaskId) input = { ...input, payload: { ...input.payload, baseTaskId } };
+        }
+      }
       if (complete && input.type === "turn.end" && ["completed", "failed"].includes(input.payload.outcome)) {
         const edit = editorTurnOutcome(this.read(id), input.payload.turnId);
         if (edit?.status === "unsaved") {

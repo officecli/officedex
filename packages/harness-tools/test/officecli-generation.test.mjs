@@ -99,6 +99,18 @@ test("PPT passes the selected template asset directory and explicit slide count"
   assert.equal(args.generation_mode, undefined);
 });
 
+test("image edits forward one Host-approved reference to office.generate", async t => {
+  const { runner, input, cwd, readLog } = await setup(t);
+  for (const referenceImage of ["relative.png", "https://example.invalid/input.png", join(cwd, "original.gif")]) {
+    await assert.rejects(runner.generateImage({ ...input, referenceImage }), /Host-approved/);
+  }
+  const referenceImage = join(cwd, "reference.jpg");
+  await runner.generateImage({ ...input, referenceImage });
+  const invokes = (await readLog()).filter(({ request }) => request.method === "task/invoke");
+  assert.equal(invokes.length, 1);
+  assert.equal(invokes[0].request.params.args.reference_image, referenceImage);
+});
+
 test("template failures report only known stages or counts and never restart a provider task", async t => {
   for (const [scenario, message] of [
     ["template-content-validation", "OfficeCLI template generation produced 1 slides, but the request specified 3."],

@@ -469,7 +469,7 @@ it("passes mentioned and picked image IDs from the workbook composer to Host", a
   expect(legacySend).not.toHaveBeenCalled();
 });
 
-async function renderGenerationComposer(pptxTemplates?: ReturnType<typeof createFakePptxTemplates>) {
+async function renderGenerationComposer(pptxTemplates?: ReturnType<typeof createFakePptxTemplates>, files?: FileMeta[]) {
   const posts: { path: string; body: Record<string, unknown> }[] = [];
   const legacySend = vi.fn();
   let projection: AgentTask | undefined;
@@ -491,6 +491,7 @@ async function renderGenerationComposer(pptxTemplates?: ReturnType<typeof create
     canvas: createTestCanvasAdapter().adapter,
     hostConnection: connection,
     pptxTemplates,
+    files,
     wrapAgent: agent => withHostSessions(request, { ...agent, send: legacySend }),
   });
   return {
@@ -578,11 +579,29 @@ it("preserves the image draft when Host generation cannot use a reference image"
   await act(async () => { fireEvent.change(field, { target: { files: [image] } }); });
   await shell.view.findByTitle("reference.png");
   await shell.submit("A lamp");
-  await shell.view.findByText(/Image and GIF generation in this desktop build use a text prompt/);
+  await shell.view.findByText(/Remove the attachments and extra references/);
   expect(shell.view.getByLabelText("New task instructions")).toHaveValue("A lamp");
   expect(shell.view.getByTitle("reference.png")).toBeVisible();
   expect(shell.posts).toEqual([]);
   expect(shell.legacySend).not.toHaveBeenCalled();
+});
+
+it("sends the open picture's library ID to Host for a new version", async () => {
+  const files = seedFiles();
+  const image: FileMeta = { ...files[0], id: "chosen-cover", type: "image", name: "cover.png" };
+  const shell = await renderGenerationComposer(undefined, [...files, image]);
+  await shell.dispatch({ type: "resume-chat", chat: { folderId: image.folderId, conversationId: "original-image" }, fileId: image.id });
+  const input = await shell.view.findByPlaceholderText(/version 1/i);
+  await act(async () => { fireEvent.change(input, { target: { value: "Warm the light" } }); });
+  await act(async () => { fireEvent.click(shell.view.getByTitle("Send message")); });
+  await waitFor(() => expect(shell.posts[0]?.path).toBe("/v1/sessions"));
+  await waitFor(() => expect(sockets.at(-1)?.url.searchParams).toBeDefined());
+  const socket = sockets.at(-1)!;
+  socket.open();
+  await receive(socket, journal(1));
+  await waitFor(() => expect(shell.posts[1]?.body).toMatchObject({
+    text: "Warm the light", generation: { kind: "image", baseFileId: image.id },
+  }));
 });
 
 it("forwards the opt-in plan mode when an Office generation has no explicit mode", async () => {

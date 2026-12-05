@@ -22,7 +22,7 @@ function setup(t, options) {
   return {
     root, data: path.join(root, "data"),
     route: (method, pathname, body, searchParams) => library.route({ method, pathname, body, searchParams }),
-    stageGeneration: (id, turnId) => library.stageGeneration(id, turnId),
+    stageGeneration: (id, turnId, baseFileId) => library.stageGeneration(id, turnId, baseFileId),
     reopen() {
       library.close();
       library = createLibrary(path.join(root, "data"), options);
@@ -135,6 +135,69 @@ test("registers a private staged artifact in its project and hashes the register
     stage.close();
   }
   assert.equal(fs.existsSync(stage.directory), false);
+});
+
+test("base image snapshots preserve authorized bytes and cannot be registered as output", async t => {
+  let picked;
+  const { root, route, stageGeneration } = setup(t, { authorizeSource: target => target === picked });
+  const { body: project } = await route("POST", "/v1/folders", { name: "Design" });
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aX1sAAAAASUVORK5CYII=", "base64");
+  for (const source of [path.join(project.path, "Old.png"), path.join(fs.realpathSync(root), "Selected.png")]) {
+    fs.writeFileSync(source, png);
+    if (path.basename(source) === "Selected.png") picked = source;
+    const { body: base } = await route("POST", "/v1/files", { path: source, folderId: project.id });
+    const stage = stageGeneration(project.id, "edit", base.id);
+    try {
+      assert.notEqual(stage.referenceImage, source);
+      assert.deepEqual(fs.readFileSync(stage.referenceImage), png);
+      assert.throws(() => stage.register(stage.referenceImage, "img"), { status: 403 });
+      const output = path.join(stage.directory, base.name);
+      fs.writeFileSync(output, "new version");
+      const { artifact } = stage.register(output, "img");
+      assert.notEqual(artifact.id, base.id);
+      assert.notEqual(artifact.path, base.path);
+      assert.equal(fs.readFileSync(artifact.path, "utf8"), "new version");
+      assert.deepEqual(fs.readFileSync(source), png);
+    } finally { stage.close(); }
+    assert.equal(fs.existsSync(stage.referenceImage), false);
+  }
+});
+
+test("base images enforce project ownership, file grants, file boundaries and formats", async t => {
+  const { data, root, route, stageGeneration } = setup(t);
+  const { body: project } = await route("POST", "/v1/folders", { name: "Design" });
+  const source = path.join(project.path, "base.png");
+  const bytes = Buffer.from("89504e470d0a1a0a", "hex");
+  fs.writeFileSync(source, bytes);
+  const { body: base } = await route("POST", "/v1/files", { path: source, folderId: project.id });
+  const stage = (id = base.id, folder = project.id) => stageGeneration(folder, "edit", id);
+  assert.throws(() => stage("unknown"), { status: 404 });
+  assert.throws(() => stage(base.id, "folder:default"), { status: 403 });
+  for (const name of ["animated.gif", "image.bmp", "document.docx"]) {
+    const target = path.join(project.path, name);
+    fs.writeFileSync(target, bytes);
+    const { body } = await route("POST", "/v1/files", { path: target, folderId: project.id });
+    assert.throws(() => stage(body.id), { status: 415 });
+  }
+  fs.writeFileSync(source, "GIF89a");
+  assert.throws(() => stage(), { status: 415 });
+  fs.truncateSync(source, 10 * 1024 * 1024 + 1);
+  assert.throws(() => stage(), { status: 413 });
+  const external = path.join(fs.realpathSync(root), "ungranted.png");
+  fs.writeFileSync(external, bytes);
+  await assert.rejects(route("POST", "/v1/files", { path: external, folderId: project.id }), { status: 403 });
+  fs.unlinkSync(source);
+  fs.symlinkSync(external, source);
+  assert.throws(() => stage(), { status: 403 });
+  fs.unlinkSync(source);
+  fs.linkSync(external, source);
+  assert.throws(() => stage(), { status: 403 });
+  fs.unlinkSync(source);
+  assert.throws(() => stage(), { status: 404 });
+  fs.writeFileSync(source, bytes);
+  await route("PATCH", `/v1/files/${base.id}`, { folderId: "folder:default" });
+  assert.throws(() => stage(base.id, "folder:default"), { status: 403 });
+  assert.deepEqual(fs.readdirSync(path.join(data, "v2")).filter(name => name.startsWith(".generation-")), []);
 });
 
 test("duplicate creates independent bytes and IDs beside the source without overwriting a conflict", async t => {

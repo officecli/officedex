@@ -39,7 +39,7 @@ function recordId(value) {
   return value;
 }
 
-function documentId(value) {
+export function documentId(value) {
   // 1.x encoded the original absolute path in the stable document ID.
   if (typeof value === "string" && value.length <= 12_288 &&
       /^document:(?:[A-Za-z0-9_.~!$&'()*+,:;=@-]|%[0-9a-fA-F]{2})+$/.test(value)) return value;
@@ -138,7 +138,8 @@ function copyContents(source, expected, destination, hash) {
   const descriptor = openSync(source, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const actual = fstatSync(descriptor);
-    if (!actual.isFile() || actual.nlink !== 1 || expected.dev !== actual.dev || expected.ino !== actual.ino) {
+    if (!actual.isFile() || actual.nlink !== 1 || expected.dev !== actual.dev || expected.ino !== actual.ino ||
+        expected.size !== actual.size) {
       throw failure(403, "Copy source changed");
     }
     const buffer = Buffer.allocUnsafe(128 * 1024);
@@ -616,14 +617,65 @@ export function createLibrary(root, { authorizeSource = () => false, pickSource 
     });
   }
 
-  function stageGeneration(folderId, turnId) {
+  function authorizedBaseImage(id, project) {
+    const row = file(id);
+    if (row.folder_id !== project.id || row.pending_grant) throw failure(403, "Reference image is not authorized for this project");
+    const source = indexedPath(row);
+    const grant = resolveFsGrant(project.id);
+    if (row.external ? !outsideDirectory(path.relative(dataRoot, source)) :
+      outsideDirectory(path.relative(grant.root, source)) ||
+      grant.excludedPaths.some(excluded => !outsideDirectory(path.relative(excluded, source)))) {
+      throw failure(403, "Reference image is outside this project's grant");
+    }
+    return { row, source };
+  }
+
+  function baseImageTaskId(id, folderId) {
+    // An unavailable base still gets a turn so snapshot validation can report its failure.
+    return availablePath(() => {
+      const { row } = authorizedBaseImage(id, folder(folderId));
+      return row.type === "image" ? row.artifact_task_id : undefined;
+    });
+  }
+
+  function snapshotBaseImage(id, project, stagingRoot) {
+    const { row, source } = authorizedBaseImage(id, project);
+    const extension = path.extname(source).toLowerCase();
+    if (row.type !== "image" || ![".png", ".jpg", ".jpeg", ".webp"].includes(extension)) {
+      throw failure(415, "Reference image must be PNG, JPEG or WebP");
+    }
+    const expected = regularFile(source);
+    if (expected.size > 10 * 1024 * 1024) throw failure(413, "Reference image exceeds 10 MiB");
+    const snapshot = path.join(stagingRoot, `reference${extension}`);
+    const descriptor = openSync(snapshot, "wx+", 0o600);
+    try {
+      copyContents(source, expected, descriptor);
+      const header = Buffer.alloc(12);
+      const length = readSync(descriptor, header, 0, header.length, 0);
+      const matches = extension === ".png" ? length >= 8 && header.subarray(0, 8).toString("hex") === "89504e470d0a1a0a"
+        : extension === ".webp" ? length === 12 && header.toString("latin1", 0, 4) === "RIFF" && header.toString("latin1", 8) === "WEBP"
+        : length >= 3 && header.readUIntBE(0, 3) === 0xffd8ff;
+      if (!matches) throw failure(415, "Reference image content does not match its file type");
+    } finally {
+      closeSync(descriptor);
+    }
+    return snapshot;
+  }
+
+  function stageGeneration(folderId, turnId, baseFileId) {
     const project = folder(folderId);
     const artifactTaskId = recordId(turnId);
     confined(project.path, "directory");
     realDirectory(versionedRoot);
-    const directory = mkdtempSync(path.join(versionedRoot, ".generation-"));
+    const stagingRoot = mkdtempSync(path.join(versionedRoot, ".generation-"));
+    const close = () => rmSync(stagingRoot, { recursive: true, force: true });
+    const directory = baseFileId === undefined ? stagingRoot : path.join(stagingRoot, "output");
+    const referenceImage = baseFileId === undefined ? undefined : compensate(() => {
+      mkdirSync(directory, { mode: 0o700 });
+      return snapshotBaseImage(baseFileId, project, stagingRoot);
+    }, close);
     return {
-      directory,
+      directory, referenceImage,
       register(filePath, documentType) {
         const source = absoluteFilePath(filePath);
         const relative = path.relative(directory, source);
@@ -645,7 +697,7 @@ export function createLibrary(root, { authorizeSource = () => false, pickSource 
         }));
         return { artifact, sha256: hash.digest("hex") };
       },
-      close() { rmSync(directory, { recursive: true, force: true }); },
+      close,
     };
   }
 
@@ -746,6 +798,7 @@ export function createLibrary(root, { authorizeSource = () => false, pickSource 
     close() { db.close(); },
     importLegacy,
     stageGeneration,
+    baseImageTaskId,
     resolveFsGrant,
     resolveScriptFile,
     async route({ method, pathname, body, searchParams }) {

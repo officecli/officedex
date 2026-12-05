@@ -6,7 +6,7 @@ import { requestsNewFile, inferHomeTaskRoute } from "@officedex/ui-shared/homeIn
 import { translate } from "@officedex/ui-shared/i18n";
 import type { AgentMessage, AgentOutlinePage, AgentTask, InputFileReplacement } from "../../shared/uiPort";
 import { imageDimensions, imageSizeProblem, imageStyleText, ratioBucket } from "../../shared/imageGeneration";
-import { hostEditorSessions, hostMediaTextOnly, isWorkbookImageName } from "../../services/hostSessions";
+import { canUseImageBase, hostEditorSessions, hostMediaTextOnly, isWorkbookImageName } from "../../services/hostSessions";
 import { planModeRequested } from "../../services/planMode";
 import { useShell } from "../state/ShellContext";
 import { newConversationId } from "../state/libraryMeta";
@@ -300,7 +300,8 @@ export function useAgentTask() {
         await attempt(async () => {
           const image = submission.imageGeneration;
           if (submission.mentions.length || submission.attachments.length || submission.reference ||
-              image?.baseFileId || image?.references?.length) {
+              image?.references?.length || (image?.baseFileId && !canUseImageBase(
+                files.find(file => file.id === image.baseFileId && file.folderId === folderId && file.type === "image")?.name))) {
             throw new Error(hostMediaTextOnly);
           }
           const dimension = image && image.ratio !== "auto" ? imageDimensions(image) : undefined;
@@ -336,6 +337,7 @@ export function useAgentTask() {
           for (let index = 0; index < count; index += 1) {
             await hostEditor.generate(id, text, {
               kind: "image", documentType: "img",
+              ...(image?.baseFileId && { baseFileId: image.baseFileId }),
               ...(dimension && { ratio: ratioBucket(...dimension), size: dimension.join("x") }),
               ...(style && !longStyle && { style }),
             }, isVisible);

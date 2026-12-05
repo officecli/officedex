@@ -113,7 +113,7 @@ async function specialistHost(t, scenario = "success") {
 }
 
 test("the normal Host entry delivers specialist artifacts through the authenticated library and stream", { timeout: 15_000 }, async t => {
-  const { request, socket, readCalls } = await specialistHost(t);
+  const { request, socket, readCalls, userData } = await specialistHost(t);
   const run = async (documentType, generation, conversationType = documentType) => {
     const { id } = await (await request("/v1/sessions", { title: documentType, folderId: "folder:default",
       documentType: conversationType })).json();
@@ -153,6 +153,12 @@ test("the normal Host entry delivers specialist artifacts through the authentica
       }
       if (documentType === "img") {
         assert.equal((await request(route, { ...input, generation: { ...generation, generationMode: "plan" } })).status, 400);
+        for (const extra of [{ reference_image: "/tmp/base.png" }, { referenceImage: "/tmp/base.png" },
+          { baseFileId: "/tmp/base.png" }, { baseFileId: null }, { baseFileId: ["one", "two"] }]) {
+          assert.equal((await request(route, { ...input, generation: { ...generation, ...extra } })).status, 400);
+        }
+      } else {
+        assert.equal((await request(route, { ...input, generation: { ...generation, baseFileId: "base" } })).status, 400);
       }
       const accepted = await request(route, input);
       assert.equal(accepted.status, 202);
@@ -187,16 +193,68 @@ test("the normal Host entry delivers specialist artifacts through the authentica
     }
   };
   await run("pptx", { kind: "pptx", documentType: "pptx", includeImages: false, enableWebSearch: true, generationMode: "fast" }, "docx");
-  await run("img", { kind: "image", ratio: "portrait" });
+  const source = join(userData, "workspace", "Original.png");
+  const bytes = Buffer.from("89504e470d0a1a0a", "hex");
+  await writeFile(source, bytes);
+  const base = await (await request("/v1/files", { path: source })).json();
+  await run("img", { kind: "image", ratio: "portrait", baseFileId: base.id });
+  assert.deepEqual(await readFile(source), bytes);
   await run("gif", { kind: "gif", fps: 12 });
   await run("docx", { kind: "document" });
   await run("xlsx", { kind: "document" });
   const invocations = (await readCalls()).filter(frame => frame.method === "task/invoke");
   assert.deepEqual(invocations.map(frame => frame.params.args.document_type), ["pptx", "img", "gif", "docx", "xlsx"]);
+  const imageArgs = invocations[1].params.args;
+  assert.equal(imageArgs.baseFileId, undefined);
+  assert.notEqual(imageArgs.reference_image, source);
+  assert.ok(imageArgs.reference_image.startsWith(join(userData, "v2", ".generation-")));
+  await assert.rejects(lstat(imageArgs.reference_image), { code: "ENOENT" });
   assert.equal(invocations[0].params.args.enable_images, false);
   assert.equal(invocations[0].params.args.enable_web_search, true);
   assert.equal(invocations[0].params.args.mode, "fast");
   assert.equal(invocations[0].params.interactive, false);
+});
+
+test("image edits journal and project the selected generated base through failure and retry", { timeout: 15_000 }, async t => {
+  const { request, socket, userData } = await specialistHost(t, "image-history");
+  const { id } = await (await request("/v1/sessions", {
+    title: "Artwork", folderId: "folder:default", documentType: "img",
+  })).json();
+  const root = `/v1/sessions/${id}`;
+  const ready = Promise.withResolvers();
+  const events = [];
+  let ended;
+  socket.on("message", data => {
+    const { event } = JSON.parse(data);
+    if (event?.sessionId !== id) return;
+    events.push(event);
+    if (event.type === "session.created") ready.resolve();
+    if (event.type === "turn.end") ended.resolve(event.payload);
+  });
+  socket.send(JSON.stringify({ type: "session.subscribe", sessionId: id }));
+  await ready.promise;
+  async function run(text, baseFileId, expectedBase, outcome) {
+    ended = Promise.withResolvers();
+    assert.equal((await request(`${root}/turns`, { messageId: `msg-${events.length}`, text,
+      generation: { kind: "image", baseFileId } })).status, 202);
+    const end = await ended.promise;
+    assert.equal(end.outcome, outcome, end.error);
+    const start = events.find(e => e.type === "turn.start" && e.payload.turnId === end.turnId);
+    assert.equal(start.payload.baseTaskId, expectedBase);
+    const projection = await (await request(`${root}/projection`)).json();
+    const run = projection.image.runs.find(run => run.taskId === end.turnId);
+    assert.equal(run.status, outcome === "failed" ? "failed" : "done");
+    assert.equal(run.baseTaskId, expectedBase);
+    return { turnId: end.turnId, fileId: events.find(e => e.type === "artifact.changed" && e.payload.turnId === end.turnId)?.payload.fileId };
+  }
+  const path = join(userData, "workspace", "Imported.png");
+  await writeFile(path, Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aX1sAAAAASUVORK5CYII=", "base64"));
+  const imported = await (await request("/v1/files", { path })).json();
+  const first = await run("From import", imported.id, undefined, "completed");
+  const second = await run("Change color", first.fileId, first.turnId, "completed");
+  assert.notEqual(first.fileId, second.fileId);
+  await run("Fail this edit", first.fileId, first.turnId, "failed");
+  await run("Retry from original version", first.fileId, first.turnId, "completed");
 });
 
 test("plan review reaches the live specialist through durable Host replies", { timeout: 10_000 }, async t => {
