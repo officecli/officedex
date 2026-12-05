@@ -1,11 +1,7 @@
-// Re-signs the bundled officecli binary inside a Wails-packaged .app so macOS
-// notarization and Gatekeeper accept it. The Go binary ships unsigned from
-// officecli-dist, and any executable inside an .app must carry a signature
-// matching the outer app's identity (or be ad-hoc signed if the outer app is
-// itself ad-hoc).
+// Signs OfficeCLI and the v2 Offline Kit binaries before re-sealing the app.
 //
 // Usage:
-//   node scripts/codesign-bundled-officecli.mjs --app build/bin/OfficeDex.app [--identity "Developer ID Application: ..."]
+//   node scripts/codesign-bundled-officecli.mjs --app build/bin/OfficeDex.app [--layout v1|v2] [--identity "Developer ID Application: ..."]
 //
 // Identity defaults to "-" (ad-hoc) which matches what `wails build` self-signs
 // the outer app with when no signing identity is configured.
@@ -15,12 +11,13 @@ import path from "node:path";
 import process from "node:process";
 import { access, copyFile, mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
+import { hasV2Resources, V2_KIT_BINARIES } from "./verify-packaged-runtime.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const DEFAULT_NODE_ENTITLEMENTS = path.join(HERE, "..", "build", "darwin", "node-entitlements.plist");
 
 function parseArgs(argv) {
-  const out = { app: "", identity: "-", entitlements: null, nodeEntitlements: DEFAULT_NODE_ENTITLEMENTS, sourceBinary: "", binaryName: "officecli" };
+  const out = { app: "", identity: "-", entitlements: null, nodeEntitlements: DEFAULT_NODE_ENTITLEMENTS, sourceBinary: "", binaryName: "officecli", layout: "auto" };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--app") out.app = argv[++i];
@@ -29,6 +26,7 @@ function parseArgs(argv) {
     else if (arg === "--node-entitlements") out.nodeEntitlements = argv[++i];
     else if (arg === "--source") out.sourceBinary = argv[++i];
     else if (arg === "--binary-name") out.binaryName = argv[++i];
+    else if (arg === "--layout") out.layout = argv[++i];
   }
   return out;
 }
@@ -43,11 +41,31 @@ export function codesignEntitlementsForTarget({
   return target.startsWith(mopRuntimePrefix) ? nodeEntitlements : defaultEntitlements;
 }
 
-export function buildCodesignTargets({ app, binaryName = "officecli" }) {
+export function buildCodesignTargets({ app, binaryName = "officecli", layout = "v1" }) {
+  if (!["v1", "v2"].includes(layout)) throw new Error(`unknown package layout: ${layout}`);
+  if (!binaryName || binaryName !== path.basename(binaryName) || [".", ".."].includes(binaryName) ||
+      (layout === "v2" && binaryName !== "officecli")) {
+    throw new Error("invalid bundled OfficeCLI binary name");
+  }
+  const resources = path.join(app, "Contents", "Resources");
   return [
-    path.join(app, "Contents", "Resources", "officecli", binaryName),
+    path.join(resources, "officecli", binaryName),
+    ...(layout === "v2" ? V2_KIT_BINARIES.map(binary => path.join(resources, "offline-kit", binary)) : []),
     app,
   ];
+}
+
+export function buildBundledSigningPlan({ app, binaryName, layout, identity = "-", entitlements = null }) {
+  const targets = buildCodesignTargets({ app, binaryName, layout });
+  return targets.map((target, index) => {
+    const outer = target === app;
+    const args = ["--force", "--sign", identity, "--options", "runtime"];
+    if (layout === "v2" && identity !== "-") args.push("--timestamp");
+    else if (!outer || layout === "v2") args.push("--timestamp=none");
+    if (entitlements && (index === 0 || outer)) args.push("--entitlements", entitlements);
+    else if (layout === "v2" && outer) args.push("--preserve-metadata=entitlements");
+    return { target, args: [...args, target] };
+  });
 }
 
 export function buildNotarizationSigningPlan({
@@ -86,8 +104,11 @@ async function main() {
     process.exit(2);
   }
 
-  const resourcesDir = path.join(args.app, "Contents", "Resources", "officecli");
-  const targetBinary = path.join(resourcesDir, args.binaryName);
+  const resources = path.join(args.app, "Contents", "Resources");
+  const layout = args.layout === "auto" ? (await hasV2Resources(resources) ? "v2" : "v1") : args.layout;
+  const plan = buildBundledSigningPlan({ ...args, layout });
+  const targetBinary = plan[0].target;
+  if (args.entitlements) await access(args.entitlements);
 
   // Wails does not copy extra resources automatically; stage the bundled
   // officecli into Resources/officecli/ if a source path was provided.
@@ -98,40 +119,24 @@ async function main() {
       console.error(`[codesign] source binary not found at ${args.sourceBinary}`);
       process.exit(2);
     }
-    await mkdir(resourcesDir, { recursive: true });
+    await mkdir(path.dirname(targetBinary), { recursive: true });
     await copyFile(args.sourceBinary, targetBinary);
     console.log(`[codesign] staged ${args.sourceBinary} -> ${targetBinary}`);
   }
 
-  const [, officecliBinary] = buildCodesignTargets({ app: args.app, binaryName: args.binaryName });
-  for (const target of [officecliBinary]) {
+  for (const { target } of plan) {
     try {
       await access(target);
     } catch {
       throw new Error(`[codesign] required bundled executable not found at ${target}`);
     }
-    const targetEntitlements = args.entitlements;
-    const codesignArgs = ["--force", "--sign", args.identity, "--timestamp=none", "--options", "runtime"];
-    if (targetEntitlements) {
-      await access(targetEntitlements);
-      codesignArgs.push("--entitlements", targetEntitlements);
-    }
-    codesignArgs.push(target);
+  }
+  // The outer seal covers files added or changed in Resources. Keep the
+  // separately signed inner executables intact by signing without --deep.
+  for (const { target, args: codesignArgs } of plan) {
     console.log(`[codesign] ${args.identity === "-" ? "(ad-hoc) " : ""}${target}`);
-    await run("codesign", codesignArgs);
+    await run("/usr/bin/codesign", codesignArgs);
   }
-
-  // Embedding a new file under Resources/ invalidates the outer .app seal that
-  // Wails wrote during self-signing, so re-sign the bundle itself once the
-  // inner binary is signed. --deep is intentionally omitted because the inner
-  // executables already carry their own signatures.
-  const outerArgs = ["--force", "--sign", args.identity, "--options", "runtime"];
-  if (args.entitlements) {
-    outerArgs.push("--entitlements", args.entitlements);
-  }
-  outerArgs.push(args.app);
-  console.log(`[codesign] re-sealing outer ${args.app}`);
-  await run("codesign", outerArgs);
 }
 
 function run(cmd, args) {

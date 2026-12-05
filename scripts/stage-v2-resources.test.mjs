@@ -1,0 +1,194 @@
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
+import { access, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import { version } from "./fetch-offline-kit.mjs";
+import { fakePortableExecutable } from "./pe-executable.mjs";
+import { stageV2Resources } from "./stage-v2-resources.mjs";
+
+const script = fileURLToPath(new URL("./stage-v2-resources.mjs", import.meta.url));
+const run = promisify(execFile);
+const hash = (data, encoding) => createHash("sha256").update(data).digest(encoding);
+const releaseLicenses = ["OfficeDex-GPL-3.0.txt", "OfficeDex-NOTICE.txt", "THIRD_PARTY_NOTICES.md",
+  "OfficeCLI-MIT.txt", "STIXTwoMath-Regular.OFL.txt"];
+const catalogFiles = { "shared/core.wasm": "wasm", "shared/font.woff2": "font", "shared/font.LICENSE": "font license" };
+
+function fakeMacBinary(arch) {
+  const bytes = Buffer.alloc(32);
+  bytes.writeUInt32LE(0xfeedfacf, 0);
+  bytes.writeUInt32LE(arch === "arm64" ? 0x0100000c : 0x01000007, 4);
+  return bytes;
+}
+
+async function fixture(t, platform = "darwin", arch = "arm64") {
+  const root = await mkdtemp(path.join(tmpdir(), "officedex-stage-v2-test-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const options = { platform, arch, ...Object.fromEntries(["out", "kit", "editor", "officecli",
+    "presentation", "skills", "licenses"].map(name => [name, path.join(root, name)])) };
+  const windows = platform === "win32";
+  const executable = name => name + (windows ? ".exe" : "");
+  const binary = windows ? fakePortableExecutable({ machine: arch === "arm64" ? 0xaa64 : 0x8664 }) : fakeMacBinary(arch);
+  async function put(directory, name, data = "fixture") {
+    const file = path.join(options[directory], name);
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, typeof data === "string" || Buffer.isBuffer(data) ? data : JSON.stringify(data));
+    return file;
+  }
+  await put("kit", "release.json", { version, compat: { protocolVersion: "5" } });
+  await put("kit", "LICENSE.md", "Offline Kit license");
+  await put("kit", "modoc.js");
+  await put("kit", "guide/README.md");
+  for (const name of ["offline-kit-runtime", "compose-worker"]) await put("kit", executable(name), binary);
+  await put("officecli", executable("officecli"), binary);
+  await put("officecli", "version.json", { version: "1.2.3", platform: "windows", arch: arch === "x64" ? "amd64" : arch });
+  const bundle = "export default function editor() {}";
+  await put("editor", "bundle/offline-editor.js", bundle);
+  await put("editor", "officedex-editor.json", { page: version, bundleSha256: hash(bundle, "hex") });
+  await put("editor", "esm/editor-source.js");
+  const catalog = { format: 1, suites: { document: {}, presentation: {}, sheet: {} },
+    files: Object.fromEntries(Object.entries(catalogFiles).map(([name, bytes]) => [name, `sha256-${hash(bytes, "base64")}`])) };
+  for (const [name, bytes] of Object.entries(catalogFiles)) await put("editor", `resources/${name}`, bytes);
+  await put("editor", "resources/unlisted.js");
+  await put("editor", "resources/catalog.json", catalog);
+  await put("presentation", "runtime.json", { name: "officedex-presentation-runtime", platform, arch });
+  const entryPoints = {
+    "packages/presentation-engine/src/mop/runtime/engine.ts": "engine",
+    "packages/presentation-engine/src/mop/runtime/editor-document.ts": "editor-document",
+    "packages/presentation-office-js/src/mop-editor-host.ts": "mop-editor-host",
+    "packages/presentation-office-js/src/index.ts": "office-js",
+    "packages/svg-slide/src/index.ts": "svg-slide",
+  };
+  await put("presentation", "dist-ssr/manifest.json", { entryPoints });
+  for (const name of ["package.json", "node_modules/vite/dist/node/index.js", "node_modules/vite/LICENSE.md", "bos/dist/mop-wasm/pkg/mop_wasm_bg.wasm",
+    "packages/mop-wasm/mop_wasm_bg.wasm", "tools/fixtures/blank-presentation/content.json", "tools/execute-svg.mjs",
+    "tools/svg-lint.mjs", "tools/lib/svg-slide-host.mjs", "tools/lib/svg-slide-runtime.mjs", "tools/lib/jssdk-vibe-ops.mjs",
+    "tools/lib/mop-converter-client.mjs", "tools/batch-convert-pptx-to-mop.mjs", "dist-ssr/chunk-SHARED.js",
+    ...Object.values(entryPoints).map(name => `dist-ssr/${name}.js`), "dist-ssr/engine.js.map",
+    "dist/assets/legacy.js", "tools/execute-jssdk.mjs", "tools/._junk"]) {
+    await put("presentation", name);
+  }
+  await put("presentation", `tools/bin/${executable("mop-convert")}`, binary);
+  await put("presentation", "node_modules/@esbuild/foreign/esbuild.exe", fakePortableExecutable({ machine: 0xaa64 }));
+  for (const name of ["aippt-jssdk-design/SKILL.md", "aippt-jssdk-design/policy.json", "aippt-jssdk-design/registry.json",
+    "aippt-jssdk-design/snapshot.json", "aippt-jssdk-design/availability.json", "aippt-jssdk-video/SKILL.md",
+    "aippt-jssdk-animation/SKILL.md", "aippt-jssdk-animation/registry.json", "aippt-jssdk-animation/snapshot.json",
+    "aippt-jssdk-animation/scripts/validate-animation.mjs", "retired/SKILL.md"]) await put("skills", name);
+  for (const name of releaseLicenses) await put("licenses", name);
+  return { options, root, catalog, put };
+}
+
+async function assertCleanFailure(root) {
+  const entries = await readdir(root);
+  assert.ok(entries.every(name => name !== "out" && !name.startsWith(".officedex-v2-resources-")));
+}
+
+test("CLI stages exactly the macOS resource roots from explicit artifacts", async t => {
+  const { options } = await fixture(t);
+  const args = Object.entries(options).flatMap(([key, value]) => [`--${key}`, value]);
+  const { stdout } = await run(process.execPath, [script, ...args]);
+  const out = stdout.trim();
+  assert.equal(path.basename(out), "out");
+  assert.deepEqual((await readdir(out)).sort(), ["licenses", "officecli", "offline-editor", "offline-kit", "presentation", "skills"]);
+  assert.deepEqual((await readdir(path.join(out, "offline-kit"))).sort(), ["compose-worker", "modoc.js", "offline-kit-runtime"]);
+  assert.deepEqual(await readdir(path.join(out, "officecli")), ["officecli"]);
+  assert.deepEqual((await readdir(path.join(out, "offline-editor"))).sort(), ["bundle", "resources"]);
+  assert.deepEqual((await readdir(path.join(out, "offline-editor/resources"))).sort(), ["catalog.json", "shared"]);
+  assert.deepEqual(await readFile(path.join(out, "offline-editor/resources/shared/font.woff2"), "utf8"), "font");
+  assert.deepEqual((await readdir(path.join(out, "licenses"))).sort(), [...releaseLicenses, "OfflineKit-LICENSE.md"].sort());
+  assert.deepEqual((await readdir(path.join(out, "skills"))).sort(),
+    ["aippt-jssdk-animation", "aippt-jssdk-design", "aippt-jssdk-video"]);
+  const presentation = path.join(out, "presentation");
+  await assert.rejects(access(path.join(presentation, "dist")), { code: "ENOENT" });
+  await assert.rejects(access(path.join(presentation, "dist-ssr/engine.js.map")), { code: "ENOENT" });
+  assert.deepEqual(await readdir(path.join(presentation, "node_modules")), ["vite"]);
+  assert.deepEqual(await readdir(path.join(presentation, "node_modules/vite/dist/node")), ["index.js"]);
+  assert.deepEqual((await readdir(path.join(presentation, "tools"))).sort(),
+    ["batch-convert-pptx-to-mop.mjs", "bin", "execute-svg.mjs", "fixtures", "lib", "svg-lint.mjs"]);
+  assert.equal(await readFile(path.join(presentation, "dist-ssr/chunk-SHARED.js"), "utf8"), "fixture");
+  const relative = "offline-kit/compose-worker";
+  assert.deepEqual(await readFile(path.join(out, relative)), await readFile(path.join(options.kit, "compose-worker")));
+  if (process.platform !== "win32") assert.equal((await stat(path.join(out, relative))).mode & 0o777, 0o755);
+  await assert.rejects(run(process.execPath, [script, ...args]), /Output already exists/);
+});
+
+test("Windows stages target executables and ignores foreign compiler packages", async t => {
+  const { options, put } = await fixture(t, "win32", "x64");
+  const converter = "tools/bin/mop-convert.exe";
+  await put("presentation", converter, fakePortableExecutable({ machine: 0xaa64 }));
+  await assert.rejects(stageV2Resources(options), /PE32\+ x86-64/);
+  await assertCleanFailure(path.dirname(options.out));
+  await put("presentation", converter, fakePortableExecutable());
+  const out = await stageV2Resources(options);
+  assert.deepEqual((await readdir(path.join(out, "offline-kit"))).sort(), ["compose-worker.exe", "modoc.js", "offline-kit-runtime.exe"]);
+  assert.deepEqual((await readdir(path.join(out, "officecli"))).sort(), ["officecli.exe", "version.json"]);
+  assert.deepEqual(await readFile(path.join(out, "officecli/version.json")), await readFile(path.join(options.officecli, "version.json")));
+  assert.deepEqual(await readdir(path.join(out, "presentation/tools/bin")), ["mop-convert.exe"]);
+  assert.deepEqual(await readdir(path.join(out, "presentation/node_modules")), ["vite"]);
+});
+
+test("a changed file fails checksum validation and leaves the inputs and output intact", async t => {
+  const { options, put, root } = await fixture(t);
+  const changed = await put("editor", "resources/shared/core.wasm", "changed");
+  await assert.rejects(stageV2Resources(options), /Editor resource hash mismatch: shared\/core.wasm/);
+  assert.equal(await readFile(changed, "utf8"), "changed");
+  await assertCleanFailure(root);
+  await put("editor", "resources/shared/core.wasm", "wasm");
+  await put("editor", "bundle/offline-editor.js", "other bundle");
+  await assert.rejects(stageV2Resources(options), /bundle does not match its staged identity/);
+  await assertCleanFailure(root);
+});
+
+test("rejects a raw presentation root, the wrong Kit architecture, and absent sidecars", async t => {
+  const { options, put, root } = await fixture(t);
+  await rm(path.join(options.presentation, "runtime.json"));
+  await assert.rejects(stageV2Resources(options), /presentation.*runtime.json/);
+  await put("presentation", "runtime.json", { name: "officedex-presentation-runtime", platform: "darwin", arch: "arm64" });
+  await put("kit", "offline-kit-runtime", fakeMacBinary("x64"));
+  await assert.rejects(stageV2Resources(options), /Expected a Mach-O binary for arm64/);
+  await put("kit", "offline-kit-runtime", fakeMacBinary("arm64"));
+  await rm(path.join(options.kit, "compose-worker"));
+  await assert.rejects(stageV2Resources(options), /compose-worker/);
+  await assertCleanFailure(root);
+});
+
+test("requires release metadata and excludes presentation development sources", async t => {
+  const { options, put, root } = await fixture(t);
+  await put("kit", "release.json", { version, compat: { protocolVersion: "4" } });
+  await assert.rejects(stageV2Resources(options), /Expected Offline Kit .* with protocol 5/);
+  await put("kit", "release.json", { version, compat: { protocolVersion: "5" } });
+  const source = await put("presentation", "packages/presentation-engine/src/index.ts");
+  await assert.rejects(stageV2Resources(options), /Unexpected development payload in presentation artifact/);
+  assert.equal(await readFile(source, "utf8"), "fixture");
+  await rm(path.dirname(source), { recursive: true });
+  await rm(path.join(options.editor, "officedex-editor.json"));
+  await assert.rejects(stageV2Resources(options), /officedex-editor.json/);
+  await assertCleanFailure(root);
+});
+
+test("confines catalog paths and rejects overlong paths and linked artifacts", async t => {
+  const { options, catalog, put, root } = await fixture(t);
+  await put("editor", "resources/catalog.json", { ...catalog, files: { "../outside.js": `sha256-${hash("outside", "base64")}` } });
+  await assert.rejects(stageV2Resources(options), /Invalid resource path/);
+  await put("editor", "resources/catalog.json", catalog);
+  const long = `tools/fixtures/blank-presentation/${"x".repeat(119)}.js`;
+  await put("presentation", long);
+  await assert.rejects(stageV2Resources(options), /Resource path exceeds 150 characters/);
+  await rm(path.join(options.presentation, long));
+  if (process.platform !== "win32") {
+    await symlink(path.join(options.kit, "modoc.js"), path.join(options.presentation, "tools/fixtures/blank-presentation/linked.js"));
+    await assert.rejects(stageV2Resources(options), /Unexpected link or special file/);
+  }
+  await assertCleanFailure(root);
+});
+
+test("requires the compiled SVG compiler entry", async t => {
+  const { options, root } = await fixture(t);
+  await rm(path.join(options.presentation, "dist-ssr/svg-slide.js"));
+  await assert.rejects(stageV2Resources(options), /dist-ssr.*svg-slide\.js/);
+  await assertCleanFailure(root);
+});

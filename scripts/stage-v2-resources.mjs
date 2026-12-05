@@ -1,0 +1,293 @@
+#!/usr/bin/env node
+import { createHash } from "node:crypto";
+import { createReadStream } from "node:fs";
+import { chmod, copyFile, lstat, mkdir, mkdtemp, open, readdir, readFile, realpath, rename, rm } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { version as kitVersion } from "./fetch-offline-kit.mjs";
+import { assertPortableExecutable } from "./pe-executable.mjs";
+import { machoArchitectures, PRESENTATION_PRUNE } from "./stage-presentation-runtime.mjs";
+import { MAX_RELATIVE_PATH } from "./verify-packaged-runtime.mjs";
+
+const script = fileURLToPath(import.meta.url);
+const repo = path.dirname(path.dirname(script));
+const required = ["out", "platform", "arch", "kit", "editor", "officecli", "presentation"];
+const usage = "Usage: node scripts/stage-v2-resources.mjs --out <new-dir> --platform <darwin|win32> " +
+  "--arch <arm64|x64> --kit <dir> --editor <dir> --officecli <dir> --presentation <dir> " +
+  "[--skills <dir>] [--licenses <dir>]";
+const skillsToShip = {
+  "aippt-jssdk-design": ["SKILL.md", "policy.json", "registry.json", "snapshot.json", "availability.json"],
+  "aippt-jssdk-video": ["SKILL.md"],
+  "aippt-jssdk-animation": ["SKILL.md", "registry.json", "snapshot.json", "scripts/validate-animation.mjs"],
+};
+const repoLicenses = {
+  "OfficeDex-GPL-3.0.txt": "LICENSE",
+  "OfficeDex-NOTICE.txt": "NOTICE",
+  "THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md",
+  "OfficeCLI-MIT.txt": "third_party/officecli/LICENSE",
+  "STIXTwoMath-Regular.OFL.txt": "third_party/fonts/STIXTwoMath-Regular.OFL.txt",
+};
+const svgRuntimeFiles = [
+  "package.json",
+  // The current OfficeCLI validates these paths even in headless bundle mode.
+  "node_modules/vite/dist/node/index.js",
+  "node_modules/vite/LICENSE.md",
+  "bos/dist/mop-wasm/pkg/mop_wasm_bg.wasm",
+  "packages/mop-wasm/mop_wasm_bg.wasm",
+  "tools/execute-svg.mjs",
+  "tools/svg-lint.mjs",
+  "tools/lib/svg-slide-host.mjs",
+  "tools/lib/svg-slide-runtime.mjs",
+  "tools/lib/jssdk-vibe-ops.mjs",
+  "tools/lib/mop-converter-client.mjs",
+  "tools/batch-convert-pptx-to-mop.mjs",
+];
+const svgBundleEntries = [
+  "packages/presentation-engine/src/mop/runtime/engine.ts",
+  "packages/presentation-engine/src/mop/runtime/editor-document.ts",
+  "packages/presentation-office-js/src/mop-editor-host.ts",
+  "packages/presentation-office-js/src/index.ts",
+  "packages/svg-slide/src/index.ts",
+];
+
+function parseArgs(args) {
+  const result = {};
+  for (let i = 0; i < args.length; i += 2) {
+    const flag = args[i].startsWith("--") && args[i].slice(2);
+    const value = args[i + 1];
+    if (![...required, "skills", "licenses"].includes(flag) || Object.hasOwn(result, flag) ||
+      !value || value.startsWith("--")) throw new Error(`Invalid option: ${args[i]}\n${usage}`);
+    result[flag] = value;
+  }
+  return result;
+}
+
+function checkPath(relative) {
+  if (relative.length > MAX_RELATIVE_PATH) throw new Error(`Resource path exceeds ${MAX_RELATIVE_PATH} characters: ${relative}`);
+  if (relative.split("/").some(name => !name || /^\.+$/.test(name) || /[<>:"\\|?*\x00-\x1f]|[ .]$/.test(name) ||
+    /^\._|^\.DS_Store$|^\.git$/i.test(name) || /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(name))) {
+    throw new Error(`Invalid resource path: ${relative}`);
+  }
+}
+
+async function directory(source) {
+  const absolute = path.resolve(source);
+  if (!(await lstat(absolute)).isDirectory()) throw new Error(`Expected a real artifact directory: ${absolute}`);
+  return realpath(absolute);
+}
+
+async function exists(file) {
+  try {
+    await lstat(file);
+    return true;
+  } catch (error) {
+    if (error.code === "ENOENT") return false;
+    throw error;
+  }
+}
+
+// The supplied paths are artifact roots. Reject links at every level, including parents of catalog entries.
+async function regular(root, relative) {
+  checkPath(relative);
+  const parts = relative.split("/");
+  let file = root;
+  for (const [i, part] of parts.entries()) {
+    file = path.join(file, part);
+    const info = await lstat(file);
+    if (i < parts.length - 1 ? !info.isDirectory() : !info.isFile() || !info.size) {
+      throw new Error(`Expected a nonempty regular artifact file: ${file}`);
+    }
+  }
+  return file;
+}
+
+async function json(root, relative) {
+  return JSON.parse(await readFile(await regular(root, relative), "utf8"));
+}
+
+async function sha256(file, encoding) {
+  const hash = createHash("sha256");
+  for await (const chunk of createReadStream(file)) hash.update(chunk);
+  return hash.digest(encoding);
+}
+
+async function assertMacBinary(file, arch) {
+  const handle = await open(file, "r");
+  try {
+    const bytes = Buffer.alloc(1024);
+    const { bytesRead } = await handle.read(bytes);
+    if (!machoArchitectures(bytes.subarray(0, bytesRead))?.includes(arch)) {
+      throw new Error(`Expected a Mach-O binary for ${arch}: ${file}`);
+    }
+  } finally {
+    await handle.close();
+  }
+}
+
+function overlap(a, b) {
+  const within = (parent, child) => {
+    const relative = path.relative(parent, child);
+    return relative === "" || (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
+  };
+  return within(a, b) || within(b, a);
+}
+
+export async function stageV2Resources(options) {
+  for (const key of required) {
+    if (typeof options[key] !== "string" || !options[key]) throw new Error(`--${key} is required\n${usage}`);
+  }
+  const { platform, arch } = options;
+  if (!["darwin", "win32"].includes(platform) || !["x64", "arm64"].includes(arch)) throw new Error(`Unsupported target ${platform}-${arch}`);
+  const windows = platform === "win32";
+  const executable = name => name + (windows ? ".exe" : "");
+  const kit = await directory(options.kit);
+  const editor = await directory(options.editor);
+  const officecli = await directory(options.officecli);
+  const presentation = await directory(options.presentation);
+  const skills = await directory(options.skills ?? path.join(repo, "skills"));
+  const licenses = options.licenses ? await directory(options.licenses) : repo;
+
+  const requested = path.resolve(options.out);
+  const parent = await realpath(path.dirname(requested));
+  const out = path.join(parent, path.basename(requested));
+  if ([kit, editor, officecli, presentation, skills, ...(options.licenses ? [licenses] : [])].some(source => overlap(source, out))) {
+    throw new Error("The output directory must be separate from the artifact inputs");
+  }
+  async function assertNewOutput() {
+    if (await exists(out)) throw new Error(`Output already exists: ${out}`);
+  }
+  await assertNewOutput();
+
+  const kitRelease = await json(kit, "release.json");
+  if (kitRelease?.version !== kitVersion || String(kitRelease.compat?.protocolVersion) !== "5") {
+    throw new Error(`Expected Offline Kit ${kitVersion} with protocol 5`);
+  }
+  const editorIdentity = await json(editor, "officedex-editor.json");
+  if (editorIdentity?.page !== kitVersion || !/^[a-f0-9]{64}$/.test(editorIdentity.bundleSha256 ?? "")) {
+    throw new Error(`Expected Offline Editor ${kitVersion} with a staged bundle SHA-256`);
+  }
+  const presentationRelease = await json(presentation, "runtime.json");
+  if (presentationRelease?.name !== "officedex-presentation-runtime" ||
+      presentationRelease.platform !== platform || presentationRelease.arch !== arch) {
+    throw new Error(`Expected a staged presentation runtime for ${platform}-${arch}`);
+  }
+  for (const name of PRESENTATION_PRUNE) {
+    if (await exists(path.join(presentation, name))) throw new Error(`Unexpected development payload in presentation artifact: ${name}`);
+  }
+  const ssr = await json(presentation, "dist-ssr/manifest.json");
+  for (const entry of svgBundleEntries) {
+    const module = ssr?.entryPoints?.[entry];
+    if (typeof module !== "string" || !/^[\w-]+$/.test(module)) {
+      throw new Error(`Missing or invalid compiled SVG runtime entry: ${entry}`);
+    }
+    await regular(presentation, `dist-ssr/${module}.js`);
+  }
+  const blankDeck = "tools/fixtures/blank-presentation";
+  await regular(presentation, `${blankDeck}/content.json`);
+  if (windows) {
+    const officeRelease = await json(officecli, "version.json");
+    if (officeRelease?.platform !== "windows" || officeRelease.arch !== (arch === "x64" ? "amd64" : arch) ||
+        typeof officeRelease.version !== "string" || !officeRelease.version.trim()) {
+      throw new Error(`Expected OfficeCLI version.json for Windows ${arch}`);
+    }
+  }
+  for (const [skill, markers] of Object.entries(skillsToShip)) {
+    for (const marker of markers) await regular(skills, `${skill}/${marker}`);
+  }
+
+  const temporary = await mkdtemp(path.join(parent, ".officedex-v2-resources-"));
+  try {
+    const names = new Map();
+    function claim(relative) {
+      checkPath(relative);
+      for (let name = relative; name !== "."; name = path.posix.dirname(name)) {
+        const key = name.normalize("NFC").toLowerCase();
+        if (names.has(key) && names.get(key) !== name) throw new Error(`Case-colliding resource paths: ${names.get(key)} and ${name}`);
+        names.set(key, name);
+      }
+    }
+
+    async function copy(source, relative, native = false) {
+      claim(relative);
+      const destination = path.join(temporary, relative);
+      await mkdir(path.dirname(destination), { recursive: true });
+      await copyFile(source, destination);
+      if (windows && (native || /\.(exe|dll|node)$/i.test(relative))) await assertPortableExecutable(destination, arch);
+      if (!windows && (native || /\.(dylib|node)$/i.test(relative))) {
+        await assertMacBinary(destination, arch);
+        if (native) await chmod(destination, 0o755);
+      }
+      return destination;
+    }
+
+    async function copyTree(source, relative) {
+      claim(relative);
+      for (const entry of await readdir(source, { withFileTypes: true })) {
+        if (/^(?:\._|\.DS_Store$)/i.test(entry.name)) continue;
+        const from = path.join(source, entry.name);
+        const to = `${relative}/${entry.name}`;
+        if (entry.isDirectory()) await copyTree(from, to);
+        else if (entry.isFile()) await copy(from, to);
+        else throw new Error(`Unexpected link or special file in artifact: ${from}`);
+      }
+    }
+
+    for (const name of [executable("offline-kit-runtime"), executable("compose-worker"), "modoc.js"]) {
+      await copy(await regular(kit, name), `offline-kit/${name}`, name !== "modoc.js");
+    }
+    await copy(await regular(kit, "LICENSE.md"), "licenses/OfflineKit-LICENSE.md");
+
+    const bundle = await copy(await regular(editor, "bundle/offline-editor.js"), "offline-editor/bundle/offline-editor.js");
+    if (await sha256(bundle, "hex") !== editorIdentity.bundleSha256) {
+      throw new Error("Offline Editor bundle does not match its staged identity");
+    }
+    const catalogPath = await copy(await regular(editor, "resources/catalog.json"), "offline-editor/resources/catalog.json");
+    const catalog = JSON.parse(await readFile(catalogPath, "utf8"));
+    if (catalog?.format !== 1 || !catalog.files || typeof catalog.files !== "object" || Array.isArray(catalog.files) ||
+        !["document", "presentation", "sheet"].every(suite => catalog.suites?.[suite]) || !Object.keys(catalog.files).length) {
+      throw new Error("Invalid editor resource catalog or missing required suite");
+    }
+    for (const [name, expected] of Object.entries(catalog.files)) {
+      if (name === "catalog.json" || typeof expected !== "string" || !/^sha256-[A-Za-z0-9+/]{43}=$/.test(expected)) {
+        throw new Error(`Invalid editor resource checksum: ${name}`);
+      }
+      const destination = await copy(await regular(editor, `resources/${name}`), `offline-editor/resources/${name}`);
+      if (`sha256-${await sha256(destination, "base64")}` !== expected) throw new Error(`Editor resource hash mismatch: ${name}`);
+    }
+    const cli = executable("officecli");
+    await copy(await regular(officecli, cli), `officecli/${cli}`, true);
+    if (windows) await copy(await regular(officecli, "version.json"), "officecli/version.json");
+    for (const name of [...svgRuntimeFiles, "runtime.json", "dist-ssr/manifest.json"]) {
+      await copy(await regular(presentation, name), `presentation/${name}`);
+    }
+    for (const name of await readdir(path.join(presentation, "dist-ssr"))) {
+      if (/^[\w-]+\.js$/.test(name)) {
+        await copy(await regular(presentation, `dist-ssr/${name}`), `presentation/dist-ssr/${name}`);
+      }
+    }
+    await copyTree(path.join(presentation, blankDeck), `presentation/${blankDeck}`);
+    // The SVG round trip and template export still share this converter.
+    const converter = `tools/bin/${executable("mop-convert")}`;
+    await copy(await regular(presentation, converter), `presentation/${converter}`, true);
+    for (const skill of Object.keys(skillsToShip)) await copyTree(await directory(path.join(skills, skill)), `skills/${skill}`);
+    for (const [name, source] of Object.entries(repoLicenses)) {
+      await copy(await regular(licenses, options.licenses ? name : source), `licenses/${name}`);
+    }
+
+    await assertNewOutput();
+    await rename(temporary, out);
+    return out;
+  } finally {
+    await rm(temporary, { recursive: true, force: true });
+  }
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === script) {
+  try {
+    const args = process.argv.slice(2);
+    console.log(args.length === 1 && args[0] === "--help" ? usage : await stageV2Resources(parseArgs(args)));
+  } catch (error) {
+    console.error(error.message);
+    process.exitCode = 1;
+  }
+}
