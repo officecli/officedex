@@ -5,6 +5,7 @@ import { createNativeWindowControls, desktopPreload } from "./nativeWindow";
 import { createHostHttp } from "../../services/hostHttp";
 import { createHostPreferences } from "../../services/preferences";
 import { createHostLibrary } from "../../services/hostLibrary";
+import { createHostAssets } from "../../services/hostAssets";
 import { createHostModels } from "../../services/hostModels";
 import { createHostMcp } from "../../services/hostMcp";
 import { createSettingsService } from "../../services/settings";
@@ -48,17 +49,13 @@ export function createShellPort(): UiPort {
     const library = createHostLibrary(request, file => host.droppedPath(file));
     const preferences = createHostPreferences(request);
     const desktop = createHostDesktopServices(request);
-    const readImage = host.readImage;
+    const assets = createHostAssets(request, host);
     return {
-      ...port, ...library, ...desktop, preferences,
+      ...port, ...library, ...desktop, ...assets, preferences,
       agent: withHostSessions(request, port.agent),
       files: { ...library.files, listDrafts: host.listDrafts ?? library.files.listDrafts,
         restoreDraftCopy: host.restoreDraft ? async id => (await library.files.openDropped(await host.restoreDraft!(id))).id
           : library.files.restoreDraftCopy },
-      images: readImage && port.images ? { ...port.images, saveCopy: host.copyFile ?? port.images.saveCopy, async readFile(id) {
-        const { bytes, type } = await readImage(id);
-        return new Blob([bytes], { type });
-      } } : port.images,
       setup: { ...desktop.setup, takeNativeOpenFiles: host.takeOpenFiles ?? desktop.setup.takeNativeOpenFiles },
       account: createHostAccount(request, desktop.system),
       update: createHostUpdate(request),

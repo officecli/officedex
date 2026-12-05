@@ -137,7 +137,7 @@ export function createHostSessions(request: HostRequest, legacy: AgentPort) {
   const onEvent = (id: string) => { void refresh(id); };
 
   async function prepare({ key, sessionId, folderId, title, documentType }: {
-    key: string; sessionId?: string; folderId: string; title: string; documentType: EditorDocument | MediaDocument;
+    key: string; sessionId?: string; folderId: string; title: string; documentType?: EditorDocument | MediaDocument;
   }) {
     if (sessionId) {
       const existing = await reader.openConversation(folderId, sessionId);
@@ -182,8 +182,8 @@ export function createHostSessions(request: HostRequest, legacy: AgentPort) {
     if (result.kind !== "accepted") throw new Error("The Host needs a valid answer to the pending question.");
   }
 
-  async function send(id: string, fileId: string, turn: Turn, isVisible: () => boolean) {
-    const mentions = [...new Set([fileId, ...turn.mentions.filter(item => item.kind === "file").map(item => item.id)])];
+  async function send(id: string, fileId: string | undefined, turn: Turn, isVisible: () => boolean) {
+    const mentions = [...new Set([...(fileId ? [fileId] : []), ...turn.mentions.filter(item => item.kind === "file").map(item => item.id)])];
     await post(id, "turns", {
       text: turn.text, mentions,
       ...(turn.attachments.length ? { attachments: turn.attachments.map(({ id, name }) => ({ fileId: id, name })) } : {}),
@@ -209,6 +209,12 @@ export function createHostSessions(request: HostRequest, legacy: AgentPort) {
     return file;
   }
 
+  async function importAttachment(path: string, folderId: string) {
+    const file = await hostResult(request<FileMeta>("POST", "/v1/files", { path, folderId }));
+    if (file.folderId !== folderId) throw new Error("The attachment belongs to another project.");
+    return file;
+  }
+
   async function cancel(task: AgentTask) {
     const id = task.conversationId ?? task.id;
     const result = await hostResult(request<{ kind: string }>("POST", `${sessionPath(id)}/turns/${routeId(task.id)}/cancel`));
@@ -216,6 +222,12 @@ export function createHostSessions(request: HostRequest, legacy: AgentPort) {
       throw new Error("The edit was already sent to the editor. Wait for its result and inspect the document before trying again.");
     }
     if (result.kind !== "stopped") throw new Error("The Host did not confirm the turn stopped.");
+    void refresh(id);
+  }
+
+  async function control(task: AgentTask, action: "pause" | "resume") {
+    const id = task.conversationId ?? task.id;
+    await hostResult(request("POST", `${sessionPath(id)}/turns/${routeId(task.id)}/${action}`));
     void refresh(id);
   }
 
@@ -230,17 +242,25 @@ export function createHostSessions(request: HostRequest, legacy: AgentPort) {
     subscribe(listener) {
       projectionListeners.add(listener);
       listeners.add(onEvent);
-      const unsubscribe = legacy.subscribe(listener);
       return () => {
-        unsubscribe();
         projectionListeners.delete(listener);
         if (!projectionListeners.size) listeners.delete(onEvent);
       };
     },
+    async startConversation(folderId) {
+      for (const listener of projectionListeners) listener({ kind: "cleared", folderId });
+    },
   };
+  async function queue(task: AgentTask, messageId?: string) {
+    const id = task.conversationId ?? task.id;
+    const base = `${sessionPath(id)}/queue`;
+    if (messageId) await request("DELETE", `${base}/messages/${routeId(messageId)}`);
+    else await request("POST", `${base}/continue`);
+    void refresh(id);
+  }
   const generate = (id: string, text: string, generation: OfficeGeneration, isVisible: () => boolean) =>
     post(id, "turns", { text, generation }, isVisible);
-  return { agent, prepare, send, generate, answer, cancel, importWorkbookImage,
+  return { agent, prepare, send, generate, answer, cancel, control, queue, importAttachment, importWorkbookImage,
     owns: (task: AgentTask) => folders.get(task.conversationId ?? task.id) === task.folderId };
 }
 

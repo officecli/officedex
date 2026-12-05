@@ -107,6 +107,7 @@ export function projectUiTask(events: readonly SessionEvent[], labels?: GateLabe
   const prompts = new Map<string, string>();
   const imageRuns = new Map<string, AgentImageRun>();
   const turnPrompts = new Map<string, string>();
+  const pendingTools = new Map<string, { kind: "script" | "mcp"; name: string }>();
   const confirmedOutlines = new Map<string, NonNullable<AgentTask["outline"]>>();
   const base: AgentTask = {
     id: head.sessionId, conversationId: head.sessionId, title: head.payload.title,
@@ -170,6 +171,22 @@ export function projectUiTask(events: readonly SessionEvent[], labels?: GateLabe
         task.phase = event.payload.label;
         const item = task.batch?.find(item => item.fileId === event.payload.fileId);
         if (item && item.status === "queued") { item.status = "running"; item.taskId = task.id; }
+        break;
+      }
+      case "tool.call": {
+        const { name, turnId, callId } = event.payload;
+        const kind = name.startsWith("mcp_") ? "mcp" : name.startsWith("script_run") ? "script" : undefined;
+        if (kind) pendingTools.set(JSON.stringify([turnId, callId]), { kind, name });
+        break;
+      }
+      case "tool.result": {
+        const { turnId, callId, text, failed, spill } = event.payload;
+        const key = JSON.stringify([turnId, callId]);
+        const tool = pendingTools.get(key);
+        if (!tool) break;
+        pendingTools.delete(key);
+        const preview = text.slice(0, 16_384).replace(/[\uD800-\uDBFF]$/, "");
+        (task.toolResults ??= []).push({ ...tool, callId, text: preview, failed, truncated: !!spill || preview.length < text.length });
         break;
       }
       case "step.end": {

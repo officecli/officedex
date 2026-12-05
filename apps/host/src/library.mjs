@@ -638,14 +638,14 @@ export function createLibrary(root, { authorizeSource = () => false, pickSource 
           if (segment === "open-disk" && body === undefined) {
             if (!pickSource) throw failure(501, "Native picker is unavailable");
             const selected = await pickSource();
-            return { status: 200, body: selected === null ? null : await importFile(selected, defaultId, true, false) };
+            return { status: 200, body: selected === null ? null : await importFile(selected, defaultId, true, true) };
           }
           body = requestBody(body);
           if (segment === "open-disk" && body.path === null && body.id === undefined) return { status: 200, body: null };
           if (segment === "open-disk" && body.path === undefined) {
             return { status: 200, body: openFile(body.id) };
           }
-          return { status: 200, body: await importFile(body.path, defaultId, true, false) };
+          return { status: 200, body: await importFile(body.path, defaultId, true, true) };
         }
         const id = segment === undefined ? undefined : routeId(segment);
         if (method === "GET") {

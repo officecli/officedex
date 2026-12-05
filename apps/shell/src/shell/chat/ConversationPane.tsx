@@ -153,6 +153,9 @@ export function ConversationPane() {
   if (!chat) return <section id="dx-conversation" data-ui-scope="officedex" ref={pane} />;
 
   const imageTask = task?.documentType === "img";
+  // Keep the same card mounted when the current run moves into history.
+  const runs = new Map(task?.history?.map(run => [run.id, run]));
+  if (task && !imageTask && task.status !== "idle") runs.set(task.id, task);
 
   return (
     <section id="dx-conversation" data-ui-scope="officedex" ref={pane} style={floatingStyle} aria-label={title}>
@@ -206,18 +209,13 @@ export function ConversationPane() {
       >
         {state.panel === "assets" ? (
           <CompactAssets />
-        ) : task && imageTask ? (
+        ) : task && (imageTask || runs.size > 0 || task.messages.length > 0) ? (
           <>
-            {task.history?.map(run => <AgentRun key={run.id} task={run} agent={agent} />)}
-            <ImageTranscript agent={agent} />
-          </>
-        ) : task && (task.messages.length > 0 || task.status !== "idle") ? (
-          <>
-            {task.messages.map((message) => (
+            {!imageTask && task.messages.map((message) => (
               <Message key={message.id} message={message} />
             ))}
-            {task.history?.map(run => <AgentRun key={run.id} task={run} agent={agent} />)}
-            <AgentRun task={task} agent={agent} />
+            {Array.from(runs.values(), run => <AgentRun key={run.id} task={run} agent={agent} />)}
+            {imageTask ? <ImageTranscript agent={agent} /> : null}
           </>
         ) : (
           <div className="dx-message">

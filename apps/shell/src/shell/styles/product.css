@@ -371,6 +371,42 @@
   gap: 8px;
 }
 
+.dx-tool-approval,
+.dx-tool-result {
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+.dx-tool-result {
+  margin-block: 8px;
+  border: 1px solid var(--dx-line);
+}
+.dx-tool-node-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.dx-tool-node-heading > .dx-icon {
+  flex: none;
+}
+.dx-tool-approval .dx-agent-question-details > div {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+}
+.dx-tool-node-output {
+  min-width: 0;
+  max-block-size: 12rem;
+  margin: 0 0 8px;
+  padding: 8px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--dx-canvas);
+  color: var(--dx-text);
+  font: var(--dx-type-meta);
+  font-family: var(--dx-font-mono);
+  border-radius: 6px;
+}
+
 /*
  * Settings selects (UX30-09). 36px tall with the interface type (14/20/400);
  * `appearance: none` is what makes WebKit honour the height at all. The focus

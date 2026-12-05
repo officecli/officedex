@@ -1,10 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { realpath } from "node:fs/promises";
+import { lstat, realpath } from "node:fs/promises";
 import { isAbsolute } from "node:path";
+import { fileFingerprint, isAssetId } from "../../../packages/contracts/src/native-assets.ts";
 
 // The desktop process owns native file selection. Grants never enter the HTTP API.
 export function createFileGrants(channel) {
   const grants = new Map();
+  const templateGrants = new Map();
   const requests = new Map();
   const unavailable = () => Object.assign(new Error("Desktop file picker unavailable"), { status: 503 });
   async function grant(path) {
@@ -18,7 +20,21 @@ export function createFileGrants(channel) {
   async function receive(msg) {
     if (msg?.type === "desktop:file-grant") {
       try {
-        const path = await grant(msg.path);
+        let path;
+        if (msg.templateFingerprint !== undefined) {
+          path = msg.path;
+          if (!isAssetId(msg.id) || typeof path !== "string" || !isAbsolute(path) ||
+              typeof msg.templateFingerprint !== "string" || await realpath(path) !== path ||
+              fileFingerprint(await lstat(path, { bigint: true })) !== msg.templateFingerprint) {
+            throw new Error("Template source changed");
+          }
+          const now = Date.now();
+          for (const [id, grant] of templateGrants) if (grant.expiry <= now) templateGrants.delete(id);
+          if (templateGrants.size >= 256) throw new Error("Too many pending template grants");
+          templateGrants.set(msg.id, { path, fingerprint: msg.templateFingerprint, expiry: now + 60_000 });
+        } else {
+          path = await grant(msg.path);
+        }
         if (channel.connected) channel.send({ type: "host:file-granted", id: msg.id, path });
       } catch {
         if (channel.connected) channel.send({ type: "host:file-granted", id: msg.id, error: "File is unavailable" });
@@ -32,6 +48,11 @@ export function createFileGrants(channel) {
   }
   channel.on("message", receive);
   return {
+    consumeTemplateSource(id, path) {
+      const grant = templateGrants.get(id);
+      templateGrants.delete(id);
+      if (grant?.path === path && grant.expiry > Date.now()) return grant.fingerprint;
+    },
     authorizeSource(path) {
       const expiry = grants.get(path);
       grants.delete(path);
@@ -56,6 +77,7 @@ export function createFileGrants(channel) {
       channel.off("message", receive);
       for (const pending of requests.values()) pending.finish(unavailable());
       grants.clear();
+      templateGrants.clear();
     },
   };
 }

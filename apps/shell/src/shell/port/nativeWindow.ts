@@ -12,12 +12,19 @@ interface NativeWindow {
   onSaveRequested(listener: () => void): () => void;
 }
 
+type NativeImage = { bytes: Uint8Array<ArrayBuffer>; type: string };
+
 export interface DesktopPreload {
   window: NativeWindow;
   connection(): Promise<HostConnection>;
   takeOpenFiles?(): Promise<string[]>;
-  readImage?(fileId: string): Promise<{ bytes: Uint8Array<ArrayBuffer>; type: string }>;
-  copyFile?(fileId: string): Promise<string | null>;
+  pickAssets(kind: "attachments" | "references"): Promise<string[] | null>;
+  pickTemplateSource(): Promise<{ selectionId: string; fileName: string } | null>;
+  grantTemplateSource(selectionId: string): Promise<{ path: string; sourceGrant: string }>;
+  readImageReference(path: string): Promise<NativeImage>;
+  importImageReference(bytes: Uint8Array<ArrayBuffer>, extension: string): Promise<string>;
+  readImage(fileId: string): Promise<NativeImage>;
+  copyFile(fileId: string): Promise<string | null>;
   listDrafts?(): Promise<{ id: string; name: string; updatedAt: string }[]>;
   restoreDraft?(id: string): Promise<string>;
   droppedPath(file: File): string;

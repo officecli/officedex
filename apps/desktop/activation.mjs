@@ -9,7 +9,7 @@ export function documentPath(value, cwd, includeImages = false) {
     value = url.searchParams.get("path");
     if (!value || !path.isAbsolute(value) || value.includes("\0")) return;
   }
-  if (!/\.(?:docx|xlsx|pptx)$/i.test(value) && !(includeImages && /\.(?:png|jpe?g|webp)$/i.test(value))) return;
+  if (!/\.(?:docx|xlsx|pptx)$/i.test(value) && !(includeImages && /\.(?:png|jpe?g|webp|gif|avif|bmp|tiff?)$/i.test(value))) return;
   if (path.isAbsolute(value)) return path.normalize(value);
   if (cwd && path.isAbsolute(cwd)) return path.resolve(cwd, value);
 }

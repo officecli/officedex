@@ -440,6 +440,33 @@ export function useAgentTask() {
         return;
       }
 
+      if (hostEditor) {
+        await attempt(async () => {
+          if (route.kind === "unsupported_format") throw new Error("Choose a supported output format.");
+          const folderId = submission.folderId || scopeFolderId;
+          const existing = submission.newConversation ? undefined : (submission.conversationId ?? conversationId ?? undefined);
+          const document = files.find(file => file.id === submission.activeFileId && file.folderId === folderId);
+          if (submission.activeFileId && !document) throw new Error("Reopen the document before sending.");
+          const attachments = [];
+          for (const item of submission.attachments) {
+            const file = files.find(candidate => candidate.id === item.id && candidate.folderId === folderId)
+              ?? (item.path ? await hostEditor.importAttachment(item.path, folderId) : undefined);
+            if (!file) throw new Error("Attach the file again from this project.");
+            attachments.push({ ...item, id: file.id, name: file.name });
+          }
+          const task = await hostEditor.prepare({ key: existing ?? scopeKey, sessionId: existing, folderId,
+            title: shellState.pendingChatName || submission.text.trim().slice(0, 80) || "Chat" });
+          if (visibleScope.current !== scopeKey) throw new Error("The conversation changed before sending.");
+          const id = conversationKey(task);
+          if (document) setChatMeta(id, { folderId, fileId: document.id, createdAt: Date.now() });
+          dispatch({ type: "resume-chat", chat: { folderId, conversationId: id }, fileId: document?.id ?? null });
+          const isVisible = () => isVisibleHostTask(task, document?.id ?? null);
+          if (task.question?.allowFreeform) await hostEditor.answer(task, { text: submission.text }, isVisible);
+          else await hostEditor.send(id, document?.id, { ...submission, attachments }, isVisible);
+        });
+        return;
+      }
+
       /*
        * Which conversation this message joins.
        *
@@ -700,8 +727,10 @@ export function useAgentTask() {
     suggestionChanges,
     applySuggestion,
     undoSuggestion,
-    pause: useCallback(async () => void (await attempt(() => port.agent.pause())), [port]),
-    resume: useCallback(async () => void (await attempt(() => port.agent.resume())), [port]),
+    pause: useCallback(async () => void (await attempt(() => shown && hostEditor?.owns(shown)
+      ? hostEditor.control(shown, "pause") : port.agent.pause())), [port, hostEditor, shown]),
+    resume: useCallback(async () => void (await attempt(() => shown && hostEditor?.owns(shown)
+      ? hostEditor.control(shown, "resume") : port.agent.resume())), [port, hostEditor, shown]),
     retryBatch: useCallback(async (taskId: string) => void (await attempt(async () => { await port.agent.retryBatch?.(taskId); })), [port]),
     retry: useCallback(async (taskId: string) => {
       if (localSnapshot.current?.id === taskId && lastLocalSubmission.current) {
@@ -726,13 +755,15 @@ export function useAgentTask() {
     ),
     sendQueued: useCallback(async (taskId: string) => {
       if (localSnapshot.current?.id === taskId) { const next = takeLocalQueued(); if (next) await sendRef.current(next.input); }
+      else if (shown?.id === taskId && hostEditor?.owns(shown)) await attempt(() => hostEditor.queue(shown));
       else await attempt(async () => { await port.agent.sendQueued?.(taskId); });
-    }, [port]),
+    }, [port, shown, hostEditor]),
     removeQueued: useCallback(async (taskId: string, messageId: string) => {
       if (localSnapshot.current?.id === taskId) {
         queueRef.current = queueRef.current.filter((entry) => entry.id !== messageId); setLocalQueue(queueRef.current); rememberQueue(queueRef.current);
-      } else await attempt(async () => { await port.agent.removeQueued?.(taskId, messageId); });
-    }, [port]),
+      } else if (shown?.id === taskId && hostEditor?.owns(shown)) await attempt(() => hostEditor.queue(shown, messageId));
+      else await attempt(async () => { await port.agent.removeQueued?.(taskId, messageId); });
+    }, [port, shown, hostEditor]),
     resumeFailed: useCallback(
       async (taskId: string) => void (await attempt(() => port.agent.resumeFailed(taskId))),
       [port],

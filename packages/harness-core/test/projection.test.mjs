@@ -44,6 +44,16 @@ test("parallel tool results stay adjacent to their request in declared order", (
   assert.deepEqual(complete.slice(-2).map(m => m.callId), ["c1", "c2"]);
 });
 
+test("reviewed external tools project one bounded result per dispatched call", () => {
+  const call = { name: "script_run", callId: "c", args: {}, turnId: "t1" };
+  const output = "x".repeat(16_383) + "\u{1f4c4}";
+  const receipt = ["tool.result", { turnId: "t1", callId: "c", text: output, failed: true }];
+  const events = toLog(user, start, ["tool.call", call], receipt, receipt);
+  assert.deepEqual(projectUiTask(events).toolResults, [
+    { kind: "script", name: "script_run", callId: "c", text: "x".repeat(16_383), failed: true, truncated: true },
+  ]);
+});
+
 test("compaction preserves system instructions and uses the newest summary", () => {
   const events = toLog(["system.message", { text: "workspace instructions" }], user, start,
     ["compaction.applied", { throughSeq: 3, summary: "obsolete" }],

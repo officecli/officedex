@@ -44,7 +44,8 @@ process.once("message", async boot => {
     resources.push(settings);
     const openRunner = createHostGenerationRunner({ getProvider: settings.resolveGeneration });
     const templates = createTemplates(boot.userData, {
-      authorizeSource: grants.authorizeSource, learnTemplate: createTemplateLearner({ openRunner }),
+      authorizeSource: grants.authorizeSource, consumeTemplateSource: grants.consumeTemplateSource,
+      learnTemplate: createTemplateLearner({ openRunner }),
     });
     resources.push(templates);
     const updates = createUpdates(boot.userData, { currentVersion: boot.currentVersion });

@@ -6,7 +6,7 @@ import { isReadOnlyEditorTool } from "../../../packages/contracts/src/editor-bri
 import { projectUiTask } from "../../../packages/harness-core/src/projection.ts";
 import { projectQueue, SessionQueue } from "../../../packages/harness-core/src/queue.ts";
 import { createSessionDisk } from "../../../packages/harness-core/src/session-disk.ts";
-import { submitSessionInput } from "../../../packages/harness-core/src/session-input.ts";
+import { removeQueuedMessage, submitSessionInput } from "../../../packages/harness-core/src/session-input.ts";
 import { checkSessionId, SessionStore } from "../../../packages/harness-core/src/session-store.ts";
 import { createSpillStore } from "../../../packages/harness-core/src/spill.ts";
 import { EditorRequests } from "../../../packages/harness-tools/src/editor-requests.ts";
@@ -174,6 +174,7 @@ export function createSessions(userData, { onEvent, publish, complete, findFile,
   const queues = new Map();
   const agents = new Map();
   const jobs = new Set();
+  const resumeRequests = new Set();
   const generationReviews = new Map();
   const shutdown = new AbortController();
 
@@ -250,18 +251,24 @@ export function createSessions(userData, { onEvent, publish, complete, findFile,
     return agent;
   }
 
-  function run(id, agent, resumeTurnId) {
+  function run(id, agent, resumeTurnId, action = "live") {
     if (shutdown.signal.aborted) return;
     const job = Promise.resolve().then(() => {
       if (shutdown.signal.aborted) return;
       const documentType = readEvents(id)[0].payload.documentType;
       return resumeTurnId ? agent.resume(resumeTurnId)
         : agent.start(randomUUID(), message => message.generation?.documentType ??
-          (documentType === "img" ? undefined : documentType));
+          (documentType === "img" ? undefined : documentType), action);
     });
     jobs.add(job);
     void job.then(outcome => {
       if (outcome === "completed" || outcome === "failed") run(id, agent);
+      if (outcome === "paused") {
+        const turn = projectUiTask(readEvents(id));
+        if (resumeRequests.delete(turn.id) && turn.status === "paused") run(id, agent, turn.id);
+      } else if (resumeTurnId && outcome !== "busy") {
+        resumeRequests.delete(resumeTurnId);
+      }
     }).catch(error => {
       console.error("Unable to advance session", error.message);
     }).finally(() => jobs.delete(job));
@@ -383,6 +390,26 @@ export function createSessions(userData, { onEvent, publish, complete, findFile,
     return { status: 200, body: { kind: "stopped" } };
   }
 
+  function control(id, turnId, action) {
+    if (action === "cancel") return cancel(id, turnId);
+    const events = readEvents(id);
+    const queue = projectQueue(events);
+    if (!queue.active.has(turnId) || queue.gates.has(turnId)) throw failure(409, "Turn cannot be paused or resumed");
+    const task = projectUiTask(events);
+    if (task.id !== turnId) throw failure(409, "Turn is no longer selected");
+    const agent = agentFor(id);
+    if (action === "pause") {
+      resumeRequests.delete(turnId);
+      if (task.status !== "paused") agent.pause(turnId);
+    } else if (task.status === "paused") {
+      if (!resumeRequests.has(turnId)) {
+        resumeRequests.add(turnId);
+        run(id, agent, turnId);
+      }
+    } else throw failure(409, "Turn is not paused");
+    return { status: 202, body: { kind: "accepted" } };
+  }
+
   return {
     readEvents,
     receiveToolResult: (result, id) => { dispatcher.receive(result, id); },
@@ -398,6 +425,23 @@ export function createSessions(userData, { onEvent, publish, complete, findFile,
       return queueFor(id, events).next(events, action, classify);
     },
     async route({ method, pathname, body, searchParams }) {
+      const queued = /^\/v1\/sessions\/([^/]+)\/queue\/(continue|messages\/([^/]+))$/.exec(pathname);
+      if (queued) {
+        const id = routeId(queued[1], checkConversationId);
+        const events = readEvents(id);
+        if (!events.length) throw failure(404, "Unknown session");
+        if (method === "DELETE" && queued[3]) {
+          if (!removeQueuedMessage(store, id, routeId(queued[3], checkSessionId))) throw failure(409, "Message is no longer queued");
+          return { status: 200, body: { kind: "removed" } };
+        }
+        if (method === "POST" && queued[2] === "continue") {
+          const queue = projectQueue(events);
+          if (queue.active.size || !queue.pending.length) throw failure(409, "No queued turn can start");
+          run(id, agentFor(id), undefined, "continue");
+          return { status: 202, body: { kind: "accepted" } };
+        }
+        throw failure(405, "Unsupported queue operation");
+      }
       if (pathname === collection) {
         if (method === "GET") return { status: 200, body: list(searchParams) };
         if (method === "POST") {
@@ -409,16 +453,16 @@ export function createSessions(userData, { onEvent, publish, complete, findFile,
         return;
       }
 
-      const match = /^\/v1\/sessions\/([^/]+)\/(projection|turns|gates\/([^/]+)\/resolve|turns\/([^/]+)\/cancel)$/.exec(pathname);
+      const match = /^\/v1\/sessions\/([^/]+)\/(projection|turns|gates\/([^/]+)\/resolve|turns\/([^/]+)\/(cancel|pause|resume))$/.exec(pathname);
       if (!match) return;
-      const [, sessionSegment, operation, gateSegment, turnSegment] = match;
+      const [, sessionSegment, operation, gateSegment, turnSegment, controlAction] = match;
       if (method === "GET" && operation === "projection") {
         const events = readEvents(routeId(sessionSegment, checkConversationId));
         return { status: 200, body: events.length ? projectUiTask(events) : null };
       }
       if (method === "POST" && operation !== "projection") {
         const id = routeId(sessionSegment, checkConversationId);
-        if (turnSegment) return cancel(id, routeId(turnSegment, checkSessionId));
+        if (turnSegment) return control(id, routeId(turnSegment, checkSessionId), controlAction);
         const input = operation === "turns" ? turnInput(body) : gateInput(body, routeId(gateSegment, checkGateId));
         return submit(id, input, operation === "turns" ? body.generation : undefined);
       }

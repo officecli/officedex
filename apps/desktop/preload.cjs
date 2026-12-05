@@ -10,6 +10,11 @@ if (process.isMainFrame && location.origin === origin) {
   contextBridge.exposeInMainWorld("documents", {
     connection: () => ipcRenderer.invoke("desktop:connection"),
     takeOpenFiles: () => ipcRenderer.invoke("desktop:take-open-files"),
+    pickAssets: kind => ipcRenderer.invoke("editor:pickAssets", kind),
+    pickTemplateSource: () => ipcRenderer.invoke("editor:pickTemplateSource"),
+    grantTemplateSource: selectionId => ipcRenderer.invoke("editor:grantTemplateSource", selectionId),
+    readImageReference: path => ipcRenderer.invoke("editor:readImageReference", path),
+    importImageReference: (bytes, extension) => ipcRenderer.invoke("editor:importImageReference", bytes, extension),
     readImage: id => ipcRenderer.invoke("editor:image", id),
     copyFile: id => ipcRenderer.invoke("editor:copyFile", id),
     listDrafts: () => ipcRenderer.invoke("editor:listDrafts"),

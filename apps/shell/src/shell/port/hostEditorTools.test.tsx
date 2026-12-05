@@ -620,8 +620,11 @@ it("sends a template's explicit fast mode even when the plan fallback is enabled
 it("does not request a GIF when the format is only the topic of an ordinary prompt", async () => {
   const shell = await renderGenerationComposer();
   await shell.submit("Make a list about GIF encoding");
-  await waitFor(() => expect(shell.legacySend).toHaveBeenCalledOnce());
-  expect(shell.posts).toEqual([]);
+  await shell.subscribe();
+  await waitFor(() => expect(shell.posts).toHaveLength(2));
+  expect(shell.posts[1].body).toMatchObject({ text: "Make a list about GIF encoding", mentions: [] });
+  expect(shell.posts[1].body).not.toHaveProperty("generation");
+  expect(shell.legacySend).not.toHaveBeenCalled();
 });
 
 it("validates every supported tool shape and rejects malformed, unknown and wrong-suite requests", async () => {

@@ -3,6 +3,7 @@ import { constants, createWriteStream } from "node:fs";
 import { lstat, mkdir, mkdtemp, open, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { basename, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { pipeline } from "node:stream/promises";
+import { fileFingerprint, isAssetId } from "../../../packages/contracts/src/native-assets.ts";
 
 const collection = "/v1/pptx-templates";
 const templateId = /^tpl-[a-z0-9][a-z0-9-]{0,122}$/;
@@ -13,7 +14,7 @@ const noContent = { status: 204, body: undefined };
 const object = value => value !== null && typeof value === "object" && !Array.isArray(value);
 
 async function inspect(path) {
-  try { return await lstat(path); }
+  try { return await lstat(path, { bigint: true }); }
   catch (cause) {
     if (cause?.code === "ENOENT") return undefined;
     throw cause;
@@ -46,11 +47,10 @@ function isWithin(root, path) {
 
 const readFlags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
 
-async function openRegular(path, before) {
+async function openRegular(path, fingerprint) {
   const handle = await open(path, readFlags);
   try {
-    const stat = await handle.stat();
-    if (!stat.isFile() || stat.nlink !== 1 || stat.dev !== before.dev || stat.ino !== before.ino) {
+    if (fileFingerprint(await handle.stat({ bigint: true })) !== fingerprint) {
       throw error(409, "Template file changed while opening");
     }
     return handle;
@@ -61,7 +61,7 @@ async function openRegular(path, before) {
 }
 
 /** The Host's native picker may authorize external paths by their canonical spelling. */
-export function createTemplates(root, { authorizeSource = () => false, learnTemplate } = {}) {
+export function createTemplates(root, { authorizeSource = () => false, consumeTemplateSource = () => undefined, learnTemplate } = {}) {
   const suppliedRoot = resolve(root);
   let dataRoot;
   let catalog = Promise.resolve();
@@ -88,8 +88,9 @@ export function createTemplates(root, { authorizeSource = () => false, learnTemp
     if (!directory.isDirectory()) throw error(403, "Unsafe template directory");
     const path = join(dir, summaryFile);
     const stat = await inspect(path);
-    if (!stat?.isFile() || stat.nlink !== 1) throw error(500, "Template metadata is unavailable");
-    const handle = await openRegular(path, stat);
+    const fingerprint = stat && fileFingerprint(stat);
+    if (!fingerprint) throw error(500, "Template metadata is unavailable");
+    const handle = await openRegular(path, fingerprint);
     try {
       const summary = JSON.parse(await handle.readFile("utf8"));
       if (!object(summary) || summary.id !== id || typeof summary.createdAt !== "string") {
@@ -112,8 +113,14 @@ export function createTemplates(root, { authorizeSource = () => false, learnTemp
     const sourceFileName = basename(sourcePath);
     const name = displayName(body.name ?? basename(sourcePath, extname(sourcePath)));
     const requested = resolve(sourcePath);
+    let selectedFingerprint;
+    if (Object.hasOwn(body, "sourceGrant")) {
+      if (!isAssetId(body.sourceGrant)) throw error(400, "Invalid template source grant");
+      selectedFingerprint = consumeTemplateSource(body.sourceGrant, requested);
+      if (!selectedFingerprint) throw error(403, "Choose the template source again");
+    }
     const external = !isWithin(userData, requested) && !isWithin(suppliedRoot, requested);
-    if (external && await authorizeSource(requested) !== true) {
+    if (external && !selectedFingerprint && await authorizeSource(requested) !== true) {
       throw error(403, "Template source is outside the authorized directory");
     }
     const source = await realpath(requested).catch(cause => {
@@ -121,6 +128,7 @@ export function createTemplates(root, { authorizeSource = () => false, learnTemp
       if (cause?.code === "ELOOP") throw error(403, "Unsafe template source");
       throw cause;
     });
+    if (selectedFingerprint && source !== requested) throw error(409, "Template source changed after it was selected");
     if (!isWithin(userData, source) && !(external && source === requested) && await authorizeSource(source) !== true) {
       throw error(403, "Template source is outside the authorized directory");
     }
@@ -129,22 +137,30 @@ export function createTemplates(root, { authorizeSource = () => false, learnTemp
     if (!before.isFile() || extname(source).toLowerCase() !== ".pptx") {
       throw error(400, "Expected a regular .pptx file");
     }
-    if (before.nlink !== 1) throw error(403, "Expected an unlinked template source");
+    const fingerprint = fileFingerprint(before);
+    if (!fingerprint) throw error(403, "Expected an unlinked template source");
+    if (selectedFingerprint && fingerprint !== selectedFingerprint) throw error(409, "Template source changed after it was selected");
 
     const id = `tpl-${randomUUID()}`;
     const dir = join(library, id);
     const staging = await mkdtemp(join(library, ".import-"));
     try {
-      const handle = await openRegular(source, before);
+      const handle = await openRegular(source, fingerprint);
       const hash = createHash("sha256");
+      let remaining = before.size;
       try {
         await pipeline(handle.createReadStream({ autoClose: false }), async function* (chunks) {
           for await (const chunk of chunks) {
+            remaining -= BigInt(chunk.length);
+            if (remaining < 0n) throw error(409, "Template source changed while copying");
             hash.update(chunk);
             yield chunk;
           }
         }, createWriteStream(join(staging, "source.pptx"), { flags: "wx", mode: 0o600, flush: true }),
         { signal: shutdown.signal });
+        if (remaining !== 0n || fileFingerprint(await handle.stat({ bigint: true })) !== fingerprint) {
+          throw error(409, "Template source changed while copying");
+        }
       } finally {
         await handle.close();
       }

@@ -58,25 +58,27 @@ export function attachNativeFileGrants(child, pickSource, timeoutMs = 5_000) {
   }
 
   child.on("message", receive).once("disconnect", close).once("exit", close);
-  return {
-    async grant(path) {
-      if (!isNativePath(path)) throw new Error("Expected an absolute native file path");
-      return new Promise((resolve, reject) => {
-        const id = randomUUID();
-        const timer = setTimeout(() => finish(new Error("Host file grant timed out")), timeoutMs);
-        function finish(error, grantedPath) {
-          if (!pending.delete(id)) return;
-          clearTimeout(timer);
-          if (error) reject(error);
-          else resolve(grantedPath);
-        }
-        pending.set(id, finish);
-        // A successful IPC send only queues the message. The file is usable after the reply.
-        send({ type: "desktop:file-grant", id, path }, error => {
-          if (error) finish(error);
-        });
+  async function requestGrant(path, templateFingerprint) {
+    if (!isNativePath(path)) throw new Error("Expected an absolute native file path");
+    return new Promise((resolve, reject) => {
+      const id = randomUUID();
+      const timer = setTimeout(() => finish(new Error("Host file grant timed out")), timeoutMs);
+      function finish(error, grantedPath) {
+        if (!pending.delete(id)) return;
+        clearTimeout(timer);
+        if (error) reject(error);
+        else resolve({ path: grantedPath, sourceGrant: id });
+      }
+      pending.set(id, finish);
+      // A successful IPC send only queues the message. The file is usable after the reply.
+      send({ type: "desktop:file-grant", id, path, ...(templateFingerprint !== undefined && { templateFingerprint }) }, error => {
+        if (error) finish(error);
       });
-    },
+    });
+  }
+  return {
+    async grant(path) { return (await requestGrant(path)).path; },
+    grantTemplate: requestGrant,
     close,
   };
 }

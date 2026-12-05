@@ -7,6 +7,7 @@ import { HostSupervisor } from "./host-supervisor.mjs";
 import { documentPath } from "./activation.mjs";
 import { connectHost } from "./host-channel.mjs";
 import { attachNativeFileGrants } from "./native-file-grants.mjs";
+import { assetFilters, createNativeAssets, imageTypes, readImageBytes } from "./native-assets.mjs";
 import { attachTemplateReader } from "./template-reader.mjs";
 import { OfflineService } from "../../packages/kit-host/src/offline-service.mjs";
 import { ResourceCache } from "../../packages/kit-host/src/resources.mjs";
@@ -74,11 +75,9 @@ async function start() {
   function chooseFiles(multiple) {
     if (!win || win.isDestroyed()) throw new Error("Desktop file picker unavailable");
     const extensions = ["docx", "xlsx", "pptx"];
-    const includeImages = multiple && !legacyTabs;
-    if (includeImages) extensions.push("png", "jpg", "jpeg", "webp");
     return dialog.showOpenDialog(win, {
       properties: multiple ? ["openFile", "multiSelections"] : ["openFile"],
-      filters: [{ name: includeImages ? "Documents and images" : "Office documents", extensions }],
+      filters: [legacyTabs ? { name: "Office documents", extensions } : assetFilters.get("attachments")],
     });
   }
   const hostLauncher = {
@@ -210,6 +209,22 @@ async function start() {
       return action(...args);
     });
   }
+  const nativeAssets = createNativeAssets({
+    dataDir, grant: file => nativeFiles.grant(file),
+    grantTemplate: (file, fingerprint) => nativeFiles.grantTemplate(file, fingerprint),
+    async choose(filter, multiple) {
+      const { canceled, filePaths } = await dialog.showOpenDialog(win, {
+        properties: multiple ? ["openFile", "multiSelections"] : ["openFile"],
+        filters: [filter],
+      });
+      return canceled ? null : filePaths;
+    },
+  });
+  workspaceAction("pickAssets", nativeAssets.pick);
+  workspaceAction("pickTemplateSource", nativeAssets.pickTemplateSource);
+  workspaceAction("grantTemplateSource", nativeAssets.grantTemplateSource);
+  workspaceAction("readImageReference", nativeAssets.readImageReference);
+  workspaceAction("importImageReference", nativeAssets.importImageReference);
   workspaceAction("open", async (fileId, options) => {
     const file = await realpath(await libraryPath(connection, fileId));
     const opened = await service.open(file);
@@ -218,17 +233,12 @@ async function start() {
     docs.set(opened.sessionId, { file, fileId, opened, toolbar, zoom });
     return { fileId, sessionId: opened.sessionId, suite: opened.suite };
   });
-  workspaceAction("image", async fileId => {
-    const file = await realpath(await libraryPath(connection, fileId));
-    const type = { ".png": "image/png", ".jpeg": "image/jpeg", ".jpg": "image/jpeg", ".webp": "image/webp" }[path.extname(file).toLowerCase()];
-    if (!type) throw new Error("Unsupported library image");
-    return { type, bytes: new Uint8Array(await readFile(file)) };
-  });
+  workspaceAction("image", async fileId => readImageBytes(await libraryPath(connection, fileId)));
   workspaceAction("listDrafts", () => service.listDrafts());
   workspaceAction("restoreDraft", id => service.restoreDraft(id));
   async function copyDestination(source) {
     const { name, ext, dir } = path.parse(source);
-    if (!/^\.(?:docx|xlsx|pptx|png|jpe?g|webp)$/i.test(ext)) throw new Error("Unsupported file type");
+    if (!/^\.(?:docx|xlsx|pptx)$/i.test(ext) && !imageTypes.has(ext.toLowerCase())) throw new Error("Unsupported file type");
     const { canceled, filePath } = await dialog.showSaveDialog(win, { defaultPath: path.join(dir, `${name}-copy${ext}`),
       filters: [{ name: ext.slice(1).toUpperCase(), extensions: [ext.slice(1)] }] });
     if (canceled || !filePath) return null;

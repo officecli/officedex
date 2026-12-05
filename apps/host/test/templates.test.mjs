@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
-import { copyFile, link, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { EventEmitter, once } from "node:events";
+import { copyFile, link, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
+import { fileFingerprint } from "../../../packages/contracts/src/native-assets.ts";
+import { createFileGrants } from "../src/file-grants.mjs";
 import { startGateway } from "../src/gateway.mjs";
 import { createTemplateLearner } from "../src/generation.mjs";
 import { createTemplates } from "../src/templates.mjs";
@@ -198,6 +201,55 @@ test("restricts source access to userData and canonical paths granted by the Hos
   const result = await route("POST", base, { sourcePath: outside });
   assert.equal(result.status, 201);
   assert.equal(result.body.sourceFileName, "Chosen.pptx");
+});
+
+test("a template grant binds the selected bytes' metadata through Host import", async t => {
+  const channel = Object.assign(new EventEmitter(), {
+    connected: true,
+    send(reply) { this.emit("reply", reply); },
+  });
+  const grants = createFileGrants(channel);
+  t.after(() => grants.close());
+  const { area, route } = await setup(t, grants);
+  const source = join(area, "Chosen.pptx");
+  const timestamp = 1_700_000_000;
+  const original = await readFile(deck);
+  await writeFile(source, original);
+  await utimes(source, timestamp, timestamp);
+
+  async function grant(fingerprint) {
+    const id = randomUUID();
+    const reply = once(channel, "reply");
+    channel.emit("message", { type: "desktop:file-grant", id, path: source, templateFingerprint: fingerprint });
+    return (await reply)[0];
+  }
+
+  const before = await lstat(source, { bigint: true });
+  const selected = fileFingerprint(before);
+  const approved = await grant(selected);
+  assert.equal(approved.path, source);
+  const revised = Buffer.from(original);
+  revised[revised.length - 1] ^= 1;
+  await writeFile(source, revised);
+  await utimes(source, timestamp, timestamp);
+  const after = await lstat(source, { bigint: true });
+  assert.equal(after.ino, before.ino);
+  assert.equal(after.size, before.size);
+  assert.equal(after.mtimeNs, before.mtimeNs);
+  assert.notEqual(after.ctimeNs, before.ctimeNs);
+  assert.equal((await grant(selected)).error, "File is unavailable");
+  const stale = { sourcePath: source, sourceGrant: approved.id };
+  await assert.rejects(route("POST", base, stale), { status: 409 });
+  await assert.rejects(route("POST", base, stale), { status: 403 });
+  assert.deepEqual((await route("GET")).body, []);
+
+  const fresh = await grant(fileFingerprint(after));
+  const importSource = { sourcePath: source, sourceGrant: fresh.id };
+  const result = await route("POST", base, importSource);
+  assert.equal(result.status, 201);
+  assert.equal(result.body.sourceSha256, createHash("sha256").update(revised).digest("hex"));
+  assert.deepEqual(await readFile(join(result.body.localAssetDir, "source.pptx")), revised);
+  await assert.rejects(route("POST", base, importSource), { status: 403 });
 });
 
 test("refuses linked storage, template directories and metadata", async t => {

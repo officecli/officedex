@@ -12,7 +12,7 @@
  * with nothing to review — and an actions row with nothing in it still takes its
  * gap, which is why "complete" and "input" have to draw none at all.
  */
-import { cleanup, fireEvent, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { resetLayers } from "../kit/layers";
@@ -26,7 +26,7 @@ import {
 } from "../port/fake/prototypeSeed";
 import { holdOnline } from "../state/useOnline";
 import { renderShell } from "../test/renderShell";
-import type { AgentTask } from "../../shared/uiPort";
+import type { AgentEvent, AgentTask } from "../../shared/uiPort";
 
 afterEach(() => {
   holdOnline(null);
@@ -89,6 +89,131 @@ describe("the state in words", () => {
       expect(run.card().getAttribute("aria-label")).toBe(`${title}: Launch plan & copy`);
     });
   }
+});
+
+describe("reviewed tools in the conversation", () => {
+  const approvals = [
+    { kind: "edit_review", title: "Script approval", optionId: "run-script-once-a", label: "Script source", value: '"console.log(42)"' },
+    { kind: "sandbox_escalation", title: "Sandbox exception", optionId: "run-script-once-b", label: "Allow writing", value: "/test data/input.csv" },
+    { kind: "mcp_approval", title: "MCP tool approval", optionId: "allow-mcp-c", label: "Arguments", value: '{"name":"Quarterly report"}' },
+  ];
+
+  it.each(approvals)("shows the scope of $title before sending an explicit choice", async ({ kind, title, optionId, label, value }) => {
+    const run = await stage("input", task => ({
+      ...task,
+      question: {
+        id: "gate:1", kind, text: "Allow the requested action once?", allowFreeform: false,
+        details: [{ label, value }],
+        options: [{ id: optionId, label: "Allow once", recommended: true }, { id: "reject", label: "Reject" }],
+      },
+    }));
+    let finish!: () => void;
+    const answer = vi.fn(() => new Promise<void>(resolve => { finish = resolve; }));
+    run.port.agent.answer = answer;
+    const form = within(run.card()).getByRole("form", { name: title });
+    const allow = within(form).getByRole("button", { name: "Allow once" });
+    const reject = within(form).getByRole("button", { name: "Reject" });
+    const submit = within(form).getByRole("button", { name: "Continue" });
+    expect(form.querySelector("dt")?.textContent).toBe(label);
+    expect(form.querySelector("dd")?.textContent).toBe(value);
+    expect(submit).toBeDisabled();
+    expect(allow).toHaveAttribute("aria-pressed", "false");
+    fireEvent.submit(form);
+    expect(answer).not.toHaveBeenCalled();
+    const choice = kind === "mcp_approval" ? reject : allow;
+    fireEvent.click(choice);
+    expect(choice).toHaveAttribute("aria-pressed", "true");
+    expect(answer).not.toHaveBeenCalled();
+    fireEvent.click(submit);
+    fireEvent.submit(form);
+    expect(answer).toHaveBeenCalledExactlyOnceWith({ optionId: kind === "mcp_approval" ? "reject" : optionId });
+    finish();
+    await waitFor(() => expect(submit).toBeEnabled());
+  });
+
+  it("renders script output and MCP previews in their own result cards", async () => {
+    const run = await stage("complete", task => ({
+      ...task,
+      toolResults: [
+        { callId: "script-1", kind: "script", failed: true,
+          text: JSON.stringify({ code: 7, stdout: "one record\n", stderr: "Permission denied", requiresApproval: true }) },
+        { callId: "mcp-1", kind: "mcp", name: "List reports",
+          text: JSON.stringify([{ type: "text", text: "<b>Annual report</b>" }, { type: "image", data: "encoded" }]) },
+        { callId: "mcp-2", kind: "mcp", name: "Report preview", text: "Partial output", truncated: true },
+      ],
+    }));
+    const script = run.card().querySelector<HTMLDetailsElement>('[data-tool-result="script"]')!;
+    const [reports, preview] = run.card().querySelectorAll<HTMLDetailsElement>('[data-tool-result="mcp"]');
+    expect(script.querySelector("summary")).toHaveTextContent("Script resultFailed");
+    expect(script).toHaveTextContent("Exit code: 7");
+    expect(script).toHaveTextContent("Additional sandbox permission required.");
+    expect([...script.querySelectorAll("pre")].map(block => block.textContent)).toEqual(["one record\n", "Permission denied"]);
+    expect(reports.querySelector("summary")).toHaveTextContent("MCP tool result · List reportsSucceeded");
+    expect(reports.querySelector("pre")?.textContent).toBe("<b>Annual report</b>\n\nNon-text MCP output");
+    expect(reports.querySelector("b")).toBeNull();
+    expect(preview).toHaveTextContent("Output preview");
+    expect(preview).toHaveTextContent("Partial output");
+    expect(preview).not.toHaveTextContent("Annual report");
+  });
+
+  it("keeps each completed result with its run as the next turn arrives", async () => {
+    const now = Date.now();
+    const first: AgentTask = {
+      ...prototypeRun("complete", now)!,
+      id: "first-turn",
+      toolResults: [
+        { callId: "script", kind: "script", text: "First script output" },
+        { callId: "mcp", kind: "mcp", text: "First MCP output" },
+      ],
+    };
+    const next: AgentTask = {
+      ...first, id: "second-turn", status: "working", outcome: undefined, finishedAt: undefined,
+      toolResults: undefined, history: [first],
+    };
+    const listeners = new Set<(event: AgentEvent) => void>();
+    const { view, dispatch } = await renderShell({
+      folders: prototypeFolders(), files: prototypeFiles(now), tasks: [first],
+      wrapAgent: agent => ({
+        ...agent,
+        subscribe(listener) {
+          listeners.add(listener);
+          const unsubscribe = agent.subscribe(listener);
+          return () => { listeners.delete(listener); unsubscribe(); };
+        },
+      }),
+    });
+    await dispatch({
+      type: "open-chat",
+      chat: { folderId: PROTOTYPE_FOLDER_IDS.launch, conversationId: PROTOTYPE_CHAT_IDS.plan },
+    });
+
+    const conversation = view.container.querySelector("#dx-conversation")!;
+    const card = (id: string) => conversation.querySelector(`[data-task="${id}"]`)!;
+    const results = (node: Element) => [...node.querySelectorAll<HTMLDetailsElement>("[data-tool-result]")];
+    const show = (task: AgentTask) => act(() => {
+      for (const listener of listeners) listener({ kind: "task", task });
+    });
+
+    await waitFor(() => expect(card(first.id)).toBeInTheDocument());
+    const [script, mcp] = results(card(first.id));
+    script.open = true;
+    mcp.open = true;
+
+    show(next);
+    expect(results(card(first.id))).toEqual([script, mcp]);
+    expect(script).toHaveAttribute("open");
+    expect(mcp).toHaveAttribute("open");
+    expect(results(card(next.id))).toHaveLength(0);
+
+    show({ ...next, status: "done", outcome: "completed", finishedAt: now + 1,
+      toolResults: [{ callId: "mcp", kind: "mcp", text: "Second MCP output" }],
+    });
+    expect(results(conversation).map(node => node.querySelector("pre")?.textContent)).toEqual([
+      "First script output", "First MCP output", "Second MCP output",
+    ]);
+    expect(results(card(first.id))).toEqual([script, mcp]);
+    expect(results(card(next.id))[0]).toHaveTextContent("Second MCP output");
+  });
 });
 
 describe("Stop", () => {

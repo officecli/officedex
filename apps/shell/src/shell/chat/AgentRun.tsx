@@ -16,6 +16,7 @@ import { useShell } from "../state/ShellContext";
 import { RUN_DATA_STATUS, RUN_TITLE_KEY, isRunning, runStateOf, type RunState } from "./runState";
 import { useReconnect } from "../pages/OfflineBanner";
 import { useOnline } from "../state/useOnline";
+import { approvalNodeKind, ToolApproval, ToolResultCard } from "./ToolConversationNodes";
 
 type Translate = ReturnType<typeof useT>;
 
@@ -130,13 +131,11 @@ export function AgentRun({ task, agent }: { task: AgentTask; agent: Agent }) {
     [files, task.suggestion],
   );
 
-  const resultName = artifact?.name ?? task.artifact?.name ?? task.artifact?.path.split(/[\\/]/).pop();
+  const online = useOnline();
+  const onReconnect = useReconnect();
 
   if (!state) return null;
 
-  const steps = task.steps;
-  const done = steps.filter((step) => step.state === "done").length;
-  const expanded = progressChoice.has(task.id) ? progressChoice.get(task.id)! : running;
   const icon = STATUS_ICON[state];
   const elapsed =
     task.startedAt !== undefined ? formatElapsed((task.finishedAt ?? Date.now()) - task.startedAt) : "";
@@ -262,9 +261,6 @@ export function AgentRun({ task, agent }: { task: AgentTask; agent: Agent }) {
       ),
     });
 
-  const gate = task.question && isOutlineGate(task);
-  const online = useOnline();
-  const onReconnect = useReconnect();
   const otherTaskRunning = agent.busy && agent.task?.id !== task.id;
   // A batch with unfinished items retries from the one action row below; the
   // results list used to draw a second, identically named button (UX28-14).
@@ -298,100 +294,7 @@ export function AgentRun({ task, agent }: { task: AgentTask; agent: Agent }) {
       <p className="dx-metadata dx-agent-target">{task.targetFileName ?? task.title}</p>
       <p className="dx-agent-summary">{summaryOf(state, task, artifact, t)}</p>
 
-      {steps.length > 0 ? (
-        <details
-          className="dx-agent-process"
-          data-agent-progress={task.id}
-          open={expanded}
-          onToggle={(event) => progressChoice.set(task.id, event.currentTarget.open)}
-        >
-          <summary>
-            <Icon name="ChevronRight" size={14} />
-            <span>{t("dx.run.progress")}</span>
-            <small>{t("dx.run.stepCount", { done, total: steps.length })}</small>
-          </summary>
-          <ol className="dx-agent-steps" aria-busy={running}>
-            {steps.map((step) => (
-              <StepRow key={step.id} task={task} step={step} running={running} state={state} artifact={artifact} />
-            ))}
-          </ol>
-        </details>
-      ) : null}
-
-      {task.outline && task.outline.length > 0 && !gate ? <Pages task={task} running={running} /> : null}
-
-      {task.question ? (
-        gate ? (
-          <OutlineGate
-            question={task.question}
-            pages={task.outline ?? []}
-            onApprove={(optionId, outline) => void agent.answer({ optionId, outline })}
-            onStop={() => void agent.stop(task.id)}
-          />
-        ) : (
-          <Question task={task} agent={agent} />
-        )
-      ) : null}
-
-      {task.recovery ? <p className="dx-metadata">{recoveryNote(task, t)}</p> : null}
-
-      {task.queued && task.queued.length > 0 ? (
-        <ul className="dx-agent-queued" aria-label={t("dx.run.queued")}>
-          {task.queued.map((message, index) => (
-            <li key={message.id} className="dx-metadata" data-status="queued">
-              <strong>{t("dx.run.queued")}</strong> · {message.text}
-              {!running && index === 0 ? <button type="button" className="dx-btn" onClick={() => void agent.sendQueued(task.id)}>{t("dx.run.sendQueued")}</button> : null}
-              <button type="button" className="dx-btn" onClick={() => void agent.removeQueued(task.id, message.id)}>{t("dx.menu.remove")}</button>
-            </li>
-          ))}
-        </ul>
-      ) : null}
-
-      {task.batch ? <div className="dx-agent-results" aria-label={t("dx.run.batch")}>
-        {task.batch.map((item) => {
-          const result = item.suggestion ? (item.suggestion.applied ? files.find(file => file.id === item.fileId) : null) : files.find((file) => file.artifactTaskId === item.taskId);
-          return <div key={item.fileId} className="dx-agent-result dx-agent-batch-result">
-            <span><strong>{item.name}</strong><small>{item.suggestion && !item.suggestion.applied ? t("dx.status.review") : t(`dx.run.batch.${item.status}`)}</small>{item.error ? <small>{item.error}</small> : null}</span>
-            {result ? <button type="button" className="dx-btn" onClick={() => void library.openFile(result.id)}>{t("dx.menu.open")}</button> : null}
-            {item.suggestion ? <button type="button" className="dx-btn" onClick={() => reviewSuggestion(item.suggestion!, files.find(file => file.id === item.fileId) ?? null)}>{t(item.suggestion.applied ? "dx.review.applied" : "dx.run.reviewAction")}</button> : null}
-          </div>;
-        })}
-      </div> : null}
-
-      {artifact || task.artifact || task.suggestion ? (
-        <div className="dx-agent-results" aria-label={t("dx.run.results")}>
-          {task.suggestion ? (
-            <button type="button" className="dx-agent-result" data-act={task.suggestion.applied ? "open-file" : "review-task"} data-id={task.suggestion.applied ? task.suggestion.targetFileId : task.id} onClick={() => {
-              if (!task.suggestion?.applied) review();
-              else if (reviewTarget) void library.openFile(reviewTarget.id);
-              else if (task.artifact) void library.openArtifact(task.artifact.path);
-            }}>
-              <FileIcon ext={reviewTarget ? extensionOf(reviewTarget) : task.documentType ?? "docx"} size={24} />
-              <span>
-                <strong>{reviewTarget?.name ?? task.targetFileName ?? t("shell.task.theFile")}</strong>
-                <small>{t(task.suggestion.applied ? "dx.run.changesApplied" : "dx.run.changesReady")}</small>
-              </span>
-              <Icon name="ChevronRight" size={16} />
-            </button>
-          ) : null}
-          {!task.suggestion && (artifact || task.artifact) ? (
-            <button
-              type="button"
-              className="dx-agent-result"
-              data-act="open-file"
-              data-id={artifact?.id}
-              onClick={() => { if (artifact) void library.openFile(artifact.id); else if (task.artifact) void library.openArtifact(task.artifact.path); }}
-            >
-              <FileIcon ext={artifact ? extensionOf(artifact) : task.documentType ?? "docx"} size={24} />
-              <span>
-                <strong>{resultName}</strong>
-                <small>{t("dx.run.readyToOpen")}</small>
-              </span>
-              <Icon name="ArrowUpRight" size={16} />
-            </button>
-          ) : null}
-        </div>
-      ) : null}
+      <RunNodes {...{ task, agent, running, state, artifact, reviewTarget, files, library, reviewSuggestion }} />
 
       {hasActions ? (
       <div className="dx-actions dx-agent-run-actions">
@@ -480,6 +383,164 @@ export function AgentRun({ task, agent }: { task: AgentTask; agent: Agent }) {
   );
 }
 
+type RunNodeContext = {
+  task: AgentTask;
+  agent: Agent;
+  running: boolean;
+  state: RunState;
+  artifact: FileMeta | null;
+  reviewTarget: FileMeta | null;
+  files: readonly FileMeta[];
+  library: ReturnType<typeof useLibraryActions>;
+  reviewSuggestion: (suggestion: AgentSuggestion, target?: FileMeta | null) => void;
+};
+
+function CurrentToolApproval({ task, agent }: RunNodeContext) {
+  const question = task.question;
+  const kind = question && approvalNodeKind(question);
+  return question && kind ? <ToolApproval kind={kind} task={task} question={question} agent={agent} /> : null;
+}
+
+const ConversationNodeRegistry = {
+  progress: Progress,
+  pages: Pages,
+  question: Question,
+  outline: ({ task, agent }: RunNodeContext) => <OutlineGate question={task.question!} pages={task.outline ?? []}
+    onApprove={(optionId, outline) => void agent.answer({ optionId, outline })}
+    onStop={() => void agent.stop(task.id)} />,
+  scriptApproval: CurrentToolApproval,
+  sandboxApproval: CurrentToolApproval,
+  mcpApproval: CurrentToolApproval,
+  recovery: Recovery,
+  queued: Queued,
+  batch: Batch,
+  artifacts: Artifacts,
+  toolResult: ToolResultCard,
+};
+
+function RunNodes(props: RunNodeContext) {
+  const { task, artifact } = props;
+  const { question, toolResults } = task;
+  const approval = question && approvalNodeKind(question);
+  const outlineGate = question && !approval && isOutlineGate(task);
+  const nodes: Array<{ kind: Exclude<keyof typeof ConversationNodeRegistry, "toolResult">; id?: string }> = [];
+  if (task.steps.length) nodes.push({ kind: "progress" });
+  if (task.outline?.length && !outlineGate) nodes.push({ kind: "pages" });
+  if (question) nodes.push({ kind: approval || (outlineGate ? "outline" : "question"), id: question.id });
+  if (task.recovery) nodes.push({ kind: "recovery" });
+  if (task.queued?.length) nodes.push({ kind: "queued" });
+  if (task.batch) nodes.push({ kind: "batch" });
+  if (artifact || task.artifact || task.suggestion) nodes.push({ kind: "artifacts" });
+  return (
+    <>
+      {nodes.map(({ kind, id }) => {
+        const Node = ConversationNodeRegistry[kind];
+        return <Node key={id ? `${kind}:${id}` : kind} {...props} />;
+      })}
+      {toolResults?.map(result => <ConversationNodeRegistry.toolResult key={result.callId} result={result} />)}
+    </>
+  );
+}
+
+function Progress({ task, running, state, artifact }: RunNodeContext) {
+  const t = useT();
+  const steps = task.steps;
+  const done = steps.filter(step => step.state === "done").length;
+  return (
+    <details className="dx-agent-process" data-agent-progress={task.id}
+      open={progressChoice.get(task.id) ?? running}
+      onToggle={(event) => progressChoice.set(task.id, event.currentTarget.open)}>
+      <summary>
+        <Icon name="ChevronRight" size={14} />
+        <span>{t("dx.run.progress")}</span>
+        <small>{t("dx.run.stepCount", { done, total: steps.length })}</small>
+      </summary>
+      <ol className="dx-agent-steps" aria-busy={running}>
+        {steps.map((step) => (
+          <StepRow key={step.id} task={task} step={step} running={running} state={state} artifact={artifact} />
+        ))}
+      </ol>
+    </details>
+  );
+}
+
+function Recovery({ task }: RunNodeContext) {
+  const t = useT();
+  const { readyPages, totalPages } = task.recovery ?? {};
+  return <p className="dx-metadata">{readyPages !== undefined && totalPages !== undefined
+    ? t("shell.task.recoveryKept", { ready: readyPages, total: totalPages })
+    : t("shell.task.recoveryKeptUnknown")}</p>;
+}
+
+function Queued({ task, agent, running }: RunNodeContext) {
+  const t = useT();
+  return (
+    <ul className="dx-agent-queued" aria-label={t("dx.run.queued")}>
+      {task.queued?.map((message, index) => (
+        <li key={message.id} className="dx-metadata" data-status="queued">
+          <strong>{t("dx.run.queued")}</strong> · {message.text}
+          {!running && index === 0 ? <button type="button" className="dx-btn" onClick={() => void agent.sendQueued(task.id)}>{t("dx.run.sendQueued")}</button> : null}
+          <button type="button" className="dx-btn" onClick={() => void agent.removeQueued(task.id, message.id)}>{t("dx.menu.remove")}</button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function Batch({ task, files, library, reviewSuggestion }: RunNodeContext) {
+  const t = useT();
+  return (
+    <div className="dx-agent-results" aria-label={t("dx.run.batch")}>
+      {task.batch?.map((item) => {
+        const target = files.find(file => file.id === item.fileId);
+        const suggestion = item.suggestion;
+        const result = suggestion ? (suggestion.applied ? target : null) : files.find(file => file.artifactTaskId === item.taskId);
+        return <div key={item.fileId} className="dx-agent-result dx-agent-batch-result">
+          <span><strong>{item.name}</strong><small>{suggestion && !suggestion.applied ? t("dx.status.review") : t(`dx.run.batch.${item.status}`)}</small>{item.error ? <small>{item.error}</small> : null}</span>
+          {result ? <button type="button" className="dx-btn" onClick={() => void library.openFile(result.id)}>{t("dx.menu.open")}</button> : null}
+          {suggestion ? <button type="button" className="dx-btn" onClick={() => reviewSuggestion(suggestion, target ?? null)}>{t(suggestion.applied ? "dx.review.applied" : "dx.run.reviewAction")}</button> : null}
+        </div>;
+      })}
+    </div>
+  );
+}
+
+function Artifacts({ task, artifact, reviewTarget, library, reviewSuggestion }: RunNodeContext) {
+  const t = useT();
+  const { suggestion } = task;
+  const resultName = artifact?.name ?? task.artifact?.name ?? task.artifact?.path.split(/[\\/]/).pop();
+  return (
+    <div className="dx-agent-results" aria-label={t("dx.run.results")}>
+      {suggestion ? (
+        <button type="button" className="dx-agent-result" data-act={suggestion.applied ? "open-file" : "review-task"}
+          data-id={suggestion.applied ? suggestion.targetFileId : task.id}
+          onClick={() => {
+            if (!suggestion.applied) reviewSuggestion(suggestion);
+            else if (reviewTarget) void library.openFile(reviewTarget.id);
+            else if (task.artifact) void library.openArtifact(task.artifact.path);
+          }}>
+          <FileIcon ext={reviewTarget ? extensionOf(reviewTarget) : task.documentType ?? "docx"} size={24} />
+          <span>
+            <strong>{reviewTarget?.name ?? task.targetFileName ?? t("shell.task.theFile")}</strong>
+            <small>{t(suggestion.applied ? "dx.run.changesApplied" : "dx.run.changesReady")}</small>
+          </span>
+          <Icon name="ChevronRight" size={16} />
+        </button>
+      ) : (
+        <button type="button" className="dx-agent-result" data-act="open-file" data-id={artifact?.id}
+          onClick={() => { if (artifact) void library.openFile(artifact.id); else if (task.artifact) void library.openArtifact(task.artifact.path); }}>
+          <FileIcon ext={artifact ? extensionOf(artifact) : task.documentType ?? "docx"} size={24} />
+          <span>
+            <strong>{resultName}</strong>
+            <small>{t("dx.run.readyToOpen")}</small>
+          </span>
+          <Icon name="ArrowUpRight" size={16} />
+        </button>
+      )}
+    </div>
+  );
+}
+
 /**
  * Why a run did not finish, in Details (UX30-08).
  *
@@ -532,13 +593,6 @@ export function retryLabelKey(state: RunState, task: AgentTask, batchUnfinished:
   if (state === "partial" || task.recovery || batchUnfinished) return "dx.run.retryRemaining";
   if (state === "failed" && task.documentType === "pptx" && (task.outline?.length ?? 0) > 0) return "dx.run.regenerate";
   return "dx.run.retry";
-}
-
-function recoveryNote(task: AgentTask, t: Translate): string {
-  const { readyPages, totalPages } = task.recovery ?? {};
-  return readyPages !== undefined && totalPages !== undefined
-    ? t("shell.task.recoveryKept", { ready: readyPages, total: totalPages })
-    : t("shell.task.recoveryKeptUnknown");
 }
 
 function StepRow({

@@ -297,6 +297,7 @@ export interface AgentOutlinePage {
 export type AgentOutcome = "completed" | "failed" | "stopped" | "partial" | "interrupted" | "rejected";
 
 export interface AgentTask {
+  toolResults?: Array<{ callId: string; kind: "script" | "mcp"; name?: string; text: string; failed?: boolean; truncated?: boolean }>;
   /** Worker artifact, independent of whether the current library page lists it. */
   artifact?: { path: string; name?: string } | null;
   /** Earlier result cards in this conversation, retaining task-specific recovery actions. */

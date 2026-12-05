@@ -81,7 +81,9 @@ test("configured Stdio and HTTP tools require separate desktop approvals", async
       const notice = page.getByRole("button", { name: "Got it" });
       if (await notice.isVisible()) await notice.click();
       const chat = page.locator(`[data-act="open-chat"][data-id="${id}"]`);
-      if (!await chat.isVisible()) await page.locator('[data-project="folder:default"] [data-act="toggle-project"]').first().click();
+      const toggle = page.locator('[data-project="folder:default"] [data-act="toggle-project"]').first();
+      await expect(chat.or(toggle).first()).toBeVisible({ timeout: 10_000 });
+      if (!await chat.isVisible() && await toggle.isVisible()) await toggle.click();
       await chat.click();
       const form = page.locator('form[data-form="task-input"]:visible').filter({ hasText: "Allow this MCP tool call once?" }).first();
       await expect(form).toContainText(JSON.stringify({ title: name }));

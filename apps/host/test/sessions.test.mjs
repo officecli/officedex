@@ -42,6 +42,56 @@ function endTurn(store, id, turnId, outcome = "completed") {
   return store.append(id, { type: "turn.end", payload: { turnId, outcome } });
 }
 
+test("pause and immediate resume complete the same in-flight turn once", { timeout: 5000 }, async t => {
+  const { userData } = fixture(t);
+  const entered = Promise.withResolvers();
+  const reply = Promise.withResolvers();
+  const ended = Promise.withResolvers();
+  let requests = 0;
+  const sessions = createSessions(userData, {
+    onEvent(event) { if (event.type === "turn.end") ended.resolve(event); },
+    complete() { requests++; entered.resolve(); return reply.promise; },
+  });
+  t.after(() => sessions.close());
+  const { body: { id } } = await request(sessions, "POST", "", { title: "Pause", folderId: "project" });
+  await request(sessions, "POST", `/${id}/turns`, { messageId: "one", text: "Calculate totals" });
+  await entered.promise;
+  const turnId = sessions.readEvents(id).find(event => event.type === "turn.start").payload.turnId;
+  const route = `/${id}/turns/${turnId}`;
+  try {
+    assert.equal((await request(sessions, "POST", `${route}/pause`)).status, 202);
+    assert.equal((await request(sessions, "GET", `/${id}/projection`)).body.status, "paused");
+    assert.equal((await request(sessions, "POST", `${route}/resume`)).status, 202);
+  } finally { reply.resolve({ text: "Result" }); }
+  assert.equal((await ended.promise).payload.outcome, "completed");
+  assert.equal(requests, 1);
+  await assert.rejects(request(sessions, "POST", `${route}/resume`), { status: 409 });
+});
+
+test("restored queue entries can be removed or explicitly continued through Host", { timeout: 5000 }, async t => {
+  const { userData, store } = fixture(t);
+  createInStore(store, "draft", "project");
+  for (const messageId of ["first", "second"]) {
+    store.append("draft", { type: "user.message", payload: { messageId, text: messageId } });
+  }
+  const ended = Promise.withResolvers();
+  const prompts = [];
+  const sessions = createSessions(userData, {
+    onEvent(event) { if (event.type === "turn.end") ended.resolve(); },
+    async complete({ messages }) {
+      prompts.push(messages.findLast(item => item.role === "user").content);
+      return { text: "Done" };
+    },
+  });
+  t.after(() => sessions.close());
+  assert.equal((await request(sessions, "DELETE", "/draft/queue/messages/first")).body.kind, "removed");
+  await assert.rejects(request(sessions, "DELETE", "/draft/queue/messages/first"), { status: 409 });
+  assert.deepEqual(prompts, []);
+  assert.equal((await request(sessions, "POST", "/draft/queue/continue")).status, 202);
+  await ended.promise;
+  assert.deepEqual(prompts, ["second"]);
+});
+
 test("creates and reopens a session through the same journal used for stream replay", async t => {
   const { userData, root } = fixture(t);
   const notifications = [];
