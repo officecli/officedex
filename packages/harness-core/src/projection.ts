@@ -164,7 +164,15 @@ export function projectUiTask(events: readonly SessionEvent[], labels?: GateLabe
     }
     if (!("turnId" in event.payload)) continue;
     const task = turns.get(event.payload.turnId);
-    if (!task || task.finishedAt !== undefined) continue;
+    if (!task) continue;
+    if (event.type === "edit.reviewed") {
+      if (task.finishedAt !== undefined && task.suggestion?.id === event.payload.suggestionId) {
+        const { action } = event.payload;
+        task.suggestion = action === "reject" ? null : { ...task.suggestion, applied: action === "apply" };
+      }
+      continue;
+    }
+    if (task.finishedAt !== undefined) continue;
     switch (event.type) {
       case "step.start": {
         task.steps.push({ id: event.payload.stepId, label: event.payload.label, state: "active" });

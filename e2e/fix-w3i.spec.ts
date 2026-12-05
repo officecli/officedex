@@ -17,10 +17,8 @@
  * agree with the shell by construction and could never disagree with the design.
  *
  * So the values are asserted against their source instead. Every number below is
- * either in the design standard's own tables — §03 layout, §04 type, §05 colour,
- * outlines, radii and elevation — or is a literal the approved prototype carries
- * and `src/shell/tokens.css` names. Where the two differ the comment says which
- * one the assertion follows and why.
+ * either in the design standard's own tables or in the current 1.x Shell CSS.
+ * The current light text, titlebar and type scale include approved overrides.
  *
  * Light theme only, deliberately. §05: "深色、高对比度是独立主题验收任务；本包只给
  * 浅色执行值" — dark is a separate design and QA task, so `tokens.css` carries the
@@ -32,20 +30,24 @@
  *   PLAYWRIGHT_BASE_URL=http://localhost:3131 npx playwright test e2e/fix-w3i.spec.ts
  */
 
-import { expect, test, type Page } from "@playwright/test";
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import type { Page } from "@playwright/test";
+import { expect, test } from "./support/v2-layout";
 
-import { CHAT_MAX_WIDTH, CHAT_MIN_WIDTH } from "../src/shell/state/shellReducer";
+import { CHAT_MAX_WIDTH, CHAT_MIN_WIDTH } from "../apps/shell/src/shell/state/shellReducer";
 import { box, open } from "./r10-c-helpers";
 
 /**
- * §05's light semantic palette, as the standard's table writes it.
+ * The current 1.x light semantic palette.
  *
  * Keyed by the token `tokens.css` gives each row. Custom properties have no
  * computed form worth comparing — the browser hands back the authored text — so
  * these are compared as the lowercase hex the table lists.
  */
 const PALETTE: Record<string, string> = {
-  "--dx-text": "#343a40", // color.text
+  "--dx-text": "#1a1c1f", // light-mode override in tokens.css
   "--dx-muted": "#626e79", // color.textSecondary
   "--dx-surface": "#ffffff", // color.surface
   "--dx-canvas": "#f5f6f8", // color.canvas
@@ -63,10 +65,10 @@ const PALETTE: Record<string, string> = {
 
 /** The same values as the browser reports them once they have been painted. */
 const RGB = {
-  text: "rgb(52, 58, 64)",
+  text: "rgb(26, 28, 31)",
   muted: "rgb(98, 110, 121)",
   surface: "rgb(255, 255, 255)",
-  canvas: "rgb(245, 246, 248)",
+  titlebar: "rgb(238, 240, 243)",
   line: "rgb(217, 223, 228)",
   hover: "rgb(236, 239, 242)",
   selected: "rgb(228, 233, 238)",
@@ -74,21 +76,18 @@ const RGB = {
 } as const;
 
 /**
- * §04's adopted type scale: size / line-height / weight.
- *
- * The standard names ten roles over seven size steps; these are the seven, and
- * every assertion below cites the role rather than the pixel count, because the
- * point of a scale is that a surface picks a role.
+ * The current 1.x type roles, including the overrides in outer-typography.css.
  */
 const TYPE = {
   metadata: { fontSize: "12px", lineHeight: "18px", fontWeight: "400" },
-  body: { fontSize: "14px", lineHeight: "20px", fontWeight: "400" },
-  helper: { fontSize: "14px", lineHeight: "20px", fontWeight: "400" },
-  reading: { fontSize: "16px", lineHeight: "24px", fontWeight: "400" },
-  section: { fontSize: "16px", lineHeight: "24px", fontWeight: "600" },
-  settingsSection: { fontSize: "20px", lineHeight: "28px", fontWeight: "600" },
-  title: { fontSize: "22px", lineHeight: "30px", fontWeight: "600" },
-  hero: { fontSize: "28px", lineHeight: "36px", fontWeight: "600" },
+  body: { fontSize: "13px", lineHeight: "20px", fontWeight: "400" },
+  helper: { fontSize: "13px", lineHeight: "20px", fontWeight: "400" },
+  composer: { fontSize: "14px", lineHeight: "22px", fontWeight: "400" },
+  menu: { fontSize: "16px", lineHeight: "24px", fontWeight: "400" },
+  section: { fontSize: "14px", lineHeight: "22px", fontWeight: "500" },
+  settingsSection: { fontSize: "16px", lineHeight: "24px", fontWeight: "500" },
+  title: { fontSize: "20px", lineHeight: "28px", fontWeight: "500" },
+  hero: { fontSize: "24px", lineHeight: "32px", fontWeight: "500" },
 } as const;
 
 type Type = keyof typeof TYPE;
@@ -110,13 +109,13 @@ async function styleOf(page: Page, selector: string, props: readonly string[]) {
   return value!;
 }
 
-/** Asserts `selector` renders one of §04's roles, naming the role on failure. */
+/** Asserts the rendered metrics for a named type role. */
 async function expectType(page: Page, selector: string, role: Type) {
   const want = TYPE[role];
   const got = await styleOf(page, selector, ["font-size", "line-height", "font-weight"]);
   expect(
     { fontSize: got["font-size"], lineHeight: got["line-height"], fontWeight: got["font-weight"] },
-    `${selector} should be §04 type.${role}`,
+    `${selector} should use ${role} typography`,
   ).toEqual(want);
 }
 
@@ -169,8 +168,7 @@ test.describe("OD-UI-1.2 tokens", () => {
     await expectType(page, "#dx-sidebar .dx-nav-item", "body");
     // type.metadata — time, format, non-critical notes.
     await expectType(page, ".dx-home-recent td.dx-metadata", "metadata");
-    // type.reading — the composer's own input.
-    await expectType(page, ".dx-composer textarea", "reading");
+    await expectType(page, ".dx-composer textarea", "composer");
 
     await open(page, "C3");
     // type.title — a page's title.
@@ -216,8 +214,7 @@ test.describe("OD-UI-1.2 tokens", () => {
     expect(menuStyle["border-radius"]).toBe("8px");
     expect(menuStyle["background-color"]).toBe(RGB.surface);
     expect(menuStyle["box-shadow"]).toBe("rgba(23, 33, 43, 0.14) 0px 8px 28px 0px");
-    // §04: menu rows are type.reading.
-    await expectType(page, "#dx-layers .dx-menu button", "reading");
+    await expectType(page, "#dx-layers .dx-menu button", "menu");
     await page.keyboard.press("Escape");
     await expect(menu).toHaveCount(0);
 
@@ -226,7 +223,7 @@ test.describe("OD-UI-1.2 tokens", () => {
      * and its 24% black backdrop. jsdom has no `showModal`, but a real browser
      * does, so `::backdrop` is readable here and is the only place it is.
      */
-    await page.locator(".dx-highlight").first().click();
+    await page.locator("#dx-sidebar [data-act=new-project]").click();
     const modal = page.locator("#dx-modal");
     await expect(modal).toBeVisible();
     const modalStyle = await styleOf(page, "#dx-modal", ["border-radius", "box-shadow"]);
@@ -347,12 +344,12 @@ test.describe("OD-UI-1.2 tokens", () => {
     expect((await styleOf(page, ".dx-file-tab.dx-active", ["background-color"]))["background-color"]).toBe(
       RGB.surface,
     );
-    // color.canvas — "侧栏、应用背景", which in r10 is each column's top row.
+    // workspace-structure.css uses --dx-titlebar for both top rows in 1.x.
     expect((await styleOf(page, "#dx-conversation > .dx-pane-top", ["background-color"]))["background-color"]).toBe(
-      RGB.canvas,
+      RGB.titlebar,
     );
     expect((await styleOf(page, "#dx-content > .dx-tabs-strip", ["background-color"]))["background-color"]).toBe(
-      RGB.canvas,
+      RGB.titlebar,
     );
     /*
      * The sidebar is the one surface that does not take color.canvas. #f7f7f6 is
@@ -407,18 +404,31 @@ test.describe("OD-UI-1.2 tokens", () => {
 
   test("the font stack is §04's, and no surface is asked to download one", async ({ page }) => {
     await open(page, "C1");
+    // Vite combines the Shell and SDK sheets into one CSS artifact. Check the
+    // Shell's authored sheets so the SDK's inlined icon fonts are out of scope.
+    const shellSource = fileURLToPath(new URL("../apps/shell/src/shell/", import.meta.url));
+    const stylesheets = readdirSync(shellSource, { recursive: true, withFileTypes: true })
+      .filter(entry => entry.isFile() && entry.name.endsWith(".css"));
+    expect(stylesheets.length).toBeGreaterThan(0);
+    const ownFonts = stylesheets.flatMap(entry => {
+      const path = join(entry.parentPath, entry.name);
+      const source = readFileSync(path, "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+      return [...source.matchAll(/@font-face\s*\{[^}]*\}/gi)].map(rule => `${path}: ${rule[0].slice(0, 80)}`);
+    });
+    expect(ownFonts, `src/shell declares a font face:\n${ownFonts.join("\n")}`).toEqual([]);
+
     /*
      * Asserted on the token's authored text, not on a computed value: Chromium
      * reports `BlinkMacSystemFont` back as `system-ui`, its own alias for the
      * same face, so a computed comparison would fail on a stack that is exactly
-     * right. The stack itself is §04's, whitespace collapsed because tokens.css
-     * wraps the declaration.
+     * right. The current 1.x tokens.css also specifies Microsoft YaHei as a
+     * system fallback for Chinese on Windows.
      */
     const token = await page.evaluate(() =>
       getComputedStyle(document.querySelector("#shell")!).getPropertyValue("--dx-font").replace(/\s+/g, " ").trim(),
     );
     expect(token).toBe(
-      '-apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Segoe UI", sans-serif',
+      '-apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Segoe UI", "Microsoft YaHei", sans-serif',
     );
 
     // And the surfaces read it rather than writing their own: a heading resolves
@@ -429,33 +439,5 @@ test.describe("OD-UI-1.2 tokens", () => {
     ]);
     expect(heading["font-family"]).toBe(shell["font-family"]);
 
-    /*
-     * "不附带或下载专有字体" — the workspace declares no `@font-face` of its own.
-     *
-     * Counted by the stylesheet each rule comes from rather than by
-     * `document.fonts.size`, which is 2 in any shell that has loaded the sheet
-     * editor: `@shimo/sdk-sheet` carries two inlined icon fonts (DateMentionIcons,
-     * LockIcons). Those are Shimo's own frozen assets, which §01's boundary puts
-     * outside this rule; a font declared under `src/shell` would not be.
-     */
-    const ownFonts = await page.evaluate(() => {
-      const hits: string[] = [];
-      for (const sheet of Array.from(document.styleSheets)) {
-        let rules: CSSRuleList;
-        try {
-          rules = sheet.cssRules;
-        } catch {
-          continue;
-        }
-        const owner = sheet.ownerNode as HTMLElement | null;
-        const id = owner?.getAttribute?.("data-vite-dev-id") ?? sheet.href ?? "";
-        if (!/\/src\/shell\//.test(id)) continue;
-        for (const rule of Array.from(rules)) {
-          if (rule.constructor.name === "CSSFontFaceRule") hits.push(`${id}: ${rule.cssText.slice(0, 80)}`);
-        }
-      }
-      return hits;
-    });
-    expect(ownFonts, `src/shell declares a font face:\n${ownFonts.join("\n")}`).toEqual([]);
   });
 });

@@ -54,9 +54,11 @@
  */
 
 import { readFileSync, readdirSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
 
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
+import { expect, openLayout, test } from "./support/v2-layout";
 
 import { COMBINATIONS, expectNoClip, expectOnTop, open, settle, type Combination } from "./r10-a-helpers";
 
@@ -208,24 +210,24 @@ const OVERLAYS: readonly OverlaySite[] = [
   },
   {
     id: "notice",
-    source: "kit/layers.tsx → notice(), raised by port/reportPortFailure.notBuiltYet",
+    source: "kit/layers.tsx → notice(), raised by Archive or Share → Export",
     overlay: "#dx-notice.dx-visible",
     reach: async (page, combination) => {
       /*
-       * Two ways in, because no single control raises one in all ten shells.
-       * Where the sidebar is showing, a conversation's Move is the shell's
-       * nearest `notBuiltYet`; where it is hidden, the file menu's Preview is.
-       * Both go through `notBuiltYet`, which is the only thing being relied on.
+       * Archive a conversation other than the one on screen. When the sidebar
+       * is hidden, the Share dialog's Export action raises the same notice.
        */
       if (SIDEBAR_SHELLS.includes(combination)) {
-        await hoverThenClick(page.locator("#dx-sidebar .dx-chat-tree").first(), "[data-act=chat-menu]");
-        await page.getByRole("menuitem", { name: "Move" }).click();
+        const otherChat = page.locator('#dx-sidebar .dx-chat-tree:not(:has([data-id="task-working"]))').first();
+        await hoverThenClick(otherChat, "[data-act=chat-menu]");
+        await page.getByRole("menuitem", { name: "Archive", exact: true }).click();
         return;
       }
       const trigger = fileMenuTrigger(page, combination);
       await trigger.scrollIntoViewIfNeeded();
       await trigger.click();
-      await page.getByRole("menuitem", { name: "Preview" }).click();
+      await page.getByRole("menuitem", { name: "Share", exact: true }).click();
+      await page.locator("#dx-modal [data-act=export]").click();
     },
     // Left open: it dismisses itself after 3.2s and there is nothing to press.
     // It is measured last in every shell so nothing follows it.
@@ -378,6 +380,7 @@ test.describe("gate: r10 shell overlays are never clipped and never buried", () 
    * have replaced this one.
    */
   test("every <Menu> in src/shell is registered in LEGACY_CALL_SITES", async () => {
+    const shellSource = fileURLToPath(new URL("../apps/shell/src/shell/", import.meta.url));
     const files: string[] = [];
     const walk = (directory: string) => {
       for (const entry of readdirSync(directory)) {
@@ -390,7 +393,7 @@ test.describe("gate: r10 shell overlays are never clipped and never buried", () 
         files.push(path);
       }
     };
-    walk("src/shell");
+    walk(shellSource);
 
     const found: string[] = [];
     for (const path of files) {
@@ -404,7 +407,7 @@ test.describe("gate: r10 shell overlays are never clipped and never buried", () 
 
     const registered = LEGACY_CALL_SITES.map((site) => site.source);
     expect(
-      found.map((path) => path.replace(`src${join("/", "shell")}/`, "")).sort(),
+      found.map(path => relative(shellSource, path)).sort(),
       `src/shell has ${found.length} <Menu> call sites, LEGACY_CALL_SITES has ${registered.length}:\n${found.join("\n")}`,
     ).toEqual([...registered].sort());
   });
@@ -431,7 +434,8 @@ test.describe("gate: r10 shell overlays are never clipped and never buried", () 
    * is about is the weakening the rest of the gate exists to prevent.
    */
   test("the first-run usage notice does not bury the conversation's own menu", async ({ page }) => {
-    await page.goto("/?shellFixture=1&shell=C6");
+    await page.evaluate(() => localStorage.removeItem("officedex:usage-notice:v2"));
+    await openLayout(page, "?shellFixture=1&shell=C6");
     await expect(page.locator("#shell")).toHaveAttribute("data-loaded", "true");
     // It renders once the settings have loaded, which is after `data-loaded`.
     await expect(page.locator(".shell-usage-notice")).toBeVisible();

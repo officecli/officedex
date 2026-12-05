@@ -1,4 +1,4 @@
-import { isEditorClientToolName, parseEditorClientTool, type EditorClientTool } from "@officedex/contracts/editor-bridge";
+import { attachmentEditTimeoutMs, isAttachmentEditId, isEditorClientToolName, parseEditorClientTool, type EditorClientTool } from "@officedex/contracts/editor-bridge";
 import { maxPresentationPreviewSvgBytes, type ClientStreamMsg, type ClientToolResult, type PresentationPreviewFrame } from "@officedex/contracts/stream-protocol";
 import type { FileMeta } from "../shared/uiPort";
 import { checkedHostOrigin, type HostConnection } from "./hostHttp";
@@ -51,16 +51,18 @@ interface SubscribeOptions {
   connection: () => Promise<HostConnection>;
   sessionId: string | null;
   activeEditor: () => ActiveClientEditor | null;
+  attachmentEditor?: (id: string, callId: string, operation: EditorClientTool, stillCurrent: () => boolean) => Promise<unknown>;
   seenCalls: Map<string, number>;
   onSlide?: (slide: HostSlide) => void;
   onSlideArtifact?: (taskId: string) => void;
   onSlideEnd?: (taskId: string, completed: boolean) => void;
   onArtifact?: (fileId: string) => void;
+  onAttachmentChange?: (fileId: string) => void;
 }
 
 /** On navigation, finish acknowledged work on its original socket before unsubscribing. */
-export function subscribeHostEditorTools({ connection, sessionId: conversationId, activeEditor, seenCalls,
-  onSlide, onSlideArtifact, onSlideEnd, onArtifact }: SubscribeOptions): () => void {
+export function subscribeHostEditorTools({ connection, sessionId: conversationId, activeEditor, attachmentEditor, seenCalls,
+  onSlide, onSlideArtifact, onSlideEnd, onArtifact, onAttachmentChange }: SubscribeOptions): () => void {
   if (conversationId === workspaceSubscription || (conversationId !== null && !validSessionId(conversationId))) return () => {};
   const sessionId = conversationId ?? workspaceSubscription;
   let disposed = false;
@@ -115,15 +117,26 @@ export function subscribeHostEditorTools({ connection, sessionId: conversationId
       respond(failure(callId, "invalid-arguments", "Invalid editor tool arguments."));
       return;
     }
+    const { attachmentEditId } = msg;
+    if (attachmentEditId !== undefined && (!isAttachmentEditId(attachmentEditId) || attachmentEditId !== callId ||
+        timeoutMs !== attachmentEditTimeoutMs || operation.tool !== "word.replaceExact")) {
+      respond(failure(callId, "invalid-request", "Invalid attachment editor request."));
+      return;
+    }
+    const stillCurrent = () => !disposed && current(stream) && performance.now() < deadline;
     const editor = activeEditor();
-    if (!editor || editor.id !== targetFileId || editor.type === "image" ||
-        !suitePrefixes[editor.type].some(prefix => operation.tool.startsWith(prefix))) {
+    const execute = typeof attachmentEditId === "string" && operation.tool === "word.replaceExact" && attachmentEditor
+      ? () => attachmentEditor(attachmentEditId, callId, operation, stillCurrent)
+      : attachmentEditId === undefined && editor?.id === targetFileId && editor.type !== "image" &&
+        suitePrefixes[editor.type].some(prefix => operation.tool.startsWith(prefix))
+        ? () => editor.execute(targetFileId, callId, operation) : undefined;
+    if (!execute) {
       respond(failure(callId, "editor-unavailable", "The requested editor is not active."));
       return;
     }
     running.set(callId, deadline);
     try {
-      const result = await editor.execute(targetFileId, callId, operation);
+      const result = await execute();
       respond({ type: "client_tool.result", callId, ok: true, result });
     } catch {
       respond(failure(callId, "editor-tool-failed", "The editor could not complete the tool request."));
@@ -208,6 +221,13 @@ export function subscribeHostEditorTools({ connection, sessionId: conversationId
               onSlideArtifact?.(payload.turnId);
             } else if (msg.event.type === "turn.end") {
               onSlideEnd?.(payload.turnId, payload.outcome === "completed");
+              if (object(payload.edit) && payload.edit.status === "saved" && object(payload.edit.suggestion) &&
+                  payload.edit.suggestion.undoable === true && typeof payload.edit.suggestion.targetFileId === "string") {
+                onAttachmentChange?.(payload.edit.suggestion.targetFileId);
+              }
+            } else if (msg.event.type === "edit.reviewed" && typeof payload.fileId === "string" &&
+                (payload.action === "apply" || payload.action === "undo")) {
+              onAttachmentChange?.(payload.fileId);
             }
           }
           if (confirmed) reportHostSessionEvent(sessionId, stream);

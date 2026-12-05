@@ -97,13 +97,20 @@ export function isWorkbookImageName(name: string) {
 export function createHostSessions(request: HostRequest, legacy: AgentPort) {
   const reader = createHostSessionReader(request);
   const folders = new Map<string, string>();
+  const reviewedEdits = new Map<string, string>();
   const creating = new Map<string, Promise<AgentTask>>();
   const projectionListeners = new Set<ProjectionListener>();
   const pending = new Map<string, { rerun: boolean }>();
   const cached = new Map<string, string>();
 
   function remember(task: AgentTask | null) {
-    if (task) folders.set(task.conversationId ?? task.id, task.folderId);
+    if (task) {
+      const sessionId = task.conversationId ?? task.id;
+      folders.set(sessionId, task.folderId);
+      for (const run of [task, ...(task.history ?? [])]) {
+        if (run.suggestion?.undoable) reviewedEdits.set(run.suggestion.id, sessionId);
+      }
+    }
     return task;
   }
 
@@ -120,7 +127,7 @@ export function createHostSessions(request: HostRequest, legacy: AgentPort) {
     try {
       do {
         state.rerun = false;
-        const task = await reader.openConversation(folder, id);
+        const task = remember(await reader.openConversation(folder, id));
         if (!task || !isSubscribed(id) || !projectionListeners.size) continue;
         const snapshot = JSON.stringify(task);
         if (cached.get(id) === snapshot) continue;
@@ -231,8 +238,33 @@ export function createHostSessions(request: HostRequest, legacy: AgentPort) {
     void refresh(id);
   }
 
+  async function reviewEdit(id: string, action: "apply" | "undo" | "reject") {
+    const sessionId = reviewedEdits.get(id);
+    if (!sessionId) {
+      if (action === "apply") return legacy.applySuggestion(id);
+      if (action === "undo") return legacy.undoSuggestion(id);
+      if (!legacy.rejectSuggestion) throw new Error("Review is unavailable.");
+      return legacy.rejectSuggestion(id);
+    }
+    await hostResult(request("POST", `${sessionPath(sessionId)}/edits/${routeId(id)}/${action}`));
+    void refresh(sessionId);
+  }
+
   const agent: AgentPort = {
     ...legacy, ...reader,
+    applySuggestion: id => reviewEdit(id, "apply"),
+    undoSuggestion: id => reviewEdit(id, "undo"),
+    rejectSuggestion: id => reviewEdit(id, "reject"),
+    async suggestionChanges(id) {
+      const sessionId = reviewedEdits.get(id);
+      if (!sessionId) {
+        if (!legacy.suggestionChanges) throw new Error("Review is unavailable.");
+        return legacy.suggestionChanges(id);
+      }
+      return hostResult(request<Array<{ part: string; before: string; after: string }>>(
+        "GET", `${sessionPath(sessionId)}/edits/${routeId(id)}`,
+      ));
+    },
     async openConversation(folder, id) {
       const task = remember(await reader.openConversation(folder, id));
       if (task && isSubscribed(id)) void refresh(id);

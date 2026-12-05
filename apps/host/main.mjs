@@ -9,6 +9,7 @@ import { createAgentScripts } from "./src/agent-scripts.mjs";
 import { startGateway } from "./src/gateway.mjs";
 import { createLibrary } from "./src/library.mjs";
 import { createSessions } from "./src/sessions.mjs";
+import { createAttachmentSource } from "./src/attachment-source.mjs";
 import { createTemplates } from "./src/templates.mjs";
 import { createFileGrants } from "./src/file-grants.mjs";
 import { createHostModel } from "./src/hosted-model.mjs";
@@ -54,9 +55,12 @@ process.once("message", async boot => {
     const publish = message => gateway.publish(message);
     const generate = createGeneration({ library, templates, openRunner, publish });
     const hostedComplete = createHostModel();
+    const attachmentSource = createAttachmentSource(process);
+    resources.push(attachmentSource);
     const sessions = createSessions(boot.userData, {
       onEvent: event => gateway?.publish({ type: "session.event", sessionId: event.sessionId, event }),
       publish, generate,
+      withCleanAttachmentSource: attachmentSource.withCleanSource,
       agentMcp: createAgentMcp(mcpServers),
       agentFiles: createAgentFiles({ resolveFsGrant: library.resolveFsGrant, fsToolDefinitions, createFsTools }),
       agentScripts: process.platform === "darwin" ? createAgentScripts({

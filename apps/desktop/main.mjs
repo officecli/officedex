@@ -1,5 +1,5 @@
 import { app, BrowserWindow, dialog, Menu, safeStorage, session, ipcMain, MessageChannelMain } from "electron";
-import { copyFile, mkdtemp, readFile, realpath, rename, rm } from "node:fs/promises";
+import { copyFile, mkdtemp, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -13,9 +13,12 @@ import { OfflineService } from "../../packages/kit-host/src/offline-service.mjs"
 import { ResourceCache } from "../../packages/kit-host/src/resources.mjs";
 import { publishFile } from "../../packages/kit-host/src/recovery.mjs";
 import { attachEditorPort } from "./editor-port.mjs";
+import { attachmentSourceGuard } from "./attachment-source.mjs";
+import { isAttachmentEditId } from "../../packages/contracts/src/editor-bridge.ts";
 import { commandTimeout, editorCommand, libraryPath, libraryRecord, recordId } from "./workspace-editor.mjs";
 
 const shell = "https://workspace.officedex.local";
+const shellPage = url => url === shell + "/" || url === shell + "/?deckDemo=1";
 const editor = "https://editor.officedex.local";
 const here = path.dirname(fileURLToPath(import.meta.url));
 app.setName("OfficeDex");
@@ -80,9 +83,13 @@ async function start() {
       filters: [legacyTabs ? { name: "Office documents", extensions } : assetFilters.get("attachments")],
     });
   }
+  const ports = new Map();
+  const openingAttachments = new Map();
+  const attachmentSource = attachmentSourceGuard(docs, id => ports.get(id), openingAttachments);
   const hostLauncher = {
     launchHost(...args) {
       const launched = supervisor.launchHost(...args);
+      attachmentSource.attach(launched.child);
       attachTemplateReader(launched.child, dataDir, service);
       nativeFiles = attachNativeFileGrants(launched.child, async () => {
         const result = await chooseFiles(false);
@@ -113,6 +120,8 @@ async function start() {
     ...(legacyTabs ? [[shell + "/tabs.mjs", path.join(here, "tabs.mjs")]] : []),
     [editor + "/index.html", path.join(here, "../editor/index.html")],
     [editor + "/mount.mjs", path.join(here, "../editor/mount.mjs")],
+    [editor + "/frame-clock.mjs", path.join(here, "../editor/frame-clock.mjs")],
+    [editor + "/embedded-frame-clock.mjs", path.join(here, "../../scripts/embedded-frame-clock.mjs")],
     [editor + "/sheet-workbook-executor.mjs", path.join(here, "../editor/sheet-workbook-executor.mjs")],
     [editor + "/print-pages.mjs", path.join(here, "../editor/print-pages.mjs")],
     [editor + "/print.css", path.join(here, "../editor/print.css")],
@@ -163,7 +172,7 @@ async function start() {
   win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   win.webContents.on("will-navigate", event => event.preventDefault());
   const trusted = e => !win.isDestroyed() && e.sender === win.webContents &&
-    e.senderFrame === win.webContents.mainFrame && e.senderFrame.url === shell + "/";
+    e.senderFrame === win.webContents.mainFrame && shellPage(e.senderFrame.url);
   ipcMain.on("desktop:window", (event, action) => {
     if (!trusted(event)) return;
     if (action === "close") win.close();
@@ -177,7 +186,7 @@ async function start() {
   });
   for (const name of ["enter-full-screen", "leave-full-screen"]) {
     win.on(name, () => {
-      if (win.webContents.mainFrame.url === shell + "/") {
+      if (shellPage(win.webContents.mainFrame.url)) {
         win.webContents.send("desktop:fullscreen-changed", win.isFullScreen());
       }
     });
@@ -201,7 +210,6 @@ async function start() {
       () => { event.returnValue = ""; },
     );
   });
-  const ports = new Map();
   let activeId;
   function workspaceAction(name, action) {
     ipcMain.handle("editor:" + name, (event, ...args) => {
@@ -227,11 +235,46 @@ async function start() {
   workspaceAction("importImageReference", nativeAssets.importImageReference);
   workspaceAction("open", async (fileId, options) => {
     const file = await realpath(await libraryPath(connection, fileId));
+    if (attachmentSource.isLocked(fileId, file)) throw new Error("Wait for the reviewed edit to finish before opening this document");
+    for (const key of [fileId, file]) openingAttachments.set(key, (openingAttachments.get(key) ?? 0) + 1);
+    try {
+      const opened = await service.open(file);
+      const toolbar = options?.toolbar === "compact" ? "compact" : "full";
+      const zoom = Number.isFinite(options?.zoom) ? options.zoom : undefined;
+      docs.set(opened.sessionId, { file, fileId, opened, toolbar, zoom, resolveFile: () => libraryPath(connection, fileId) });
+      return { fileId, sessionId: opened.sessionId, suite: opened.suite };
+    } finally {
+      for (const key of [fileId, file]) {
+        const remaining = openingAttachments.get(key) - 1;
+        if (remaining) openingAttachments.set(key, remaining);
+        else openingAttachments.delete(key);
+      }
+    }
+  });
+  workspaceAction("openDemo", async () => {
+    if ([...docs.values()].some(doc => doc.demo)) throw new Error("The recording is already open");
+    const directory = await mkdtemp(path.join(dataDir, "deck-demo-"));
+    try {
+      const file = path.join(directory, "Recording.pptx");
+      await writeFile(file, await readFile(new URL("../../internal/pptxeditor/assets/blank.pptx", import.meta.url)),
+        { flag: "wx", mode: 0o600 });
+      const opened = await service.open(file);
+      docs.set(opened.sessionId, { file, opened, toolbar: "compact", demo: directory });
+      return { fileId: opened.sessionId, sessionId: opened.sessionId, suite: opened.suite };
+    } catch (error) {
+      await rm(directory, { recursive: true, force: true });
+      throw error;
+    }
+  });
+  workspaceAction("openAttachmentEdit", async editId => {
+    if (!isAttachmentEditId(editId)) {
+      throw new Error("Invalid attachment edit");
+    }
+    const file = path.join(await realpath(dataDir), "v2", "attachment-edits", editId, "working.docx");
+    if (await realpath(file) !== file) throw new Error("Attachment edit unavailable");
     const opened = await service.open(file);
-    const toolbar = options?.toolbar === "compact" ? "compact" : "full";
-    const zoom = Number.isFinite(options?.zoom) ? options.zoom : undefined;
-    docs.set(opened.sessionId, { file, fileId, opened, toolbar, zoom });
-    return { fileId, sessionId: opened.sessionId, suite: opened.suite };
+    docs.set(opened.sessionId, { file, opened, toolbar: "compact", attachment: true });
+    return { fileId: editId, sessionId: opened.sessionId, suite: opened.suite };
   });
   workspaceAction("image", async fileId => readImageBytes(await libraryPath(connection, fileId)));
   workspaceAction("listDrafts", () => service.listDrafts());
@@ -308,14 +351,19 @@ async function start() {
     } catch (error) { await service.closeSession(opened.sessionId); throw error; }
   });
   workspaceAction("close", async id => {
+    const demo = docs.get(id)?.demo;
     if (!docs.delete(id)) return;
     if (activeId === id) activeId = null;
     const port = ports.get(id);
     ports.delete(id);
     port?.close();
     await service.closeSession(id);
+    if (demo) await rm(demo, { recursive: true, force: true });
   });
   workspaceAction("command", async (id, command) => {
+    if (command?.method === "demo.step" && docs.get(id)?.demo) {
+      return editorCommand(ports.get(id), command);
+    }
     if (!docs.has(id) || !["resolveSelection", "saveIntent", "undo", "redo", "setZoom", "setToolbar", "agent.exec"].includes(command?.method)) {
       throw new Error("Invalid document command");
     }
@@ -328,12 +376,20 @@ async function start() {
     }
     return result;
   });
-  workspaceAction("importDisk", async id => {
+  workspaceAction("importDisk", async (id, options) => {
     const port = ports.get(id);
     if (!port) throw new Error("Editor port is disconnected");
-    const state = await service.importDisk(id);
-    if (ports.get(id) !== port) throw new Error("Editor changed during import");
-    await editorCommand(port, { method: "reload", content: state.content, nextChangeSetRevision: state.nextChangeSetRevision });
+    const doc = docs.get(id);
+    if (!doc) throw new Error("Document is unavailable");
+    const reload = async () => {
+      if (ports.get(id) !== port) throw new Error("Editor changed during import");
+      const state = await service.importDisk(id);
+      if (ports.get(id) !== port) throw new Error("Editor changed during import");
+      await editorCommand(port, { method: "reload", content: state.content, nextChangeSetRevision: state.nextChangeSetRevision });
+    };
+    if (options?.whenClean === true) return attachmentSource.refreshWhenClean(doc.fileId, doc.file, reload);
+    if (attachmentSource.isLocked(doc.fileId, doc.file)) throw new Error("Document is busy applying a reviewed edit");
+    return reload();
   });
   ipcMain.handle("desktop:take-open-files", async e => {
     if (!trusted(e) || legacyTabs || !nativeFiles || hostExited) throw new Error("Native open unavailable");

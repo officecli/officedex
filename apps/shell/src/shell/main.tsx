@@ -122,9 +122,9 @@ if (fixture) {
  * one the app ships and it draws into a scratch draft, so there is nothing
  * here that needs a guard.
  */
-const shellStateOverride = {
+const shellStateOverride: React.ComponentProps<typeof ShellProvider>["stateOverride"] = {
   ...fixture?.stateOverride,
-  ...(deckDemoEnabled() ? { demo: true, home: false } : {}),
+  ...(deckDemoEnabled() ? { demo: true, page: "editor", stage: false, activeFileId: null, chat: null } : {}),
 };
 
 const root = fixture?.forceUpdate ? (

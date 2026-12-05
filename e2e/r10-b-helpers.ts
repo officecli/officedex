@@ -14,7 +14,8 @@
 
 import { expect, type Page } from "@playwright/test";
 
-import { SHELL_COMBINATIONS } from "../src/shell/dev/fixture";
+import { SHELL_COMBINATIONS } from "../apps/shell/src/shell/dev/fixture";
+import { openLayout } from "./support/v2-layout";
 
 export const COMBINATIONS = [
   "C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "C9", "C10",
@@ -38,7 +39,7 @@ export async function open(
   params: Record<string, string> = {},
 ): Promise<void> {
   const search = new URLSearchParams({ shellFixture: "1", shell: combination, ...params });
-  await page.goto(`/?${search.toString()}`);
+  await openLayout(page, `?${search.toString()}`);
   await expect(page.locator("#shell")).toHaveAttribute("data-loaded", "true");
   const expected = params.page ?? SHELL_COMBINATIONS[combination].page;
   await expect(page.locator("#shell")).toHaveAttribute("data-page", expected);

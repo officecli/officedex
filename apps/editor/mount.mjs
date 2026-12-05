@@ -151,6 +151,62 @@ async function editWord(word, tool, { find, text, expectedText }, markMutation) 
   return { noChanges: !didChange };
 }
 
+async function replayPresentationStep(api, { slide: number, background, shape: item, image, seq }) {
+  if (!Number.isInteger(number) || number < 1 || number > 8 || !Number.isInteger(seq)) {
+    throw new Error("Invalid recorded slide");
+  }
+  await api.getJsApi().PowerPoint.run(async context => {
+    const presentation = context.presentation;
+    const slides = presentation.slides;
+    const count = slides.getCount();
+    await context.sync();
+    if (number > count.value + 1) throw new Error("Recording skipped a slide");
+    if (number > count.value) {
+      slides.add();
+      await context.sync();
+    }
+    const slide = slides.getItemAt(number - 1);
+    if (background) {
+      slide.load("id");
+      await context.sync();
+      slide.background.fill.setSolidFill({ color: background });
+      presentation.setSelectedSlides([slide.id]);
+    }
+    if (item) {
+      const { kind, left, top, width, height } = item;
+      const position = { left, top, width, height };
+      let shape;
+      if (kind === "text") {
+        shape = slide.shapes.addTextBox(item.text, position);
+        shape.fill.clear();
+        const frame = shape.textFrame;
+        frame.leftMargin = frame.rightMargin = frame.topMargin = frame.bottomMargin = 0;
+        frame.wordWrap = true;
+        const range = frame.textRange;
+        range.font.name = "Aptos";
+        if (item.size) range.font.size = item.size;
+        range.font.bold = item.bold === true;
+        if (item.color) range.font.color = item.color;
+        if (item.align === "center" || item.align === "right") {
+          range.paragraphFormat.horizontalAlignment = item.align === "center" ? "Center" : "Right";
+        }
+      } else if (kind === "rect" || kind === "ellipse" || kind === "picture") {
+        shape = slide.shapes.addGeometricShape(kind === "ellipse" ? "Ellipse" : "Rectangle", position);
+        if (kind === "picture" && image) shape.fill.setImage(image);
+        else if (item.fill) shape.fill.setSolidColor(item.fill);
+      } else {
+        throw new Error("Unknown recorded shape");
+      }
+      shape.name = `${item.role || kind}-live-${seq}`;
+      if (item.weight > 0 && item.line) {
+        shape.lineFormat.color = item.line;
+        shape.lineFormat.weight = item.weight;
+      } else shape.lineFormat.visible = false;
+    }
+    await context.sync();
+  });
+}
+
 async function inspectPresentation(api, { slideId, shapeId, slideOffset = 0, shapeOffset = 0 }) {
   return api.getJsApi().PowerPoint.run(async context => {
     const presentation = context.presentation;
@@ -448,6 +504,8 @@ export class EditorAgentBridge {
     } catch (error) { this.#onFault(error); }
   }
 
+  get dirty() { return this.#dirty; }
+
   async prepare() {
     this.#preparing = true;
     try {
@@ -515,6 +573,13 @@ async function call(method, fields = {}) {
     clearTimeout(timer);
     pendingCalls.delete(id);
   }
+}
+
+// The Sheet runtime updates this calculation marker when opening an XLSX.
+// Match the entire metadata-only delta. Mixed edits must still mark the file dirty.
+export function sheetCalculationMetadata(body) {
+  return typeof body === "string" &&
+    /^[a-z0-9:@!#]+T0\$(?:[a-z0-9:@!#]+D[a-z0-9:@!# ]+\["\$2ev","\$2ef","\$2et"\])+ 0 1\["\$mspread-custom-calc-csr","G:[A-Za-z0-9_-]+"\]$/u.test(body);
 }
 
 export class EditQueue {
@@ -656,6 +721,8 @@ globalThis.window?.addEventListener("message", async function connect(e) {
   let freshSheetPage = false;
   let mode;
   let productionBridge = false;
+  let demo = false;
+  let attachmentLocked = false;
   let toolbar = "full";
   let pendingImage;
   async function confirmSheetImage(file, insert) {
@@ -676,7 +743,24 @@ globalThis.window?.addEventListener("message", async function connect(e) {
     console.error(error);
   }
   async function command(data) {
+    if (data.method === "attachment.unlock") {
+      if (attachmentLocked) document.body.inert = attachmentLocked = false;
+      return;
+    }
     if (!activeBridge) throw new Error("Editor is not ready");
+    if (attachmentLocked && data.method !== "reload") throw new Error("A reviewed edit is being applied");
+    if (data.method === "attachment.lock") {
+      if (mode !== "edit" || activeEditor.suite !== "document") throw new Error("The attachment editor is unavailable");
+      document.body.inert = attachmentLocked = true;
+      await activeBridge.prepare();
+      const snapshot = await changes.bootstrap();
+      return { dirty: activeBridge.dirty || snapshot.unsaved === true };
+    }
+    if (data.method === "demo.step") {
+      if (!demo || mode !== "edit" || activeEditor.suite !== "presentation") throw new Error("No recording session");
+      await replayPresentationStep(activeEditor.api.presentation, data);
+      return;
+    }
     const agent = data.method === "agent.exec";
     // The desktop sender validates the tool and derives its access from the contract.
     if (agent && !["read", "edit", "save"].includes(data.toolAccess)) throw new Error("Invalid editor tool access");
@@ -756,6 +840,7 @@ globalThis.window?.addEventListener("message", async function connect(e) {
     const baseUrl = new URL("/offline-resources/", location.origin).href;
     catalog = await (await fetch(baseUrl + "catalog.json")).json();
     productionBridge = bootstrap.mode === "edit" || bootstrap.mode === "readonly";
+    demo = bootstrap.demo === true;
     toolbar = bootstrap.toolbar ?? "full";
     mountEditor = async ({ content, suite, nextChangeSetRevision, unsaved, mode: requestedMode, user, zoom }) => {
     const inputProbe = suite === "sheet" && e.data.inputProbe === true;
@@ -816,7 +901,7 @@ globalThis.window?.addEventListener("message", async function connect(e) {
       if (inputProbe) document.dispatchEvent(new CustomEvent("officedex:probe-change", { detail: change }));
       if (productionBridge) {
         changes.apply(change.body).catch(fault);
-        activeBridge?.reportState(true);
+        if (suite !== "sheet" || !sheetCalculationMetadata(change.body)) activeBridge?.reportState(true);
         const reference = pendingImage?.reference;
         if (reference && change.body.includes(reference.split("/").at(-1))) pendingImage.resolve(reference);
       }

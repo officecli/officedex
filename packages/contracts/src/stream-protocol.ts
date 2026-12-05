@@ -30,5 +30,5 @@ export type ServerStreamMsg =
   | { type: "session.event"; sessionId: string; event: SessionEvent }
   | { type: "assistant.delta"; sessionId: string; turnId: string; delta: string; reasoningDelta?: string }
   | PresentationPreviewFrame
-  | { type: "client_tool.request"; sessionId: string; callId: string; targetFileId: string; tool: EditorClientToolName; args: Record<string, unknown>; timeoutMs: number }
+  | { type: "client_tool.request"; sessionId: string; callId: string; targetFileId: string; tool: EditorClientToolName; args: Record<string, unknown>; timeoutMs: number; attachmentEditId?: string }
   | { type: "artifact.changed"; fileId: string; filePath: string; sha256: string; source: "harness" | "officecli" | "sandbox" };

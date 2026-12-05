@@ -19,6 +19,7 @@ export interface SessionPayloads {
   "step.end": { turnId: string; stepId: string; outline?: AgentOutlinePage[]; checkpoint?: SessionCheckpoint;
     item?: { fileId: string; status: "completed" | "failed" | "stopped"; error?: string; suggestion?: AgentSuggestion } };
   "turn.end": { turnId: string; outcome: SessionOutcome; error?: string; checkpoint?: SessionCheckpoint | null; edit?: SessionEditResult };
+  "edit.reviewed": { turnId: string; suggestionId: string; fileId: string; action: "apply" | "undo" | "reject" };
   "system.message": { text: string };
   "user.message": { messageId: string; text: string; mentions?: string[]; attachments?: SessionAttachment[]; reference?: AgentReference };
   "queue.removed": { messageId: string };

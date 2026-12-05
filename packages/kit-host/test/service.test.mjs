@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -67,8 +67,10 @@ async function fixture(t) {
         }
         if (op === "content") return { ...doc };
         if (op === "save") {
-          if (doc.saved !== await readFile(doc.documentId, "utf8")) throw Object.assign(new Error("disk changed"), { code: "file-changed" });
-          await writeFile(doc.documentId, doc.content);
+          const target = fields.target ?? doc.file ?? doc.documentId;
+          if (doc.saved !== await readFile(target, "utf8")) throw Object.assign(new Error("disk changed"), { code: "file-changed" });
+          await writeFile(target, doc.content);
+          doc.file = target;
           doc.saved = doc.content;
           doc.unsaved = false;
         }
@@ -133,6 +135,23 @@ test("external replacements retain the dirty draft; restore creates a fresh inde
   assert.equal(await readFile(backup, "utf8"), "original");
   assert.equal((await service.importDisk(sessionId, { useDisk: true })).content, "external version");
   assert.equal((await service.listDrafts())[0].id, draft.id);
+});
+
+test("a save follows a library rename only while the indexed file is unchanged", async t => {
+  const { file, service, userData } = await fixture(t);
+  const dest = join(await realpath(userData), "after.docx");
+  const { sessionId } = await service.open(file);
+  await service.change(sessionId, "first edit");
+  await rename(file, dest);
+  await service.save(sessionId, dest);
+  assert.equal(await readFile(dest, "utf8"), "first edit");
+  await service.change(sessionId, "next edit");
+  const next = join(await realpath(userData), "next.docx");
+  await rename(dest, next);
+  await writeFile(next, "external change");
+  await assert.rejects(service.save(sessionId, next), /changed on disk/);
+  assert.equal(await readFile(next, "utf8"), "external change");
+  assert.equal((await service.content(sessionId)).content, "next edit");
 });
 
 test("export and discard leave the bound file intact", async t => {

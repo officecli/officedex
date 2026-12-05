@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, renderHook, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ClientStreamMsg } from "@officedex/contracts/stream-protocol";
+import { attachmentEditTimeoutMs } from "@officedex/contracts/editor-bridge";
 import { subscribeHostEditorTools, type ActiveClientEditor } from "../../services/hostEditorTools";
 import { createHostHttp } from "../../services/hostHttp";
 import { createHostSessions, reportHostSessionDisconnected, withHostSessions } from "../../services/hostSessions";
@@ -700,6 +701,41 @@ it("reconnects with its journal cursor and never re-executes or forwards an inte
   expect(execute).toHaveBeenCalledTimes(1);
   expect(second.messages).toHaveLength(2);
   expect(first.messages).toHaveLength(2);
+});
+
+it("refuses attachment requests with invalid UUIDs, mismatched calls or a shorter deadline", async () => {
+  const attachmentEditor = vi.fn(async () => ({ saved: true }));
+  disposers.push(subscribeHostEditorTools({ connection, sessionId, activeEditor: () => null, seenCalls: new Map(), attachmentEditor }));
+  const socket = await enter();
+  const options = { tool: "word.replaceExact", args: { find: "old", text: "new" }, timeoutMs: attachmentEditTimeoutMs };
+  await receive(socket, command("bad-id", { ...options, attachmentEditId: "bad-id" }));
+  await receive(socket, command("mismatch", { ...options, attachmentEditId: crypto.randomUUID() }));
+  const short = crypto.randomUUID();
+  await receive(socket, command(short, { ...options, attachmentEditId: short, timeoutMs: 100_000 }));
+  expect(attachmentEditor).not.toHaveBeenCalled();
+  const id = crypto.randomUUID();
+  await receive(socket, command(id, { ...options, attachmentEditId: id }));
+  expect(attachmentEditor).toHaveBeenCalledExactlyOnceWith(id, id,
+    { tool: options.tool, args: options.args }, expect.any(Function));
+});
+
+it("routes historical review actions after loading a conversation in a fresh Shell", async () => {
+  const { port } = await renderShell();
+  const suggestionId = crypto.randomUUID();
+  const older = { id: "old-turn", suggestion: { id: suggestionId, applied: false, undoable: true } };
+  const current = { id: "new-turn", conversationId: sessionId, folderId: "folder", history: [older] };
+  const send = vi.fn(async (url: URL) => Response.json(url.pathname.endsWith("projection") ? current : []));
+  const { agent } = createHostSessions(createHostHttp(connection, send as typeof fetch), port.agent);
+  await agent.openConversation("folder", sessionId);
+  await agent.suggestionChanges!(suggestionId);
+  await agent.applySuggestion(suggestionId);
+  await agent.undoSuggestion(suggestionId);
+  expect(send.mock.calls.map(([url]) => url.pathname)).toEqual([
+    `/v1/sessions/${sessionId}/projection`,
+    `/v1/sessions/${sessionId}/edits/${suggestionId}`,
+    `/v1/sessions/${sessionId}/edits/${suggestionId}/apply`,
+    `/v1/sessions/${sessionId}/edits/${suggestionId}/undo`,
+  ]);
 });
 
 it("routes legacy workbook operations only to the matching sheet editor", async () => {

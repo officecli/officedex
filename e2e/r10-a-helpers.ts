@@ -17,6 +17,7 @@
  */
 
 import { expect, type Page } from "@playwright/test";
+import { openLayout } from "./support/v2-layout";
 
 /**
  * The ten reviewed shells. r10 redefined every one of them; the table is in
@@ -48,7 +49,7 @@ export const COMBINATION_PAGE: Record<Combination, string> = {
 };
 
 function url(combination: Combination, params: Record<string, string> = {}): string {
-  return `/?${new URLSearchParams({ shellFixture: "1", shell: combination, ...params }).toString()}`;
+  return `?${new URLSearchParams({ shellFixture: "1", shell: combination, ...params }).toString()}`;
 }
 
 /**
@@ -66,7 +67,7 @@ export async function open(
   combination: Combination,
   params: Record<string, string> = {},
 ): Promise<void> {
-  await page.goto(url(combination, params));
+  await openLayout(page, url(combination, params));
   await expect(page.locator("#shell")).toHaveAttribute("data-loaded", "true");
   await expect(page.locator("#shell")).toHaveAttribute("data-page", COMBINATION_PAGE[combination]);
   await dismissUsageNotice(page);

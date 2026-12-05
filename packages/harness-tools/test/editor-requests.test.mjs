@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { EditorRequests } from "../src/editor-requests.ts";
-import { editorRequestTimeoutMs } from "../../contracts/src/editor-bridge.ts";
+import { attachmentEditTimeoutMs, editorRequestTimeoutMs } from "../../contracts/src/editor-bridge.ts";
 import { createSessionDisk } from "../../harness-core/src/session-disk.ts";
 import { SessionStore } from "../../harness-core/src/session-store.ts";
 
@@ -28,6 +28,22 @@ test("only the owning session settles a request, including out-of-order replies"
   assert.equal(requests.receive(result(sent[1], "repeated"), "b"), false);
   assert.equal(requests.receive(result(sent[0], "A"), "a"), true);
   assert.deepEqual(await Promise.all([a, b]), ["A", "B"]);
+});
+
+test("an attachment dispatch binds one v4 ID to the exact Word operation and shared deadline", async () => {
+  const sent = [];
+  const requests = new EditorRequests(request => sent.push(request), () => {});
+  const attachmentEditId = crypto.randomUUID();
+  const edit = { ...input("a", attachmentEditTimeoutMs), attachmentEditId,
+    tool: "word.replaceExact", args: { find: "old", text: "new" } };
+  assert.throws(() => requests.dispatch({ ...edit, attachmentEditId: "not-a-uuid" }), /Invalid attachment/);
+  assert.throws(() => requests.dispatch({ ...edit, timeoutMs: 100_000 }), /Invalid attachment/);
+  assert.throws(() => requests.dispatch({ ...edit, tool: "presentation.snapshot" }), /Invalid attachment/);
+  const pending = requests.dispatch(edit);
+  assert.equal(sent[0].callId, attachmentEditId);
+  assert.equal(sent[0].timeoutMs, attachmentEditTimeoutMs);
+  requests.receive(result(sent[0], { saved: true }), "a");
+  await pending;
 });
 
 test("cancel and timeout release pending calls and ignore late receipts", async () => {

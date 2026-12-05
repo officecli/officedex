@@ -30,7 +30,7 @@
  *   npx playwright test e2e/fix-w2e.spec.ts
  */
 
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./support/v2-layout";
 
 import { DRAG_HARNESS, focusRing, open } from "./r10-b-helpers";
 

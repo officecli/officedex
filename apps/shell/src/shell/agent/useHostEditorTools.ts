@@ -55,7 +55,13 @@ export function useHostEditorTools(
     if (!connection) return;
     return subscribeHostEditorTools({
       connection, sessionId, seenCalls: seenCalls.current, activeEditor: () => activeEditor.current,
+      attachmentEditor: async (id, callId, operation, stillCurrent) => {
+        const canvas = activeCanvas.current;
+        if (!canvas?.executeAttachmentEdit) throw new Error("Attachment editor unavailable");
+        return canvas.executeAttachmentEdit(id, callId, operation, stillCurrent);
+      },
       onArtifact: fileId => activeCanvas.current?.invalidate?.(fileId),
+      onAttachmentChange: fileId => activeCanvas.current?.invalidate?.(fileId, { whenClean: true }),
       onSlideArtifact: id => setSlides(current => {
         const slide = current.get(id);
         if (slide?.hasArtifact) return current;

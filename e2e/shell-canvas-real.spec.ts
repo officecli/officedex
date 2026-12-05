@@ -1,93 +1,66 @@
-import { expect, test } from "@playwright/test";
+import { copyFile } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import type { FileMeta } from "../apps/shell/src/shared/uiPort";
+import { expect, test } from "./support/v2-desktop";
 
-import {
-  attachHostReport,
-  fixturePath,
-  homeComposer,
-  openFromDisk,
-  openShell,
-  queueFileDialog,
-} from "./support/real-e2e";
+const workbook = fileURLToPath(new URL("./fixtures/qa26/original.xlsx", import.meta.url));
+const skeleton = ".shell-canvas .shell-skeleton-paper";
 
-/**
- * The shell against the real Go backend.
- *
- * Every other spec here drives the previous interface, now at `/legacy.html`.
- * This one drives the shell, which is the entry point,
- * and it is the first end-to-end coverage the new IA has had: until the port
- * and canvas gates started asking `hasDesktopBackend()` instead of looking for
- * `window.go`, this page fell back to its in-memory fake under Playwright and
- * a test like this would have proved nothing at all.
- *
- * What it covers, in one pass because they are one user action:
- *
- *   - Open from this Mac — the picker, the import, and the document
- *     projection row without which an opened file is remembered as recent and
- *     listed nowhere.
- *   - The workbook canvas — that a real editor mounts in the shell's slot
- *     rather than the skeleton that stood in for one.
- *
- * The skeleton is the thing to assert against: it is what the host draws when
- * no adapter is registered, so "the skeleton is gone" is precisely "an adapter
- * mounted something".
- *
- * OD-UI-1.2 (r10) moved the way in, not the thing being tested: there is no
- * Agent/Editor mode to switch and no Home hero action for the picker, so the
- * file is opened from Local, which is where r10 puts Open (§07).
- */
-
-const SKELETON = ".shell-canvas[data-canvas-host] .shell-skeleton-paper, .shell-canvas .shell-skeleton-paper";
-
-test.describe("new shell · real bridge", () => {
-  test.afterEach(async ({}, testInfo) => {
-    await attachHostReport(testInfo);
+test.describe("Shell with the real Electron Host", () => {
+  test.afterEach(async ({ hostRequest }, info) => {
+    const files = await hostRequest("GET", "/v1/files");
+    await info.attach("host-library", { body: JSON.stringify(files, null, 2), contentType: "application/json" });
   });
 
-  test("opens a workbook from disk and mounts the real editor in the canvas", async ({ page }) => {
-    await openShell(page);
+  test("opens a workbook from disk and mounts the real editor in the canvas", async ({ app, page, hostRequest, userData }) => {
+    const file = path.join(path.dirname(userData), "sales-report.xlsx");
+    await copyFile(workbook, file);
+    await app.evaluate(({ dialog }, selected) => {
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [selected] });
+    }, file);
 
-    await queueFileDialog(await fixturePath("sales-report.xlsx"));
-    await openFromDisk(page);
-
-    // Imported files land in the default folder and open straight away.
+    await page.locator("#dx-sidebar [data-act=local]").click();
+    await expect(page.locator("#shell")).toHaveAttribute("data-page", "local");
+    const [opened] = await Promise.all([
+      page.waitForResponse(response => new URL(response.url()).pathname === "/v1/files/open-disk" &&
+        response.request().method() === "POST"),
+      page.locator(".dx-page-header [data-act=open-picker]").click(),
+    ]);
+    expect(opened.ok()).toBe(true);
+    const record: FileMeta = await opened.json();
+    const folders = await hostRequest<{ id: string; isDefault?: boolean }[]>("GET", "/v1/folders");
+    const defaultFolder = folders.find(folder => folder.isDefault);
+    expect(defaultFolder).toBeDefined();
+    expect(record).toMatchObject({ type: "sheet", name: "sales-report.xlsx", folderId: defaultFolder!.id });
+    expect(await hostRequest<FileMeta[]>("GET", "/v1/files")).toEqual(expect.arrayContaining([expect.objectContaining({
+      id: record.id, type: "sheet", name: "sales-report.xlsx", folderId: defaultFolder!.id,
+    })]));
     await expect(page.getByRole("tab", { name: /sales-report/i })).toBeVisible({ timeout: 30_000 });
 
-    /*
-     * The workbook editor is a real grid.
-     *
-     * `.spreadsheet-canvas` alone does not say that: the same section is what
-     * the component renders while it is still loading *and* what it renders
-     * with "Spreadsheet editor failed to load" inside it. A missing RPC case in
-     * the bridge host produced exactly that error panel and this assertion went
-     * green over it. So the three states are separated here — no error section,
-     * no loading overlay, and the Sheet SDK's own canvas inside the editor slot,
-     * which only exists once the SDK has drawn.
-     */
-    await expect(page.locator(".spreadsheet-canvas--error")).toHaveCount(0);
-    await expect(page.locator(".spreadsheet-canvas__editor canvas")).toBeVisible({ timeout: 60_000 });
-    await expect(page.locator(".spreadsheet-canvas__loading")).toHaveCount(0);
-    await expect(page.locator(SKELETON)).toHaveCount(0);
+    // The iframe appears before the grid finishes mounting. Require the Kit
+    // readiness marker and a visible grid in the real editor.
+    const editor = page.locator('.shell-canvas[data-file-type="sheet"] iframe[title="sales-report.xlsx"]');
+    await expect(editor).toBeVisible({ timeout: 30_000 });
+    const frame = editor.contentFrame();
+    await expect(frame.locator("html")).toHaveAttribute("data-ready", "sheet", { timeout: 60_000 });
+    await expect(frame.locator("#canvas canvas:visible").first()).toBeVisible();
+    await expect(frame.locator("html[data-error]")).toHaveCount(0);
+    await expect(page.locator(skeleton)).toHaveCount(0);
   });
 
-  test("boots the real shell with none of the preview workspace in it", async ({ page }) => {
-    /*
-     * The production shell must never expose the browser-preview seed rows.
-     * Those names belong only to `src/shell/port/fake` and would make a release
-     * look functional while bypassing the desktop bridge entirely. `openShell`
-     * refuses the folder; the files are named here because a fake that seeded
-     * only documents would still pass that check.
-     */
-    await openShell(page);
+  test("boots the real shell with none of the preview workspace in it", async ({ page, hostRequest }) => {
+    await expect(page.locator('#shell[data-loaded="true"]')).toBeVisible();
+    await expect(page.getByText("MO product launch", { exact: true })).toHaveCount(0);
     await expect(page.getByText("MO launch plan.docx", { exact: true })).toHaveCount(0);
     await expect(page.getByText("MO sales forecast.xlsx", { exact: true })).toHaveCount(0);
+    expect(await hostRequest("GET", "/v1/files")).toEqual([]);
 
-    // Home, with the three ways in r10 gives it, and nothing open behind them.
     await expect(page.locator("#shell")).toHaveAttribute("data-page", "home");
-    await expect(homeComposer(page)).toBeVisible();
+    await expect(page.locator(".dx-home-composer textarea[data-draft=home]")).toBeVisible();
     await expect(page.locator(".dx-quick-start [data-act=create-local]").first()).toBeVisible();
     await expect(page.getByRole("tab")).toHaveCount(0);
 
-    // And Local is reachable and empty of anyone else's documents.
     await page.locator("#dx-sidebar [data-act=local]").click();
     await expect(page.locator("#shell")).toHaveAttribute("data-page", "local");
     await expect(page.getByText("MO launch plan.docx", { exact: true })).toHaveCount(0);

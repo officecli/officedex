@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { EventEmitter, once } from "node:events";
-import { link, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { link, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { attachTemplateReader } from "../../desktop/template-reader.mjs";
 import { requestTemplateFacts } from "../src/template-facts-client.mjs";
@@ -49,11 +50,22 @@ test("requests template facts over real Node IPC and releases the Desktop docume
     await exited;
   });
   const closed = [];
+  const bytes = Buffer.from("original image bytes");
+  const digest = createHash("sha256").update(bytes).digest("hex");
+  const reference = `mop-asset:/media/${digest}.png`;
+  const content = JSON.stringify({ blocks: [{ type: "slides", data: [{
+    type: "slide", attrs: { logicalId: "slide-a" }, data: [{ type: "picture", attrs: { resource: { uri: reference } } }],
+  }] }] });
   attachTemplateReader(child, root, {
     async open(path) {
       assert.equal(path, source);
-      return { suite: "presentation", sessionId: "template-session",
-        content: JSON.stringify({ blocks: [{ type: "slides", data: [{ type: "slide", attrs: { logicalId: "slide-a" } }] }] }) };
+      return { suite: "presentation", sessionId: "template-session", content };
+    },
+    async media(sessionId, request) {
+      assert.equal(sessionId, "template-session");
+      assert.equal(request.reference, reference);
+      assert.equal(request.purpose, "download");
+      return new Response(bytes);
     },
     async closeSession(id) { closed.push(id); },
   });
@@ -66,6 +78,8 @@ test("requests template facts over real Node IPC and releases the Desktop docume
   assert.equal(reply.type, "test:facts");
   assert.equal(reply.facts.pageCount, 1);
   assert.equal(reply.facts.slides[0].id, "slide-a");
+  assert.equal(await readFile(join(dirname(source), "source.mop", "content.json"), "utf8"), content);
+  assert.deepEqual(await readFile(join(dirname(source), "source.mop", "media", `${digest}.png`)), bytes);
   assert.deepEqual(closed, ["template-session"]);
   assert.deepEqual(await exited, [0, null]);
 });

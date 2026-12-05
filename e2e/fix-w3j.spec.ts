@@ -26,7 +26,8 @@
  *   PLAYWRIGHT_BASE_URL=http://localhost:3131 npx playwright test e2e/fix-w3j.spec.ts
  */
 
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
+import { expect, test } from "./support/v2-layout";
 
 import { open, settle } from "./r10-c-helpers";
 
@@ -96,9 +97,9 @@ test.describe("zh-CN renders the shell in Chinese", () => {
     expect(await attr(page, "[data-act=home]", "aria-label")).toBe("OfficeDex 首页");
     expect(await attr(page, "[data-act=home]", "data-tooltip")).toBe("首页");
 
-    // The sidebar's two fixed rows, its Projects group and the tree itself.
+    // The fixed navigation rows, including Skills with its Beta badge.
     const rows = await page.locator("#dx-sidebar .dx-sidebar-main .dx-nav-item span").allTextContents();
-    expect(rows.map((row) => row.trim())).toEqual(["新建", "本地文件"]);
+    expect(rows.map((row) => row.trim())).toEqual(["新建", "本地文件", "技能", "Beta"]);
     expect(await text(page, "#dx-project-group .dx-group-heading span")).toBe("项目");
     expect(await attr(page, "#dx-sidebar [role=tree]", "aria-label")).toBe("项目与对话");
     await expect(page.getByRole("button", { name: "新建项目" })).toBeVisible();
@@ -276,7 +277,7 @@ test.describe("en-US is the English the prototype wrote", () => {
     expect(await attr(page, "[data-act=home]", "aria-label")).toBe("OfficeDex Home");
 
     const rows = await page.locator("#dx-sidebar .dx-sidebar-main .dx-nav-item span").allTextContents();
-    expect(rows.map((row) => row.trim())).toEqual(["New", "Local"]);
+    expect(rows.map((row) => row.trim())).toEqual(["New", "Local", "Skills", "Beta"]);
     expect(await text(page, "#dx-project-group .dx-group-heading span")).toBe("Projects");
     expect(await attr(page, "#dx-sidebar [role=tree]", "aria-label")).toBe("Projects and conversations");
     await expect(page.getByRole("button", { name: "New project" })).toBeVisible();

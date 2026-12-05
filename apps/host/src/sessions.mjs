@@ -11,6 +11,7 @@ import { checkSessionId, SessionStore } from "../../../packages/harness-core/src
 import { createSpillStore } from "../../../packages/harness-core/src/spill.ts";
 import { EditorRequests } from "../../../packages/harness-tools/src/editor-requests.ts";
 import { isScriptReview } from "./agent-scripts.mjs";
+import { createAttachmentEdits } from "./attachment-edits.mjs";
 import { createEditorAgent, editorTurnOutcome } from "./editor-agent.mjs";
 import { checkConversationId } from "./session-id.mjs";
 
@@ -164,12 +165,14 @@ function individualSummaries(events) {
   });
 }
 
-export function createSessions(userData, { onEvent, publish, complete, findFile, generate, agentFiles, agentScripts, agentMcp } = {}) {
+export function createSessions(userData, { onEvent, publish, complete, findFile, generate, agentFiles, agentScripts, agentMcp,
+  withCleanAttachmentSource } = {}) {
   ensureDirectory(userData);
   const versioned = path.join(fs.realpathSync(userData), "v2");
   ensureDirectory(versioned);
   const root = path.join(versioned, "sessions");
   ensureDirectory(root);
+  const attachmentEdits = createAttachmentEdits(path.join(versioned, "attachment-edits"), findFile, withCleanAttachmentSource);
   const disk = createSessionDisk(root, fs, DatabaseSync);
   const queues = new Map();
   const agents = new Map();
@@ -185,6 +188,7 @@ export function createSessions(userData, { onEvent, publish, complete, findFile,
         if (edit?.status === "unsaved") {
           input = { ...input, payload: { ...input.payload, outcome: "failed", error: edit.reason, edit } };
         } else if (edit && input.payload.outcome === "completed") {
+          if (edit.status === "saved" && attachmentEdits.metadata(edit.suggestion.id)) edit.suggestion.undoable = true;
           input = { ...input, payload: { ...input.payload, edit } };
         }
       }
@@ -244,7 +248,7 @@ export function createSessions(userData, { onEvent, publish, complete, findFile,
   function agentFor(id) {
     let agent = agents.get(id);
     if (!agent) {
-      agent = createEditorAgent({ store, sessionId: id, complete, findFile, dispatcher, generate, requestGenerationInput, agentFiles, agentScripts, agentMcp,
+      agent = createEditorAgent({ store, sessionId: id, complete, findFile, dispatcher, attachmentEdits, generate, requestGenerationInput, agentFiles, agentScripts, agentMcp,
         spill: createSpillStore(path.join(root, id), fs.promises), shutdown: shutdown.signal });
       agents.set(id, agent);
     }
@@ -425,6 +429,37 @@ export function createSessions(userData, { onEvent, publish, complete, findFile,
       return queueFor(id, events).next(events, action, classify);
     },
     async route({ method, pathname, body, searchParams }) {
+      const review = /^\/v1\/sessions\/([^/]+)\/edits\/([^/]+)(?:\/(apply|undo|reject))?$/.exec(pathname);
+      if (review) {
+        const id = routeId(review[1], checkConversationId);
+        const suggestionId = routeId(review[2], checkSessionId);
+        const record = attachmentEdits.metadata(suggestionId);
+        if (!record || record.sessionId !== id) throw failure(404, "Unknown reviewed edit");
+        const events = readEvents(id);
+        const completed = events.find(event => event.type === "turn.end" && event.payload.turnId === record.turnId &&
+          event.payload.edit?.status === "saved" && event.payload.edit.suggestion.id === suggestionId);
+        if (!completed) throw failure(404, "Unknown reviewed edit");
+        const action = review[3];
+        if (method === "GET" && !action) {
+          return { status: 200, body: [{ part: "Document", before: record.find, after: record.text }] };
+        }
+        if (method !== "POST" || !action) throw failure(405, "Unsupported edit operation");
+        const previous = events.findLast(event => event.type === "edit.reviewed" && event.payload.suggestionId === suggestionId);
+        const applied = !previous || previous.payload.action === "apply";
+        if (previous?.payload.action === "reject") throw failure(409, "The review was rejected");
+        if (applied === (action === "apply") && action !== "reject") return { status: 200, body: {} };
+        if (applied && action === "reject") throw failure(409, "Undo the edit before rejecting it");
+        if (projectQueue(events).active.size) throw failure(409, "Wait for the current turn to finish");
+        const finish = replace => {
+          const seq = events.at(-1).seq;
+          if (readEvents(id).at(-1)?.seq !== seq) throw failure(409, "The conversation changed during review");
+          replace?.();
+          store.append(id, { type: "edit.reviewed", payload: { turnId: record.turnId, suggestionId, fileId: record.fileId, action } }, seq);
+        };
+        if (action === "reject") finish();
+        else await attachmentEdits.toggle(suggestionId, record, action === "apply", finish);
+        return { status: 200, body: {} };
+      }
       const queued = /^\/v1\/sessions\/([^/]+)\/queue\/(continue|messages\/([^/]+))$/.exec(pathname);
       if (queued) {
         const id = routeId(queued[1], checkConversationId);

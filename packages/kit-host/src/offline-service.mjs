@@ -1,10 +1,15 @@
 import { randomUUID } from "node:crypto";
-import { realpath } from "node:fs/promises";
+import { lstat, realpath } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join } from "node:path";
 import { KitClient } from "./client.mjs";
 import { backupOriginal, listDrafts, publishFile, restoreDraft, retainDraft } from "./recovery.mjs";
 
 const formats = new Set([".docx", ".xlsx", ".pptx"]);
+
+async function fileIdentity(file) {
+  const stat = await lstat(file, { bigint: true });
+  return `${stat.dev}:${stat.ino}:${stat.birthtimeNs}:${stat.mtimeNs}:${stat.size}`;
+}
 
 export class OfflineService {
   #sessions = new Map();
@@ -56,7 +61,7 @@ export class OfflineService {
       const canonical = await realpath(file);
       if (!formats.has(extname(canonical).toLowerCase())) throw new Error("Unsupported editable document");
       const client = await this.#connect();
-      const doc = this.#documents.get(canonical) ?? { file: canonical, views: 0 };
+      const doc = this.#documents.get(canonical) ?? { file: canonical, identity: await fileIdentity(canonical), views: 0 };
       const opened = await this.#bind(client, doc);
       const sessionId = randomUUID();
       this.#documents.set(canonical, doc);
@@ -135,11 +140,23 @@ export class OfflineService {
     }
   }
 
-  save(id) {
+  save(id, requestedFile) {
     return this.#run(id, async (client, doc, fields) => {
-      const backup = await backupOriginal(this.#userData, doc.file);
+      const target = requestedFile ?? doc.file;
+      const renamed = target !== doc.file;
+      if (renamed && (dirname(target) !== dirname(doc.file) || extname(target).toLowerCase() !== extname(doc.file).toLowerCase() ||
+          await realpath(target) !== target || await fileIdentity(target) !== doc.identity || this.#documents.has(target))) {
+        throw new Error("The renamed document changed on disk.");
+      }
+      const backup = await backupOriginal(this.#userData, target);
       try {
-        const reply = await client.request("save", fields);
+        const reply = await client.request("save", renamed ? { ...fields, target, overwrite: true } : fields);
+        if (renamed) {
+          this.#documents.delete(doc.file);
+          doc.file = target;
+          this.#documents.set(target, doc);
+        }
+        doc.identity = await fileIdentity(target);
         doc.diskChanged = false;
         return { ...reply, backup };
       } catch (error) {

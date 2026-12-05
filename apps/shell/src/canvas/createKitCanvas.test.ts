@@ -11,24 +11,126 @@ function file(id: string): FileMeta {
     createdAt: 1, updatedAt: 1, lastOpenedAt: null };
 }
 function host() {
-  let emit!: (event: KitViewEvent) => void;
+  const observers = new Set<(event: KitViewEvent) => void>();
   const editor = {
     open: vi.fn<KitViewPort["open"]>(async fileId => ({ fileId, sessionId: `s-${fileId}`, suite: "document" })),
-    close: vi.fn(async () => {}), discard: vi.fn(async () => {}),
+    openDemo: vi.fn<NonNullable<KitViewPort["openDemo"]>>(),
+    close: vi.fn<KitViewPort["close"]>(async () => {}), discard: vi.fn(async () => {}),
     saveCopy: vi.fn(async () => ({ filePath: "/tmp/copy.docx" })),
     importDisk: vi.fn(async () => {}), timeline: vi.fn(async () => []),
     importTimeline: vi.fn<KitViewPort["importTimeline"]>(async () => ({ fileId: "deck", sessionId: "snap", suite: "presentation" })),
     command: vi.fn<KitViewPort["command"]>(async () => ({ complete: true })),
-    onEvent(callback: typeof emit) { emit = callback; return () => {}; },
+    onEvent(callback: (event: KitViewEvent) => void) {
+      observers.add(callback);
+      return () => { observers.delete(callback); };
+    },
   } satisfies KitViewPort;
   const activate = vi.fn();
   vi.stubGlobal("documents", { editor, connect: vi.fn(), activate });
   const canvas = createShellCanvas()!;
   const container = document.body.appendChild(document.createElement("main"));
   canvas.mount(container);
-  return { editor, canvas, container, activate, emit: (event: KitViewEvent) => emit(event),
+  return { editor, canvas, container, activate, observers,
+    emit: (event: KitViewEvent) => { for (const callback of observers) callback(event); },
     close: () => { canvas.unmount(); container.remove(); } };
 }
+
+function recording(id: string): KitViewSession {
+  return { fileId: id, sessionId: id, suite: "presentation" };
+}
+
+it("restarts a recording for a new timestamp after disposing its previous session", async () => {
+  const { canvas, editor, container, emit, observers, close } = host();
+  const releaseFirst = Promise.withResolvers<void>();
+  editor.openDemo.mockResolvedValueOnce(recording("demo-first")).mockResolvedValueOnce(recording("demo-second"));
+  editor.close.mockReturnValueOnce(releaseFirst.promise);
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json([{ op: "slide.begin", slide: 1, seq: 1 }])));
+  const start = (demoStartedAt: string) => canvas.showFileless!({ demo: true, demoStartedAt });
+  const frame = (id: string) => container.querySelector(`iframe[src*="session=${id}&"]`);
+  try {
+    start("first");
+    await waitFor(() => expect(frame("demo-first")).not.toBeNull());
+    emit({ type: "state", sessionId: "demo-first", dirty: false });
+    await waitFor(() => expect(container.querySelector("[data-replay-complete=true]")).not.toBeNull());
+    start("first");
+    expect(editor.openDemo).toHaveBeenCalledOnce();
+    expect(frame("demo-first")).not.toBeNull();
+
+    start("second");
+    await waitFor(() => expect(editor.close).toHaveBeenCalledExactlyOnceWith("demo-first"));
+    expect(frame("demo-first")).toBeNull();
+    expect(observers.size).toBe(1);
+    expect(editor.openDemo).toHaveBeenCalledOnce();
+
+    releaseFirst.resolve();
+    await waitFor(() => expect(frame("demo-second")).not.toBeNull());
+    expect(container.querySelectorAll("iframe")).toHaveLength(1);
+    emit({ type: "state", sessionId: "demo-second", dirty: false });
+    await waitFor(() => expect(container.querySelector("[data-replay-complete=true]")).not.toBeNull());
+    expect(editor.command.mock.calls.map(([session, command]) => [session, command.method])).toEqual([
+      ["demo-first", "demo.step"], ["demo-second", "demo.step"],
+    ]);
+  } finally {
+    releaseFirst.resolve();
+    close();
+  }
+  await waitFor(() => expect(editor.close.mock.calls).toEqual([["demo-first"], ["demo-second"]]));
+  expect(observers.size).toBe(0);
+});
+
+it("closes a superseded opening before attaching the latest recording", async () => {
+  const { canvas, editor, container, observers, close } = host();
+  const opening = Promise.withResolvers<KitViewSession>();
+  editor.openDemo.mockReturnValueOnce(opening.promise).mockResolvedValueOnce(recording("demo-latest"));
+  const start = (demoStartedAt: string) => canvas.showFileless!({ demo: true, demoStartedAt });
+  try {
+    start("first");
+    await waitFor(() => expect(editor.openDemo).toHaveBeenCalledOnce());
+    start("second");
+    start("latest");
+    expect(container.querySelector("iframe")).toBeNull();
+    opening.resolve(recording("demo-stale"));
+    await waitFor(() => expect(container.querySelector('iframe[src*="session=demo-latest&"]')).not.toBeNull());
+    expect(editor.close).toHaveBeenCalledExactlyOnceWith("demo-stale");
+    expect(editor.openDemo).toHaveBeenCalledTimes(2);
+    expect(container.querySelectorAll("iframe")).toHaveLength(1);
+    expect(observers.size).toBe(2);
+  } finally {
+    opening.resolve(recording("demo-stale"));
+    close();
+  }
+  await waitFor(() => expect(editor.close.mock.calls).toEqual([["demo-stale"], ["demo-latest"]]));
+  expect(observers.size).toBe(0);
+});
+
+it("restarts without waiting for an old frame to answer its pending step", async () => {
+  const { canvas, editor, container, emit, close } = host();
+  const step = Promise.withResolvers<unknown>();
+  editor.openDemo.mockResolvedValueOnce(recording("demo-pending")).mockResolvedValueOnce(recording("demo-new"));
+  editor.command.mockReturnValueOnce(step.promise);
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json([
+    { op: "slide.begin", slide: 1, seq: 1 },
+    { op: "slide.begin", slide: 2, seq: 2 },
+  ])));
+  try {
+    canvas.showFileless!({ demo: true, demoStartedAt: "pending" });
+    await waitFor(() => expect(container.querySelector("iframe")).not.toBeNull());
+    emit({ type: "state", sessionId: "demo-pending", dirty: false });
+    await waitFor(() => expect(editor.command).toHaveBeenCalledOnce());
+
+    canvas.showFileless!({ demo: true, demoStartedAt: "new" });
+    await waitFor(() => expect(container.querySelector('iframe[src*="session=demo-new&"]')).not.toBeNull());
+    expect(editor.close).toHaveBeenCalledExactlyOnceWith("demo-pending");
+    step.resolve({ complete: true });
+    emit({ type: "state", sessionId: "demo-new", dirty: false });
+    await waitFor(() => expect(container.querySelector("[data-replay-complete=true]")).not.toBeNull());
+    expect(editor.command.mock.calls.map(([id]) => id)).toEqual(["demo-pending", "demo-new", "demo-new"]);
+  } finally {
+    step.resolve({ complete: true });
+    close();
+  }
+  await waitFor(() => expect(editor.close.mock.calls).toEqual([["demo-pending"], ["demo-new"]]));
+});
 
 it("retains same-named documents across tab switches and saves only the requested active session", async () => {
   const { canvas, editor, activate, container, emit, close } = host();
@@ -65,6 +167,22 @@ it("closes a late session after unmount without attaching a frame", async () => 
   opening.resolve({ fileId: "old", sessionId: "late", suite: "document" });
   await waitFor(() => expect(editor.close).toHaveBeenCalledExactlyOnceWith("late"));
   expect(container.querySelector("iframe")).toBeNull();
+});
+
+it("does not import attachment revisions into a dirty or newly dirty editor", async () => {
+  const { canvas, editor, container, emit, close } = host();
+  try {
+    canvas.show(file("doc"));
+    await waitFor(() => expect(container.querySelector("iframe")).toBeTruthy());
+    canvas.invalidate!("doc", { whenClean: true });
+    emit({ type: "state", sessionId: "s-doc", dirty: true });
+    canvas.invalidate!("doc", { whenClean: true });
+    expect(editor.importDisk).not.toHaveBeenCalled();
+    emit({ type: "state", sessionId: "s-doc", dirty: false });
+    expect(editor.importDisk).not.toHaveBeenCalled();
+    canvas.invalidate!("doc", { whenClean: true });
+    expect(editor.importDisk).toHaveBeenCalledExactlyOnceWith("s-doc", { whenClean: true });
+  } finally { close(); }
 });
 
 it("applies a conversation toolbar requested before the original file frame is ready", async () => {

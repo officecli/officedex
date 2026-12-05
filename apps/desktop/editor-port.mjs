@@ -9,7 +9,8 @@ export function attachEditorPort(port, service, doc, fontCatalog, probe, notify 
       case "bootstrap": {
         const state = await service.content(sessionId);
         return { suite, content: state.content, nextChangeSetRevision: state.nextChangeSetRevision,
-          unsaved: state.unsaved, ...(probe ? {} : { mode: state.blocked || doc.preview ? "readonly" : "edit", toolbar: doc.toolbar, zoom: doc.zoom }) };
+          unsaved: state.unsaved, ...(probe ? {} : { mode: state.blocked || doc.preview ? "readonly" : "edit", toolbar: doc.toolbar, zoom: doc.zoom,
+            ...(doc.demo && { demo: true }) }) };
       }
       case "fontCatalog": return fontCatalog();
       case "store": {
@@ -24,7 +25,9 @@ export function attachEditorPort(port, service, doc, fontCatalog, probe, notify 
         try { return await service.change(sessionId, data.body); }
         catch (error) { failed = true; throw error; }
       case "save":
-        await service.save(sessionId);
+        const file = await doc.resolveFile?.();
+        await service.save(sessionId, file);
+        if (file) doc.file = file;
         return {};
       case "exportCopy": {
         const target = doc.copies?.get(data.copyToken);

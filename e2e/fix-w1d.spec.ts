@@ -20,7 +20,8 @@
  *   npx playwright test e2e/fix-w1d.spec.ts
  */
 
-import { expect, test, type Page } from "@playwright/test";
+import type { Page } from "@playwright/test";
+import { expect, openLayout, test } from "./support/v2-layout";
 
 const PHASES = [
   "idle",
@@ -55,7 +56,7 @@ interface CardReading {
 }
 
 async function openPhase(page: Page, phase: Phase): Promise<void> {
-  await page.goto(`/?forceUpdate=${phase}`);
+  await openLayout(page, `?forceUpdate=${phase}`);
   await expect(page.locator(".force-update-card")).toBeVisible();
 }
 

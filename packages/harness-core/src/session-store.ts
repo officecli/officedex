@@ -17,6 +17,7 @@ const fields = {
   "session.created": ["title", "folderId"], "turn.start": ["turnId", "messageId"],
   "step.start": ["turnId", "stepId", "label"], "step.end": ["turnId", "stepId"],
   "turn.end": ["turnId", "outcome"], "system.message": ["text"],
+  "edit.reviewed": ["turnId", "suggestionId", "fileId", "action"],
   "user.message": ["messageId", "text"], "queue.removed": ["messageId"], "assistant.message": ["turnId", "text"],
   "assistant.attempt": ["turnId", "outcome", "reason"], "tool.call": ["turnId", "callId", "name"],
   "tool.result": ["turnId", "callId", "text"], "client_tool.requested": ["turnId", "callId", "name", "fileId"],
@@ -81,6 +82,7 @@ function validDetails(input: SessionInput, seq: number): boolean {
     }
     case "turn.end": return ["completed", "failed", "stopped", "rejected"].includes(input.payload.outcome) &&
       (input.payload.checkpoint === null || checkpoint(input.payload.checkpoint)) && validEdit(input.payload.edit);
+    case "edit.reviewed": return ["apply", "undo", "reject"].includes(input.payload.action);
     case "assistant.attempt": return ["failed", "cancelled", "retry"].includes(input.payload.outcome);
     case "tool.call":
     case "client_tool.requested": return call(input.payload);

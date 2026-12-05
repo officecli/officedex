@@ -4,7 +4,7 @@ export const KIT_ORIGIN = "https://editor.officedex.local";
 const SHELL_ORIGIN = "https://workspace.officedex.local";
 
 export class KitFrames {
-  private readonly frames = new Map<string, HTMLIFrameElement>();
+  private readonly frames = new Map<string, { frame: HTMLIFrameElement; independent: boolean }>();
   private readonly requested = new Set<string>();
   private readonly window: Window;
 
@@ -18,7 +18,7 @@ export class KitFrames {
   private readonly handleMessage = (event: MessageEvent) => {
     const id = event.data?.id;
     if (typeof id !== "string") return;
-    const frame = this.frames.get(id);
+    const frame = this.frames.get(id)?.frame;
     if (event.origin === KIT_ORIGIN && event.data?.type === "kit:connect") {
       if (!frame?.contentWindow || event.source !== frame.contentWindow || this.requested.has(id)) return;
       this.requested.add(id);
@@ -34,28 +34,30 @@ export class KitFrames {
     }
   };
 
-  add({ sessionId, suite }: Pick<KitViewSession, "sessionId" | "suite">, title: string, locale: string) {
+  add({ sessionId, suite }: Pick<KitViewSession, "sessionId" | "suite">, title: string, locale: string, scratchContainer?: HTMLElement) {
     if (this.frames.has(sessionId)) throw new Error("Editor session is already mounted");
-    const frame = this.container.ownerDocument.createElement("iframe");
+    const container = scratchContainer ?? this.container;
+    const frame = container.ownerDocument.createElement("iframe");
     frame.title = title;
     frame.className = "shell-kit-frame";
-    frame.hidden = true;
+    frame.hidden = !scratchContainer;
+    if (scratchContainer) frame.tabIndex = -1;
     frame.src = `${KIT_ORIGIN}/index.html?${new URLSearchParams({ session: sessionId, suite, locale })}`;
-    this.frames.set(sessionId, frame);
-    this.container.append(frame);
+    this.frames.set(sessionId, { frame, independent: Boolean(scratchContainer) });
+    container.append(frame);
   }
 
   show(sessionId: string | null) {
-    for (const [id, frame] of this.frames) frame.hidden = id !== sessionId;
+    for (const [id, { frame, independent }] of this.frames) if (!independent) frame.hidden = id !== sessionId;
   }
 
   rename(sessionId: string, title: string) {
-    const frame = this.frames.get(sessionId);
+    const frame = this.frames.get(sessionId)?.frame;
     if (frame) frame.title = title;
   }
 
   remove(sessionId: string) {
-    this.frames.get(sessionId)?.remove();
+    this.frames.get(sessionId)?.frame.remove();
     this.frames.delete(sessionId);
     this.requested.delete(sessionId);
   }

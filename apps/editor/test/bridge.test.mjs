@@ -1,7 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
-import { AgentMutationGuard, EditQueue, EditorAgentBridge, mediaBuffer, toolbarOptions } from "../mount.mjs";
+import { AgentMutationGuard, EditQueue, EditorAgentBridge, mediaBuffer, sheetCalculationMetadata, toolbarOptions } from "../mount.mjs";
+
+test("only a standalone Sheet calculation cache update leaves the save indicator unchanged", () => {
+  const cache = '1t:1r@1j@T0$1d:3@1#17@13@De:3@3#9@1# 0 1 2["$2ev","$2ef","$2et"] 0 1["$mspread-custom-calc-csr","G:Ldy0t"]';
+  assert.equal(sheetCalculationMetadata(cache), true);
+  assert.equal(sheetCalculationMetadata(cache.replace('] 0 1[', ']17@13@De:3@4#9@7# 0 1 2["$2ev","$2ef","$2et"] 0 1[')), true);
+  assert.equal(sheetCalculationMetadata(cache + '["P:cell edit"]'), false);
+  assert.equal(sheetCalculationMetadata(cache.replace("$2ev", "$2ex")), false);
+});
 
 test("uploads from a remounted sheet accept foreign buffers and isolate subviews", () => {
   const bytes = runInNewContext("Uint8Array.from([1,2,3,4])");

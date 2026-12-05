@@ -29,7 +29,8 @@
  *   PLAYWRIGHT_BASE_URL=http://localhost:3131 npx playwright test e2e/fix-w2f.spec.ts
  */
 
-import { expect, test, type Page } from "@playwright/test";
+import type { Page } from "@playwright/test";
+import { expect, test } from "./support/v2-layout";
 
 import { COMBINATIONS, open, type Combination } from "./r10-b-helpers";
 
@@ -159,8 +160,9 @@ test.describe("W2-F the top row and the keyboard", () => {
 
     await page.locator(".dx-tab-title").first().focus();
     await page.keyboard.press("ArrowRight");
+    await expect(page.locator(".dx-tab-title").nth(1)).toBeFocused();
     await page.keyboard.press("ArrowRight");
-    expect(await focusedTab()).toEqual({
+    await expect.poll(focusedTab).toEqual({
       id: ids[2],
       selected: "true",
       onScreen: ids[2],
@@ -168,10 +170,10 @@ test.describe("W2-F the top row and the keyboard", () => {
     });
 
     await page.keyboard.press("End");
-    expect(await focusedTab()).toMatchObject({ id: ids[ids.length - 1], selected: "true", selectedCount: 1 });
+    await expect.poll(focusedTab).toMatchObject({ id: ids[ids.length - 1], selected: "true", selectedCount: 1 });
 
     await page.keyboard.press("Home");
-    expect(await focusedTab()).toMatchObject({ id: ids[0], selected: "true", selectedCount: 1 });
+    await expect.poll(focusedTab).toMatchObject({ id: ids[0], selected: "true", selectedCount: 1 });
 
     // And the roving index moved with the selection, so Tab does not put the
     // user back at a tab they have left.

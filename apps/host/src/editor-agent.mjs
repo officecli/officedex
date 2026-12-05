@@ -1,7 +1,7 @@
 import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import { extname } from "node:path";
-import { editorRequestTimeoutMs, isReadOnlyEditorTool, parseEditorClientTool } from "../../../packages/contracts/src/editor-bridge.ts";
+import { attachmentEditTimeoutMs, editorRequestTimeoutMs, isReadOnlyEditorTool, parseEditorClientTool } from "../../../packages/contracts/src/editor-bridge.ts";
 import { workbookToolDefinitions } from "../../../packages/contracts/src/sheet-workbook-tools.ts";
 import { createSessionAgent } from "../../../packages/harness-core/src/session-agent.ts";
 import { editPolicy } from "../../../packages/harness-core/src/edit-policy.ts";
@@ -142,7 +142,7 @@ export function editorTurnOutcome(events, turnId) {
   } };
 }
 
-export function createEditorAgent({ store, sessionId, complete, findFile, dispatcher, spill, shutdown, generate, requestGenerationInput, agentFiles, agentScripts, agentMcp }) {
+export function createEditorAgent({ store, sessionId, complete, findFile, dispatcher, attachmentEdits, spill, shutdown, generate, requestGenerationInput, agentFiles, agentScripts, agentMcp }) {
   const scriptNames = agentScripts?.names ?? [];
   const readTurn = context => currentTurn(store, context, scriptNames);
   const sourceIds = input => new Set([...(input?.mentions ?? []), ...(input?.attachments ?? []).map(item => item.fileId)]);
@@ -178,8 +178,20 @@ export function createEditorAgent({ store, sessionId, complete, findFile, dispat
         operation = source && operationFor(tool, { ...args, ...source }, turn.input?.reference);
         if (!operation) throw new Error("The selected image is unavailable or exceeds the size limit.");
       }
-      const result = await dispatcher.dispatch({ sessionId, turnId: context.turnId, targetFileId: file.id,
-        ...operation, timeoutMs: editorRequestTimeoutMs(operation.tool) }, AbortSignal.any([context.signal, shutdown]));
+      const signal = AbortSignal.any([context.signal, shutdown]);
+      const detached = operation.tool === "word.replaceExact" && !turn.input?.reference &&
+        !turn.input?.mentions?.includes(file.id) && turn.input?.attachments?.some(item => item.fileId === file.id);
+      const editStage = detached && attachmentEdits ?
+        await attachmentEdits.prepare({ file, sessionId, turnId: context.turnId, args: operation.args }) : undefined;
+      let result;
+      try {
+        result = await dispatcher.dispatch({ sessionId, turnId: context.turnId, targetFileId: file.id,
+          ...operation, ...(editStage && { attachmentEditId: editStage.id }),
+          timeoutMs: editStage ? attachmentEditTimeoutMs : editorRequestTimeoutMs(operation.tool) }, signal);
+        if (editStage && receipt(result)?.status === "saved") await editStage.commit(signal);
+      } finally {
+        editStage?.dispose();
+      }
       if (isReadOnlyEditorTool(tool)) return { text: JSON.stringify(result ?? null) };
       const edit = receipt(result);
       if (!edit) return { failed: true, text: "The editor did not confirm the edit outcome. Inspect the document before retrying." };

@@ -77,6 +77,29 @@ function authorizationError(code, fallback) {
   }
 }
 
+function templateFailure(payload, stage) {
+  switch (payload?.code) {
+    case "content_validation": {
+      const message = typeof payload.message === "string" ? payload.message.slice(0, 1024) : "";
+      const count = /\brequested exactly ([1-9]\d{0,2}) slides, exported (\d{1,3})\b/.exec(message);
+      return count
+        ? `OfficeCLI template generation produced ${Number(count[2])} slides, but the request specified ${Number(count[1])}.`
+        : "OfficeCLI template generation produced a deck that did not meet the requested content requirements.";
+    }
+    case "llm_request_failed":
+      return `The OfficeCLI provider could not complete ${stage ?? "template generation"}.`;
+    default:
+      return stage ? `OfficeCLI template generation failed during ${stage}.` : "OfficeCLI template generation failed.";
+  }
+}
+
+const templateStages = new Map([
+  ["Planning outline against template page types", "template outline planning"],
+  ["Filling cloned template slots", "template text generation"],
+  ["Writing text into cloned template pages", "template export"],
+  ["Exported filled template PPTX", "template output validation"],
+]);
+
 function encodeRequest(id, method, params) {
   const body = Buffer.from(JSON.stringify({ jsonrpc: "2.0", id, method, params }), "utf8");
   if (body.length > MAX_REQUEST) throw new Error("OfficeCLI request exceeds the size limit.");
@@ -164,6 +187,8 @@ function openBridge({ binary, env, cwd, timeoutMs }, operation, { signal, onSlid
   let terminal = false;
   let output;
   let outline;
+  let templateStage;
+  const templateBound = Boolean(operation.args?.template_asset_dir);
   let settled = false;
   let stdoutBytes = 0;
   let stderrBytes = 0;
@@ -255,6 +280,11 @@ function openBridge({ binary, env, cwd, timeoutMs }, operation, { signal, onSlid
         if (output || !record(event.payload)) throw new Error("Invalid OfficeCLI output event.");
         output = event.payload;
         break;
+      case "task.progress": {
+        const stage = templateStages.get(event.payload?.content);
+        if (stage) templateStage = stage;
+        break;
+      }
       case "task.completed":
         terminal = true;
         if (!output) throw new Error("OfficeCLI completed without an output artifact.");
@@ -262,7 +292,8 @@ function openBridge({ binary, env, cwd, timeoutMs }, operation, { signal, onSlid
         break;
       case "task.failed":
         terminal = true;
-        throw authorizationError(event.payload?.code, "OfficeCLI generation failed. Check the provider settings and try again.");
+        throw authorizationError(event.payload?.code, templateBound ? templateFailure(event.payload, templateStage)
+          : "OfficeCLI generation failed. Check the provider settings and try again.");
       case "task.cancelled":
         terminal = true;
         throw new DOMException("OfficeCLI generation was cancelled.", "AbortError");
@@ -287,7 +318,8 @@ function openBridge({ binary, env, cwd, timeoutMs }, operation, { signal, onSlid
       return;
     }
     const event = message.params;
-    if (message.method !== "event" || !invokeId || !taskEvents.has(event?.type) ||
+    if (message.method !== "event" || !invokeId ||
+        (!taskEvents.has(event?.type) && !(templateBound && event?.type === "task.progress" && templateStages.has(event.payload?.content))) ||
         event.session_id !== sessionId || event.request_id !== invokeId || !bridgeId(event.task_id)) return;
     if (!interactive && event.type === "task.vibe_outline") return;
     if (taskId) {

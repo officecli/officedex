@@ -1,5 +1,6 @@
 import type { ClientToolResult, ServerStreamMsg } from "../../contracts/src/stream-protocol";
 import type { SessionEvent, SessionInput } from "../../contracts/src/session-events";
+import { attachmentEditTimeoutMs, isAttachmentEditId } from "../../contracts/src/editor-bridge.ts";
 
 type Request = Extract<ServerStreamMsg, { type: "client_tool.request" }>;
 type Dispatch = Omit<Request, "type" | "callId"> & { turnId: string };
@@ -23,7 +24,12 @@ export class EditorRequests {
         input.timeoutMs <= 0 || input.timeoutMs > 2 ** 31 - 1) {
       throw new Error("Invalid editor request");
     }
-    const callId = crypto.randomUUID();
+    if (input.attachmentEditId !== undefined && (!isAttachmentEditId(input.attachmentEditId) ||
+        input.tool !== "word.replaceExact" || input.timeoutMs !== attachmentEditTimeoutMs)) {
+      throw new Error("Invalid attachment editor request");
+    }
+    const callId = input.attachmentEditId ?? crypto.randomUUID();
+    if (this.pending.has(callId)) throw new Error("Editor request is already pending");
     const { turnId, ...request } = input;
     return new Promise((resolve, reject) => {
       const abort = () => finish(undefined, new Error("Editor request cancelled"));

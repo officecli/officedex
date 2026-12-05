@@ -13,6 +13,7 @@
  */
 
 import type { FileFailure } from "@officedex/contracts/fileFailure";
+import type { EditorClientTool } from "@officedex/contracts/editor-bridge";
 import type { FileMeta } from "../../shared/uiPort";
 
 /** A span the user selected inside the document, offered to the agent as a reference. */
@@ -231,6 +232,7 @@ export interface CanvasAdapter {
   executeClientTool?(
     targetFileId: string, callId: string, operation: import("@officedex/contracts/editor-bridge").EditorClientTool,
   ): Promise<unknown>;
+  executeAttachmentEdit?(id: string, callId: string, operation: EditorClientTool, stillCurrent: () => boolean): Promise<unknown>;
   /** Called once, with the persistent host element. */
   mount(host: HTMLElement): void | Promise<void>;
   /** The visible file changed, or became visible again after Home. */
@@ -339,7 +341,7 @@ export interface CanvasAdapter {
    * old editor had not saved goes with it: saving it would have written the
    * stale document over the bytes that were just put there.
    */
-  invalidate?(fileId: string): void;
+  invalidate?(fileId: string, options?: { whenClean?: boolean }): void;
   /** Import the selected snapshot into the active presentation session. */
   openTimelineNode?(fileId: string, snapshotId: string): Promise<void>;
   timeline?(fileId: string): Promise<Array<{ id: string; label: string }>>;

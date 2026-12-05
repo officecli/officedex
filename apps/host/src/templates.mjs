@@ -4,6 +4,7 @@ import { lstat, mkdir, mkdtemp, open, readdir, realpath, rename, rm, writeFile }
 import { basename, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { fileFingerprint, isAssetId } from "../../../packages/contracts/src/native-assets.ts";
+import { TemplateLearningError } from "./template-learning.mjs";
 
 const collection = "/v1/pptx-templates";
 const templateId = /^tpl-[a-z0-9][a-z0-9-]{0,122}$/;
@@ -178,12 +179,17 @@ export function createTemplates(root, { authorizeSource = () => false, consumeTe
         } catch (cause) {
           shutdown.signal.throwIfAborted();
           summary.status = "failed";
-          summary.warnings.push(cause?.message?.startsWith("This OfficeCLI build lacks template analysis")
+          summary.warnings.push(cause instanceof TemplateLearningError ||
+            cause?.message?.startsWith("This OfficeCLI build lacks template analysis")
             ? cause.message : "Template analysis failed. Check the source, Offline Kit, and OfficeCLI provider.");
         }
         if (learned) {
           const { facts, analysis } = learned;
           await mkdir(join(staging, "skill"), { mode: 0o700 });
+          await writeFile(join(staging, "skill", "SKILL.md"),
+            "# Presentation template\n\nReuse original slides, layouts, and visual assets. Fill the text slots described " +
+            "in the handbook with new content. Keep fixed elements and honor the requested slide count.\n",
+            { flag: "wx", mode: 0o600, flush: true });
           const files = [
             ["template-facts.json", facts],
             ["visual-profile.json", analysis.visualProfile ?? {}],

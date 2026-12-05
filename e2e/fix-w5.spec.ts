@@ -26,9 +26,10 @@
  *   PLAYWRIGHT_BASE_URL=http://localhost:3131 npx playwright test e2e/fix-w5.spec.ts
  */
 
-import { expect, test, type Page } from "@playwright/test";
+import type { Page } from "@playwright/test";
+import { expect, openLayout, test } from "./support/v2-layout";
 
-import { AUDIT_OPEN_FILE_IDS } from "../src/shell/port/fake/auditSeed";
+import { AUDIT_OPEN_FILE_IDS } from "../apps/shell/src/shell/port/fake/auditSeed";
 import { box, open, settle } from "./r10-c-helpers";
 
 /**
@@ -182,7 +183,7 @@ test.describe("S8-008: an empty state names an action this screen has", () => {
     // `workspace=empty` is the fixture with nothing in it. The audit dataset is
     // never empty and a bridge-backed preview cannot promise to be either, so the
     // empty state is only reachable this way.
-    await page.goto("/?shellFixture=1&shell=C1&workspace=empty");
+    await openLayout(page, "?shellFixture=1&shell=C1&workspace=empty");
     await expect(page.locator("#shell")).toHaveAttribute("data-loaded", "true");
 
     const empty = page.locator(".dx-empty");
@@ -208,7 +209,7 @@ test.describe("S8-008: an empty state names an action this screen has", () => {
   });
 
   test("Local's My Files offers the one thing its sentence promises", async ({ page }) => {
-    await page.goto("/?shellFixture=1&shell=C3&workspace=empty");
+    await openLayout(page, "?shellFixture=1&shell=C3&workspace=empty");
     await expect(page.locator("#shell")).toHaveAttribute("data-loaded", "true");
 
     const empty = page.locator("#dx-local-results .dx-empty");
@@ -282,7 +283,7 @@ test.describe("S6-013: the loading phase looks different from an empty workspace
   test("`data-loaded=\"false\"` withdraws the empty sentence", async ({ page }) => {
     // No fixture data: an empty workspace, which is the state the loading phase
     // was indistinguishable from.
-    await page.goto("/?shellFixture=1&shell=C1&workspace=empty");
+    await openLayout(page, "?shellFixture=1&shell=C1&workspace=empty");
     await expect(page.locator("#shell")).toHaveAttribute("data-loaded", "true");
 
     const visibility = async () =>
@@ -511,15 +512,18 @@ test.describe("S3-016: a focus ring is not drawn where its container clips it", 
   test("C1: a feature card's ring is not clipped by the shelf it sits in", async ({ page }) => {
     await open(page, "C1");
 
-    /*
-     * `.dx-highlights` is a horizontal shelf with `overflow: auto`, so it clips.
-     * A card inside it therefore needs the same inset ring the Recent rows got,
-     * or an offset small enough to stay inside — the default 2px offset plus a
-     * 2px outline puts 4px of ring outside the card, where the shelf cuts it.
-     */
-    const card = await ringClip(page, ".dx-highlight");
-    expect(card.focusVisible, "the card took a visible focus").toBe(true);
-    expect(card.clipped, `the feature card's ring is clipped: ${card.clipped.join("; ")}`).toEqual([]);
+    // The current cards are static posters. The shelf's close button is the
+    // focus target in this section, and its ring must fit inside the Home scroller.
+    const cards = page.locator(".dx-highlights .dx-highlight");
+    await expect(cards).toHaveCount(4);
+    const close = ".dx-feature-highlights [data-act=hide-features]";
+    await page.locator(close).scrollIntoViewIfNeeded();
+    const ring = await ringClip(page, close);
+    expect(ring.focusVisible, "the shelf's close button took a visible focus").toBe(true);
+    expect(ring.width).toBe("2px");
+    expect(ring.clipped, `the feature shelf's ring is clipped: ${ring.clipped.join("; ")}`).toEqual([]);
+    await page.keyboard.press("Tab");
+    await expect(page.locator(".dx-home-recent .dx-open-row").first()).toBeFocused();
   });
 
   test("C1: a control outside any scroller keeps the standard's outer ring", async ({ page }) => {

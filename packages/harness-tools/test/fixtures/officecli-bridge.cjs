@@ -121,6 +121,21 @@ function handle(request) {
     })]));
     return;
   }
+  if (scenario === "template-content-validation") {
+    process.stdout.write(Buffer.concat([ack, event(id, "task.failed", {
+      code: "content_validation", retryable: true,
+      message: `PPTX content validation: requested exactly 3 slides, exported 1 (${secret})`,
+    })]));
+    return;
+  }
+  if (scenario === "template-export-failed") {
+    process.stdout.write(Buffer.concat([ack,
+      event(id, "task.progress", { content: "Writing text into cloned template pages", error: secret }),
+      event(id, "task.progress", { content: secret, status: "failed" }),
+      event(id, "task.failed", { code: secret, message: secret }),
+    ]));
+    return;
+  }
   if (scenario === "question" || scenario === "failed" || scenario === "cancelled" || scenario === "missing-output") {
     const type = {
       question: "task.question", failed: "task.failed", cancelled: "task.cancelled", "missing-output": "task.completed",

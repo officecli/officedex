@@ -1,9 +1,10 @@
-import { isReadOnlyEditorTool, type KitViewEvent, type KitViewPort, type KitViewSession, type ToolbarMode } from "@officedex/contracts/editor-bridge";
+import { attachmentEditorOpenTimeoutMs, isAttachmentEditId, isReadOnlyEditorTool, type KitViewEvent, type KitViewPort, type KitViewSession, type ToolbarMode } from "@officedex/contracts/editor-bridge";
 import { describeFailure } from "@officedex/contracts/fileFailure";
 import type { FileMeta, ImagePort } from "../shared/uiPort";
 import type { CanvasAdapter, CanvasSelection, CanvasShowOptions, CanvasZoom } from "../shell/editor/canvasContract";
 import { canvasLocaleTag, readCanvasLocale } from "../shell/editor/canvasLocale";
 import { KitFrames } from "./KitFrames";
+import { loadNexaEdgeOps, readNexaEdgeImage } from "../renderer/presentation/bundledPptxDemo";
 import "./canvas.css";
 
 interface KitCanvasOptions {
@@ -25,7 +26,7 @@ interface View {
   dirty: boolean;
   selection: CanvasSelection | null;
   revision: number;
-  refreshPending?: boolean;
+  refreshPending?: "any" | "clean";
   refreshing?: boolean;
   toolbar: ToolbarMode;
   appliedToolbar?: ToolbarMode;
@@ -44,6 +45,112 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
   let element: HTMLElement | undefined;
   let frames: KitFrames | undefined;
   let unsubscribe: (() => void) | undefined;
+  let demo: { startedAt: string | null; stage: HTMLElement; stop: AbortController } | undefined;
+  let demoFinished = Promise.resolve();
+
+  async function withScratchEditor<T>(container: HTMLElement, opening: Promise<KitViewSession>, title: string,
+    signal: AbortSignal, run: (session: KitViewSession) => Promise<T>, openTimeout?: number) {
+    const scratchFrames = frames;
+    const session = openTimeout ? await new Promise<KitViewSession>((resolve, reject) => {
+      let timedOut = false;
+      const timer = setTimeout(() => {
+        timedOut = true;
+        reject(new Error("The attachment editor did not open"));
+      }, openTimeout);
+      void opening.then(opened => {
+        clearTimeout(timer);
+        if (timedOut) void editor!.close(opened.sessionId).catch(() => {});
+        else resolve(opened);
+      }, error => {
+        clearTimeout(timer);
+        reject(error);
+      });
+    }) : await opening;
+    let release: (() => void) | undefined;
+    try {
+      signal.throwIfAborted();
+      if (!scratchFrames || scratchFrames !== frames) throw new Error("The editor canvas closed");
+      await new Promise<void>((resolve, reject) => {
+        const timeout = setTimeout(() => reject(new Error("The editor did not open")), attachmentEditorOpenTimeoutMs);
+        const abort = () => reject(signal.reason);
+        const unsubscribe = editor!.onEvent(event => {
+          if (event.sessionId !== session.sessionId) return;
+          if (event.type === "state") resolve();
+          if (event.type === "failure") reject(new Error(event.detail));
+        });
+        release = () => {
+          clearTimeout(timeout);
+          signal.removeEventListener("abort", abort);
+          unsubscribe();
+        };
+        signal.addEventListener("abort", abort, { once: true });
+        scratchFrames.add(session, title, canvasLocaleTag(readCanvasLocale()) ?? "en", container);
+      });
+      signal.throwIfAborted();
+      return await run(session);
+    } finally {
+      release?.();
+      scratchFrames?.remove(session.sessionId);
+      await editor!.close(session.sessionId);
+    }
+  }
+
+  function stopDemo() {
+    demo?.stop.abort();
+    demo?.stage.remove();
+    demo = undefined;
+  }
+
+  async function replayDemo(session: KitViewSession, stage: HTMLElement, signal: AbortSignal) {
+    for (const entry of await loadNexaEdgeOps()) {
+      signal.throwIfAborted();
+      const { op, slide, seq, shape, background } = entry;
+      if ((op !== "slide.begin" && op !== "shape.add") || !slide) continue;
+      const digest = shape?.kind === "picture" && shape.imageRef?.digest;
+      const image = digest ? await readNexaEdgeImage(digest) : undefined;
+      signal.throwIfAborted();
+      await editor!.command(session.sessionId, { id: crypto.randomUUID(), method: "demo.step", slide, seq, shape,
+        background: typeof background === "string" ? background : undefined, image });
+      await new Promise(resolve => setTimeout(resolve, 35));
+    }
+    signal.throwIfAborted();
+    stage.dataset.replayComplete = "true";
+  }
+
+  function showDemo(startedAt: string | null) {
+    if (demo?.startedAt === startedAt || !element || !editor?.openDemo) return;
+    stopDemo();
+    const stage = element.ownerDocument.createElement("div");
+    stage.className = "shell-live-deck";
+    stage.dataset.testid = "shell-live-deck";
+    const frame = element.ownerDocument.createElement("div");
+    frame.className = "shell-live-deck-frame";
+    const lock = element.ownerDocument.createElement("div");
+    lock.className = "shell-live-deck-lock";
+    frame.append(lock);
+    stage.append(frame);
+    element.append(stage);
+    const stop = new AbortController();
+    const signal = stop.signal;
+    demo = { startedAt, stage, stop };
+    // Desktop allows a single recording session. Wait for its close, including
+    // when the previous open is still pending, before starting the next one.
+    demoFinished = demoFinished.then(async () => {
+      if (signal.aborted) return;
+      await withScratchEditor(frame, editor.openDemo!(), "NexaEdge AI Fabric", signal, async session => {
+        let finish!: () => void;
+        const stopped = new Promise<void>(resolve => { finish = resolve; });
+        signal.addEventListener("abort", finish, { once: true });
+        try {
+          // Keep a completed recording visible. On cancel, close the session
+          // even if an IPC command is still waiting on the removed frame.
+          await Promise.race([stopped, replayDemo(session, stage, signal).then(() => stopped)]);
+        } finally {
+          signal.removeEventListener("abort", finish);
+        }
+      });
+    }).catch(error => { if (!stop.signal.aborted) options.onError(String(error)); });
+  }
 
   function fail(view: View, reason: unknown) {
     if (views.get(view.file.id) !== view) return;
@@ -80,8 +187,11 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
     view.refreshing = true;
     try {
       while (view.refreshPending && views.get(view.file.id) === view && view.ready) {
-        view.refreshPending = false;
-        await editor.importDisk(view.session.sessionId);
+        const mode = view.refreshPending;
+        view.refreshPending = undefined;
+        if (mode === "clean" && view.dirty) continue;
+        if (mode === "clean") await editor.importDisk(view.session.sessionId, { whenClean: true });
+        else await editor.importDisk(view.session.sessionId);
       }
     } catch (error) {
       // A disk conflict still leaves the live editor available to export its changes.
@@ -185,6 +295,7 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
     if (active === view) display(view);
   }
   function show(file: FileMeta, config?: CanvasShowOptions) {
+    stopDemo();
     if (!element) throw new Error("Editor canvas is not mounted");
     let view = views.get(file.id);
     if (view) {
@@ -219,8 +330,14 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
       unsubscribe = editor?.onEvent(observe);
     },
     show,
-    hide: () => display(),
+    showFileless({ demo: replay, demoStartedAt = null } = {}) {
+      display();
+      if (replay) showDemo(demoStartedAt);
+      else stopDemo();
+    },
+    hide() { stopDemo(); display(); },
     unmount() {
+      stopDemo();
       unsubscribe?.();
       for (const view of views.values()) remove(view);
       frames?.dispose();
@@ -238,6 +355,32 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
       const result = await editor.command(view.session.sessionId, { id: crypto.randomUUID(), method: "resolveSelection" });
       if (active !== view || view.preview || !view.ready || !view.selection || view.revision !== revision || !result || typeof result !== "object") return null;
       return { ...view.selection, text: "text" in result && typeof result.text === "string" ? result.text : "" };
+    },
+    async executeAttachmentEdit(editId, callId, operation, stillCurrent) {
+      if (!element || !editor?.openAttachmentEdit || !isAttachmentEditId(editId) || editId !== callId ||
+          operation.tool !== "word.replaceExact" || !stillCurrent()) {
+        throw new Error("Attachment editor unavailable");
+      }
+      const scratch = element.ownerDocument.createElement("div");
+      scratch.hidden = true;
+      element.append(scratch);
+      try {
+        return await withScratchEditor(scratch, editor.openAttachmentEdit(editId), "Attachment edit",
+          AbortSignal.timeout(attachmentEditorOpenTimeoutMs * 2), async session => {
+            if (!stillCurrent()) throw new Error("The conversation changed");
+            const result = await editor.command(session.sessionId, {
+              id: crypto.randomUUID(), method: "agent.exec", callId, ...operation,
+            });
+            if (result && typeof result === "object" && "noChanges" in result) {
+              if (result.noChanges === true) return { applied: 0, noChanges: true };
+              if (result.noChanges === false && stillCurrent()) {
+                const saved = await editor.command(session.sessionId, { id: crypto.randomUUID(), method: "saveIntent" });
+                if (saved && typeof saved === "object" && "complete" in saved && saved.complete === true) return { saved: true };
+              }
+            }
+            throw new Error("Attachment edits were not saved");
+          }, attachmentEditorOpenTimeoutMs);
+      } finally { scratch.remove(); }
     },
     async executeClientTool(fileId, callId, operation) {
       const view = target(fileId);
@@ -302,10 +445,11 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
       if (view.session && editor) await editor.discard(view.session.sessionId);
       remove(view);
     },
-    invalidate(fileId) {
+    invalidate(fileId, options) {
       const view = views.get(fileId);
       if (view && view.file.type !== "image") {
-        view.refreshPending = true;
+        if (options?.whenClean && view.dirty) return;
+        view.refreshPending = view.refreshPending === "any" || !options?.whenClean ? "any" : "clean";
         void refresh(view);
       }
     },

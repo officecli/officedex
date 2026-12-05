@@ -99,6 +99,17 @@ test("PPT passes the selected template asset directory and explicit slide count"
   assert.equal(args.generation_mode, undefined);
 });
 
+test("template failures report only known stages or counts and never restart a provider task", async t => {
+  for (const [scenario, message] of [
+    ["template-content-validation", "OfficeCLI template generation produced 1 slides, but the request specified 3."],
+    ["template-export-failed", "OfficeCLI template generation failed during template export."],
+  ]) {
+    const { runner, input, cwd, readLog } = await setup(t, scenario);
+    await assert.rejects(runner.generatePptx({ ...input, templateAssetDir: join(cwd, "template") }), { message });
+    assert.equal((await readLog()).filter(({ request }) => request.method === "task/invoke").length, 1);
+  }
+});
+
 test("Office plan mode maps to best and waits for correlated answers", async t => {
   for (const documentType of ["pptx", "docx", "xlsx"]) {
     await t.test(documentType, async t => {

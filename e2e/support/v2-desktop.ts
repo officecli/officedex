@@ -1,0 +1,77 @@
+import { expect, test as base } from "@playwright/test";
+import { _electron, type ElectronApplication } from "playwright";
+import { randomUUID } from "node:crypto";
+import { copyFile, mkdir, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import type { FileMeta } from "../../apps/shell/src/shared/uiPort";
+
+const fixtures = fileURLToPath(new URL("../fixtures/", import.meta.url));
+const entry = fileURLToPath(new URL("../../apps/desktop/main.mjs", import.meta.url));
+type HostRequest = <T = unknown>(method: string, route: string, body?: unknown) => Promise<T>;
+
+export const test = base.extend<{
+  app: ElectronApplication;
+  userData: string;
+  hostRequest: HostRequest;
+  openFixture: (name: string) => Promise<FileMeta>;
+}>({
+  userData: async ({}, use) => {
+    const directory = await mkdtemp(path.join(tmpdir(), "officedex-v2-dev-legacy-"));
+    const userData = path.join(directory, "data");
+    try {
+      await mkdir(userData);
+      await use(userData);
+    } finally { await rm(directory, { recursive: true, force: true }); }
+  },
+  app: async ({ userData }, use) => {
+    const executablePath = process.env.OFFICEDEX_ELECTRON_BINARY;
+    if (!executablePath) throw new Error("Set OFFICEDEX_ELECTRON_BINARY to the local Electron executable.");
+    const inherited = ["PATH", "LANG", "TMPDIR", "OFFICEDEX_EDITOR_DIST", "OFFICEDEX_KIT_BINARY",
+      "OFFICEDEX_DEV_OFFICECLI_BINARY", "OFFICECLI_MOP_PRESENTATION_ROOT"];
+    const env = { ...Object.fromEntries(inherited.flatMap(key => process.env[key] ? [[key, process.env[key]!]] : [])),
+      OFFICEDEX_DEV_USER_DATA_DIR: userData,
+      OFFICEDEX_DEV_OFFICECLI_HOME: path.join(path.dirname(userData), "cli") };
+    const app = await _electron.launch({ executablePath, args: [entry], env });
+    try { await use(app); } finally { await app.close(); }
+  },
+  page: async ({ app }, use) => {
+    const page = await app.firstWindow();
+    await page.waitForURL("https://workspace.officedex.local/");
+    await expect(page.locator("#dx-sidebar")).toBeVisible();
+    const notice = page.getByRole("button", { name: "Got it", exact: true });
+    if (await notice.isVisible()) await notice.click();
+    await use(page);
+  },
+  hostRequest: async ({ page }, use) => {
+    const request: HostRequest = async (method, route, body) => {
+      if (!route.startsWith("/v1/")) throw new Error("Expected a Host API route.");
+      const { origin, token } = await page.evaluate(() => window.documents.connection());
+      const response = await fetch(origin + route, { method, redirect: "error", signal: AbortSignal.timeout(120_000),
+        headers: { authorization: `Bearer ${token}`, ...(body !== undefined && { "content-type": "application/json" }) },
+        body: body === undefined ? undefined : JSON.stringify(body) });
+      if (!response.ok) throw new Error(`${method} ${route} returned ${response.status}`);
+      const text = await response.text();
+      return text && response.headers.get("content-type")?.includes("application/json") ? JSON.parse(text) : text;
+    };
+    await use(request);
+  },
+  openFixture: async ({ app, hostRequest, userData }, use) => {
+    await use(async name => {
+      const source = path.resolve(fixtures, name);
+      if (!source.startsWith(fixtures.endsWith(path.sep) ? fixtures : fixtures + path.sep)) throw new Error("Invalid fixture path");
+      const copy = path.join(path.dirname(userData), `${randomUUID()}-${path.basename(name)}`);
+      await copyFile(source, copy);
+      await app.evaluate(({ app }, file) => app.emit("open-file", { preventDefault() {} }, file), copy);
+      let record: FileMeta | undefined;
+      await expect.poll(async () => {
+        record = (await hostRequest<FileMeta[]>("GET", "/v1/files")).find(item => item.name === path.basename(copy));
+        return record?.id;
+      }).toBeTruthy();
+      return record!;
+    });
+  },
+});
+
+export { expect };

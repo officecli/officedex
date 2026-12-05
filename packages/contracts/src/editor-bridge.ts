@@ -3,6 +3,13 @@ import { parseWorkbookTool, workbookToolAccess, type WorkbookTool, type Workbook
 export type ToolbarMode = "compact" | "full";
 export const editorCommandTimeoutMs = 30_000;
 export const editorSaveTimeoutMs = 120_000;
+export const attachmentEditorOpenTimeoutMs = 20_000;
+export const attachmentEditTimeoutMs = attachmentEditorOpenTimeoutMs * 2 + editorCommandTimeoutMs + editorSaveTimeoutMs + 5_000;
+export const attachmentSourceTimeoutMs = editorCommandTimeoutMs + 5_000;
+
+export function isAttachmentEditId(value: unknown): value is string {
+  return typeof value === "string" && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(value);
+}
 
 export function editorRequestTimeoutMs(tool: EditorClientToolName) {
   const transportMargin = 5_000;
@@ -25,11 +32,13 @@ export type KitViewEvent =
 
 /** Trusted workspace controls. Each operation targets a library record or an opened Kit session. */
 export interface KitViewPort {
+  openDemo?(): Promise<KitViewSession>;
+  openAttachmentEdit?(id: string): Promise<KitViewSession>;
   open(fileId: string, options: { toolbar?: ToolbarMode; zoom?: number }): Promise<KitViewSession>;
   close(sessionId: string): Promise<void>;
   discard(sessionId: string): Promise<void>;
   saveCopy(sessionId: string): Promise<{ filePath: string } | null>;
-  importDisk(sessionId: string): Promise<void>;
+  importDisk(sessionId: string, options?: { whenClean?: boolean }): Promise<void>;
   timeline(sessionId: string): Promise<Array<{ id: string; label: string }>>;
   importTimeline(sessionId: string, snapshotId: string): Promise<KitViewSession>;
   command(sessionId: string, command: HostToEditorCommand): Promise<unknown>;
@@ -241,6 +250,7 @@ export function parseEditorClientTool(tool: unknown, args: unknown): EditorClien
   return { tool, args } as EditorClientTool;
 }
 export type HostToEditorCommand =
+  | { id: string; method: "demo.step"; slide: number; seq: number; background?: string; shape?: unknown; image?: string }
   | { id: string; method: "exportCopy"; copyToken: string }
   | { id: string; method: "reload"; content: string; nextChangeSetRevision?: number }
   | { id: string; method: "setToolbar"; mode: ToolbarMode }

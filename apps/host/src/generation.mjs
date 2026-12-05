@@ -3,6 +3,9 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { createOfficecliGeneration } from "../../../packages/harness-tools/src/officecli-generation.mjs";
 import { buildOfficeCliEnv } from "../../../packages/harness-tools/src/officecli-env.mjs";
+import { OpenAIAdapter } from "../../../packages/harness-llm/src/openai.ts";
+import { DeepSeekAdapter } from "../../../packages/harness-llm/src/deepseek.ts";
+import { analyzeTemplateWithModel, requireTemplateAssets, validateTemplateHandbook } from "./template-learning.mjs";
 import { requestTemplateFacts } from "./template-facts-client.mjs";
 import { resolveHostOfficeCli, readHostOfficeCliProvider } from "./hosted-model.mjs";
 
@@ -89,6 +92,7 @@ export function createGeneration({ library, templates, openRunner, publish }) {
       if (templateId) {
         template = (await templates.route({ method: "GET", pathname: `/v1/pptx-templates/${encodeURIComponent(templateId)}` }))?.body;
         if (template?.status !== "ready") throw new Error("The requested presentation template is not ready.");
+        await requireTemplateAssets(template.localAssetDir);
       }
       const runner = await openRunner(signal);
       signal.throwIfAborted();
@@ -133,6 +137,10 @@ export function createHostGenerationRunner({ env = process.env, getProvider } = 
     signal?.throwIfAborted();
     const childEnv = buildOfficeCliEnv({ provider, proxyUrl, electronBinary: process.execPath, resourcesDir,
       cliHome: location.isolatedHome, parentEnv: env });
+    const presentationRoot = location.packaged ? path.join(resourcesDir, "presentation")
+      : env.OFFICECLI_MOP_PRESENTATION_ROOT || path.join(resourcesDir, "build", "presentation");
+    if (!path.isAbsolute(presentationRoot)) throw new Error("The development presentation runtime path must be absolute.");
+    childEnv.OFFICECLI_MOP_PRESENTATION_ROOT = presentationRoot;
     if (provider.mode === "hosted") {
       childEnv.OFFICE_CLI_CONFIG = location.configPath;
       childEnv.OFFICE_CLI_LICENSE_BASE_URL = location.baseUrl;
@@ -144,7 +152,19 @@ export function createHostGenerationRunner({ env = process.env, getProvider } = 
     } catch {
       throw new Error("OfficeCLI generation resources are missing from this build.");
     }
-    return createOfficecliGeneration({ binary: location.binary, env: childEnv });
+    const runner = createOfficecliGeneration({ binary: location.binary, env: childEnv });
+    const Adapter = provider.provider === "deepseek" ? DeepSeekAdapter
+      : ["openai", "custom"].includes(provider.provider) ? OpenAIAdapter : undefined;
+    // Some OpenAI-compatible providers reject the engine's strict analysis
+    // schema. Use the selected provider directly when its transport is supported.
+    const useByokAnalysis = provider.mode === "byok" && !proxyUrl && Adapter;
+    return {
+      ...runner,
+      async learnTemplate({ facts }, { signal }) {
+        if (useByokAnalysis) return analyzeTemplateWithModel(facts, new Adapter(provider), signal);
+        return validateTemplateHandbook(facts, await runner.learnTemplate({ facts }, { signal }));
+      },
+    };
   };
 }
 

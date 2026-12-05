@@ -1,748 +1,251 @@
-import { copyFile, mkdtemp, readFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { copyFile, readFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import path from "node:path";
-
-import { expect, test, type Page } from "@playwright/test";
+import { fileURLToPath } from "node:url";
+import type { Page, TestInfo } from "@playwright/test";
 import { strFromU8, unzipSync } from "fflate";
-
+import type { ElectronApplication } from "playwright";
+import type { SessionEvent } from "../packages/contracts/src/session-events";
+import { expect, test } from "./support/v2-desktop";
+import { dexComposer, questionCard, runCard } from "./support/real-e2e";
 import {
-  answerPendingQuestion,
-  assertRunDidNotFail,
-  attachHostReport,
-  dexComposer,
-  fixturePath,
-  expectLeftHome,
-  homeComposer,
-  hostControl,
-  openFromDisk,
-  openShell,
-  queueFileDialog,
-  questionCard,
-  recordScenario,
-  runCard,
-} from "./support/real-e2e";
+  attachArtifact, captureTurn, configureLiveGeneration, editorReady, generatedFile, openNativeFile, partText,
+  stagePresentationAssets, submitImage, submitOffice, waitForRun, type HostFile, type HostRequest, type OfficeFormat,
+} from "./support/v2-generation";
 
-/**
- * The shell's core document matrix, measured end to end against the real runtime.
- *
- * The product's six core promises are one sentence each: make me a Word file, a
- * workbook, a deck and an image; then let me change the ones I already have. In
- * the new shell only two of those had automated coverage — a workbook and a deck
- * *generated* (`shell-generation-real`, `shell-pptx-generation-real`) and a deck
- * *edited* (`deck-edit-routing-real`). `docs/test-cases.md` §19 says the rest
- * **must be done by hand**, which is what this file exists to retire:
- *
- *   TC-DOC-01  generate .docx            → "generates a Word document"
- *   TC-XLS-01  generate .xlsx            → "generates a workbook"
- *   TC-PPT-01  generate .pptx            → "generates a presentation"
- *   TC-IMG-01  generate an image         → "generates an image"
- *   docx in-place edit (canvas + docs)   → "edits the Word document in place"
- *   TC-XLS-02  edit an open workbook     → "edits the workbook in the grid"
- *   TC-EDT-01  edit an open deck         → "edits the presentation in place"
- *
- * ── How a type is asked for in r10 ──────────────────────────────────────────
- *
- * The four quick prompts are gone. OD-UI-1.2's Home offers one composer and a
- * Quick start row, and Quick start opens a *blank* Local document rather than
- * asking for one to be written (`pages/Home.tsx`, `useCreateOfType`). What
- * replaced "Write a document" as the way to state an output type is the
- * composer's own "add" button: Task context carries "Create as" — Document,
- * Spreadsheet, Presentation — and applying it puts the type on the message
- * (`composer/TaskContextDialog.tsx`, `SendInput.documentType`). That is the
- * user's own route to each type, so it is the one driven here, and it states the
- * type outright rather than leaving the runtime's heuristic to guess it.
- *
- * Images are no longer a mode of this composer at all: "AI image" is a page of
- * its own (`pages/ImageCreatePage.tsx`), reached from Quick start, and that page
- * is where an image is asked for.
- *
- * ── Why every artifact is verified on disk ──────────────────────────────────
- *
- * "The tab appeared" is satisfied by a preview of scratch, and "Generation
- * Complete" was already observed over a file that would not open. So each
- * generation is checked twice: the shell mounted the real editor for it, and
- * the bytes named by the host's artifact ledger really contain the content the
- * run was asked for. The edit cases go further and read the changed text back
- * out of the file, which is the only assertion that distinguishes "the editor
- * showed my typing" from "the document was written".
- *
- * ── Two cases are expected to be red, and why ───────────────────────────────
- *
- * Measured on 2026-09-22 (see `docs/e2e-develop-1.0-core-matrix-2026-09-22.md`),
- * both for reasons outside this file:
- *
- *   - `generates a presentation…` — the authoring worker embedded in the local
- *     `officecli` build asks `presentation/dist-ssr` for
- *     `capabilities/smartart/diagram-controller.ts` and the built manifest
- *     carries `browser/adapters/diagram-adapter.ts`. The repository's own
- *     `shell-pptx-generation-real.spec.ts` fails the same way, so this is a
- *     toolchain drift between two checkouts, not a prompt or a selector.
- *   - `edits the Word document…` — the edit is applied in the editor and then
- *     the DOCX export refuses: `word2mow convert failed … unknown tbl attr key:
- *     nodeId`. The writer component is newer than the converter the repository
- *     pins, so any document containing a table cannot be saved.
- *
- * Do not green these by weakening the assertions: they are the evidence. Each
- * one fails with the runtime's own sentence in the message so the reason travels
- * with the report.
- *
- * ── What is stubbed, and why that is still a real test ──────────────────────
- *
- * Both in-place edits stub the *planner* and nothing else. A planner needs a
- * provider and a key; whether a model can rewrite a sentence is not what these
- * cases are about — whether the shell, given a plan, changes the document that
- * is open and writes it back is. Everything after the stub is real: the Office.js
- * runs in the embedded Word/presentation editors, the files are exported by the
- * real runtimes, and the result is read off disk. The workbook case needs no
- * stub at all, because a grid edit is a grid edit.
- */
+const generationPrompts = {
+  docx: "Write a short OfficeDex core-matrix memo about release readiness, with a heading and two paragraphs.",
+  xlsx: "Build a compact OfficeDex core-matrix budget with a header row, three months and a totals row.",
+  pptx: "Prepare a three-slide OfficeDex core-matrix brief covering readiness, risks and next steps.",
+};
+const wordParts = /^word\/document\.xml$/;
+const sheetParts = /^xl\/(?:sharedStrings|worksheets\/sheet\d+)\.xml$/;
+const slideParts = /^ppt\/slides\/slide\d+\.xml$/;
+const generationTimeout = 12 * 60_000;
 
-type Artifact = { taskId: string; path: string; size: number; documentType: string };
-
-const RUN_DEADLINE_MS = 25 * 60_000;
-/** Editor mounts are slower than the run that produced the file. */
-const EDITOR_DEADLINE_MS = 3 * 60_000;
-
-/** What the generation cases produced, for the edit cases that follow them. */
-const generated = new Map<string, Artifact>();
-
-/**
- * The host's completion ledger, polled until it names this artifact type.
- *
- * A 404 means nothing has completed yet, which is the normal state for most of
- * a run — hence the `catch` rather than a failing request.
- */
-async function waitForArtifact(page: Page, documentType: string): Promise<Artifact> {
-  const deadline = Date.now() + RUN_DEADLINE_MS;
-  while (Date.now() < deadline) {
-    await answerPendingQuestion(page);
-    await assertRunDidNotFail(page);
-    const artifact = await hostControl<Artifact>("/control/artifacts/latest").catch(() => null);
-    if (artifact && artifact.documentType === documentType && Number(artifact.size) > 0) {
-      return artifact;
-    }
-    await page.waitForTimeout(1_000);
-  }
-  throw new Error(`the run never produced a real ${documentType} artifact`);
-}
-
-/**
- * States what this message should make, through the composer's Task context
- * dialog — r10's only way to say it (see the note at the top of this file).
- */
-async function stateOutputType(page: Page, output: "doc" | "sheet" | "slides"): Promise<void> {
-  await page.locator(".dx-home-composer [data-act=context]").click();
-  const dialog = page.locator("dialog#dx-modal");
-  await expect(dialog).toBeVisible({ timeout: 30_000 });
-  await dialog.locator(".dx-context-output select").selectOption(output);
-  await dialog.locator("[data-act=context-apply]").click();
-  await expect(dialog).toBeHidden();
-  // The composer says so on the message, as a chip, before it goes out.
-  await expect(page.locator(`.dx-home-composer .dx-reference-chip[data-output="${output}"]`)).toBeVisible();
-}
-
-/** Asks Home for a new document of the named type. */
-async function generateFromHome(
-  page: Page,
-  output: "doc" | "sheet" | "slides",
-  prompt: string,
-): Promise<void> {
-  const composer = homeComposer(page);
-  await expect(composer).toBeVisible({ timeout: 60_000 });
-  await composer.fill(prompt);
-  await stateOutputType(page, output);
-  await composer.press("Enter");
-  await expectLeftHome(page);
-}
-
-/** Asks the image creator for a picture: r10's own page for it. */
-async function generateImage(page: Page, prompt: string): Promise<void> {
-  // Quick start's "AI image" opens the page; the type is the page, not a toggle.
-  await page.locator('.dx-quick-start [data-act=create-local][data-id="png"]').click();
-  await expect(page.locator("#shell")).toHaveAttribute("data-page", "image");
-  const composer = page.locator(".dx-image-create .shell-cx-input");
-  await expect(composer).toBeVisible({ timeout: 30_000 });
-  await composer.fill(prompt);
-  await page.locator(".dx-image-create .shell-cx-send").click();
-  // Asking for a picture steps off the creator: the run's stage is what the
-  // content region shows, with the conversation beside it (`enter-stage`).
-  await expect(page.locator("#shell")).toHaveAttribute("data-page", "editor", { timeout: 30_000 });
-}
-
-/**
- * Opens a private copy of a file in the shell's canvas.
- *
- * A copy per case, not the artifact itself: importing gives the app its own
- * library entry under a name derived from the file, so two cases sharing one
- * name share one document — and the second then edits the first one's work.
- */
-async function openCopyInShell(page: Page, source: string, label: string): Promise<string> {
-  const dir = await mkdtemp(path.join(tmpdir(), "officedex-matrix-"));
-  const copy = path.join(dir, `${label}${path.extname(source) || ".bin"}`);
-  await copyFile(source, copy);
-
-  // Navigation belongs here, not to the callers: a case that reused an artifact
-  // generated earlier in the same run has no page of its own yet.
-  await openShell(page);
-  await queueFileDialog(copy);
-  await openFromDisk(page);
-  await expect(page.getByRole("tab", { name: new RegExp(label) })).toBeVisible({ timeout: 30_000 });
-  return copy;
-}
-
-/** Every text node of the named parts of an OOXML package, tags stripped. */
-async function packageText(filePath: string, entryPattern: RegExp): Promise<string> {
-  const bytes = new Uint8Array(await readFile(filePath));
-  const entries = unzipSync(bytes);
-  let text = "";
-  for (const [name, data] of Object.entries(entries)) {
-    if (!entryPattern.test(name)) continue;
-    text += strFromU8(data).replace(/<[^>]*>/g, "");
-  }
-  return text;
-}
-
-/**
- * The artifact a case edits, generating it first when this run has not already.
- *
- * The editing cases are written to stand alone: run the whole file and they
- * reuse what the generation cases produced, run only them and they make their
- * own. A case that quietly depended on an earlier one having succeeded would
- * report its own result as unknown, and the file exists to say what works.
- */
-async function ensureGenerated(
-  page: Page,
-  documentType: "docx" | "xlsx",
-  output: "doc" | "sheet",
-  prompt: string,
-): Promise<Artifact> {
-  const known = generated.get(documentType);
-  if (known) return known;
-  await openShell(page);
-  await generateFromHome(page, output, prompt);
-  const artifact = await waitForArtifact(page, documentType);
-  generated.set(documentType, artifact);
-  return artifact;
+async function generate(page: Page, request: HostRequest, format: OfficeFormat) {
+  await configureLiveGeneration(request);
+  const id = await submitOffice(page, format, generationPrompts[format], { explicit: true });
+  return generatedFile(page, request, id, format);
 }
 
 test.describe("new shell · core generation matrix", () => {
-  test.afterEach(async ({}, testInfo) => {
-    await attachHostReport(testInfo);
-  });
-
-  test("generates a Word document and opens it in the real Writer", async ({ page }) => {
-    const startedAt = Date.now();
-    await openShell(page);
-    await generateFromHome(
-      page,
-      "doc",
-      "Write a short OfficeDex core-matrix memo about release readiness, with a heading and two paragraphs.",
-    );
-
-    const artifact = await waitForArtifact(page, "docx");
-    generated.set("docx", artifact);
-    expect(artifact.path.toLowerCase()).toContain(".docx");
-
-    // The file is a real package with real prose in it — not an empty shell that
-    // the editor would happily render as a blank page.
-    const body = await packageText(artifact.path, /^word\/document\.xml$/);
-    expect(body.replace(/\s+/g, " ").trim().length).toBeGreaterThan(80);
-
-    // And the shell mounted the Word editor for it rather than the skeleton it
-    // draws when no adapter is registered.
-    await expect(page.locator("iframe.writer-embed-frame")).toBeVisible({
-      timeout: EDITOR_DEADLINE_MS,
-    });
+  test("generates a Word document and opens it in the real Writer", async ({ page, hostRequest }, info) => {
+    test.setTimeout(generationTimeout);
+    const artifact = await generate(page, hostRequest, "docx");
+    expect((await partText(artifact.file.path, wordParts)).replace(/\s+/g, " ").trim().length).toBeGreaterThan(80);
+    const frame = await editorReady(page, artifact.file, "docx");
+    await expect(frame.locator("#canvas")).toBeVisible();
     await expect(page.getByText(/The Word editor could not start/i)).toHaveCount(0);
-    await expect(page.getByRole("tab").first()).toBeVisible();
-
-    await recordScenario({
-      uiScenario: "shell-generate-docx",
-      documentType: "docx",
-      taskId: artifact.taskId,
-      artifactPath: artifact.path,
-      fileSize: artifact.size,
-      durationMs: Date.now() - startedAt,
-    });
+    await attachArtifact(info, artifact);
   });
 
-  test("generates a workbook and opens it in the real grid", async ({ page }) => {
-    const startedAt = Date.now();
-    await openShell(page);
-    await generateFromHome(
-      page,
-      "sheet",
-      "Build a compact OfficeDex core-matrix budget with a header row, three months and a totals row.",
-    );
-
-    const artifact = await waitForArtifact(page, "xlsx");
-    generated.set("xlsx", artifact);
-    expect(artifact.path.toLowerCase()).toContain(".xlsx");
-    expect((await packageText(artifact.path, /^xl\/.*\.xml$/)).trim().length).toBeGreaterThan(40);
-
-    await expect(page.locator(".spreadsheet-canvas--error")).toHaveCount(0);
-    await expect(page.locator(".spreadsheet-canvas__editor canvas")).toBeVisible({
-      timeout: EDITOR_DEADLINE_MS,
-    });
-
-    await recordScenario({
-      uiScenario: "shell-generate-xlsx",
-      documentType: "xlsx",
-      taskId: artifact.taskId,
-      artifactPath: artifact.path,
-      fileSize: artifact.size,
-      durationMs: Date.now() - startedAt,
-    });
+  test("generates a workbook and opens it in the real grid", async ({ page, hostRequest }, info) => {
+    test.setTimeout(generationTimeout);
+    const artifact = await generate(page, hostRequest, "xlsx");
+    expect((await partText(artifact.file.path, sheetParts)).trim().length).toBeGreaterThan(40);
+    const frame = await editorReady(page, artifact.file, "xlsx");
+    await expect(frame.locator("canvas:visible").first()).toBeVisible();
+    await attachArtifact(info, artifact);
   });
 
-  test("generates a presentation and opens it in the real deck editor", async ({ page }) => {
-    const startedAt = Date.now();
-    await openShell(page);
-    await generateFromHome(
-      page,
-      "slides",
-      "Prepare a three-slide OfficeDex core-matrix brief covering readiness, risks and next steps.",
-    );
-
-    const artifact = await waitForArtifact(page, "pptx");
-    generated.set("pptx", artifact);
-    expect(artifact.path.toLowerCase()).toContain(".pptx");
-    expect((await packageText(artifact.path, /^ppt\/slides\/slide\d+\.xml$/)).trim().length).toBeGreaterThan(40);
-
-    /*
-     * A mounted iframe is not an opened deck: a run that fails to render still
-     * mounts the frame, and an earlier revision of the sibling spec went green
-     * over "Unable to open this presentation". Both halves are asserted.
-     */
-    await expect(page.locator("iframe.pptx-embed-frame")).toBeVisible({
-      timeout: EDITOR_DEADLINE_MS,
-    });
-    await expect(page.getByText(/Unable to open this presentation/i)).toHaveCount(0);
-    await expect(page.getByText(/did not produce native shapes/i)).toHaveCount(0);
-    await expect(page.locator(".shell-live-deck-lock")).toHaveCount(0);
-
-    await recordScenario({
-      uiScenario: "shell-generate-pptx",
-      documentType: "pptx",
-      taskId: artifact.taskId,
-      artifactPath: artifact.path,
-      fileSize: artifact.size,
-      durationMs: Date.now() - startedAt,
-    });
+  test("generates a presentation and opens it in the real deck editor", async ({ page, hostRequest, userData }, info) => {
+    test.setTimeout(generationTimeout);
+    await stagePresentationAssets(userData);
+    const artifact = await generate(page, hostRequest, "pptx");
+    expect((await partText(artifact.file.path, slideParts)).trim().length).toBeGreaterThan(40);
+    await editorReady(page, artifact.file, "pptx");
+    await expect(page.getByText(/Unable to open this presentation|did not produce native shapes/i)).toHaveCount(0);
+    await expect(page.locator(".shell-live-deck-lock, img.shell-streamed-slide")).toHaveCount(0);
+    await attachArtifact(info, artifact);
   });
 
-  test("generates an image from the image creator", async ({ page }) => {
-    const startedAt = Date.now();
-    await openShell(page);
-    await generateImage(page, "A calm product-launch still life, soft daylight.");
-
-    const artifact = await waitForArtifact(page, "img");
-    expect(artifact.size).toBeGreaterThan(1_000);
-
-    // A real picture, not a placeholder or an HTML error page: the bytes have to
-    // start the way an image starts.
-    const head = new Uint8Array(await readFile(artifact.path)).subarray(0, 12);
-    const signature = Array.from(head)
-      .map((byte) => byte.toString(16).padStart(2, "0"))
-      .join("");
-    const isPng = signature.startsWith("89504e47");
-    const isJpeg = signature.startsWith("ffd8ff");
-    const isGif = signature.startsWith("47494638");
-    const isWebp = signature.startsWith("52494646") && signature.slice(16, 24) === "57454250";
-    expect(
-      isPng || isJpeg || isGif || isWebp,
-      `the image artifact is not a recognised picture format (first bytes: ${signature})`,
-    ).toBe(true);
-
-    await recordScenario({
-      uiScenario: "shell-generate-img",
-      documentType: "img",
-      artifactPath: artifact.path,
-      fileSize: artifact.size,
-      durationMs: Date.now() - startedAt,
-    });
+  test("generates an image from the image creator", async ({ page, hostRequest, userData }, info) => {
+    test.setTimeout(generationTimeout);
+    await configureLiveGeneration(hostRequest, userData);
+    const id = await submitImage(page, "A calm product-launch still life, soft daylight.");
+    const artifact = await generatedFile(page, hostRequest, id, "img");
+    expect(artifact.bytes).toBeGreaterThan(1_000);
+    const head = (await readFile(artifact.file.path)).subarray(0, 12).toString("hex");
+    expect(head).toMatch(/^(?:89504e470d0a1a0a|ffd8ff|47494638|52494646.{8}57454250)/);
+    await attachArtifact(info, artifact);
   });
 });
 
-/**
- * The planner for a Word edit, and the only stubbed thing in this file.
- *
- * Shaped exactly as `office.docx.edit.v1` is told to answer: a summary and a list
- * of exact replacements, each query occurring once in the text it was given. The
- * query is chosen by the test from the document's own text, so the replacement
- * cannot fail to match — what is under test is the shell carrying a plan into the
- * open document and writing it back, not a model's ability to paraphrase.
- */
-async function stubDocxPlanner(page: Page, query: string, replacement: string): Promise<void> {
-  await page.route("**/rpc/StartAgentRun", async (route) => {
-    await route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify({ ok: true, result: { id: "docx-edit-stub", workflow: "office.docx.edit.v1" } }),
-    });
-  });
-  await page.route("**/rpc/GetAgentRun", async (route) => {
-    await route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify({
-        ok: true,
-        result: {
-          id: "docx-edit-stub",
-          workflow: "office.docx.edit.v1",
-          status: "completed",
-          events: [],
-          result: { summary: "Replaced one sentence.", edits: [{ query, replacement }] },
-          created_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
-        },
-      }),
-    });
-  });
+async function openCopy(app: ElectronApplication, request: HostRequest, userData: string, source: string, name: string) {
+  const copy = path.join(path.dirname(userData), name);
+  await copyFile(source, copy);
+  const file = await openNativeFile(app, request, copy);
+  expect(path.basename(file.path)).toBe(name);
+  return file;
 }
 
-/** The Office.js a real planner returns for "rename the first slide's title". */
-const PPTX_TITLE_SOURCE = [
-  "return await PowerPoint.run(async (context) => {",
-  "  const slides = context.presentation.slides.load('items/id');",
-  "  await context.sync();",
-  "  const slide = slides.items[0];",
-  "  const shapes = slide.shapes.load('items/name,type');",
-  "  await context.sync();",
-  "  const TEXT_TYPES = ['TextBox', 'Placeholder', 'GeometricShape'];",
-  "  let shape = shapes.items.find((s) => TEXT_TYPES.indexOf(s.type) >= 0);",
-  "  if (!shape) {",
-  "    shape = slide.shapes.addTextBox('Hello World', { left: 40, top: 40, width: 400, height: 60 });",
-  "    await context.sync();",
-  "  } else {",
-  "    shape.textFrame.textRange.text = 'Hello World';",
-  "    await context.sync();",
-  "  }",
-  "  return { shapes: shapes.items.length };",
-  "});",
-].join("\n");
+type PlannedCall = { name: string; args: object };
+type RequestMessage = { role: string; content: string; tool_call_id?: string };
 
-async function stubPptxPlanner(page: Page): Promise<void> {
-  await page.route("**/rpc/PlanPptxJS", async (route) => {
-    await route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify({
-        ok: true,
-        result: {
-          summary: "Renamed the first slide's title to Hello World.",
-          confidence: "high",
-          source: PPTX_TITLE_SOURCE,
-        },
-      }),
+// Only the planner is deterministic. The Electron Host routes, approval and Kit save are real.
+async function withPlanner(request: HostRequest, plan: (receipts: Map<string, string>) => PlannedCall | undefined,
+  use: () => Promise<void>) {
+  const token = randomUUID();
+  let failure: unknown;
+  const server = createServer(async (req, res) => {
+    try {
+      if (req.method !== "POST" || req.url !== "/v1/chat/completions" || req.headers.authorization !== `Bearer ${token}`) {
+        res.writeHead(404).end();
+        return;
+      }
+      const chunks: Buffer[] = [];
+      for await (const chunk of req) chunks.push(chunk);
+      const body: { messages: RequestMessage[]; tools: { function: { name: string } }[] } =
+        JSON.parse(Buffer.concat(chunks).toString());
+      const receipts = new Map(body.messages.filter(message => message.role === "tool")
+        .map(message => [message.tool_call_id!, message.content]));
+      const call = plan(receipts);
+      if (call) expect(body.tools.map(tool => tool.function.name)).toContain(call.name);
+      const delta = call ? { tool_calls: [{
+        index: 0, id: call.name, type: "function",
+        function: { name: call.name, arguments: JSON.stringify(call.args) },
+      }] } : { content: "Finished the test edit." };
+      res.writeHead(200, { "Content-Type": "text/event-stream" }).end(`data: ${JSON.stringify({
+        choices: [{ index: 0, delta, finish_reason: call ? "tool_calls" : "stop" }],
+      })}\n\ndata: [DONE]\n\n`);
+    } catch (error) {
+      failure = error;
+      res.writeHead(500).end();
+    }
+  });
+  try {
+    const listening = once(server, "listening");
+    server.listen(0, "127.0.0.1");
+    await listening;
+    const { port } = server.address() as { port: number };
+    await request("PUT", "/v1/models", {
+      type: "openai", protocol: "chat", baseUrl: `http://127.0.0.1:${port}/v1`, model: "edit-fixture", apiKey: token,
     });
-  });
-}
-
-/** Every RPC method the page asked for, in order. */
-function recordRpc(page: Page): string[] {
-  const methods: string[] = [];
-  void page.route("**/rpc/*", async (route) => {
-    const url = new URL(route.request().url());
-    const method = decodeURIComponent(url.pathname.split("/rpc/")[1] ?? "");
-    if (method) methods.push(method);
-    await route.continue();
-  });
-  return methods;
-}
-
-/** The deck's editor is up: the embed reported Office.js in its own realm. */
-async function deckEditorReady(page: Page): Promise<void> {
-  const frame = page.frameLocator('[data-testid="shell-live-deck"] iframe, iframe.pptx-embed-frame');
-  const deadline = Date.now() + 90_000;
-  for (;;) {
-    const ready = await frame
-      .locator("html")
-      .evaluate(
-        () => typeof (globalThis as unknown as Record<string, unknown>).PowerPoint === "object",
-      )
-      .catch(() => false);
-    if (ready) return;
-    if (Date.now() > deadline) throw new Error("The deck editor never installed Office.js.");
-    await page.waitForTimeout(500);
+    await use();
+  } catch (error) {
+    throw failure ?? error;
+  } finally {
+    const closed = new Promise<void>(resolve => server.close(() => resolve()));
+    server.closeAllConnections();
+    await closed;
   }
 }
 
+async function approveEdit(page: Page, request: HostRequest, file: HostFile, prompt: string) {
+  const original = await readFile(file.path);
+  const composer = await dexComposer(page);
+  await composer.fill(prompt);
+  const submitted = captureTurn(page);
+  await composer.press("Enter");
+  const id = await submitted;
+  await expect(composer).toHaveValue("");
+  const waiting = await waitForRun(page, request, id, async task => Boolean(task.question), { answerQuestions: false });
+  expect(waiting.question?.text).toBe(`Apply this edit to ${file.name}?`);
+  const gate = questionCard(page).filter({ hasText: waiting.question!.text });
+  await expect(gate).toBeVisible();
+  expect((await readFile(file.path)).equals(original)).toBe(true);
+  await gate.getByRole("button", { name: "Apply", exact: true }).click();
+  await gate.locator("button[type=submit]").click();
+  const task = await waitForRun(page, request, id);
+  expect(task.suggestion).toMatchObject({ targetFileId: file.id, applied: true });
+  return id;
+}
+
+async function assertSaved(userData: string, sessionId: string, file: HostFile, name: string) {
+  const events: SessionEvent[] = (await readFile(path.join(userData, "v2", "sessions", sessionId, "session.v1.jsonl"), "utf8"))
+    .trimEnd().split("\n").map(line => JSON.parse(line));
+  const call = events.find(event => event.type === "client_tool.requested" && event.payload.name === name);
+  if (call?.type !== "client_tool.requested") throw new Error(`Host did not dispatch ${name}`);
+  expect(call.payload.fileId).toBe(file.id);
+  expect(events.find(event => event.type === "client_tool.resolved" && event.payload.callId === call.payload.callId)?.payload)
+    .toMatchObject({ result: { ok: true, result: { saved: true } } });
+  expect(events.some(event => event.type === "artifact.changed")).toBe(false);
+}
+
+async function attachEdit(info: TestInfo, file: HostFile) {
+  await info.attach("saved-file", { body: JSON.stringify({ name: file.name, size: (await readFile(file.path)).byteLength }),
+    contentType: "application/json" });
+}
+
 test.describe("new shell · core editing matrix", () => {
-  test.afterEach(async ({}, testInfo) => {
-    await attachHostReport(testInfo);
-  });
-
-  test("edits the Word document in place and writes it back", async ({ page }) => {
-    test.setTimeout(240_000);
-    const startedAt = Date.now();
-    const source = await ensureGenerated(
-      page,
-      "docx",
-      "doc",
-      "Write a short OfficeDex core-matrix memo about release readiness, with a heading and two paragraphs.",
-    );
-    const copy = await openCopyInShell(page, source.path, "matrix-runner-docx");
-
-    /*
-     * Wait for the editor to own the document, not merely to be mounted.
-     *
-     * `inPlaceEditorFor` answers "docx" only when `canvas.canEditDocument()` is
-     * true, which happens when the embed reports its first edit capture — send
-     * before that and the instruction takes the generation path instead, which
-     * still succeeds and still produces a file, so the mistake is invisible
-     * unless it is asserted. Writer paints the page into an SVG and keeps a
-     * 1x1px input textarea; the painted surface appearing is what says the
-     * document is on screen.
-     */
-    const painted = page
-      .frameLocator("iframe.writer-embed-frame")
-      .locator(".writer-document-preview, [data-role='writer-document-render-surface']")
-      .first();
-    await expect(painted).toBeVisible({ timeout: EDITOR_DEADLINE_MS });
-
-    // The query comes from the document itself, so the replacement has something
-    // to match. Runs are the unit Writer replaces, and a whole run is unique here.
-    const runs = (await packageText(copy, /^word\/document\.xml$/)).length > 0
-      ? await readRunTexts(copy)
-      : [];
-    const query = runs
-      .filter((run) => run.trim().length >= 8)
-      .sort((a, b) => b.length - a.length)
-      .find((run, _index, all) => all.filter((other) => other === run).length === 1);
+  test("edits the Word document in place and writes it back", async ({ app, page, hostRequest, userData }, info) => {
+    test.setTimeout(generationTimeout + 180_000);
+    const { file: source } = await generate(page, hostRequest, "docx");
+    const file = await openCopy(app, hostRequest, userData, source.path, "matrix-runner-docx.docx");
+    const frame = await editorReady(page, file, "docx");
+    await expect(frame.locator("#canvas")).toBeVisible();
+    const xml = strFromU8(unzipSync(await readFile(file.path))["word/document.xml"]);
+    const runs = [...xml.matchAll(/<w:t(?:\s[^>]*)?>([^<]+)<\/w:t>/g)].map(match => match[1])
+      .filter(text => text.trim().length >= 8 && !text.includes("&"));
+    const bodyBefore = await partText(file.path, wordParts);
+    const query = runs.map(text => text.slice(0, 160).trim()).sort((a, b) => b.length - a.length)
+      .find(text => bodyBefore.indexOf(text) === bodyBefore.lastIndexOf(text));
     expect(query, "the generated document has no unique run to replace").toBeTruthy();
-
     const replacement = "OFFICEDEX E2E EDIT";
-    /*
-     * The recorder goes on first so the planner stubs, registered after it, win
-     * for their own two methods: an instruction about an open document must not
-     * reach `Generate`, and that is only checkable if the call would be seen.
-     */
-    const rpc = recordRpc(page);
-    await stubDocxPlanner(page, query as string, replacement);
-
-    // Dex is where an instruction about the document on screen is typed in r10:
-    // the panel's composer carries the open file, so the message is about it.
-    const composer = await dexComposer(page);
-    await composer.fill("Rewrite that sentence for the core matrix.");
-    await composer.press("Enter");
-    await expect(composer, "the composer still holds the instruction").toHaveValue("", {
-      timeout: 15_000,
+    await withPlanner(hostRequest, receipts => receipts.has("word_replaceExact") ? undefined : {
+      name: "word_replaceExact", args: { find: query, text: replacement },
+    }, async () => {
+      const session = await approveEdit(page, hostRequest, file, "Rewrite that sentence for the core matrix.");
+      await page.locator(`#dx-sidebar [data-act=open-chat][data-id="${session}"]`).click();
+      const result = page.getByRole("button", { name: `${file.name} Changes applied`, exact: true });
+      const card = runCard(page).filter({ has: result });
+      await expect(card.getByRole("button", { name: `${file.name} Changes applied`, exact: true })).toBeVisible();
+      await expect(card.getByRole("button", { name: "Undo", exact: true })).toBeVisible();
+      await assertSaved(userData, session, file, "word.replaceExact");
     });
-
-    /*
-     * Two stages, asserted separately.
-     *
-     * "The document changed" and "the document was written" fail for different
-     * reasons and one of them is reachable while the other is not. The run card
-     * reports the first: an in-place edit that landed becomes a change to
-     * review, with Undo beside it (`documentEditRun` sets `task.suggestion`,
-     * `AgentRun` draws it) — and a run that never applied anything has neither.
-     * Collapsing the two into one disk assertion reports the second as if the
-     * first had never happened.
-     */
-    const card = runCard(page).first();
-    await expect(
-      card.locator("[data-act=review-task]"),
-      "the runtime never reported an outcome for the edit",
-    ).toBeVisible({ timeout: 180_000 });
-    await expect(card.locator("[data-act=undo-task]")).toBeVisible();
-
-    const deadline = Date.now() + 120_000;
-    let body = "";
-    let said = "";
-    while (Date.now() < deadline) {
-      body = await packageText(copy, /^word\/document\.xml$/);
-      if (body.includes(replacement)) break;
-      said = await card.innerText().catch(() => "");
-      await page.waitForTimeout(1_000);
-    }
-    expect(
-      body,
-      `the Word document on disk still does not contain the edit. The runtime said: ${
-        said.trim().replace(/\s+/g, " ") || "nothing"
-      }`,
-    ).toContain(replacement);
-    expect(body).not.toContain(query as string);
-    expect(
-      rpc,
-      "the instruction went to the generation runtime, so an open document is still being re-authored",
-    ).not.toContain("Generate");
-    expect(
-      rpc.filter((method) => method === "SaveDocx").length,
-      "the edit was never exported back to the Word file",
-    ).toBeGreaterThan(0);
-
-    await recordScenario({
-      uiScenario: "shell-edit-docx",
-      documentType: "docx",
-      taskId: "in-place-edit",
-      artifactPath: copy,
-      fileSize: (await readFile(copy)).byteLength,
-      durationMs: Date.now() - startedAt,
-    });
+    const body = await partText(file.path, wordParts);
+    expect(body).toContain(replacement);
+    expect(body).not.toContain(query!);
+    expect(await partText(source.path, wordParts)).toContain(query!);
+    await attachEdit(info, file);
   });
 
-  test("edits the workbook in the grid and saves it", async ({ page }) => {
-    test.setTimeout(240_000);
-    const startedAt = Date.now();
-    const source = await ensureGenerated(
-      page,
-      "xlsx",
-      "sheet",
-      "Build a compact OfficeDex core-matrix budget with a header row, three months and a totals row.",
-    );
-    const copy = await openCopyInShell(page, source.path, "matrix-runner-xlsx");
-
-    const grid = page.locator(".spreadsheet-canvas__editor");
-    await expect(grid.locator("canvas")).toBeVisible({ timeout: EDITOR_DEADLINE_MS });
-    await expect(page.locator(".spreadsheet-canvas__loading")).toHaveCount(0);
-
-    // A cell near the top-left of the used range, addressed by position because
-    // the grid is a canvas: there is no DOM element per cell to name.
-    const box = await grid.boundingBox();
-    expect(box, "the grid has no box to click in").toBeTruthy();
+  test("edits the workbook in the grid and saves it", async ({ app, page, hostRequest, userData }, info) => {
+    test.setTimeout(generationTimeout + 180_000);
+    const { file: source } = await generate(page, hostRequest, "xlsx");
+    const file = await openCopy(app, hostRequest, userData, source.path, "matrix-runner-xlsx.xlsx");
+    const frame = await editorReady(page, file, "xlsx");
+    const grid = frame.locator("canvas:visible").first();
+    await expect(grid).toBeVisible();
     const marker = "E2EMATRIX42";
-    await page.mouse.click((box as { x: number }).x + 150, (box as { y: number }).y + 90);
+    await grid.click({ position: { x: 150, y: 90 } });
     await page.keyboard.type(marker);
     await page.keyboard.press("Enter");
-
-    /*
-     * The save control is in the tab row: r10 draws no status bar at all
-     * (`tokens.css`: `--shell-statusbar-h: 0px`, "save state sits in the tab
-     * row"), and `[data-act=save]` is that control.
-     *
-     * The response is what is waited on rather than the "Unsaved" label, because
-     * the workbook autosaves 1500 ms after the last change — a label assertion
-     * would be a race with the very feature it is checking.
-     */
-    const written = page.waitForResponse(
-      (response) => response.url().includes("/rpc/SaveXlsxEditor"),
-      { timeout: 90_000 },
-    );
     await page.locator("[data-act=save]").click();
-    await written;
-
-    const deadline = Date.now() + 60_000;
-    let text = "";
-    while (Date.now() < deadline) {
-      text = await packageText(copy, /^xl\/.*\.xml$/);
-      if (text.includes(marker)) break;
-      await page.waitForTimeout(1_000);
-    }
-    expect(text, "the workbook on disk still does not contain the typed cell").toContain(marker);
-
-    await recordScenario({
-      uiScenario: "shell-edit-xlsx",
-      documentType: "xlsx",
-      taskId: "grid-edit",
-      artifactPath: copy,
-      fileSize: (await readFile(copy)).byteLength,
-      durationMs: Date.now() - startedAt,
-    });
+    await expect.poll(() => partText(file.path, sheetParts), { timeout: 60_000 }).toContain(marker);
+    await expect(page.locator('[data-act="save"] span')).toHaveText("Saved");
+    expect(await partText(source.path, sheetParts)).not.toContain(marker);
+    await attachEdit(info, file);
   });
 
-  test("edits the presentation in place and writes it back", async ({ page }) => {
-    test.setTimeout(240_000);
-    const startedAt = Date.now();
-    /*
-     * The deck comes from the fixture, not from a run.
-     *
-     * Deck *generation* is a different case in this file and it is currently
-     * blocked by a toolchain drift outside this repo (the authoring worker asks
-     * `dist-ssr` for `capabilities/smartart/diagram-controller.ts` and the built
-     * manifest carries `browser/adapters/diagram-adapter.ts` instead). Editing a
-     * deck does not go through that path at all, so this case is about whether an
-     * instruction about an open deck is carried out and written back — and
-     * `blank.pptx` is the one-slide deck the sibling routing spec already uses.
-     */
-    const copy = await openCopyInShell(page, await fixturePath("blank.pptx"), "matrix-runner-pptx");
-
-    await expect(page.locator("iframe.pptx-embed-frame")).toBeVisible({ timeout: 60_000 });
-    // An open deck, not a run's stage: the stage would be a generation surface.
-    await expect(page.locator('[data-testid="shell-live-deck"]')).toHaveCount(0);
-    await deckEditorReady(page);
-
-    /*
-     * Order matters. Playwright runs the most recently registered handler first,
-     * so the recorder goes on before the stub: every other RPC is observed and
-     * passed through, and `PlanPptxJS` is answered by the stub without the real
-     * planner ever being called. Registering them the other way round makes the
-     * recorder `continue()` past the stub and spends a real planning call.
-     */
-    const rpc = recordRpc(page);
-    await stubPptxPlanner(page);
-
-    const composer = await dexComposer(page);
-    await composer.fill("Change slide 1's title to Hello World");
-    await composer.press("Enter");
-    await expect(composer, "the composer still holds the instruction").toHaveValue("", {
-      timeout: 15_000,
+  test("edits the presentation in place and writes it back", async ({ app, page, hostRequest, userData }, info) => {
+    test.setTimeout(180_000);
+    const fixture = fileURLToPath(new URL("./fixtures/qa26/original.pptx", import.meta.url));
+    const file = await openCopy(app, hostRequest, userData, fixture, "matrix-runner-pptx.pptx");
+    await editorReady(page, file, "pptx");
+    await expect(page.locator('[data-testid="shell-live-deck"], img.shell-streamed-slide')).toHaveCount(0);
+    await withPlanner(hostRequest, receipts => {
+      if (receipts.has("presentation_runScript")) return;
+      const inspected = receipts.get("presentation_inspect");
+      if (!inspected) return { name: "presentation_inspect", args: {} };
+      const [slide] = JSON.parse(inspected).slides;
+      const title = slide.shapes.find((shape: { text: string; textEditable: boolean }) =>
+        shape.text === "After shortcut" && shape.textEditable);
+      expect(title).toBeTruthy();
+      return { name: "presentation_runScript", args: { operations: [{
+        op: "replaceShapeText", slideId: slide.id, shapeId: title.id, expectedText: title.text, text: "Hello World",
+      }] } };
+    }, async () => {
+      const session = await approveEdit(page, hostRequest, file, "Change slide 1's title to Hello World");
+      await assertSaved(userData, session, file, "presentation.runScript");
     });
-
-    /*
-     * The deck's scope audit can stop the run for a yes.
-     *
-     * A plan that reads past what the editor was given — the stub names slides,
-     * the editor was handed one — is put to the user as a card rather than
-     * applied, and nothing happens until it is answered. Answering it is part of
-     * the flow, not a workaround: the same gate is asserted in
-     * `deck-edit-routing-real.spec.ts`. In r10 picking an answer only fills the
-     * field; Continue is what sends it.
-     */
-    const card = questionCard(page).first();
-    const gate = Date.now() + 30_000;
-    while (Date.now() < gate && !(await card.isVisible().catch(() => false))) {
-      await page.waitForTimeout(500);
-    }
-    if (await card.isVisible().catch(() => false)) {
-      await card.getByRole("button", { name: /apply/i }).click();
-      await card.locator("button[type=submit]").click();
-    }
-
-    // The exported package is the assertion. Reading the editor back would prove
-    // the change happened on screen; only the file proves it was kept.
-    const deadline = Date.now() + 120_000;
-    let slides = "";
-    while (Date.now() < deadline) {
-      slides = await packageText(copy, /^ppt\/slides\/slide\d+\.xml$/);
-      if (slides.includes("Hello World")) break;
-      await page.waitForTimeout(1_000);
-    }
-    expect(
-      slides,
-      "the instruction about an open deck never reached the file — it was re-authored instead of edited",
-    ).toContain("Hello World");
-    expect(
-      rpc,
-      "the instruction went to the generation runtime, so the deck was regenerated",
-    ).not.toContain("Generate");
-    expect(
-      rpc.filter((method) => method === "ExportPptxEditor").length,
-      "the edit was never exported back to the deck",
-    ).toBeGreaterThan(0);
-
-    await recordScenario({
-      uiScenario: "shell-edit-pptx",
-      documentType: "pptx",
-      taskId: "in-place-edit",
-      artifactPath: copy,
-      fileSize: (await readFile(copy)).byteLength,
-      durationMs: Date.now() - startedAt,
-    });
+    const text = await partText(file.path, slideParts);
+    expect(text).toContain("Hello World");
+    expect(text).not.toContain("After shortcut");
+    expect(text).toContain("Shortcut save body.");
+    await attachEdit(info, file);
   });
 });
-
-/** The text of each `<w:t>` run in a .docx, in document order. */
-async function readRunTexts(filePath: string): Promise<string[]> {
-  const bytes = new Uint8Array(await readFile(filePath));
-  const xml = strFromU8(unzipSync(bytes)["word/document.xml"] ?? new Uint8Array());
-  return [...xml.matchAll(/<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>/g)].map((match) =>
-    match[1]
-      .replace(/&lt;/g, "<")
-      .replace(/&gt;/g, ">")
-      .replace(/&quot;/g, '"')
-      .replace(/&apos;/g, "'")
-      .replace(/&amp;/g, "&"),
-  );
-}

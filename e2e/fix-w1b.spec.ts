@@ -35,7 +35,8 @@
  *   PLAYWRIGHT_BASE_URL=http://localhost:3131 npx playwright test e2e/fix-w1b.spec.ts
  */
 
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
+import { expect, test } from "./support/v2-layout";
 
 import { open, settle } from "./r10-a-helpers";
 

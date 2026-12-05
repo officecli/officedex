@@ -35,7 +35,8 @@
  *   PLAYWRIGHT_BASE_URL=http://localhost:3131 npx playwright test e2e/fix-w2g.spec.ts
  */
 
-import { expect, test, type Page } from "@playwright/test";
+import type { Page } from "@playwright/test";
+import { expect, test } from "./support/v2-layout";
 
 import { open } from "./r10-b-helpers";
 
@@ -256,13 +257,11 @@ test.describe("W2-G one settings store", () => {
     const flipped = await flipPreference(page, "Reduce motion");
     expect(flipped).toEqual({ before: "false", after: "true" });
 
-    // Back to the document the way a user gets back to it: the conversation, then
-    // its tab. Settings closes the conversation (`go` drops it), so both steps
-    // are needed and both are ordinary controls.
+    // Settings closes the conversation. Reopening it restores its remembered
+    // document directly.
     await page.locator(WORKING_CHAT).click();
-    await expect(page.locator("#shell")).toHaveAttribute("data-page", "assets");
-    await page.locator(".dx-tab-title[data-id=file-plan]").click();
     await expect(page.locator("#shell")).toHaveAttribute("data-page", "editor");
+    await expect(page.locator(".dx-tab-title[data-id=file-plan]")).toHaveAttribute("aria-selected", "true");
     await expect(page.locator(`${host} svg`)).toHaveCount(1);
 
     await expectSameNode(page, host, "attention");
