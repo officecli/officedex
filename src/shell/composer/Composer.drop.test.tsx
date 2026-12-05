@@ -22,9 +22,8 @@ type DropListener = (paths: string[], point?: FileDropPoint) => void;
 /**
  * A composer with the port's native drop captured.
  *
- * On the desktop Wails keeps a file drop from the webview: the page sees
- * `dragenter`/`dragover`, then nothing — no DOM `drop`, no `dragleave` — and
- * the paths arrive through the port. That is the sequence these tests replay.
+ * Replay a drop delivered through the file port after `dragenter`/`dragover`,
+ * without relying on a DOM `drop` or `dragleave` to clear the overlay.
  * The composer subscribes on mount, so the subscription is swapped in before
  * the composer that uses it is mounted.
  *
@@ -49,6 +48,7 @@ async function composerWithDrop(where: "chat" | "home" = "chat") {
   }
   await waitFor(() => expect(listeners.size).toBeGreaterThan(0));
   const composer = () => shell.view.container.querySelector<HTMLElement>(".dx-composer")!;
+  expect(composer()).toHaveAttribute("data-disk-drop-zone");
   /* The drop target is the composer itself; r10 marks the state on it rather
      than drawing a panel of its own. */
   const dragging = () => composer().dataset.dragging === "true";

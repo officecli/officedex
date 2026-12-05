@@ -1,8 +1,7 @@
 #!/usr/bin/env node
 // Publish a locally compiled OfficeDex build onto an auto-update channel.
 //
-// Releases are compiled on this machine (scripts/build-mac-dmg.sh), not by
-// GitHub Actions. The stable channel (the default) is the GitHub path: upload
+// For the legacy publishing path, the stable channel defaults to GitHub. Upload
 // the DMG and the updater zip to a GitHub Release first (`gh release create
 // vX.Y.Z ...`, same file names), then run this to write the signed manifest
 // into officedex-dist and push it:
@@ -331,14 +330,14 @@ async function uploadReleaseAssets({ version, channel, staged, github }) {
 
 /**
  * Loads the manifest signing key and checks it against the public key the
- * clients trust: the one baked into app_update_channel.go, or --public-key
+ * clients trust: the shared release key, or --public-key
  * for a dev build. Returns { sign(bodyText) -> sigText, publicKey, keyId }.
  */
 function loadSigner(args, env) {
   const privateKey = loadSigningKey({ env, file: args["signing-key"] ? String(args["signing-key"]) : undefined });
   const localPublicKey = publicKeyBase64Of(privateKey);
   const trusted = args["public-key"] ? String(args["public-key"]).trim() : readBakedPublicKey();
-  const trustedSource = args["public-key"] ? "--public-key" : "app_update_channel.go";
+  const trustedSource = args["public-key"] ? "--public-key" : "Host release identity";
   if (localPublicKey !== trusted) {
     throw new Error(
       `manifest signing key ${keyIdOf(localPublicKey)} does not match the key clients trust (${keyIdOf(trusted)} from ${trustedSource}); ` +

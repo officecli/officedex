@@ -206,18 +206,13 @@ export function createFakePort(options: FakePortOptions = {}): UiPort {
         files = [...files, file];
         return structuredClone(file);
       },
-      /**
-       * Stands in for the Wails runtime's OS drop with the DOM's: same rule
-       * that only a drop on a `--wails-drop-target` element counts, and the
-       * file names stand in for paths.
-       */
       onDropFromDisk(callback) {
         if (typeof window === "undefined") return () => undefined;
         const onDrop = (event: DragEvent) => {
           const names = Array.from(event.dataTransfer?.files ?? []).map((file) => file.name);
           if (names.length === 0) return;
           const target = event.target instanceof Element ? event.target : null;
-          if (!target || getComputedStyle(target).getPropertyValue("--wails-drop-target").trim() !== "drop") return;
+          if (!target?.closest("[data-disk-drop-zone]")) return;
           event.preventDefault();
           callback(names, { x: event.clientX, y: event.clientY });
         };

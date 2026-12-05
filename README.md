@@ -13,7 +13,7 @@
 <p>
   <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-37352f?style=flat-square" alt="Platform" />
   <img src="https://img.shields.io/github/v/release/officecli/officedex?style=flat-square&color=5645d4&label=version" alt="Version" />
-  <img src="https://img.shields.io/badge/stack-Wails%20v2%20%2B%20React%2019-0075de?style=flat-square" alt="Stack" />
+  <img src="https://img.shields.io/badge/stack-Electron%20%2B%20React%2019-0075de?style=flat-square" alt="Stack" />
   <img src="https://img.shields.io/badge/license-GPL--3.0-1aae39?style=flat-square" alt="License" />
 </p>
 
@@ -151,7 +151,7 @@ In one sentence: **Tell it what you want — it generates Word / PPT / Excel for
 
 | Dimension               | Web AI assistants  |   CLI tools    |                 **OfficeDex**                  |
 | ----------------------- | :----------------: | :------------: | :--------------------------------------------: |
-| 🖥 Native desktop feel   |     In-browser     |    Terminal    |             ✅ Wails native window             |
+| 🖥 Native desktop feel   |     In-browser     |    Terminal    |             ✅ Electron desktop window         |
 | 📂 Local-first files    |  Manual download   | ✅ Direct save |        ✅ Direct save + one-click open         |
 | 👀 Inline preview       | Open Office needed |      None      |       ✅ DOCX/PPTX/XLSX rendered inline        |
 | 🔌 Custom LLM           |   Vendor-locked    |     ✅ Any     |              ✅ Any + GUI config               |
@@ -244,16 +244,8 @@ npx vitest run
 npm run test:e2e
 ```
 
-To test the renderer in a local browser while using the real Go/OfficeCLI
-bridge, run `npm run dev:browser` in one terminal and use the browser URL shown
-by Vite. The real E2E runner starts and cleans up its own bridge host and Vite
-processes with `npm run test:e2e`.
-
-In dev mode, OfficeDex resolves the CLI in this order:
-
-1. `OFFICECLI_DESKTOP_BINARY` env var
-2. `officecli` on your `PATH`
-3. Auto-download from GitHub Releases (default source: `officecli/officecli`)
+The desktop end-to-end tests launch Electron and its local Host with an isolated
+profile. The Shell package also has a Vite development server for UI work.
 
 ---
 
@@ -264,32 +256,17 @@ npm run dist:mac      # macOS (auto-codesigns bundled officecli)
 npm run dist:win      # Windows
 ```
 
-Build artifacts land in `build/bin/`. CI (`.github/workflows/release.yml`) produces `.dmg / .zip / .exe` and publishes a GitHub Release on every `v*` tag.
+`scripts/build-v2-desktop.mjs` writes the signed installers and update metadata
+under the selected output directory. Publishing an update is a separate step.
 
 ---
 
 ## 🧩 Architecture
 
-```
-┌───────────────────────────────────────────────────┐
-│  OfficeDex (this repo)                            │
-│  ┌──────────────────┐    ┌────────────────────┐   │
-│  │  React 19 + Antd │ ←→ │  Wails Go runtime  │   │
-│  │  Notion-styled   │    │  (main.go/app.go)  │   │
-│  └──────────────────┘    └─────────┬──────────┘   │
-└─────────────────────────────────────┼─────────────┘
-                                      │ JSON-RPC stdio
-                                      ▼
-                          ┌────────────────────────┐
-                          │  officecli agent-bridge│
-                          │  (Go binary, sep. repo)│
-                          └────────────────────────┘
-```
-
-- **Frontend**: React 19 + Ant Design 6 + the shell's own tokens (`src/shell/tokens.css`)
-- **Desktop shell**: Wails v2 (Go backend + system WebView frontend) — compact bundle size (build output < 30MB)
-- **Generation engine**: decoupled `officecli` subprocess, communicating via JSON-RPC
-- **Preview**: `docx-preview` / `pdfjs-dist` / `xlsx` inline rendering — no Office install required
+The Electron desktop runs the React workbench in `apps/shell`. A local Host
+handles sessions, storage and document generation. The Host invokes OfficeCLI
+through its JSON-RPC `agent-bridge`. A separately bundled Offline Kit runtime
+opens and edits documents through the desktop's editor bridge.
 
 ---
 
@@ -308,13 +285,9 @@ The single source of truth is the approved interaction prototype,
 
 ## 🛠 OfficeCLI Runtime Management
 
-On first launch, OfficeDex pulls the matching `officecli` binary from GitHub Releases:
-
-- Default source: `officecli/officecli` (override via `OFFICECLI_RELEASE_REPO`)
-- Cache directory: `~/Library/Application Support/OfficeDex/runtime/` (macOS)
-- Asset naming: `officecli-{darwin|win32|linux}-{arm64|x64}{.exe}`
-
-From **Settings → OfficeCLI Runtime** you can: check for updates / switch versions / specify a local binary / revert to auto-downloaded.
+OfficeDex ships a compatible OfficeCLI executable with the desktop application.
+The independent OfficeCLI updater checks the version, binary digest and bridge
+capabilities before selecting a replacement in the user's local data directory.
 
 ---
 
@@ -342,7 +315,9 @@ What's on the way (in priority order):
 <details>
 <summary><b>How does OfficeDex relate to OfficeCLI?</b></summary>
 
-OfficeCLI is the underlying command-line tool (a separate Go repo) that handles actual document generation, LLM calls, and file output. OfficeDex is its desktop GUI shell: a React UI wrapped in Wails, talking to the `officecli agent-bridge` subprocess via JSON-RPC. They release in **lockstep**: OfficeDex auto-downloads and manages a matching OfficeCLI binary at startup.
+OfficeDex is the open-source desktop workspace. OfficeCLI is a separately
+distributed, closed-source command-line engine that generates documents. The
+desktop includes a compatible version and supports independent engine updates.
 
 </details>
 

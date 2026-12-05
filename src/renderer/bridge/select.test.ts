@@ -4,18 +4,17 @@ import { createDesktopAPI, type BridgeEnvironment, type BridgeFactories } from "
 
 const api = (name: string) => ({ name }) as unknown as DesktopAPI;
 const factories: BridgeFactories = {
-  wails: () => api("wails"),
   realE2E: (endpoint) => api(`e2e:${endpoint}`),
   browserPreview: () => api("browser"),
 };
 const env = (overrides: Partial<BridgeEnvironment>): BridgeEnvironment => ({
-  wailsAvailable: false, dev: false, mode: "production", realE2EEndpoint: "", ...overrides,
+  dev: false, mode: "production", realE2EEndpoint: "", ...overrides,
 });
 const pick = (overrides: Partial<BridgeEnvironment>) => (createDesktopAPI(env(overrides), factories) as unknown as { name: string }).name;
 
 describe("createDesktopAPI", () => {
-  it("always takes Wails when the Go app is present, whatever else is set", () => {
-    expect(pick({ wailsAvailable: true, dev: true, realE2EEndpoint: "http://x", mode: "test", injected: api("injected") })).toBe("wails");
+  it("prefers the configured development transport to test injection", () => {
+    expect(pick({ dev: true, realE2EEndpoint: "http://x", mode: "test", injected: api("injected") })).toBe("e2e:/__officedex_bridge");
   });
 
   it("uses the real E2E transport over the Vite proxy only in dev with an endpoint configured", () => {

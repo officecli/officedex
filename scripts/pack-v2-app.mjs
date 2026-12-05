@@ -14,7 +14,7 @@ const assetFiles = [
   "apps/desktop/preload.cjs", "apps/desktop/tabs.html", "apps/desktop/tabs.mjs",
   "apps/editor/index.html", "apps/editor/mount.mjs", "apps/editor/frame-clock.mjs",
   "apps/editor/sheet-workbook-executor.mjs", "apps/editor/print-pages.mjs", "apps/editor/print.css",
-  "scripts/embedded-frame-clock.mjs", "internal/pptxeditor/assets/blank.pptx",
+  "scripts/embedded-frame-clock.mjs", "apps/host/assets/blank.pptx",
   "LICENSE", "THIRD_PARTY_NOTICES.md",
 ];
 

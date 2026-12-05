@@ -17,6 +17,36 @@ async function drain() {
 describeUiPortContract("in-memory fake", () => createFakePort());
 
 describe("createFakePort", () => {
+  it("reports dropped files only from a registered disk drop zone", () => {
+    const callback = vi.fn();
+    const unsubscribe = createFakePort().files.onDropFromDisk(callback);
+    const zone = document.createElement("div");
+    zone.setAttribute("data-disk-drop-zone", "");
+    const child = zone.appendChild(document.createElement("span"));
+    document.body.append(zone);
+    function drop(target: Element) {
+      const event = Object.assign(new Event("drop", { bubbles: true, cancelable: true }), {
+        clientX: 12,
+        clientY: 34,
+        dataTransfer: { files: [new File([], "notes.docx")] },
+      });
+      target.dispatchEvent(event);
+      return event;
+    }
+    try {
+      drop(document.body);
+      expect(callback).not.toHaveBeenCalled();
+      expect(drop(child).defaultPrevented).toBe(true);
+      expect(callback).toHaveBeenCalledExactlyOnceWith(["notes.docx"], { x: 12, y: 34 });
+      unsubscribe();
+      drop(child);
+      expect(callback).toHaveBeenCalledOnce();
+    } finally {
+      unsubscribe();
+      zone.remove();
+    }
+  });
+
   it("satisfies UiPort and boots the prototype's workspace", async () => {
     const port: UiPort = createFakePort();
 

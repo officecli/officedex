@@ -118,11 +118,10 @@ export interface FilePort {
   /**
    * Files dropped onto the window from the operating system.
    *
-   * Only drops that land on an element carrying `--wails-drop-target: drop`
-   * are reported; everywhere else the drop is swallowed so the webview never
-   * navigates to the file. Every subscriber hears every drop, so `point` —
+   * Only drops inside a registered disk drop zone are reported.
+   * Every subscriber hears every drop, so `point` —
    * where it landed, in viewport CSS pixels, when the runtime says — is how a
-   * zone tells whether the drop was its own. See `shell/dropZone.ts`.
+   * zone tells whether the drop was its own. See `shell/home/useDiskDrop.ts`.
    * Returns the unsubscribe.
    */
   onDropFromDisk(callback: (paths: string[], point?: FileDropPoint) => void): () => void;
@@ -791,6 +790,7 @@ export interface SettingsPort {
 
 /** The desktop window controls in the top-left. No-ops in a plain browser. */
 export interface WindowPort {
+  onSaveRequested?(listener: () => void): () => void;
   close(): void;
   minimize(): void;
   toggleFullscreen(): void;

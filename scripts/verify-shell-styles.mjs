@@ -48,7 +48,9 @@
 
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 /**
  * Class names the shell writes that no stylesheet defines, and that is correct.
@@ -250,9 +252,11 @@ export function verifyShellStyles({ root = process.cwd(), dist = "dist", entry =
  * other either. It is removed afterwards — this check reads the artifact once
  * and has no reason to leave 6MB behind.
  */
-function build(root, outDir) {
+export function buildShellStyles(root, outDir) {
+  const require = createRequire(path.join(root, "package.json"));
+  const vite = path.join(path.dirname(require.resolve("vite/package.json")), "bin", "vite.js");
   try {
-    execFileSync("npx", ["vite", "build", "--outDir", outDir, "--emptyOutDir"], {
+    execFileSync(process.execPath, [vite, "build", "--outDir", outDir, "--emptyOutDir"], {
       cwd: root,
       stdio: "inherit",
     });
@@ -268,12 +272,12 @@ function build(root, outDir) {
 
 const invokedDirectly = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname);
 if (invokedDirectly) {
-  const root = process.cwd();
+  const root = fileURLToPath(new URL("../apps/shell/", import.meta.url));
   const noBuild = process.argv.includes("--no-build");
   const outDir = noBuild ? "dist" : `dist-style-check-${process.pid}`;
-  if (!noBuild) build(root, outDir);
   let report;
   try {
+    if (!noBuild) buildShellStyles(root, outDir);
     report = verifyShellStyles({ root, dist: outDir });
   } finally {
     if (!noBuild) rmSync(path.resolve(root, outDir), { recursive: true, force: true });

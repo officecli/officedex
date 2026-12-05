@@ -119,12 +119,12 @@ test("refuses a signing key that clients do not trust", async () => {
   await assert.rejects(readFile(path.join(dist, "channels/1.0/manifest.json"), "utf8"));
 });
 
-test("without --public-key the trusted key is the one baked into app_update_channel.go", async () => {
+test("without --public-key the publisher uses the Host release key", async () => {
   const { zip, dist, keyFile } = await setup();
   const baked = readBakedPublicKey();
   const result = run(["--channel", "1.0", "--version", "1.0.1", "--darwin-arm64", zip, "--dist", dist, "--target", "dist", "--signing-key", keyFile]);
   assert.notEqual(result.status, 0);
-  assert.match(result.stderr, new RegExp(`\\(${keyIdOf(baked)} from app_update_channel\\.go\\)`));
+  assert.match(result.stderr, new RegExp(`\\(${keyIdOf(baked)} from Host release identity\\)`));
 });
 
 test("stable publishes a signed root manifest with GitHub Release asset URLs", async () => {

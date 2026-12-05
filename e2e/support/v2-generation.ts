@@ -40,7 +40,8 @@ export async function configureLiveGeneration(hostRequest: HostRequest, imageUse
     throw new Error("The generation test profile must use an HTTPS endpoint without embedded credentials.");
   }
   let model = process.env.OFFICEDEX_P208_MODEL || vars.OFFICEDEX_TEST_OPENAI_MODEL;
-  if (!model) {
+  let imageModel = process.env.OFFICE_CLI_LLM_IMAGE_MODEL || vars.OFFICEDEX_TEST_OPENAI_IMAGE_MODEL;
+  if (!model || (imageUserData && !imageModel)) {
     let response;
     try {
       response = await fetch(endpoint.href.replace(/\/+$/, "") + "/models", {
@@ -53,12 +54,13 @@ export async function configureLiveGeneration(hostRequest: HostRequest, imageUse
     if (!response.ok) throw new Error(`The designated BYOK model list returned HTTP ${response.status}.`);
     const { data } = await response.json();
     const ids = Array.isArray(data) ? data.map(item => item?.id).filter(id => typeof id === "string") : [];
-    model = ["gpt-5.4", "gpt-5.2", "gpt-5", "gpt-4.1", "gpt-4o"].find(id => ids.includes(id)) ??
+    model ||= ["gpt-5.4", "gpt-5.2", "gpt-5", "gpt-4.1", "gpt-4o"].find(id => ids.includes(id)) ??
       ids.find(id => /^gpt-[\w.-]+$/i.test(id) && !/audio|image|mini|nano|realtime|transcribe/i.test(id));
     if (!model) throw new Error("Set OFFICEDEX_P208_MODEL to a text model supported by the designated BYOK endpoint.");
+    if (imageUserData) imageModel ||= ids.find(id => /^gpt-image(?:-[\w.-]+)?$/i.test(id));
   }
-  const imageModel = process.env.OFFICE_CLI_LLM_IMAGE_MODEL || vars.OFFICEDEX_TEST_OPENAI_IMAGE_MODEL;
-  if (imageUserData && imageModel) {
+  if (imageUserData) {
+    if (!imageModel) throw new Error("Set OFFICEDEX_TEST_OPENAI_IMAGE_MODEL to an image model supported by the designated BYOK endpoint.");
     if (!/^[\w./:-]{1,128}$/.test(imageModel)) throw new Error("Invalid OfficeCLI image model name.");
     const cliHome = path.join(path.dirname(imageUserData), "cli");
     const configRoot = process.platform === "darwin" ? path.join(cliHome, "Library", "Application Support")

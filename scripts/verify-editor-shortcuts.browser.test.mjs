@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 import { transformWithEsbuild } from "vite";
 import { chromium } from "@playwright/test";
 
 // No development server or native user document is needed. Real frame focus
 // and keyboard dispatch exercise the browser boundary that jsdom can miss.
 test("save shortcuts cross editor frame mount, navigation and nested-frame boundaries", async () => {
-  const source = "src/shell/chrome/shortcutDocuments.ts";
+  const source = fileURLToPath(new URL("../apps/shell/src/shell/chrome/shortcutDocuments.ts", import.meta.url));
   const compiled = await transformWithEsbuild(await readFile(source, "utf8"), source, { format: "iife", globalName: "shortcuts" });
   const browser = await chromium.launch({ headless: true });
   try {

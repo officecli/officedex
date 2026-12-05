@@ -70,7 +70,7 @@ export type FakeDesktopApi = DesktopAPI & {
   emitBridgeEvent(event: BridgeEvent): void;
   /** What the next openLocalFile picker returns. Unset means cancelled. */
   pickLocalFile(filePath: string): void;
-  /** Files dropped onto the window from the OS, as the Wails runtime reports them. */
+  /** Files dropped onto the window from the OS, as reported by the desktop adapter. */
   dropFiles(paths: string[]): void;
   /** Every generate/modify call made through this fake, in order. */
   readonly calls: Array<{ method: "generate" | "modify" | "respond" | "pausePptx" | "cancel" | "deleteDocument"; input: Record<string, unknown> }>;

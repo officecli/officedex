@@ -190,7 +190,7 @@ export function createPresentationPptxChannel(): string {
  * Builds the iframe URL for the editor: `<base>?officedexEmbed=1&channel=<nonce>&sessionMode=browser-local`.
  * Passing `preview` mounts the Presentation application in its embedded read-only mode.
  * Relative bases (for example the packaged `/presentation/` asset route) are resolved
- * against the current Wails/web document; absolute bases must be HTTP(S).
+ * against the current document; absolute bases must be HTTP(S).
  * Returns `null` when no editor base URL is configured or the URL is invalid.
  */
 export function buildPresentationPptxEmbedUrl(
@@ -212,13 +212,7 @@ export function buildPresentationPptxEmbedUrl(
     return null;
   }
   const absolute = /^[a-z][a-z\d+.-]*:/i.test(trimmed);
-  if (
-    absolute &&
-    url.protocol !== "http:" &&
-    url.protocol !== "https:" &&
-    url.protocol !== "wails:"
-  )
-    return null;
+  if (absolute && url.protocol !== "http:" && url.protocol !== "https:") return null;
   url.searchParams.set(PRESENTATION_PPTX_EMBED_QUERY.embed, "1");
   url.searchParams.set(PRESENTATION_PPTX_EMBED_QUERY.channel, channel);
   url.searchParams.set(PRESENTATION_PPTX_EMBED_QUERY.sessionMode, "browser-local");

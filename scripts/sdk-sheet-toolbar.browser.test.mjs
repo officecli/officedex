@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { readFile, mkdir } from "node:fs/promises";
-import net from "node:net";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { chromium, expect } from "@playwright/test";
@@ -9,22 +8,19 @@ import { createServer } from "vite";
 // Provider-free integration test: the real SDK and OfficeDex initialization,
 // with a small MODoc converted from the deterministic sales-report XLSX fixture.
 test("Sheet SDK menus render and formatting/undo works without runtime errors", { timeout: 90_000 }, async () => {
-  const repoRoot = fileURLToPath(new URL("../", import.meta.url));
+  const shellRoot = fileURLToPath(new URL("../apps/shell/", import.meta.url));
   const content = await readFile(new URL("./fixtures/sheet-toolbar.modoc", import.meta.url), "utf8");
-  const probe = net.createServer();
-  await new Promise((resolve) => probe.listen(0, "127.0.0.1", resolve));
-  const port = probe.address().port;
-  await new Promise((resolve) => probe.close(resolve));
-  const server = await createServer({ root: repoRoot, server: { host: "127.0.0.1", port, strictPort: true, open: false, hmr: false, watch: { ignored: ["**/test-results/**"] } } });
+  const server = await createServer({ root: shellRoot, server: { host: "127.0.0.1", port: 0, strictPort: true, open: false, hmr: false, watch: { ignored: ["**/test-results/**"] } } });
   let browser;
   try {
     await server.listen();
+    const { port } = server.httpServer.address();
     browser = await chromium.launch();
     const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.stack));
     await page.route("**/__sheet_toolbar_test", (route) => route.fulfill({
-      contentType: "text/html",
+      contentType: "text/html; charset=utf-8",
       body: '<!doctype html><html><body style="margin:0"><div id="editor" style="width:100vw;height:100vh"></div></body></html>',
     }));
     await page.goto(`http://127.0.0.1:${port}/__sheet_toolbar_test`);

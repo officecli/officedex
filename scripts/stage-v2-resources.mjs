@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { chmod, copyFile, lstat, mkdir, mkdtemp, open, readdir, readFile, realpath, rename, rm } from "node:fs/promises";
+import { chmod, copyFile, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 export const kitVersion = "0.3.0-rc.22";
 import { assertPortableExecutable } from "./pe-executable.mjs";
-import { machoArchitectures, PRESENTATION_PRUNE } from "./stage-presentation-runtime.mjs";
+import { assertMacBinary } from "./macho-executable.mjs";
+import { presentationBundle, presentationHost, presentationVitePackages, verifyPresentationRuntime } from "./presentation-runtime.mjs";
 import { MAX_RELATIVE_PATH } from "./verify-packaged-runtime.mjs";
 
 const script = fileURLToPath(import.meta.url);
@@ -29,9 +30,6 @@ const repoLicenses = {
 };
 const svgRuntimeFiles = [
   "package.json",
-  // The current OfficeCLI validates these paths even in headless bundle mode.
-  "node_modules/vite/dist/node/index.js",
-  "node_modules/vite/LICENSE.md",
   "bos/dist/mop-wasm/pkg/mop_wasm_bg.wasm",
   "packages/mop-wasm/mop_wasm_bg.wasm",
   "tools/execute-svg.mjs",
@@ -41,13 +39,15 @@ const svgRuntimeFiles = [
   "tools/lib/jssdk-vibe-ops.mjs",
   "tools/lib/mop-converter-client.mjs",
   "tools/batch-convert-pptx-to-mop.mjs",
+  presentationHost,
 ];
-const svgBundleEntries = [
-  "packages/presentation-engine/src/mop/runtime/engine.ts",
-  "packages/presentation-engine/src/mop/runtime/editor-document.ts",
-  "packages/presentation-office-js/src/mop-editor-host.ts",
-  "packages/presentation-office-js/src/index.ts",
-  "packages/svg-slide/src/index.ts",
+const presentationDevelopmentPaths = [
+  "packages/presentation-engine/src", "packages/presentation-engine/node_modules",
+  "packages/presentation-office-js/src", "packages/presentation-office-js/node_modules",
+  "packages/presentation-office-js/README.md", "packages/presentation-office-js/reference-cache",
+  "packages/presentation-office-js/differential", "packages/presentation-office-js/scripts",
+  "packages/presentation-office-js/baseline", "packages/deps/smartart/src",
+  "packages/deps/smartart/node_modules", "packages/svg-slide/src", "mop/runtime/test",
 ];
 
 function parseArgs(args) {
@@ -111,19 +111,6 @@ async function sha256(file, encoding) {
   return hash.digest(encoding);
 }
 
-async function assertMacBinary(file, arch) {
-  const handle = await open(file, "r");
-  try {
-    const bytes = Buffer.alloc(1024);
-    const { bytesRead } = await handle.read(bytes);
-    if (!machoArchitectures(bytes.subarray(0, bytesRead))?.includes(arch)) {
-      throw new Error(`Expected a Mach-O binary for ${arch}: ${file}`);
-    }
-  } finally {
-    await handle.close();
-  }
-}
-
 function overlap(a, b) {
   const within = (parent, child) => {
     const relative = path.relative(parent, child);
@@ -166,22 +153,11 @@ export async function stageV2Resources(options) {
   if (editorIdentity?.page !== kitVersion || !/^[a-f0-9]{64}$/.test(editorIdentity.bundleSha256 ?? "")) {
     throw new Error(`Expected Offline Editor ${kitVersion} with a staged bundle SHA-256`);
   }
-  const presentationRelease = await json(presentation, "runtime.json");
-  if (presentationRelease?.name !== "officedex-presentation-runtime" ||
-      presentationRelease.platform !== platform || presentationRelease.arch !== arch) {
-    throw new Error(`Expected a staged presentation runtime for ${platform}-${arch}`);
-  }
-  for (const name of PRESENTATION_PRUNE) {
+  for (const name of presentationDevelopmentPaths) {
     if (await exists(path.join(presentation, name))) throw new Error(`Unexpected development payload in presentation artifact: ${name}`);
   }
-  const ssr = await json(presentation, "dist-ssr/manifest.json");
-  for (const entry of svgBundleEntries) {
-    const module = ssr?.entryPoints?.[entry];
-    if (typeof module !== "string" || !/^[\w-]+$/.test(module)) {
-      throw new Error(`Missing or invalid compiled SVG runtime entry: ${entry}`);
-    }
-    await regular(presentation, `dist-ssr/${module}.js`);
-  }
+  const { diagrams } = await presentationBundle(presentation, { platform, arch });
+  const vitePackages = await presentationVitePackages(presentation, { platform, arch });
   const blankDeck = "tools/fixtures/blank-presentation";
   await regular(presentation, `${blankDeck}/content.json`);
   if (windows) {
@@ -260,12 +236,17 @@ export async function stageV2Resources(options) {
     for (const name of [...svgRuntimeFiles, "runtime.json", "dist-ssr/manifest.json"]) {
       await copy(await regular(presentation, name), `presentation/${name}`);
     }
+    // Keep Vite's package files and installed runtime dependencies together.
+    for (const name of vitePackages) {
+      await copyTree(path.join(presentation, name), `presentation/${name}`);
+    }
     for (const name of await readdir(path.join(presentation, "dist-ssr"))) {
       if (/^[\w-]+\.js$/.test(name)) {
         await copy(await regular(presentation, `dist-ssr/${name}`), `presentation/dist-ssr/${name}`);
       }
     }
     await copyTree(path.join(presentation, blankDeck), `presentation/${blankDeck}`);
+    await copyTree(path.join(presentation, diagrams), `presentation/${diagrams}`);
     // The SVG round trip and template export still share this converter.
     const converter = `tools/bin/${executable("mop-convert")}`;
     await copy(await regular(presentation, converter), `presentation/${converter}`, true);
@@ -274,6 +255,7 @@ export async function stageV2Resources(options) {
       await copy(await regular(licenses, options.licenses ? name : source), `licenses/${name}`);
     }
 
+    await verifyPresentationRuntime(path.join(temporary, "presentation"), { platform, arch });
     await assertNewOutput();
     await rename(temporary, out);
     return out;

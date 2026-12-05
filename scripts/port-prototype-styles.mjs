@@ -37,7 +37,7 @@ import { fileURLToPath } from "node:url";
 import postcss from "postcss";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const outDir = resolve(here, "../src/shell/styles");
+const outDir = resolve(here, "../apps/shell/src/shell/styles");
 
 const source = process.argv[2];
 if (!source) {
@@ -443,5 +443,5 @@ for (const layer of LAYERS) {
     ` * Re-run the script against a new prototype revision instead of changing\n` +
     ` * this file; product-specific rules belong in the hand-written stylesheets.\n */\n\n`;
   writeFileSync(join(outDir, layer.file), banner + css);
-  console.log(`${layer.source} → src/shell/styles/${layer.file}`);
+  console.log(`${layer.source} → apps/shell/src/shell/styles/${layer.file}`);
 }

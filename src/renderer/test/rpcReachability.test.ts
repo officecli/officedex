@@ -212,7 +212,7 @@ function sourceFiles(directory: string): string[] {
   for (const entry of readdirSync(directory)) {
     const path = join(directory, entry);
     if (statSync(path).isDirectory()) {
-      // `generated/` is the Wails binding output, not a call site a user reaches.
+      // Generated sources and dependencies are never UI call sites.
       if (entry === "generated" || entry === "node_modules") continue;
       out.push(...sourceFiles(path));
       continue;

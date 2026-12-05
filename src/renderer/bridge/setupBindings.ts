@@ -1,5 +1,5 @@
 import type { SetupState, DefaultDocumentApp } from "../../shared/types";
-// Dedicated typed bindings; Wails exposes every public App method at runtime.
+// Dedicated typed bindings for the browser compatibility transport.
 interface SetupBindings {
   GetSetupState(): Promise<SetupState>;
   SaveSetupState(state: SetupState): Promise<void>;

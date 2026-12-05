@@ -7,8 +7,7 @@ const CLIENT_ID_STORAGE_KEY = "officedex.agentClientId";
 // and a stale tab holding a different document can win — which is how a write
 // lands in the wrong file.
 //
-// Kept in localStorage, not sessionStorage. The shipping form is a Wails desktop
-// client with a single webview, where relaunching the app would clear a session
+// Kept in localStorage so relaunching the app doesn't clear a session
 // -scoped id and orphan any Run still parked on a client tool: its stored target
 // would name a host that can never exist again. A stable per-installation id
 // keeps those Runs claimable across restarts. The cost is that two tabs in

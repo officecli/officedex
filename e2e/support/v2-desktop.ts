@@ -33,7 +33,8 @@ export const test = base.extend<{
     const env = { ...Object.fromEntries(inherited.flatMap(key => process.env[key] ? [[key, process.env[key]!]] : [])),
       OFFICEDEX_DEV_USER_DATA_DIR: userData,
       OFFICEDEX_DEV_OFFICECLI_HOME: path.join(path.dirname(userData), "cli") };
-    const app = await _electron.launch({ executablePath, args: [entry], env });
+    const args = process.platform === "darwin" ? ["--use-mock-keychain", entry] : [entry];
+    const app = await _electron.launch({ executablePath, args, env });
     try { await use(app); } finally { await app.close(); }
   },
   page: async ({ app }, use) => {

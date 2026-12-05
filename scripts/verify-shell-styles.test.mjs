@@ -20,7 +20,6 @@
 // "30 skipped, exit 0" does to a CI summary.
 
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { rmSync } from "node:fs";
 import { test } from "node:test";
 import path from "node:path";
@@ -28,6 +27,7 @@ import { fileURLToPath } from "node:url";
 
 import {
   UNSTYLED_BY_DESIGN,
+  buildShellStyles,
   definedClasses,
   linkedStylesheets,
   literalClasses,
@@ -35,7 +35,7 @@ import {
   verifyShellStyles,
 } from "./verify-shell-styles.mjs";
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const root = fileURLToPath(new URL("../apps/shell/", import.meta.url));
 
 test("literalClasses reads plain class attributes", () => {
   const found = literalClasses('<div className="shell-home shell-region" />');
@@ -92,10 +92,7 @@ test("the shell build ships the styles of every component the shell can reach", 
   const outDir = `dist-style-check-test-${process.pid}`;
   let report;
   try {
-    execFileSync("npx", ["vite", "build", "--outDir", outDir, "--emptyOutDir"], {
-      cwd: root,
-      stdio: "inherit",
-    });
+    buildShellStyles(root, outDir);
     report = verifyShellStyles({ root, dist: outDir });
   } finally {
     rmSync(path.resolve(root, outDir), { recursive: true, force: true });

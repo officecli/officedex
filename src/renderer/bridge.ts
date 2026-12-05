@@ -1,5 +1,5 @@
-// The renderer's one handle on the desktop. The transports and the codec live
-// in ./bridge/; this module only instantiates the chosen one at import time,
+// The browser baseline's handle on its services. This instantiates the API
+// chosen by the shared browser transport selector at import time,
 // which is what every `vi.mock("./bridge")` in the tests replaces.
 
 import type { DesktopAPI } from "../shared/types";

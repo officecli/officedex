@@ -75,12 +75,3 @@
  * The alternative is the quieter of the two: it writes nothing, so it should
  * not compete with the button that starts actual work.
  */
-
-/*
- * Editor Home takes files dragged in from the desktop.
- *
- * `--wails-drop-target` is what the Wails runtime checks before it reports a
- * native drop: it is inherited, so every element on the page counts, and
- * nothing outside it does — a file dropped onto an open document or the
- * sidebar is swallowed rather than opened.
- */

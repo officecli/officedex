@@ -1,81 +1,13 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
 import { createUpdates, updateManifestUrls } from "../../../apps/host/src/updates.mjs";
 import { generateManifest } from "./manifest.mjs";
 
-const repoRoot = fileURLToPath(new URL("../../../", import.meta.url));
 const checkRoute = { method: "POST", pathname: "/v1/update/check" };
 const statusRoute = { method: "GET", pathname: "/v1/update/status" };
-
-// Exercise the real 1.x verification and status path. Only feed retrieval is replaced.
-const legacyCheck = `package main
-
-import (
-	"context"
-	"encoding/json"
-	"errors"
-	"fmt"
-	"os"
-
-	"officedex/internal/appupdate"
-)
-
-func main() {
-	const manifestURL = "https://updates.example.invalid/manifest.json"
-	var cases []struct {
-		CurrentVersion, Manifest, Signature, PublicKey string
-	}
-	if err := json.NewDecoder(os.Stdin).Decode(&cases); err != nil {
-		panic(err)
-	}
-	type result struct {
-		Status appupdate.Status
-		Error string
-		InvalidSignature bool
-	}
-	results := make([]result, 0, len(cases))
-	for _, c := range cases {
-		key, err := appupdate.ParsePublicKey(c.PublicKey)
-		if err != nil {
-			panic(err)
-		}
-		manager, err := appupdate.New(appupdate.Options{
-			ManifestURL: manifestURL,
-			ManifestPublicKey: key,
-			CurrentVersion: c.CurrentVersion,
-			UpdatesDir: os.TempDir(),
-			FetchManifest: func(_ context.Context, url string) ([]byte, error) {
-				switch url {
-				case manifestURL:
-					return []byte(c.Manifest), nil
-				case manifestURL + ".sig":
-					return []byte(c.Signature), nil
-				default:
-					return nil, fmt.Errorf("unexpected fixture URL %q", url)
-				}
-			},
-		})
-		if err != nil {
-			panic(err)
-		}
-		_, status, err := manager.CheckLatestStatus(context.Background())
-		entry := result{Status: status}
-		if err != nil {
-			entry.Error = err.Error()
-			entry.InvalidSignature = errors.Is(err, appupdate.ErrSignatureInvalid)
-		}
-		results = append(results, entry)
-	}
-	if err := json.NewEncoder(os.Stdout).Encode(results); err != nil {
-		panic(err)
-	}
-}
-`;
 
 async function readFixture(fixture) {
   return {
@@ -170,46 +102,3 @@ test("2.0 Host verifies fixture signatures and reports force-update decisions", 
     });
   }
 });
-
-async function checkLegacyGo(t) {
-  const { root, checks } = await setup(t);
-  const program = join(root, "check.go");
-  const overlay = join(root, "overlay.json");
-  // Give the temporary program an in-module path so Go permits the internal import.
-  const programInModule = join(repoRoot, "test", "fixtures", "v2", "manifest-check.go");
-  await writeFile(program, legacyCheck);
-  await writeFile(overlay, JSON.stringify({ Replace: { [programInModule]: program } }));
-  const results = JSON.parse(execFileSync("go", ["run", "-overlay", overlay, programInModule], {
-    cwd: repoRoot,
-    env: { ...process.env, GOTOOLCHAIN: "local", GOWORK: "off", GOPROXY: "off" },
-    input: JSON.stringify(checks.map(({ input }) => ({
-      ...input, manifest: input.manifest.toString("utf8"), signature: input.signature.toString("utf8"),
-    }))),
-    encoding: "utf8",
-    timeout: 120_000,
-  }));
-  assert.equal(results.length, checks.length);
-
-  for (const [index, check] of checks.entries()) {
-    await t.test(check.name, () => {
-      const { Status: status, Error: error, InvalidSignature: invalidSignature } = results[index];
-      if (check.rejection) {
-        if (check.rejection === "invalid signature") assert.equal(invalidSignature, true, error);
-        else assert.match(error, /this build trusts/);
-        assert.equal(status.latestVersion, null);
-        assert.equal(status.updateAvailable, false);
-        assert.equal(status.mandatory, false);
-      } else {
-        assert.equal(error, "");
-        assert.equal(status.latestVersion, "2.0.0");
-        assert.equal(status.updateAvailable, check.available);
-        assert.equal(status.mandatory, check.forced);
-      }
-    });
-  }
-}
-
-// Run before removing the 1.x updater: OFFICEDEX_V2_LEGACY_GO=1 node --test test/fixtures/v2/manifest.test.mjs
-if (process.env.OFFICEDEX_V2_LEGACY_GO === "1") {
-  test("1.x Go updater verifies fixture signatures and reports force-update decisions", checkLegacyGo);
-}

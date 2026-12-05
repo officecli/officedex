@@ -31,7 +31,7 @@ import { createWindowService } from "./window";
 export interface DesktopUiPortOptions {
   readonly api: DesktopAPI;
   /**
-   * Window controls. The desktop's live in the Wails runtime, which this
+   * Window controls. The desktop's live in the native host, which this
    * directory deliberately does not import — the host injects them, and a
    * browser harness can pass its own.
    */

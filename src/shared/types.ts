@@ -1,8 +1,5 @@
 /**
- * Drift risk: this file must stay in sync with:
- *   - internal/types/types.go (Go-side definitions)
- *   - src/renderer/generated/wailsjs/go/models.ts (Wails auto-generated)
- * Adding/removing fields requires updating all three.
+ * Records used by the browser baseline and service regressions.
  */
 import type { DesktopVerticalAPI } from "./verticals";
 import type { SlidePreview } from "./slidePreviewWire";

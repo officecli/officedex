@@ -101,6 +101,8 @@
 }
 
 .shell-kit-frame {
+  /* A full-height inline frame leaves baseline space that can scroll the canvas. */
+  display: block;
   border: 0;
   width: 100%;
   height: 100%;

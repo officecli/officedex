@@ -4,7 +4,7 @@ import { lstat, mkdir, open, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { MANIFEST_URLS } from "../../../packages/contracts/src/update-feeds.mjs";
 
-// Keep these in step with app_update_channel.go. Interop tests check both.
+// These release identities are shared with signed 1.x clients.
 export const updateManifestUrls = Object.freeze({ ...MANIFEST_URLS });
 export const releaseUpdateKey = "/ngH1E85kcD3oOYsQXv9LM6xGalN2O37jOqvq44OSLE=";
 

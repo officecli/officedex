@@ -169,7 +169,7 @@ describe("desktop file service", () => {
     expect(await port.files.list()).toHaveLength(before);
   });
 
-  // The Wails runtime reports native drops; the port only forwards them.
+  // The desktop adapter reports native drops; the port only forwards them.
   it("forwards files dropped onto the window", async () => {
     const api = createFakeDesktopApi();
     const port = createDesktopUiPort({ api, window: stubWindow() });

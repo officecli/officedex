@@ -145,11 +145,7 @@ test("release mode requires all production assets and refuses a public key overr
   await assert.rejects(generateV2UpdateChannel({ ...release, publicKey: options.publicKey }), /only allowed with --dry-run/);
   await assert.rejects(generateV2UpdateChannel(release), /does not match the trusted public key/);
   await assert.rejects(readdir(outDir), { code: "ENOENT" });
-  try {
-    assert.equal(readBakedPublicKey(), releaseUpdateKey);
-  } catch (error) {
-    if (error.code !== "ENOENT") throw error;
-  }
+  assert.equal(readBakedPublicKey(), releaseUpdateKey);
 });
 
 test("rejects ambiguous or wrong-platform artifacts before writing metadata", async t => {

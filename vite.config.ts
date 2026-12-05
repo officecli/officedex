@@ -3,8 +3,6 @@ import path from "node:path";
 import { defineConfig, type Plugin, type ResolvedConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import { fileURLToPath } from "node:url";
-import { resolveWord2MowConvert, resolveWriterFontsDir } from "./scripts/writer-source.mjs";
-import { word2mowDevConverter, writerFontsDevAssets } from "./writer-component/dev-middleware";
 import { isolateSheetSdkChunk } from "./scripts/sdk-sheet-chunks.mjs";
 
 const realE2EEndpoint = process.env.VITE_OFFICEDEX_REAL_E2E_ENDPOINT?.trim();
@@ -100,17 +98,11 @@ function sdkSheetBuildAssets(): Plugin {
   };
 }
 
+// Browser baseline and root regressions. The desktop builds from apps/shell.
 export default defineConfig({
   plugins: [
     sdkSheetDevAssets(),
     sdkSheetBuildAssets(),
-    // The Writer embed talks to /api/import, /api/export and
-    // /writer-next-default-fonts/**, which internal/word2mowhttp and
-    // internal/writerfonts answer in a packaged app. The dev server never
-    // reaches Go, so it answers them here instead. Real E2E proxies to the
-    // packaged Go handlers: a permissive dev middleware hid binary-font 404s.
-    !realE2EEndpoint && word2mowDevConverter({ convertPath: resolveWord2MowConvert() }),
-    !realE2EEndpoint && writerFontsDevAssets({ root: resolveWriterFontsDir() }),
     react(),
   ],
   root: ".",
@@ -147,12 +139,7 @@ export default defineConfig({
     environment: "jsdom",
     globals: false,
     setupFiles: ["src/renderer/test/setup.ts"],
-    include: [
-      "src/**/*.test.{ts,tsx}",
-      "presentation-component/src/**/*.test.ts",
-      "writer-component/**/*.test.ts",
-      "scripts/verify-wails-app.test.mjs",
-    ],
+    include: ["src/**/*.test.{ts,tsx}"],
     exclude: ["e2e/**", "node_modules/**", "dist/**", "build/**"],
     testTimeout: 15000,
     hookTimeout: 15000,

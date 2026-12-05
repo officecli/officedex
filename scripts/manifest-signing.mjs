@@ -1,11 +1,8 @@
 #!/usr/bin/env node
 // Ed25519 signing of OfficeDex auto-update manifests.
 //
-// The desktop updater (internal/appupdate/signature.go) only accepts a
-// manifest whose detached signature at <manifest>.sig verifies under the
-// public key baked into the binary (app_update_channel.go). This module is
-// the writing half: it signs the exact bytes that get uploaded and checks the
-// result against the baked key before anything is published.
+// Sign the exact bytes uploaded to the update feed with the release identity
+// shared by the Host and existing 1.x installations.
 //
 // The private key never enters the repository. It lives in
 // ~/.officedex-signing/manifest-signing-key.pem (PKCS#8 PEM) or wherever
@@ -17,7 +14,7 @@
 //   node scripts/manifest-signing.mjs sign --in manifest.json [--key <pem>] [--out manifest.json.sig]
 //   node scripts/manifest-signing.mjs verify --in manifest.json --sig manifest.json.sig [--public-key <base64>]
 //
-// Signature file (JSON, mirrored by appupdate.SignatureFile):
+// Signature file (JSON, compatible with the 1.x updater):
 //   { "format": "officedex-manifest-signature", "version": 1,
 //     "algorithm": "ed25519", "keyId": "<16 hex>", "signature": "<base64>" }
 
@@ -26,6 +23,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { releaseUpdateKey } from "../apps/host/src/updates.mjs";
 
 export const SIGNATURE_FORMAT = "officedex-manifest-signature";
 export const SIGNATURE_VERSION = 1;
@@ -34,13 +32,12 @@ export const SIGNATURE_SUFFIX = ".sig";
 export const SIGNING_KEY_ENV = "OFFICEDEX_MANIFEST_SIGNING_KEY";
 export const DEFAULT_SIGNING_KEY_PATH = path.join(os.homedir(), ".officedex-signing", "manifest-signing-key.pem");
 
-const HERE = path.dirname(fileURLToPath(import.meta.url));
-export const GO_CHANNEL_FILE = path.resolve(HERE, "..", "app_update_channel.go");
-const GO_PUBLIC_KEY_RE = /releaseManifestPublicKey\s*=\s*"([^"]*)"/u;
+// Already-installed 1.x clients verify the same feed and cannot change their trust key.
+const LEGACY_RELEASE_FINGERPRINT = "d95e519d5aabe4a995db9f869e60577bda78fde005f62016812eea5ec1f46945";
 
 // DER prefix of a SubjectPublicKeyInfo for an Ed25519 key; the raw 32-byte
 // key follows it. Lets us round-trip between Node KeyObjects and the bare
-// base64 key Go embeds.
+// base64 release key.
 const ED25519_SPKI_PREFIX = Buffer.from("302a300506032b6570032100", "hex");
 
 export function generateSigningKey() {
@@ -126,17 +123,12 @@ export function verifyManifest(manifestBytes, sigFileText, publicKeyBase64) {
   return true;
 }
 
-/** The public key baked into app_update_channel.go, from its source text. */
-export function bakedPublicKeyFromSource(goSource) {
-  const match = GO_PUBLIC_KEY_RE.exec(goSource);
-  if (!match) throw new Error("releaseManifestPublicKey not found in app_update_channel.go");
-  const key = match[1].trim();
-  keyIdOf(key); // validates length
-  return key;
-}
-
-export function readBakedPublicKey(file = GO_CHANNEL_FILE) {
-  return bakedPublicKeyFromSource(readFileSync(file, "utf8"));
+export function readBakedPublicKey() {
+  const fingerprint = createHash("sha256").update(Buffer.from(releaseUpdateKey, "base64")).digest("hex");
+  if (fingerprint !== LEGACY_RELEASE_FINGERPRINT) {
+    throw new Error("The Host release key must match the 1.x updater trust key");
+  }
+  return releaseUpdateKey;
 }
 
 function parseArgs(argv) {
@@ -174,7 +166,7 @@ function main(argv) {
     console.log(`private key: ${out}`);
     console.log(`public key:  ${publicKeyBase64}`);
     console.log(`key id:      ${keyIdOf(publicKeyBase64)}`);
-    console.log("Bake the public key into releaseManifestPublicKey in app_update_channel.go.");
+    console.log("Production manifests must match the Host's releaseUpdateKey.");
     return;
   }
   if (command === "pubkey") {

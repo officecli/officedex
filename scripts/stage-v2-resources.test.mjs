@@ -10,6 +10,8 @@ import { promisify } from "node:util";
 import { kitVersion as version } from "./stage-v2-resources.mjs";
 import { fakePortableExecutable } from "./pe-executable.mjs";
 import { stageV2Resources } from "./stage-v2-resources.mjs";
+import { verifyPresentationRuntime } from "./presentation-runtime.mjs";
+import { writePresentationRuntime } from "./test-fixtures/presentation-runtime.mjs";
 
 const script = fileURLToPath(new URL("./stage-v2-resources.mjs", import.meta.url));
 const run = promisify(execFile);
@@ -56,19 +58,12 @@ async function fixture(t, platform = "darwin", arch = "arm64") {
   await put("editor", "resources/unlisted.js");
   await put("editor", "resources/catalog.json", catalog);
   await put("presentation", "runtime.json", { name: "officedex-presentation-runtime", platform, arch });
-  const entryPoints = {
-    "packages/presentation-engine/src/mop/runtime/engine.ts": "engine",
-    "packages/presentation-engine/src/mop/runtime/editor-document.ts": "editor-document",
-    "packages/presentation-office-js/src/mop-editor-host.ts": "mop-editor-host",
-    "packages/presentation-office-js/src/index.ts": "office-js",
-    "packages/svg-slide/src/index.ts": "svg-slide",
-  };
-  await put("presentation", "dist-ssr/manifest.json", { entryPoints });
-  for (const name of ["package.json", "node_modules/vite/dist/node/index.js", "node_modules/vite/LICENSE.md", "bos/dist/mop-wasm/pkg/mop_wasm_bg.wasm",
+  await writePresentationRuntime((name, data) => put("presentation", name, data));
+  for (const name of ["bos/dist/mop-wasm/pkg/mop_wasm_bg.wasm",
     "packages/mop-wasm/mop_wasm_bg.wasm", "tools/fixtures/blank-presentation/content.json", "tools/execute-svg.mjs",
     "tools/svg-lint.mjs", "tools/lib/svg-slide-host.mjs", "tools/lib/svg-slide-runtime.mjs", "tools/lib/jssdk-vibe-ops.mjs",
     "tools/lib/mop-converter-client.mjs", "tools/batch-convert-pptx-to-mop.mjs", "dist-ssr/chunk-SHARED.js",
-    ...Object.values(entryPoints).map(name => `dist-ssr/${name}.js`), "dist-ssr/engine.js.map",
+    "dist-ssr/engine.js.map",
     "dist/assets/legacy.js", "tools/execute-jssdk.mjs", "tools/._junk"]) {
     await put("presentation", name);
   }
@@ -105,8 +100,10 @@ test("CLI stages exactly the macOS resource roots from explicit artifacts", asyn
   const presentation = path.join(out, "presentation");
   await assert.rejects(access(path.join(presentation, "dist")), { code: "ENOENT" });
   await assert.rejects(access(path.join(presentation, "dist-ssr/engine.js.map")), { code: "ENOENT" });
-  assert.deepEqual(await readdir(path.join(presentation, "node_modules")), ["vite"]);
-  assert.deepEqual(await readdir(path.join(presentation, "node_modules/vite/dist/node")), ["index.js"]);
+  assert.deepEqual((await readdir(path.join(presentation, "node_modules"))).sort(), ["helper", "leaf", "vite"]);
+  assert.deepEqual(await verifyPresentationRuntime(presentation, {
+    platform: "darwin", arch: "arm64", hostPlatform: "darwin", hostArch: "arm64",
+  }), { probed: true });
   assert.deepEqual((await readdir(path.join(presentation, "tools"))).sort(),
     ["batch-convert-pptx-to-mop.mjs", "bin", "execute-svg.mjs", "fixtures", "lib", "svg-lint.mjs"]);
   assert.equal(await readFile(path.join(presentation, "dist-ssr/chunk-SHARED.js"), "utf8"), "fixture");
@@ -128,7 +125,7 @@ test("Windows stages target executables and ignores foreign compiler packages", 
   assert.deepEqual((await readdir(path.join(out, "officecli"))).sort(), ["officecli.exe", "version.json"]);
   assert.deepEqual(await readFile(path.join(out, "officecli/version.json")), await readFile(path.join(options.officecli, "version.json")));
   assert.deepEqual(await readdir(path.join(out, "presentation/tools/bin")), ["mop-convert.exe"]);
-  assert.deepEqual(await readdir(path.join(out, "presentation/node_modules")), ["vite"]);
+  assert.deepEqual((await readdir(path.join(out, "presentation/node_modules"))).sort(), ["helper", "leaf", "vite"]);
 });
 
 test("a changed file fails checksum validation and leaves the inputs and output intact", async t => {
@@ -191,4 +188,23 @@ test("requires the compiled SVG compiler entry", async t => {
   await rm(path.join(options.presentation, "dist-ssr/svg-slide.js"));
   await assert.rejects(stageV2Resources(options), /dist-ssr.*svg-slide\.js/);
   await assertCleanFailure(root);
+});
+
+test("rejects an incomplete Vite dependency tree without publishing staged resources", async t => {
+  const { options, root } = await fixture(t);
+  await rm(path.join(options.presentation, "node_modules/leaf"), { recursive: true });
+  await assert.rejects(stageV2Resources(options), /node_modules.*leaf.*package\.json/);
+  await assertCleanFailure(root);
+});
+
+test("the load probe catches missing Vite chunks and broken transitive package entrypoints", async t => {
+  const { options, put } = await fixture(t);
+  const probeTarget = { platform: "darwin", arch: "arm64", hostPlatform: "darwin", hostArch: "arm64" };
+  const chunk = "node_modules/vite/dist/node/chunks/node.js";
+  const chunkBytes = await readFile(path.join(options.presentation, chunk));
+  await rm(path.join(options.presentation, chunk));
+  await assert.rejects(verifyPresentationRuntime(options.presentation, probeTarget), /Cannot find module.*chunks\/node\.js/);
+  await put("presentation", chunk, chunkBytes);
+  await rm(path.join(options.presentation, "node_modules/leaf/index.js"));
+  await assert.rejects(verifyPresentationRuntime(options.presentation, probeTarget), /Cannot find package.*leaf\/index\.js/);
 });

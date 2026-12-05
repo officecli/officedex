@@ -211,9 +211,11 @@ test.describe("new shell · core editing matrix", () => {
     const grid = frame.locator("canvas:visible").first();
     await expect(grid).toBeVisible();
     const marker = "E2EMATRIX42";
-    await grid.click({ position: { x: 150, y: 90 } });
+    await grid.dblclick({ position: { x: 360, y: 350 } });
     await page.keyboard.type(marker);
     await page.keyboard.press("Enter");
+    await expect.poll(() => frame.locator("body").evaluate(async (_, module) =>
+      JSON.stringify(await (await import(module)).readSheetContent()), "/mount.mjs")).toContain(marker);
     await page.locator("[data-act=save]").click();
     await expect.poll(() => partText(file.path, sheetParts), { timeout: 60_000 }).toContain(marker);
     await expect(page.locator('[data-act="save"] span')).toHaveText("Saved");

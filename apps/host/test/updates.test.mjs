@@ -45,7 +45,7 @@ test("uses the same feed URLs and baked public key as 1.x", () => {
 
 test("accepts the exact Go/Node interop fixture and coalesces concurrent status and check", async t => {
   const root = await setup(t);
-  const fixture = name => readFile(new URL(`../../../internal/appupdate/testdata/${name}`, import.meta.url));
+  const fixture = name => readFile(new URL(`../../../test/fixtures/v2/legacy-update/${name}`, import.meta.url));
   const snapshot = { manifest: await fixture("manifest.json"), signature: await fixture("manifest.json.sig") };
   const publicKey = (await fixture("public-key.txt")).toString().trim();
   const calls = [];

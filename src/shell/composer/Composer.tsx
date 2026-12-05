@@ -659,13 +659,8 @@ export function Composer({ placement, draftKey = "", imageOnly = false, busy = f
   }
 
   /*
-   * Files dragged in from the desktop are attached by path, which only the
-   * port can supply: on the desktop Wails keeps the drop from the webview and
-   * reports the paths natively, so the DOM `drop` never arrives. Handling it
-   * here left `dragging` set for good, and the drop overlay covered the whole
-   * composer — it looked frozen. `dataTransfer.files` would not have helped
-   * either; a browser `File` has no path, and pathless attachments are dropped
-   * at send.
+   * The file port resolves native paths. The drop hook clears the overlay
+   * whether the delivery comes through the port or a DOM event.
    */
   const { overlay: dropOverlay, zoneHandlers: dropZone } = useDiskDrop(attachPaths);
   const dragging = dropOverlay !== null;
@@ -748,9 +743,8 @@ export function Composer({ placement, draftKey = "", imageOnly = false, busy = f
     setText((current) => current.split(`@${mention.label}`).join("").replace(/ {2,}/g, " "));
   }
 
-  // The Enter that confirms an IME candidate must stay inside the IME. WebKit
-  // (Wails) fires compositionend before that keydown, so isComposing is already
-  // false there — keyCode 229 is what still marks it.
+  // Some IMEs fire compositionend before the confirming Enter reaches the
+  // page. keyCode 229 lets us keep that key inside the IME.
   function onCompositionStart() {
     composingRef.current = true;
   }

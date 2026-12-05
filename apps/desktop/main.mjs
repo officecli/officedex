@@ -275,7 +275,7 @@ async function start() {
     const directory = await mkdtemp(path.join(dataDir, "deck-demo-"));
     try {
       const file = path.join(directory, "Recording.pptx");
-      await writeFile(file, await readFile(new URL("../../internal/pptxeditor/assets/blank.pptx", import.meta.url)),
+      await writeFile(file, await readFile(new URL("../host/assets/blank.pptx", import.meta.url)),
         { flag: "wx", mode: 0o600 });
       const opened = await service.open(file);
       docs.set(opened.sessionId, { file, opened, toolbar: "compact", demo: directory });

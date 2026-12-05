@@ -34,15 +34,11 @@ export function dropLandedIn(zone: Element | null, point?: FileDropPoint): boole
  * Two halves that arrive by different routes. Whether something is being
  * dragged over the page is DOM `dragenter`/`dragleave`, which is all the
  * overlay needs. The paths come from the port's `onDropFromDisk`, because a
- * webview never hands a page the real path of a dropped file — on the desktop
- * Wails reports them from the native side, and only for drops that land on an
- * element carrying `--wails-drop-target: drop`. That is why the zone sets the
- * property on itself rather than relying on the window: a drop anywhere else
- * (an open document, the sidebar) is swallowed, not opened.
+ * webview never hands a page the real path of a dropped file. The desktop
+ * resolves paths for native files released inside a registered drop zone.
  *
  * `onDrop` runs for the latest render's handler; the port subscription is made
- * once, because Wails keeps a single file-drop listener and every resubscribe
- * tears down the window listeners that stop the webview navigating to a file.
+ * once per port to avoid reinstalling listeners during a drag.
  */
 export function useDiskDrop(onDrop: (paths: string[]) => void) {
   const port = usePort();
@@ -63,9 +59,7 @@ export function useDiskDrop(onDrop: (paths: string[]) => void) {
   useEffect(
     () =>
       port.files.onDropFromDisk((paths, point) => {
-        // Any native drop ends the drag, wherever it landed. On the desktop
-        // this is the only end a zone hears: Wails keeps the drop from the
-        // webview, so no DOM `drop` or `dragleave` ever arrives.
+        // A reported drop ends the overlay for all subscribers.
         reset();
         if (paths.length > 0 && dropLandedIn(zone.current, point)) latest.current(paths);
       }),
@@ -100,7 +94,7 @@ export function useDiskDrop(onDrop: (paths: string[]) => void) {
 
   const onDragOver = useCallback((event: DragEvent<HTMLElement>) => {
     if (!carriesDiskFiles(event)) return;
-    // Without this the browser refuses the drop; Wails does it too, on window.
+    // Without this the browser refuses the drop.
     event.preventDefault();
     event.dataTransfer.dropEffect = "copy";
   }, []);

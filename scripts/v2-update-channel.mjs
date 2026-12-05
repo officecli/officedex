@@ -7,7 +7,6 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
-import { releaseUpdateKey } from "../apps/host/src/updates.mjs";
 import {
   loadSigningKey, publicKeyBase64Of, readBakedPublicKey, SIGNATURE_SUFFIX, SIGNING_KEY_ENV, signManifest, verifyManifest,
 } from "./manifest-signing.mjs";
@@ -53,16 +52,8 @@ function signer({ dryRun, signingKey, publicKey, env }) {
   if (dryRun && !signingKey && !env[SIGNING_KEY_ENV]?.trim()) {
     throw new Error("--public-key requires --signing-key or OFFICEDEX_MANIFEST_SIGNING_KEY");
   }
-  let legacyKey;
-  try {
-    legacyKey = readBakedPublicKey();
-  } catch (error) {
-    // Once the legacy updater source is retired, the Host key remains the trust anchor.
-    if (error.code !== "ENOENT") throw error;
-  }
-  if (legacyKey && legacyKey !== releaseUpdateKey) throw new Error("The 1.x and 2.x updater trust keys differ");
   const privateKey = loadSigningKey({ file: signingKey, env });
-  const trusted = publicKey?.trim() ?? releaseUpdateKey;
+  const trusted = publicKey?.trim() ?? readBakedPublicKey();
   if (publicKeyBase64Of(privateKey) !== trusted) throw new Error("Manifest signing key does not match the trusted public key");
   return { privateKey, publicKey: trusted, testKey: publicKey !== undefined };
 }

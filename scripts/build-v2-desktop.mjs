@@ -5,7 +5,8 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { stageApp } from "./pack-v2-app.mjs";
-import { stageV2Resources } from "./stage-v2-resources.mjs";
+import { kitVersion, stageV2Resources } from "./stage-v2-resources.mjs";
+import { runtimeProbeEnv, verifyRelocatableRuntime } from "./relocatable-runtime.mjs";
 import { tmpdir } from "node:os";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -19,6 +20,9 @@ for (const name of ["output", "kit", "editor", "officecli", "presentation"]) {
   if (!values[name]) throw new Error(`Missing --${name}`);
 }
 if (!["darwin", "win32"].includes(process.platform)) throw new Error("Build on macOS or Windows");
+if (!values.dir && values.arch !== process.arch) {
+  throw new Error("Build the release on a matching architecture to run the bundled runtime checks");
+}
 const output = resolve(values.output);
 const version = values.version ?? tools("./package.json").version;
 function run(command, args, env = process.env) {
@@ -39,13 +43,15 @@ run(process.execPath, [join(vite, "bin/vite.js"), "build",
 await stageApp(app, { version, platform: process.platform, arch: values.arch });
 await stageV2Resources({ out: resources, platform: process.platform, arch: values.arch,
   kit: values.kit, editor: values.editor, officecli: values.officecli, presentation: values.presentation });
+const runtime = await verifyRelocatableRuntime(resources, { arch: values.arch, expectedKitVersion: kitVersion });
+console.log(runtime.probed ? `Relocated runtime versions: ${JSON.stringify(runtime.versions)}` : runtime.reason);
 if (values.arch === process.arch) {
   const cliHome = await mkdtemp(join(tmpdir(), "officedex-v2-cli-release-"));
   try {
     const binary = join(resources, "officecli", process.platform === "win32" ? "officecli.exe" : "officecli");
     const request = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "capabilities/get", params: {} });
     const probe = spawnSync(binary, ["agent-bridge"], { encoding: "utf8", timeout: 15000,
-      env: { ...process.env, OFFICECLI_HOME: cliHome }, input: `Content-Length: ${Buffer.byteLength(request)}\r\n\r\n${request}` });
+      env: runtimeProbeEnv(cliHome), input: `Content-Length: ${Buffer.byteLength(request)}\r\n\r\n${request}` });
     const response = probe.stdout?.split("\r\n\r\n")[1];
     const svg = response && JSON.parse(response).result?.pptx_svg_design;
     if (probe.status !== 0 || svg?.v1 !== true || svg.contract !== "svg-design/v1") {

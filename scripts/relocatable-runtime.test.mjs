@@ -1,209 +1,102 @@
 import assert from "node:assert/strict";
-import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
-import os from "node:os";
+import { access, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
-import test from "node:test";
-
+import { test } from "node:test";
+import { machoArchitectures } from "./macho-executable.mjs";
 import { fakePortableExecutable } from "./pe-executable.mjs";
-import {
-  canExecuteRuntime,
-  foreignDependencies,
-  readMachODependencies,
-  verifyRelocatableRuntime,
-} from "./relocatable-runtime.mjs";
+import { verifyRelocatableRuntime } from "./relocatable-runtime.mjs";
 
-/**
- * A runtime directory whose `node` is a shell script. The dependency reader is
- * injected in the tests that care about dependencies, so the fixture does not
- * have to be a real Mach-O binary to exercise everything around it.
- */
-async function runtimeTree({ script = '#!/bin/sh\necho v24.18.0\n', mode = 0o755 } = {}) {
-  const root = await mkdtemp(path.join(os.tmpdir(), "runtime-"));
-  const dir = path.join(root, "mop-runtime");
-  await mkdir(path.join(dir, "bin"), { recursive: true });
-  const executable = path.join(dir, "bin", "node");
-  await writeFile(executable, script);
-  await chmod(executable, mode);
-  return { root, dir, executable };
+async function fixture(t, platform = "win32") {
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), "officedex-runtime-input-")));
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 5 }));
+  await mkdir(path.join(root, "offline-kit"));
+  await mkdir(path.join(root, "officecli"));
+  const binary = platform === "win32" ? fakePortableExecutable() : Buffer.from("cffaedfe070000010000000000000000", "hex");
+  const files = ["offline-kit/offline-kit-runtime", "offline-kit/compose-worker", "officecli/officecli"]
+    .map(file => file + (platform === "win32" ? ".exe" : ""));
+  for (const file of files) await writeFile(path.join(root, file), binary);
+  await writeFile(path.join(root, "offline-kit/modoc.js"), "sidecar");
+  return root;
 }
 
-const systemOnly = async () => ["/usr/lib/libSystem.B.dylib", "/System/Library/Frameworks/Security.framework/Versions/A/Security"];
+const windows = { platform: "win32", arch: "x64", hostPlatform: "win32", hostArch: "x64" };
+const kitVersion = "0.3.0-rc.22";
 
-// The fixture's `node` is a shell script, which Windows cannot start; the
-// tests that only need "it ran and said a version" inject the run instead.
-const saysVersion = async () => ({ stdout: "v24.18.0\n" });
-
-test("a self-contained runtime that runs is accepted", async () => {
-  const { root, dir } = await runtimeTree();
-  const result = await verifyRelocatableRuntime(dir, {
-    platform: "darwin",
-    hostPlatform: "darwin",
-    readDependencies: systemOnly,
-    run: saysVersion,
-  });
-  assert.equal(result.version, "v24.18.0");
-  await rm(root, { recursive: true, force: true });
-});
-
-test("Homebrew's node is rejected, and every borrowed library is named", async () => {
-  // The staging fallback that caused this: a package manager's node loads
-  // libnode and two dozen others from where it was installed, and the bundle
-  // carries none of them.
-  const { root, dir } = await runtimeTree();
-  const homebrewDependencies = async () => [
-    "@rpath/libnode.147.dylib",
-    "/usr/lib/libz.1.dylib",
-    "/opt/homebrew/opt/icu4c@78/lib/libicuuc.78.dylib",
-  ];
-  await assert.rejects(
-    verifyRelocatableRuntime(dir, { platform: "darwin", readDependencies: homebrewDependencies }),
-    (error) => {
-      assert.match(error.message, /@rpath\/libnode\.147\.dylib/);
-      assert.match(error.message, /libicuuc/);
-      assert.doesNotMatch(error.message, /libz/, "system libraries are not defects");
-      return true;
+test("copies the v2 engine closure and probes the copied binaries using an isolated profile", async t => {
+  const source = await fixture(t);
+  const calls = [];
+  const result = await verifyRelocatableRuntime(source, { ...windows, expectedKitVersion: kitVersion,
+    async run(binary, args, options) {
+      const cwd = options.cwd;
+      assert.notEqual(cwd, source);
+      assert.match(cwd, /officedex relocated runtime /);
+      assert.equal(await readFile(path.join(cwd, "offline-kit/modoc.js"), "utf8"), "sidecar");
+      await access(path.join(cwd, "offline-kit/compose-worker.exe"));
+      await access(options.env.OFFICECLI_HOME);
+      assert.equal(options.timeout, 10000);
+      assert.equal(options.env.USERPROFILE, options.env.OFFICECLI_HOME);
+      calls.push({ binary, args, cwd, home: options.env.OFFICECLI_HOME });
+      return { stdout: args[0] === "--version"
+        ? `OfficeSDK Core (Community) ${kitVersion} (protocol 5, offline)`
+        : "officecli version 0.2.121" };
     },
-  );
-  await rm(root, { recursive: true, force: true });
-});
-
-test("a runtime staged as a symlink is rejected before anything runs it", async () => {
-  // The symlink is why the old check passed: it still resolved to the tree it
-  // was about to be separated from. Bundling copies the file, not the tree.
-  const { root, dir, executable } = await runtimeTree();
-  const elsewhere = path.join(root, "cellar-node");
-  await writeFile(elsewhere, '#!/bin/sh\necho v26.3.1\n');
-  await chmod(elsewhere, 0o755);
-  await rm(executable);
-  await symlink(elsewhere, executable);
-
-  await assert.rejects(
-    verifyRelocatableRuntime(dir, { platform: "darwin", readDependencies: systemOnly }),
-    /symlink/,
-  );
-  await rm(root, { recursive: true, force: true });
-});
-
-test("a runtime that does not execute is rejected", async () => {
-  const { root, dir } = await runtimeTree({ mode: 0o644 });
-  const refuses = async () => {
-    const error = new Error("spawn EACCES");
-    error.stderr = "";
-    throw error;
-  };
-  await assert.rejects(
-    verifyRelocatableRuntime(dir, { platform: "darwin", hostPlatform: "darwin", readDependencies: systemOnly, run: refuses }),
-    /does not run from/,
-  );
-  await rm(root, { recursive: true, force: true });
-});
-
-test("a missing runtime is reported as missing, not as a crash", async () => {
-  const root = await mkdtemp(path.join(os.tmpdir(), "runtime-"));
-  await assert.rejects(
-    verifyRelocatableRuntime(path.join(root, "mop-runtime"), { platform: "darwin" }),
-    /no runtime executable at/,
-  );
-  await rm(root, { recursive: true, force: true });
-});
-
-test("relocate proves the runtime somewhere other than where it was staged", async () => {
-  // A runtime that only works next to its staging directory is the whole bug,
-  // so the probe has to happen after a move. This fixture reports where it ran
-  // from; that path must not be the staging directory.
-  const { root, dir } = await runtimeTree({ script: '#!/bin/sh\necho v24.18.0\n' });
-  const result = await verifyRelocatableRuntime(dir, {
-    platform: "darwin",
-    hostPlatform: "darwin",
-    relocate: true,
-    readDependencies: systemOnly,
-    run: saysVersion,
   });
-  assert.notEqual(result.provenFrom, dir);
-  assert.equal(result.version, "v24.18.0");
-  await rm(root, { recursive: true, force: true });
-});
-
-test("foreignDependencies keeps OS libraries and returns the rest", () => {
-  assert.deepEqual(
-    foreignDependencies([
-      "/usr/lib/libSystem.B.dylib",
-      "/System/Library/Frameworks/Security.framework/Versions/A/Security",
-      "@rpath/libnode.147.dylib",
-      "/opt/homebrew/opt/openssl@3/lib/libssl.3.dylib",
-      "/usr/local/lib/libfoo.dylib",
-    ]),
-    ["@rpath/libnode.147.dylib", "/opt/homebrew/opt/openssl@3/lib/libssl.3.dylib", "/usr/local/lib/libfoo.dylib"],
-  );
-});
-
-test("readMachODependencies drops otool's first line, which is the binary", async () => {
-  const run = async () => ({
-    stdout: [
-      "/path/to/node:",
-      "\t/usr/lib/libSystem.B.dylib (compatibility version 1.0.0, current version 1351.0.0)",
-      "\t@rpath/libnode.147.dylib (compatibility version 0.0.0, current version 0.0.0)",
-      "",
-    ].join("\n"),
-  });
-  assert.deepEqual(await readMachODependencies("/path/to/node", { run }), [
-    "/usr/lib/libSystem.B.dylib",
-    "@rpath/libnode.147.dylib",
+  assert.deepEqual(result, { probed: true, versions: { "offline-kit-runtime": kitVersion, officecli: "0.2.121" } });
+  const [{ cwd, home }] = calls;
+  assert.deepEqual(calls, [
+    { binary: path.join(cwd, "offline-kit/offline-kit-runtime.exe"), args: ["--version"], cwd, home },
+    { binary: path.join(cwd, "officecli/officecli.exe"), args: ["version"], cwd, home },
+    { binary: path.join(cwd, "offline-kit/compose-worker.exe"), args: [], cwd, home },
   ]);
+  await assert.rejects(access(cwd), { code: "ENOENT" });
+  await assert.rejects(access(home), { code: "ENOENT" });
 });
 
-test("a cross-built Windows runtime is checked as a file and reported as not run", async () => {
-  // A Mac cannot start node.exe. The honest result is "present, well-formed,
-  // never executed", with the reason attached, so runtime.json cannot claim a
-  // verification that did not happen.
-  const { root, dir } = await runtimeTree();
-  await rm(path.join(dir, "bin", "node"));
-  await writeFile(path.join(dir, "bin", "node.exe"), fakePortableExecutable());
-  const neverRun = async () => {
-    throw new Error("the probe must not execute a foreign binary");
-  };
-  const result = await verifyRelocatableRuntime(dir, {
-    platform: "win32",
-    arch: "x64",
-    hostPlatform: "darwin",
-    probe: false,
-    relocate: true,
-    run: neverRun,
-  });
+test("only reports file checks for a cross-build and still rejects a wrong-architecture sidecar", async t => {
+  const source = await fixture(t);
+  const options = { ...windows, hostPlatform: "darwin", run: () => assert.fail("must not execute PE here") };
+  const result = await verifyRelocatableRuntime(source, options);
   assert.equal(result.probed, false);
-  assert.equal(result.version, null);
-  assert.match(result.unverifiedReason, /cross-build/);
-  assert.match(result.unverifiedReason, /windows-smoke/);
-  assert.deepEqual(result.fileChecks, { symlink: false, regularFile: true, format: "PE32+", machine: "x86-64" });
-  await rm(root, { recursive: true, force: true });
+  assert.match(result.reason, /matching host/);
+  await writeFile(path.join(source, "offline-kit/compose-worker.exe"), fakePortableExecutable({ machine: 0xaa64 }));
+  await assert.rejects(verifyRelocatableRuntime(source, options), /compose-worker\.exe.*PE32\+ arm64/);
 });
 
-test("a cross-built Windows runtime that is not a PE32+ x86-64 image is rejected", async () => {
-  // The one thing the headers can prove, so it is enforced: an arm64 node.exe
-  // in the x64 slice would start on no customer machine.
-  const { root, dir } = await runtimeTree();
-  await rm(path.join(dir, "bin", "node"));
-  await writeFile(path.join(dir, "bin", "node.exe"), fakePortableExecutable({ machine: 0xaa64 }));
-  await assert.rejects(
-    verifyRelocatableRuntime(dir, { platform: "win32", arch: "x64", hostPlatform: "darwin", probe: false }),
-    /PE32\+ arm64; a x64 Windows package needs PE32\+ x86-64/,
-  );
-  await rm(root, { recursive: true, force: true });
+test("rejects linked payloads and a native process that cannot start", async t => {
+  const root = await fixture(t);
+  let relocated;
+  let profile;
+  await assert.rejects(verifyRelocatableRuntime(root, { ...windows, async run(binary, args, options) {
+    relocated = options.cwd;
+    profile = options.env.OFFICECLI_HOME;
+    throw new Error("missing shared library");
+  } }), /missing shared library/);
+  await assert.rejects(access(relocated), { code: "ENOENT" });
+  await assert.rejects(access(profile), { code: "ENOENT" });
+  if (process.platform !== "win32") {
+    const sidecar = path.join(root, "offline-kit/modoc.js");
+    await rm(sidecar);
+    await symlink(path.join(root, "officecli/officecli.exe"), sidecar);
+    await assert.rejects(verifyRelocatableRuntime(root, windows), /regular runtime file.*modoc\.js/);
+  }
 });
 
-test("skipping the probe is refused when this host could run the runtime", async () => {
-  // "Skip verification" must not become a flag anyone can pass to make a
-  // native build green; it is only for the case where running is impossible.
-  const { root, dir } = await runtimeTree();
-  await assert.rejects(
-    verifyRelocatableRuntime(dir, { platform: "darwin", hostPlatform: "darwin", probe: false, readDependencies: systemOnly }),
-    /refusing to skip the execution probe/,
-  );
-  await rm(root, { recursive: true, force: true });
+test("rejects a Mach-O runtime depending on unbundled libraries", async t => {
+  const root = await fixture(t, "darwin");
+  const options = { ...windows, platform: "darwin", hostPlatform: "darwin", async run(binary, args) {
+    assert.equal(binary, "/usr/bin/otool");
+    return { stdout: `${args[1]}:\n\t/opt/local/lib/libfoo.dylib (compatibility version 1.0.0, current version 1.0.0)` };
+  } };
+  await assert.rejects(verifyRelocatableRuntime(root, options), /links a library outside the package and system/);
 });
 
-test("canExecuteRuntime is decided by platform, not architecture", () => {
-  assert.equal(canExecuteRuntime("darwin", "darwin"), true);
-  assert.equal(canExecuteRuntime("win32", "darwin"), false);
-  assert.equal(canExecuteRuntime("win32", "win32"), true);
+test("recognizes a 64-bit universal Mach-O header and rejects an incomplete slice table", () => {
+  const fat = Buffer.alloc(48);
+  fat.writeUInt32BE(0xcafebabe);
+  fat.writeUInt32BE(2, 4);
+  fat.writeUInt32BE(0x01000007, 8);
+  fat.writeUInt32BE(0x0100000c, 28);
+  assert.deepEqual(machoArchitectures(fat), ["x64", "arm64"]);
+  assert.deepEqual(machoArchitectures(fat.subarray(0, 30)), []);
 });

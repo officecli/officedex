@@ -2,22 +2,25 @@ name: CI
 
 on:
   pull_request:
-    branches: [main, develop/**]
+    branches: [main, develop/**, refactor/v2-harness-electron]
   push:
-    branches: [main, develop/**]
+    branches: [main, develop/**, refactor/v2-harness-electron]
+  workflow_call:
 
 permissions:
   contents: read
 
 jobs:
   test:
-    name: Lint & Test
-    runs-on: ubuntu-latest
-    env:
-      WAILS_VERSION: v2.12.0
+    name: OfficeDex 2.0 CI
+    # Override only with a PR-safe runner that can access the locked SDK registry.
+    runs-on: ${{ vars.OFFICEDEX_CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 20
     steps:
       - name: Checkout
         uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - name: Scan the tree for secrets and internal references (gitleaks)
         # Scans the checked-out files, not the git history, with the custom
@@ -37,48 +40,24 @@ jobs:
           "${RUNNER_TEMP}/gitleaks/gitleaks" dir . \
             --config .gitleaks.toml \
             --no-banner \
-            --redact=0 \
+            --redact=100 \
             --exit-code 1
 
-      - name: Setup Go
-        uses: actions/setup-go@v6
-        with:
-          go-version-file: 'go.mod'
-          cache: true
-
-      - name: Setup Node.js
+      - name: Use Node 24
         uses: actions/setup-node@v6
         with:
-          node-version: '20'
-          cache: 'npm'
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            scripts/v2-packaging/package-lock.json
 
-      - name: Install Wails CLI
-        run: go install github.com/wailsapp/wails/v2/cmd/wails@${{ env.WAILS_VERSION }}
-
+      # The root lockfile currently requires access to the Office SDK registry.
       - name: Install npm dependencies
-        run: npm ci
+        run: |
+          npm ci
+          npm ci --prefix scripts/v2-packaging
+          npm exec -- playwright install --with-deps chromium
 
-      - name: Stub dist/ so `wails generate module` can compile main.go
-        # Mirrors release.yml: main.go has `//go:embed all:dist`; the
-        # renderer build that fills dist/ depends on the very bindings
-        # `wails generate module` produces. Drop a placeholder so the
-        # embed pattern resolves now.
-        run: mkdir -p dist && touch dist/.placeholder
-
-      - name: Generate Wails TypeScript bindings
-        run: wails generate module
-
-      - name: TypeScript lint (tsc --noEmit)
-        run: npm run lint
-
-      - name: Build and release script tests (node:test)
-        run: npm run test:scripts
-
-      - name: Renderer tests (vitest)
-        run: npx vitest run
-
-      - name: Go tests (normal build)
-        run: go test ./... -count=1
-
-      - name: Go tests (demo build)
-        run: go test -tags officedex_demo ./... -count=1
+      - name: Type, boundaries, unit, and renderer checks
+        run: bash scripts/verify-acceptance-regressions.sh --ci

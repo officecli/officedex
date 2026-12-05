@@ -63,7 +63,7 @@ export function blankOfficeFile(type) {
         ["xl/worksheets/sheet1.xml", '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData/></worksheet>', "spreadsheetml.worksheet"],
       ]);
     case "slides":
-      return readFileSync(new URL("../../../internal/pptxeditor/assets/blank.pptx", import.meta.url));
+      return readFileSync(new URL("../assets/blank.pptx", import.meta.url));
     default:
       throw new Error("Unsupported blank document type");
   }

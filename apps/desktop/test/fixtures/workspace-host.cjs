@@ -1,11 +1,45 @@
+const { lstatSync, realpathSync } = require("node:fs");
 const { createServer } = require("node:http");
+const { tmpdir } = require("node:os");
 const path = require("node:path");
 const { WebSocketServer } = require("ws");
 
 process.once("message", boot => {
   const origin = "https://workspace.officedex.local";
+  const suppliedWork = path.dirname(boot.userData);
+  const work = realpathSync(suppliedWork);
+  if (path.dirname(work) !== realpathSync(tmpdir())) throw new Error("Expected an isolated test workspace");
+  const grants = new Map();
+
+  function fixtureFile(file) {
+    if (typeof file !== "string" || !path.isAbsolute(file)) throw new Error("Invalid file path");
+    const parent = path.dirname(file);
+    if (parent !== work && parent !== suppliedWork) throw new Error("File is outside the test workspace");
+    const candidate = path.join(work, path.basename(file));
+    if (!lstatSync(candidate).isFile() || realpathSync(candidate) !== candidate) {
+      throw new Error("Expected a regular fixture file");
+    }
+    return candidate;
+  }
+
+  process.on("message", message => {
+    if (message?.type !== "desktop:file-grant" ||
+        typeof message.id !== "string" || !message.id || message.id.length > 128) return;
+    const reply = { type: "host:file-granted", id: message.id };
+    try {
+      if (message.templateFingerprint !== undefined) throw new Error("Template grants are unsupported by this fixture");
+      const file = fixtureFile(message.path);
+      const now = Date.now();
+      for (const [key, expiry] of grants) if (expiry <= now) grants.delete(key);
+      grants.set(file, now + 60_000);
+      process.send({ ...reply, path: file });
+    } catch {
+      process.send({ ...reply, error: "File is unavailable" });
+    }
+  });
+
   const fixtures = new Map();
-  fixtures.set("chat.pptx", path.join(path.dirname(boot.userData), "chat.pptx"));
+  fixtures.set("chat.pptx", path.join(work, "chat.pptx"));
   const task = { id: "drawing", conversationId: "slide-session", title: "Quarterly slides", folderId: "default",
     documentType: "pptx", status: "writing", phase: "Drawing", steps: [], messages: [], suggestion: null, question: null };
   const completed = { ...task, id: "exported", conversationId: "review-session", status: "done",
@@ -41,18 +75,29 @@ process.once("message", boot => {
       case "/v1/files/drafts":
       case "/v1/models": return send(200, []);
       case "/v1/files/import-dropped": {
+        if (req.method !== "POST") return send(405);
         const parts = [];
         for await (const part of req) parts.push(part);
-        const file = JSON.parse(Buffer.concat(parts)).path;
-        if (typeof file !== "string" || path.dirname(file) !== path.dirname(boot.userData)) return send(403);
-        const name = path.basename(file);
-        fixtures.set(name, file);
-        return send(200, record(name));
+        let file;
+        try { file = JSON.parse(Buffer.concat(parts))?.path; }
+        catch { return send(400); }
+        // Match Host: the desktop submits the canonical path from the IPC reply.
+        const expiry = grants.get(file);
+        grants.delete(file);
+        if (expiry === undefined || expiry <= Date.now()) return send(403);
+        try {
+          const canonical = fixtureFile(file);
+          const name = path.basename(canonical);
+          fixtures.set(name, canonical);
+          return send(200, record(name));
+        } catch { return send(403); }
       }
       default: {
         const match = /^\/v1\/files\/([^/]+)(?:\/(path|open))?$/.exec(req.url);
         if (!match || !fixtures.has(match[1])) return send(404);
-        return send(200, match[2] === "path" ? fixtures.get(match[1]) : record(match[1]));
+        if (match[2] !== "path") return send(200, record(match[1]));
+        try { return send(200, fixtureFile(fixtures.get(match[1]))); }
+        catch { return send(403); }
       }
     }
   });

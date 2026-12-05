@@ -8,6 +8,7 @@ const url = `http://127.0.0.1:${port}`;
 export default defineConfig({
   ...base,
   testDir: ".",
+  testIgnore: [],
   outputDir: process.env.OFFICEDEX_E2E_PLAYWRIGHT_OUTPUT ?? "../test-results/v2-audit",
   projects: [
     {
@@ -27,8 +28,8 @@ export default defineConfig({
   ],
   use: { ...base.use, baseURL: url },
   webServer: {
-    command: `pnpm exec vite --host 127.0.0.1 --port ${port} --strictPort`,
-    cwd: fileURLToPath(new URL("../apps/shell/", import.meta.url)),
+    command: `npm run dev:browser -- --port ${port} --strictPort`,
+    cwd: fileURLToPath(new URL("../", import.meta.url)),
     url,
     reuseExistingServer: false,
   },

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile, fork } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { access, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -86,10 +86,13 @@ test("stages a relocatable app that boots the Host with TypeScript stripping dis
   await Promise.all([
     pkg.main, "apps/desktop/preload.cjs", "apps/host/main.mjs",
     "apps/editor/index.html", "apps/editor/mount.mjs", "apps/editor/print.css",
-    "scripts/embedded-frame-clock.mjs", "internal/pptxeditor/assets/blank.pptx",
+    "scripts/embedded-frame-clock.mjs", "apps/host/assets/blank.pptx",
     "apps/shell/dist/officedex-logo.png", "apps/shell/dist/sdk-sheet/index.js",
     "packages/contracts/src/editor-bridge.mjs", workerPath, `vendor/ripgrep/${rg}`,
   ].map(file => access(join(app, file))));
+  const blank = await readFile(join(app, "apps/host/assets/blank.pptx"));
+  assert.equal(createHash("sha256").update(blank).digest("hex"),
+    "e71d4384c481aeb8fc7ff63cd81ba30fc31f0757dc50aed741ccf3763ff1b8a1");
   const index = await readFile(join(app, "apps/shell/dist/index.html"), "utf8");
   const entry = /src="(\.\/assets\/[^"]+\.js)"/.exec(index)?.[1];
   assert.ok(entry);
