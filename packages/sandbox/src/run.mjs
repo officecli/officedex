@@ -135,13 +135,19 @@ async function execute({ program, args, cwd, scratch, electronNode, stdin, signa
   signal?.throwIfAborted();
   const windows = process.platform === "win32";
   if (windows && stdin !== undefined) throw new Error("Script stdin is unavailable with the Windows helper");
-  const child = spawn(program, args, {
-    cwd, detached: !windows, windowsHide: true,
-    stdio: [windows || stdin !== undefined ? "pipe" : "ignore", "pipe", "pipe"],
-    env: { ...(windows ? { SystemRoot: process.env.SystemRoot, TEMP: scratch, TMP: scratch } : { PATH: "/usr/bin:/bin" }),
-      HOME: scratch, TMPDIR: scratch, LANG: "en_US.UTF-8",
-      ...(electronNode && { ELECTRON_RUN_AS_NODE: "1" }) },
-  });
+  const startError = cause => new Error("The native sandbox could not start", { cause });
+  let child;
+  try {
+    child = spawn(program, args, {
+      cwd, detached: !windows, windowsHide: true,
+      stdio: [windows || stdin !== undefined ? "pipe" : "ignore", "pipe", "pipe"],
+      env: { ...(windows ? { SystemRoot: process.env.SystemRoot, TEMP: scratch, TMP: scratch } : { PATH: "/usr/bin:/bin" }),
+        HOME: scratch, TMPDIR: scratch, LANG: "en_US.UTF-8",
+        ...(electronNode && { ELECTRON_RUN_AS_NODE: "1" }) },
+    });
+  } catch (error) {
+    throw startError(error);
+  }
   let interrupted;
   let stopped = false;
   function reap() {
@@ -153,9 +159,14 @@ async function execute({ program, args, cwd, scratch, electronNode, stdin, signa
   function stop(reason) {
     if (interrupted) return;
     interrupted = reason;
-    if (windows) child.stdin.end();
+    if (windows) child.stdin?.end();
     else reap();
   }
+  const completion = new Promise((resolve, reject) => {
+    child.once("error", error => reject(startError(error)));
+    child.once("exit", reap);
+    child.once("close", (...status) => resolve(status));
+  });
   const abort = () => stop("cancelled");
   const timer = setTimeout(() => stop("timeout"), timeoutMs);
   const result = { stdout: [], stderr: [] };
@@ -165,11 +176,11 @@ async function execute({ program, args, cwd, scratch, electronNode, stdin, signa
     if (chunk.length > remaining) stop("output-limit");
     remaining = Math.max(0, remaining - chunk.length);
   }
-  child.stdout.on("data", chunk => collect("stdout", chunk));
+  child.stdout?.on("data", chunk => collect("stdout", chunk));
   // Electron checks the parent's audit token during Node startup. Ignore only
   // its known first-line diagnostic so the script gets the full output budget.
   let startup = electronNode ? Buffer.alloc(0) : undefined;
-  child.stderr.on("data", chunk => {
+  child.stderr?.on("data", chunk => {
     if (!startup) return collect("stderr", chunk);
     const end = chunk.indexOf(10) + 1;
     const size = end || chunk.length;
@@ -184,21 +195,15 @@ async function execute({ program, args, cwd, scratch, electronNode, stdin, signa
     startup = undefined;
     if (end < chunk.length) collect("stderr", chunk.subarray(end));
   });
-  child.stderr.on("end", () => {
+  child.stderr?.on("end", () => {
     if (startup?.length) collect("stderr", startup);
   });
   child.stdin?.on("error", () => {});
-  if (stdin !== undefined) child.stdin.end(stdin);
+  if (stdin !== undefined) child.stdin?.end(stdin);
   signal?.addEventListener("abort", abort, { once: true });
   if (signal?.aborted) abort();
-  let spawnError;
   try {
-    const [code, exitSignal] = await new Promise(resolve => {
-      child.once("error", error => { spawnError = error; });
-      child.once("exit", reap);
-      child.once("close", (...status) => resolve(status));
-    });
-    if (spawnError) throw new Error("The native sandbox could not start", { cause: spawnError });
+    const [code, exitSignal] = await completion;
     const stdout = decodeOutput(result.stdout, maxOutputBytes);
     const stderr = decodeOutput(result.stderr, maxOutputBytes - stdout.size);
     if (!interrupted && (stdout.clipped || stderr.clipped)) interrupted = "output-limit";

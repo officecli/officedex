@@ -36,7 +36,7 @@ test("the model can select only one known interpreter and bounded inline source"
   assert.deepEqual(definition.parameters.properties.runtime.enum, ["shell", "node", "python"]);
   assert.equal(definition.parameters.additionalProperties, false);
   const valid = call("node", "console.log(1)");
-  const extraKeys = ["command", "args", "root", "cwd", "executable", "exception", "network", "timeoutMs", "mode"];
+  const extraKeys = ["command", "args", "root", "cwd", "executable", "inputFile", "exception", "network", "timeoutMs", "mode"];
   for (const key of extraKeys) {
     await assert.rejects(tools.prepare({ ...valid, args: { ...valid.args, [key]: "unexpected" } }), /Invalid arguments/);
   }
@@ -112,6 +112,9 @@ if (process.platform !== "darwin") {
     const action = await tools.prepare(request);
     assert.ok(Object.isFrozen(action.escalation.details));
     assert.ok(action.escalation.details.some(item => item.label === "Script source" && item.value === JSON.stringify(request.args.script)));
+    assert.ok(action.escalation.details.some(item => item.label === "Project folder" && item.value === grant.root));
+    assert.match(action.escalation.details.find(item => item.label === "Project access").value, /Read and write.*exclusions and write protections/);
+    assert.match(action.escalation.details.find(item => item.label === "Runtime files").value, /Read-only access to "\/bin".*system files/);
     assert.ok(action.escalation.details.some(item => item.label === "Allow writing" && item.value === output));
     const recreated = await createScriptTools({ grant, exception }).prepare(request);
     assert.equal(recreated.escalation.identity, action.escalation.identity);
@@ -131,6 +134,43 @@ if (process.platform !== "darwin") {
     await assert.rejects(tools.execute(otherCall), /Explicit approval/);
     await assert.rejects(createScriptTools({ grant, exception: { readPaths: [excluded] } }).prepare(request), /project file protections/);
     await assert.rejects(createScriptTools({ grant, exception: { writePaths: [protectedFile] } }).prepare(request), /project file protections/);
+  });
+
+  test("the trusted attachment binding preserves the 8192-byte source limit in each runtime", async t => {
+    const { grant, external } = await project(t);
+    const inputFile = join(external, "selected's input.txt");
+    await writeFile(inputFile, "selected");
+    const exception = { readPaths: [inputFile] };
+    assert.throws(() => createScriptTools({ grant, inputFile, exception: { network: true } }), /must match a scoped file/);
+    const tools = createScriptTools({ grant, exception, inputFile });
+    for (const [runtime, script] of [
+      ["shell", 'cat "$OFFICEDEX_INPUT_FILE"\n#'],
+      ["node", 'process.stdout.write(require("node:fs").readFileSync(OFFICEDEX_INPUT_FILE));\n//'],
+      ["python", 'from pathlib import Path\nprint(Path(OFFICEDEX_INPUT_FILE).read_text(), end="")\n#'],
+    ]) {
+      const source = script + "\u4e2d" + "x".repeat(8192 - Buffer.byteLength(script) - 3);
+      assert.equal(Buffer.byteLength(source), 8192);
+      await assert.rejects(tools.prepare(call(runtime, source + "x")), /Invalid arguments/);
+      const action = await tools.prepare(call(runtime, source));
+      assert.equal(action.escalation.details.find(item => item.label === "Script source").value, JSON.stringify(source));
+      assert.match(action.escalation.details.find(item => item.label === "Input file binding").value, /OFFICEDEX_INPUT_FILE/);
+      const result = await tools.execute(action, { approved: true });
+      assert.equal(result.failed, false, receipt(result).stderr);
+      assert.equal(receipt(result).stdout, "selected");
+    }
+  });
+
+  test("an attachment approval whose serialized details exceed the cap fails closed", async t => {
+    const { grant, external } = await project(t);
+    const folder = join(external, "\u4e2d".repeat(72), "\u4e2d".repeat(72));
+    await mkdir(folder, { recursive: true });
+    const inputFile = join(folder, "input.txt");
+    const paths = Array.from({ length: 16 }, (_, i) => join(folder, `output-${i}.txt`));
+    await writeFile(inputFile, "selected");
+    const tools = createScriptTools({ grant, inputFile, exception: { readPaths: [inputFile], writePaths: paths },
+      run: () => assert.fail("Unreviewable source cannot reach the runner") });
+    const source = "#" + "\u0001".repeat(8191);
+    await assert.rejects(tools.prepare(call("shell", source)), /too large to review/);
   });
 
   test("outbound connections require explicit one-shot approval and preserve project protections", async t => {
@@ -163,7 +203,9 @@ if (process.platform !== "darwin") {
     assert.equal((await ordinary.execute(plain)).failed, true);
     const tools = createScriptTools({ grant, exception: { network: true } });
     const action = await tools.prepare(request);
-    assert.equal(action.escalation.text, "Allow this script to make outbound network connections once?");
+    assert.match(action.escalation.text, /project write access.*outbound network connections once/);
+    assert.match(action.escalation.details.find(detail => detail.label === "Project access").value, /Read and write/);
+    assert.match(action.escalation.details.find(detail => detail.label === "Runtime files").value, /Read-only access/);
     assert.deepEqual(action.escalation.details.find(detail => detail.label === "Outbound network"), {
       label: "Outbound network", value: "Any reachable destination for this run. The script can send data it can read.",
     });
@@ -189,7 +231,7 @@ if (process.platform !== "darwin") {
     const both = await createScriptTools({ grant, exception: { ...exception, network: true } }).prepare(request);
     assert.equal(noNetwork.escalation.identity, fileOnly.escalation.identity);
     assert.notEqual(both.escalation.identity, fileOnly.escalation.identity);
-    assert.equal(both.escalation.text, "Allow this script to make outbound network connections and access the listed files once?");
+    assert.match(both.escalation.text, /project write access.*outbound network connections and access the listed files once/);
     assert.ok(both.escalation.details.some(detail => detail.label === "Allow writing" && detail.value === path));
     for (const network of [true, false]) {
       const tools = createScriptTools({ grant, exception: { ...exception, network }, run: options => runSandbox({

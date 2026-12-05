@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
+import childProcess from "node:child_process";
 import { chmod, copyFile, lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { randomUUID } from "node:crypto";
-import { once } from "node:events";
+import { EventEmitter, once } from "node:events";
 import { createServer } from "node:net";
 import { invocation, runSandbox } from "../src/run.mjs";
 import { seatbeltArgs } from "../src/seatbelt.mjs";
@@ -46,6 +48,37 @@ test("Windows policies preserve argv and require the packaged native runner", ()
 });
 
 if (process.platform === "darwin") {
+  test("native spawn errors reject promptly and clean up scratch without a fallback", { timeout: 2000 }, async t => {
+    const workspace = await mkdtemp(join(tmpdir(), "officedex-launch-failure-"));
+    t.after(() => rm(workspace, { recursive: true, force: true }));
+    const launchError = Object.assign(new Error("native launcher unavailable"), { code: "ENOENT" });
+    for (const synchronous of [true, false]) {
+      let scratch;
+      const launch = t.mock.method(childProcess, "spawn", (program, _args, options) => {
+        assert.equal(program, "/usr/bin/sandbox-exec");
+        scratch = options.env.TMPDIR;
+        if (synchronous) throw launchError;
+        const child = Object.assign(new EventEmitter(), { stdin: null, stdout: null, stderr: null });
+        queueMicrotask(() => child.emit("error", launchError));
+        return child;
+      });
+      syncBuiltinESMExports();
+      try {
+        await assert.rejects(runSandbox({ workspace, runtime: "/bin", command: "/bin/sh", stdin: "echo test",
+          onEscalation: () => assert.fail("A launch failure cannot request escalation") }), {
+          message: "The native sandbox could not start",
+          cause: launchError,
+        });
+        assert.equal(launch.mock.callCount(), 1);
+        assert.ok(scratch);
+        await assert.rejects(lstat(scratch), { code: "ENOENT" });
+      } finally {
+        launch.mock.restore();
+        syncBuiltinESMExports();
+      }
+    }
+  });
+
   async function assertGone(pid) {
     assert.ok(pid > 1);
     for (let attempt = 0; attempt < 40; attempt++) {

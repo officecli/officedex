@@ -14,23 +14,6 @@ export function isScriptReview({ kind, question }) {
     question.options.some(option => option.id.startsWith(scriptApprovalPrefix)));
 }
 
-function withInputFile({ runtime, script }, file) {
-  if (typeof script !== "string" || !script.trim() || !script.isWellFormed() || script.includes("\0")) {
-    throw new Error("Expected inline script source.");
-  }
-  switch (runtime) {
-    case "shell":
-      return `readonly OFFICEDEX_INPUT_FILE='${file.replaceAll("'", "'\\''")}'\n${script}`;
-    case "node":
-      return `globalThis.OFFICEDEX_INPUT_FILE = ${JSON.stringify(file)};\n${script}`;
-    case "python":
-      return `exec(compile(${JSON.stringify(script)}, "<officedex-script>", "exec"), ` +
-        `{"__name__": "__main__", "OFFICEDEX_INPUT_FILE": ${JSON.stringify(file)}})\n`;
-    default:
-      throw new Error("Unknown script runtime.");
-  }
-}
-
 function sourceForReview(source) {
   return JSON.stringify(source).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, character =>
     `\\u{${character.codePointAt(0).toString(16)}}`);
@@ -89,7 +72,7 @@ export function createAgentScripts({ resolveFsGrant, resolveScriptFile, scriptTo
       selected = attachedFile(fileId, turn);
       if (!selected) throw new Error("Attach the external project file to this message.");
       exception = access === "write" ? { writePaths: [selected.path] } : { readPaths: [selected.path] };
-      request = { ...call, name: normalTool, args: { ...args, script: withInputFile(args, selected.path) } };
+      request = { ...call, name: normalTool, args };
     } else if (call.name === networkTool) {
       exception = { network: true };
       request = { ...call, name: normalTool };
@@ -101,7 +84,7 @@ export function createAgentScripts({ resolveFsGrant, resolveScriptFile, scriptTo
           (selected && attachedFile(selected.id, turn)?.path !== selected.path)) throw new Error(changed);
     }
     validateGrant();
-    const tools = await createScriptTools({ grant, exception });
+    const tools = await createScriptTools({ grant, exception, inputFile: selected?.path });
     const action = await tools.prepare(request, { signal: context.signal });
     if (exception && !action.escalation) throw new Error("Explicit approval is required for this script action.");
     validateGrant();
@@ -128,7 +111,7 @@ export function createAgentScripts({ resolveFsGrant, resolveScriptFile, scriptTo
     if (typeof identity !== "string" || !identity || typeof text !== "string" || !text ||
         !Array.isArray(details) || details.length === 0 ||
         details.some(item => typeof item?.label !== "string" || typeof item?.value !== "string") ||
-        JSON.stringify([text, details]).length > 64_000) {
+        Buffer.byteLength(JSON.stringify([text, details])) > 64_000) {
       throw new Error("The script action cannot be reviewed.");
     }
     const binding = JSON.stringify([sessionId, turnId, stepId, gateId, folderId, snapshot, call, kind, identity, text, details]);

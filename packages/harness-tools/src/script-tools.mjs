@@ -148,11 +148,26 @@ function reviewValue(value, quote = false) {
   });
 }
 
+function withInputFile(runtime, script, file) {
+  switch (runtime) {
+    case "shell":
+      return `readonly OFFICEDEX_INPUT_FILE='${file.replaceAll("'", "'\\''")}'\n${script}`;
+    case "node":
+      return `globalThis.OFFICEDEX_INPUT_FILE = ${JSON.stringify(file)};\n${script}`;
+    case "python":
+      return `exec(compile(${JSON.stringify(script)}, "<officedex-script>", "exec"), ` +
+        `{"__name__": "__main__", "OFFICEDEX_INPUT_FILE": ${JSON.stringify(file)}})\n`;
+    default:
+      throw new Error("Unknown script runtime.");
+  }
+}
+
 /**
  * The Host supplies the project grant and any optional one-invocation exception.
+ * An attached input file comes from the Host and must be one of the scoped paths.
  * It owns the durable approval gate and calls execute with the matching decision.
  */
-export function createScriptTools({ grant, exception, run = runSandbox }) {
+export function createScriptTools({ grant, exception, inputFile, run = runSandbox }) {
   if (!grant || typeof grant.rootIdentity !== "string" || !grant.rootIdentity) {
     throw new Error("A project grant is required for script execution.");
   }
@@ -176,6 +191,11 @@ export function createScriptTools({ grant, exception, run = runSandbox }) {
     if (!network && !readPaths.length && !writePaths.length) throw new Error("The script exception is empty.");
     scoped = Object.freeze({ readPaths, writePaths, network });
   }
+  if (inputFile !== undefined &&
+      (inputFile !== absolutePath(inputFile) ||
+        !(scoped?.readPaths.includes(inputFile) || scoped?.writePaths.includes(inputFile)))) {
+    throw new Error("The attached input file must match a scoped file path.");
+  }
   const prepared = new WeakMap();
 
   return {
@@ -192,7 +212,8 @@ export function createScriptTools({ grant, exception, run = runSandbox }) {
       const { callId } = call;
       const { runtime, script } = args;
       const selected = await trustedRuntime(runtime);
-      const options = Object.freeze({ ...selected.options, ...limits, grant: project, mode: "workspace-write", stdin: script,
+      const stdin = inputFile === undefined ? script : withInputFile(runtime, script, inputFile);
+      const options = Object.freeze({ ...selected.options, ...limits, grant: project, mode: "workspace-write", stdin,
         ...(scoped && { exception: scoped }) });
       const invocation = scoped && await reviewInvocation(options);
       const key = invocation && invocationKey(invocation);
@@ -204,18 +225,21 @@ export function createScriptTools({ grant, exception, run = runSandbox }) {
           : "access the listed files";
         const details = [
           { label: "Project folder", value: reviewValue(project.root) },
+          { label: "Project access", value: "Read and write files in the project and this run's temporary folder. Project exclusions and write protections still apply." },
           { label: "Runtime", value: runtime },
+          { label: "Runtime files", value: `Read-only access to ${reviewValue(selected.options.runtime, true)}, plus sandbox-permitted system files and helpers.` },
           ...(scoped.network ? [{
             label: "Outbound network", value: "Any reachable destination for this run. The script can send data it can read.",
           }] : []),
           ...scoped.readPaths.map(path => ({ label: "Allow reading", value: reviewValue(path) })),
           ...scoped.writePaths.map(path => ({ label: "Allow writing", value: reviewValue(path) })),
+          ...(inputFile === undefined ? [] : [{ label: "Input file binding", value: `OFFICEDEX_INPUT_FILE points to ${reviewValue(inputFile, true)}.` }]),
           { label: "Script source", value: reviewValue(script, true) },
         ];
-        if (JSON.stringify(details).length > 63_000) throw new Error("The script invocation is too large to review.");
+        if (Buffer.byteLength(JSON.stringify(details)) > 63_000) throw new Error("The script invocation is too large to review.");
         escalation = Object.freeze({
           identity: sha256(JSON.stringify([callId, key, selected.fingerprint])),
-          text: `Allow this script to ${scope} once?`,
+          text: `Run this script with project write access and allow it to ${scope} once?`,
           details: Object.freeze(details.map(detail => Object.freeze(detail))),
         });
       }

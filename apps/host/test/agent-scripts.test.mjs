@@ -261,11 +261,9 @@ if (process.platform === "darwin") {
     const restrictedResult = JSON.parse((await host.wait(restricted, "tool.result")).text);
     assert.equal(restrictedResult.stdout, "");
     assert.match(restrictedResult.stderr, /denied|permitted/i);
-    const scoped = { ...call, name: "script_run_with_file", args: {
-      runtime: "shell",
-      script: `${read('"$OFFICEDEX_INPUT_FILE"')}\nif ${read('"../../../Sibling.png"')}; then exit 3; fi`,
-      fileId: external.id,
-    } };
+    const scopedSource = `${read('"$OFFICEDEX_INPUT_FILE"')}\nif ${read('"../../../Sibling.png"')}; then exit 3; fi\n#`.padEnd(8192, "x");
+    const scoped = { ...call, name: "script_run_with_file",
+      args: { runtime: "shell", script: scopedSource, fileId: external.id } };
     const denied = await host.begin("Use an unattached file", [scoped]);
     assert.equal((await host.wait(denied, "turn.end")).outcome, "failed");
     assert.ok(!host.events(denied).some(event => event.type === "gate.requested" || event.type === "tool.call"));
@@ -279,6 +277,11 @@ if (process.platform === "darwin") {
     assert.ok(modelRequest.messages[0].content.includes(external.id));
     assert.deepEqual(gate.question.details.filter(item => item.label === "Allow reading"),
       [{ label: "Allow reading", value: host.external }]);
+    const details = Object.fromEntries(gate.question.details.map(({ label, value }) => [label, value]));
+    assert.equal(details["Project folder"], host.project.path);
+    assert.match(details["Project access"], /Read and write.*exclusions and write protections/);
+    assert.match(details["Runtime files"], /Read-only access to "\/bin".*system files/);
+    assert.equal(details["Script source"], JSON.stringify(scopedSource));
     assert.ok(!host.events(id).some(event => event.type === "tool.call"));
     await host.restart();
     await host.answer(id, gate);
