@@ -127,6 +127,26 @@ test("normal Host sessions read, list, search and approve writes through their p
   assert.equal(await readFile(path.join(alpha.path, "result.txt"), "utf8"), "report");
 });
 
+test("copy-only filesystem requests can create a copy but cannot overwrite the original", { timeout: 10_000 }, async t => {
+  const host = await fixture(t);
+  const original = path.join(host.alpha.path, "original.txt");
+  await writeFile(original, "original");
+  const denied = await host.begin(host.alpha.id, "Save a modified copy and preserve the original", "fs_write", {
+    path: "original.txt", content: "replacement", overwrite: true,
+  });
+  assert.equal((await host.event(denied, "turn.end")).outcome, "failed");
+  assert.ok(!host.events(denied).some(event => event.type === "gate.requested" || event.type === "tool.call"));
+  assert.equal(await readFile(original, "utf8"), "original");
+
+  const safe = await host.begin(host.alpha.id, "Save only a copy and preserve the original", "fs_write", {
+    path: "copy.txt", content: "copy",
+  });
+  await host.answer(safe, await host.event(safe, "gate.requested"));
+  assert.equal((await host.event(safe, "turn.end")).outcome, "completed");
+  assert.equal(await readFile(path.join(host.alpha.path, "copy.txt"), "utf8"), "copy");
+  assert.equal(await readFile(original, "utf8"), "original");
+});
+
 test("project FS grants isolate sibling, indexed, external and internal paths", { timeout: 10_000 }, async t => {
   const host = await fixture(t);
   const { alpha, beta, workspace } = host;

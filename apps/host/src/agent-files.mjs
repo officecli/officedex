@@ -10,6 +10,13 @@ const managedOfficeExtensions = new Set([".docx", ".xlsx", ".pptx"]);
 export function createAgentFiles({ resolveFsGrant, fsToolDefinitions, createFsTools }) {
   const writeParameters = fsToolDefinitions.find(({ name }) => name === writeTool).parameters;
 
+  function checkWriteIntent(input, args) {
+    const { readOnly, copyOnly } = editPolicy(input?.text ?? "", "review");
+    if (readOnly || (copyOnly && args?.overwrite === true)) {
+      throw new Error("This request does not permit changes to the original file.");
+    }
+  }
+
   function grantFor(folderId) {
     try {
       return resolveFsGrant(folderId);
@@ -45,7 +52,7 @@ export function createAgentFiles({ resolveFsGrant, fsToolDefinitions, createFsTo
       const grant = grantFor(folderId);
       if (!grant) throw new Error(unavailable);
       if (call.name !== writeTool) return;
-      if (editPolicy(input?.text ?? "", "review").readOnly) throw new Error("This request does not permit file changes.");
+      checkWriteIntent(input, call.args);
       const args = call.args;
       if (!args || Object.keys(args).some(key => !Object.hasOwn(writeParameters.properties, key)) ||
           typeof args.content !== "string" || !args.content.isWellFormed() ||
@@ -82,10 +89,11 @@ export function createAgentFiles({ resolveFsGrant, fsToolDefinitions, createFsTo
         },
       };
     },
-    async execute(call, { folderId, events }, context) {
+    async execute(call, { input, folderId, events }, context) {
       const grant = grantFor(folderId);
       if (!grant) throw new Error(unavailable);
       if (call.name === writeTool) {
+        checkWriteIntent(input, call.args);
         checkApproval(events, context.turnId, call, approvalId(call, folderId, grant), true);
       }
       const tools = await createFsTools(grant);

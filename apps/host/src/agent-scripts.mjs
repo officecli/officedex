@@ -1,0 +1,173 @@
+import { createHash } from "node:crypto";
+import { editPolicy } from "../../../packages/harness-core/src/edit-policy.ts";
+
+const unavailable = "Script tools are unavailable for this project.";
+const changed = "The script action or its project permissions changed. Request a new review.";
+const rejectOption = "reject";
+const normalTool = "script_run";
+const fileTool = "script_run_with_file";
+const networkTool = "script_run_with_network";
+const scriptApprovalPrefix = "run-script-once-";
+
+export function isScriptReview({ kind, question }) {
+  return kind === "sandbox_escalation" || (kind === "edit_review" &&
+    question.options.some(option => option.id.startsWith(scriptApprovalPrefix)));
+}
+
+function withInputFile({ runtime, script }, file) {
+  if (typeof script !== "string" || !script.trim() || !script.isWellFormed() || script.includes("\0")) {
+    throw new Error("Expected inline script source.");
+  }
+  switch (runtime) {
+    case "shell":
+      return `readonly OFFICEDEX_INPUT_FILE='${file.replaceAll("'", "'\\''")}'\n${script}`;
+    case "node":
+      return `globalThis.OFFICEDEX_INPUT_FILE = ${JSON.stringify(file)};\n${script}`;
+    case "python":
+      return `exec(compile(${JSON.stringify(script)}, "<officedex-script>", "exec"), ` +
+        `{"__name__": "__main__", "OFFICEDEX_INPUT_FILE": ${JSON.stringify(file)}})\n`;
+    default:
+      throw new Error("Unknown script runtime.");
+  }
+}
+
+function sourceForReview(source) {
+  return JSON.stringify(source).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, character =>
+    `\\u{${character.codePointAt(0).toString(16)}}`);
+}
+
+export function createAgentScripts({ resolveFsGrant, resolveScriptFile, scriptToolDefinitions, createScriptTools }) {
+  const base = scriptToolDefinitions.find(({ name }) => name === normalTool);
+  const networkDefinition = {
+    ...base, name: networkTool,
+    description: "Request one reviewed execution with outbound network access for a project data operation.",
+  };
+  const scopedDefinition = resolveScriptFile && {
+    name: fileTool, description: "Request access to one attached external project file for this script. " +
+      "Use OFFICEDEX_INPUT_FILE (a shell variable, Node global, or Python global).",
+    parameters: {
+      ...base.parameters,
+      properties: { ...base.parameters.properties, fileId: { type: "string", description: "The attached external file ID." },
+        access: { type: "string", enum: ["read", "write"], description: "Defaults to read. Use write only to change the selected file." } },
+      required: [...base.parameters.required, "fileId"],
+    },
+  };
+  const attachmentIds = input => new Set((input?.attachments ?? []).map(({ fileId }) => fileId));
+  function attachedFile(id, turn) {
+    if (!resolveScriptFile || !attachmentIds(turn.input).has(id)) return;
+    try {
+      return resolveScriptFile(id, turn.folderId);
+    } catch (error) {
+      if ([400, 403, 404].includes(error.status) || ["ENOENT", "ENOTDIR"].includes(error.code)) return;
+      throw error;
+    }
+  }
+
+  function grantFor(folderId) {
+    try {
+      return resolveFsGrant(folderId);
+    } catch (error) {
+      if ([400, 403, 404].includes(error.status) || ["ENOENT", "ENOTDIR"].includes(error.code)) return;
+      throw error;
+    }
+  }
+
+  function canRun(input) {
+    const { readOnly, copyOnly } = editPolicy(input?.text ?? "", "review");
+    return !readOnly && !copyOnly;
+  }
+
+  async function prepare(call, turn, context) {
+    const grant = canRun(turn.input) && grantFor(turn.folderId);
+    if (!grant) throw new Error(unavailable);
+    let exception;
+    let request = call;
+    let selected;
+    if (call.name === fileTool) {
+      const { fileId, access = "read", ...args } = call.args ?? {};
+      if (!["read", "write"].includes(access)) throw new Error("Unknown file access.");
+      selected = attachedFile(fileId, turn);
+      if (!selected) throw new Error("Attach the external project file to this message.");
+      exception = access === "write" ? { writePaths: [selected.path] } : { readPaths: [selected.path] };
+      request = { ...call, name: normalTool, args: { ...args, script: withInputFile(args, selected.path) } };
+    } else if (call.name === networkTool) {
+      exception = { network: true };
+      request = { ...call, name: normalTool };
+    }
+    const snapshot = JSON.stringify(grant);
+    function validateGrant() {
+      context.signal.throwIfAborted();
+      if (JSON.stringify(grantFor(turn.folderId)) !== snapshot ||
+          (selected && attachedFile(selected.id, turn)?.path !== selected.path)) throw new Error(changed);
+    }
+    validateGrant();
+    const tools = await createScriptTools({ grant, exception });
+    const action = await tools.prepare(request, { signal: context.signal });
+    if (exception && !action.escalation) throw new Error("Explicit approval is required for this script action.");
+    validateGrant();
+    return { action, tools, snapshot, validateGrant };
+  }
+
+  function reviewBinding(call, turn, context, action, snapshot) {
+    const { sessionId, turnId, stepId } = context;
+    const { events, folderId } = turn;
+    const reply = events.findLast(event => event.type === "assistant.message" && event.payload.turnId === turnId);
+    const index = reply?.payload.calls?.findIndex(item => item.callId === call.callId);
+    if (index === undefined || index < 0) throw new Error("Cannot locate the script action under review.");
+    const gateId = `${turnId}:${reply.seq}:${index}`;
+    const requested = events.find(event => event.type === "gate.requested" && event.payload.gateId === gateId)?.payload;
+    const resolved = events.find(event => event.type === "gate.resolved" && event.payload.gateId === gateId)?.payload;
+    const kind = action.escalation ? "sandbox_escalation" : "edit_review";
+    const review = action.escalation ?? {
+      identity: "workspace-write",
+      text: "Run this script with write access to the project?",
+      details: [{ label: "Runtime", value: call.args.runtime },
+        { label: "Script source", value: sourceForReview(call.args.script) }],
+    };
+    const { text, details, identity } = review;
+    if (typeof identity !== "string" || !identity || typeof text !== "string" || !text ||
+        !Array.isArray(details) || details.length === 0 ||
+        details.some(item => typeof item?.label !== "string" || typeof item?.value !== "string") ||
+        JSON.stringify([text, details]).length > 64_000) {
+      throw new Error("The script action cannot be reviewed.");
+    }
+    const binding = JSON.stringify([sessionId, turnId, stepId, gateId, folderId, snapshot, call, kind, identity, text, details]);
+    const approveOption = `${scriptApprovalPrefix}${createHash("sha256").update(binding).digest("hex")}`;
+    if (requested && (requested.kind !== kind || requested.turnId !== turnId ||
+        !requested.question.options.some(option => option.id === approveOption))) {
+      throw new Error(changed);
+    }
+    return { kind, approveOption, text, details,
+      authorized: !!requested && resolved?.turnId === turnId && resolved?.optionId === approveOption };
+  }
+
+  return {
+    names: [...scriptToolDefinitions.map(({ name }) => name), networkTool, ...(scopedDefinition ? [fileTool] : [])],
+    available(turn) {
+      if (!canRun(turn.input) || !grantFor(turn.folderId)) return { definitions: [], files: [] };
+      const files = scopedDefinition ? [...attachmentIds(turn.input)].map(id => attachedFile(id, turn)).filter(Boolean) : [];
+      return {
+        definitions: [...scriptToolDefinitions, networkDefinition, ...(files.length ? [scopedDefinition] : [])],
+        files: files.map(({ id, name }) => ({ id, name })),
+      };
+    },
+    async review(call, turn, context) {
+      const { action, snapshot } = await prepare(call, turn, context);
+      const { kind, approveOption, text, details } = reviewBinding(call, turn, context, action, snapshot);
+      return {
+        kind, approveOption,
+        question: {
+          id: "", text, details, allowFreeform: false,
+          options: [{ id: approveOption, label: "Allow once" }, { id: rejectOption, label: "Reject" }],
+        },
+      };
+    },
+    async execute(call, turn, context) {
+      const { action, tools, snapshot, validateGrant } = await prepare(call, turn, context);
+      const binding = reviewBinding(call, turn, context, action, snapshot);
+      if (!binding.authorized) throw new Error("Explicit approval is required for this script action.");
+      validateGrant();
+      return tools.execute(action, { ...context, approved: true, validateGrant });
+    },
+  };
+}

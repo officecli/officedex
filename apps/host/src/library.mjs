@@ -352,6 +352,15 @@ export function createLibrary(root, { authorizeSource = () => false, pickSource 
     };
   }
 
+  function resolveScriptFile(id, folderId) {
+    const row = file(id);
+    if (!row.external || row.folder_id !== folderId) return;
+    const target = indexedPath(row);
+    const relative = path.relative(dataRoot, target);
+    if (!outsideDirectory(relative)) return;
+    return { id: row.id, name: row.name, path: target };
+  }
+
   function availablePath(validate) {
     try { return validate(); }
     catch (error) {
@@ -602,6 +611,7 @@ export function createLibrary(root, { authorizeSource = () => false, pickSource 
     close() { db.close(); },
     stageGeneration,
     resolveFsGrant,
+    resolveScriptFile,
     async route({ method, pathname, body, searchParams }) {
       const drafts = /^\/v1\/files\/drafts(?:\/([^/]+)\/restore)?\/?$/.exec(pathname);
       const fileAction = /^\/v1\/files\/([^/]+)\/(path|open|duplicate)\/?$/.exec(pathname);

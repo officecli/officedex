@@ -1,0 +1,308 @@
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import { lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { runSandbox } from "../../sandbox/src/run.mjs";
+import { createScriptTools, scriptToolDefinitions } from "../src/script-tools.mjs";
+
+const call = (runtime, script, callId = "call-1") => ({ name: "script_run", callId, args: { runtime, script } });
+const receipt = result => JSON.parse(result.text);
+
+async function project(t) {
+  const base = await realpath(tmpdir());
+  const root = await mkdtemp(join(base, "officedex-script-project-"));
+  const external = await mkdtemp(join(base, "officedex-script-input-"));
+  t.after(() => Promise.all([root, external].map(path => rm(path, { recursive: true, force: true }))));
+  const stat = await lstat(root, { bigint: true });
+  const excluded = join(root, "excluded.txt");
+  const protectedFile = join(root, "protected.txt");
+  const grant = {
+    root, rootIdentity: `${stat.dev}:${stat.ino}:${stat.birthtimeNs}`,
+    excludedPaths: [excluded], protectedPaths: [protectedFile],
+  };
+  return { grant, root, external, excluded, protectedFile };
+}
+
+test("the model can select only one known interpreter and bounded inline source", async t => {
+  const { grant } = await project(t);
+  const tools = createScriptTools({ grant, run: () => assert.fail("Invalid calls cannot reach the runner") });
+  const [definition] = scriptToolDefinitions;
+  assert.equal(scriptToolDefinitions.length, 1);
+  assert.equal(definition.name, "script_run");
+  assert.deepEqual(definition.parameters.required, ["runtime", "script"]);
+  assert.deepEqual(definition.parameters.properties.runtime.enum, ["shell", "node", "python"]);
+  assert.equal(definition.parameters.additionalProperties, false);
+  const valid = call("node", "console.log(1)");
+  const extraKeys = ["command", "args", "root", "cwd", "executable", "exception", "network", "timeoutMs", "mode"];
+  for (const key of extraKeys) {
+    await assert.rejects(tools.prepare({ ...valid, args: { ...valid.args, [key]: "unexpected" } }), /Invalid arguments/);
+  }
+  for (const request of [
+    call("/usr/bin/python3", "print(1)"), call("node", " "), call("node", "\0"),
+    call("node", "\uD800"), call("node", "a".repeat(8193)), call("node", "\u4e2d".repeat(2731)),
+    { ...valid, args: ["node", "console.log(1)"] }, { ...valid, callId: "" },
+    { ...valid, name: "script_publish" },
+  ]) await assert.rejects(tools.prepare(request), /Invalid arguments/);
+  for (const network of ["true", 1, null]) {
+    assert.throws(() => createScriptTools({ grant, exception: { network } }), /Invalid trusted script exception/);
+  }
+  assert.throws(() => createScriptTools({ grant, exception: { network: false } }), /exception is empty/);
+  assert.throws(() => createScriptTools({ grant, exception: Object.create({ network: true }) }), /exception is empty/);
+  assert.throws(() => createScriptTools({ grant, exception: { writePaths: ["output.txt"] } }), /Invalid trusted script path/);
+});
+
+if (process.platform !== "darwin") {
+  test("a platform without project sandbox support fails closed", async t => {
+    const { grant } = await project(t);
+    const tools = createScriptTools({ grant, run: () => assert.fail("No fallback interpreter") });
+    await assert.rejects(tools.prepare(call("shell", "echo value")), /sandbox is unavailable/);
+  });
+} else {
+  test("real Shell, Node 24 and Python sandbox process project data", async t => {
+    const { grant, root, excluded, protectedFile } = await project(t);
+    await Promise.all([
+      writeFile(join(root, "input.txt"), "8\n"), writeFile(excluded, "private fixture"),
+      writeFile(protectedFile, "original fixture"),
+    ]);
+    const dispatches = [];
+    const tools = createScriptTools({ grant, run(options) {
+      dispatches.push(options);
+      return runSandbox(options);
+    } });
+    const requests = [
+      ["shell", "read value < input.txt\nprintf '%s\\n' \"$((value + 1))\" > shell.txt"],
+      ["node", "const fs = require('node:fs'); const value: number = Number(fs.readFileSync('input.txt')); fs.writeFileSync('node.txt', `${value + 2}\\n`)"],
+      ["python", "from pathlib import Path\nPath('python.txt').write_text(f\"{int(Path('input.txt').read_text()) + 3}\\n\")"],
+    ];
+    // Runtime selection is independent of caller environment and every source is delivered as stdin.
+    for (const [kind, source] of requests) {
+      const action = await tools.prepare(call(kind, source, kind));
+      const result = await tools.execute(action);
+      assert.equal(result.failed, false, receipt(result).stderr);
+      assert.equal(dispatches.at(-1).stdin, source);
+      assert.equal(dispatches.at(-1).mode, "workspace-write");
+      assert.equal(dispatches.at(-1).exception, undefined);
+      assert.deepEqual(dispatches.at(-1).grant, grant);
+    }
+    assert.deepEqual(dispatches.map(item => item.args), [["-s"], ["--input-type=commonjs-typescript", "-"], ["-IB", "-"]]);
+    assert.equal(dispatches[0].command, await realpath("/bin/sh"));
+    assert.equal(dispatches[1].command, await realpath(process.execPath));
+    assert.equal(dispatches[1].electronNode, Boolean(process.versions.electron));
+    assert.deepEqual(await Promise.all(["shell", "node", "python"].map(kind => readFile(join(root, `${kind}.txt`), "utf8"))),
+      ["9\n", "10\n", "11\n"]);
+    const deniedRead = receipt(await tools.execute(await tools.prepare(call("shell", "cat excluded.txt"))));
+    const deniedWrite = receipt(await tools.execute(await tools.prepare(call("shell", "echo replacement > protected.txt"))));
+    assert.notEqual(deniedRead.code, 0);
+    assert.equal(deniedRead.stdout, "");
+    assert.notEqual(deniedWrite.code, 0);
+    assert.equal(await readFile(protectedFile, "utf8"), "original fixture");
+  });
+
+  test("file exceptions require approval of exactly one prepared invocation", async t => {
+    const { grant, external, excluded, protectedFile } = await project(t);
+    const input = join(external, "input.txt");
+    const output = join(external, "output.txt");
+    await Promise.all([writeFile(input, "reviewed fixture"), writeFile(excluded, "excluded")]);
+    const exception = { readPaths: [input], writePaths: [output] };
+    const request = call("shell", `value=$(cat '${input}') && printf '%s' "$value" > '${output}'`);
+    const tools = createScriptTools({ grant, exception });
+    const action = await tools.prepare(request);
+    assert.ok(Object.isFrozen(action.escalation.details));
+    assert.ok(action.escalation.details.some(item => item.label === "Script source" && item.value === JSON.stringify(request.args.script)));
+    assert.ok(action.escalation.details.some(item => item.label === "Allow writing" && item.value === output));
+    const recreated = await createScriptTools({ grant, exception }).prepare(request);
+    assert.equal(recreated.escalation.identity, action.escalation.identity);
+    const otherCall = await tools.prepare({ ...request, callId: "call-2" });
+    assert.notEqual(otherCall.escalation.identity, action.escalation.identity);
+    const otherScript = await tools.prepare(call("shell", `echo different > '${output}'`));
+    assert.notEqual(otherScript.escalation.identity, action.escalation.identity);
+    await assert.rejects(tools.execute(action, { approved: "yes" }), /Explicit approval/);
+    await assert.rejects(tools.execute(recreated, { approved: true }), /unavailable or was already used/);
+    await assert.rejects(readFile(output), { code: "ENOENT" });
+    let validations = 0;
+    const result = await tools.execute(action, { approved: true, validateGrant: () => { validations++; } });
+    assert.equal(result.failed, false, receipt(result).stderr);
+    assert.equal(validations, 2);
+    assert.equal(await readFile(output, "utf8"), "reviewed fixture");
+    await assert.rejects(tools.execute(action, { approved: true }), /unavailable or was already used/);
+    await assert.rejects(tools.execute(otherCall), /Explicit approval/);
+    await assert.rejects(createScriptTools({ grant, exception: { readPaths: [excluded] } }).prepare(request), /project file protections/);
+    await assert.rejects(createScriptTools({ grant, exception: { writePaths: [protectedFile] } }).prepare(request), /project file protections/);
+  });
+
+  test("outbound connections require explicit one-shot approval and preserve project protections", async t => {
+    const { grant, excluded } = await project(t);
+    await writeFile(excluded, "private fixture");
+    let connections = 0;
+    const server = createServer(socket => {
+      connections++;
+      socket.end("loopback fixture");
+    });
+    t.after(() => new Promise(resolve => server.close(resolve)));
+    const listening = once(server, "listening");
+    server.listen(0, "127.0.0.1");
+    await listening;
+    const request = call("node", `
+      const fs = require("node:fs");
+      try {
+        fs.readFileSync("excluded.txt");
+        throw new Error("Excluded file was readable");
+      } catch (error) {
+        if (!["EPERM", "EACCES"].includes(error.code)) throw error;
+      }
+      const socket = require("node:net").createConnection(${server.address().port}, "127.0.0.1");
+      socket.setTimeout(2000, () => socket.destroy(new Error("Connection timed out")));
+      socket.on("data", chunk => process.stdout.write(chunk));
+    `);
+    const ordinary = createScriptTools({ grant });
+    const plain = await ordinary.prepare(request);
+    assert.equal(plain.escalation, undefined);
+    assert.equal((await ordinary.execute(plain)).failed, true);
+    const tools = createScriptTools({ grant, exception: { network: true } });
+    const action = await tools.prepare(request);
+    assert.equal(action.escalation.text, "Allow this script to make outbound network connections once?");
+    assert.deepEqual(action.escalation.details.find(detail => detail.label === "Outbound network"), {
+      label: "Outbound network", value: "Any reachable destination for this run. The script can send data it can read.",
+    });
+    await assert.rejects(tools.execute(action), /Explicit approval/);
+    await assert.rejects(tools.execute(action, { approved: "true" }), /Explicit approval/);
+    assert.equal(connections, 0);
+    const result = await tools.execute(action, { approved: true });
+    assert.equal(result.failed, false, receipt(result).stderr);
+    assert.equal(receipt(result).stdout, "loopback fixture");
+    await assert.rejects(tools.execute(action, { approved: true }), /already used/);
+    await assert.rejects(tools.execute(await tools.prepare(request)), /Explicit approval/);
+    assert.equal((await ordinary.execute(await ordinary.prepare(request))).failed, true);
+    assert.equal(connections, 1);
+  });
+
+  test("review identity binds outbound scope and a runner cannot change it", async t => {
+    const { grant, external } = await project(t);
+    const path = join(external, "output.txt");
+    const exception = { writePaths: [path] };
+    const request = call("shell", `echo reviewed > '${path}'`);
+    const fileOnly = await createScriptTools({ grant, exception }).prepare(request);
+    const noNetwork = await createScriptTools({ grant, exception: { ...exception, network: false } }).prepare(request);
+    const both = await createScriptTools({ grant, exception: { ...exception, network: true } }).prepare(request);
+    assert.equal(noNetwork.escalation.identity, fileOnly.escalation.identity);
+    assert.notEqual(both.escalation.identity, fileOnly.escalation.identity);
+    assert.equal(both.escalation.text, "Allow this script to make outbound network connections and access the listed files once?");
+    assert.ok(both.escalation.details.some(detail => detail.label === "Allow writing" && detail.value === path));
+    for (const network of [true, false]) {
+      const tools = createScriptTools({ grant, exception: { ...exception, network }, run: options => runSandbox({
+        ...options, exception: { ...options.exception, network: !network },
+      }) });
+      const action = await tools.prepare(request);
+      await assert.rejects(tools.execute(action, { approved: true }), /invocation changed/);
+      await assert.rejects(readFile(path), { code: "ENOENT" });
+    }
+  });
+
+  test("an external file identity change invalidates approval", async t => {
+    const { grant, external } = await project(t);
+    const output = join(external, "output.txt");
+    await writeFile(output, "reviewed");
+    const tools = createScriptTools({ grant, exception: { writePaths: [output] } });
+    const action = await tools.prepare(call("shell", `echo new > '${output}'`));
+    await rename(output, join(external, "prior.txt"));
+    await writeFile(output, "replacement");
+    await assert.rejects(tools.execute(action, { approved: true }), /invocation changed/);
+    assert.equal(await readFile(output, "utf8"), "replacement");
+  });
+
+  test("a change to the approved destination's parent invalidates approval", async t => {
+    const { grant, external } = await project(t);
+    const parent = join(external, "destination");
+    const output = join(parent, "output.txt");
+    await mkdir(parent);
+    const tools = createScriptTools({ grant, exception: { writePaths: [output] } });
+    const action = await tools.prepare(call("shell", `echo approved > '${output}'`));
+    await rename(parent, join(external, "prior"));
+    await mkdir(parent);
+    await assert.rejects(tools.execute(action, { approved: true }), /invocation changed/);
+    await assert.rejects(readFile(output), { code: "ENOENT" });
+  });
+
+  test("the sandbox must request the exact reviewed script and cannot consume approval twice", async t => {
+    const { grant, external } = await project(t);
+    const output = join(external, "output.txt");
+    const request = call("shell", `echo reviewed > '${output}'`);
+    for (const adjust of [
+      options => ({ ...options, stdin: `echo different > '${output}'` }),
+      options => ({ ...options, args: ["-s", "--"] }),
+      options => ({ ...options, maxOutputBytes: 4096 }),
+    ]) {
+      const tools = createScriptTools({ grant, exception: { writePaths: [output] }, run: options => runSandbox(adjust(options)) });
+      await assert.rejects(tools.execute(await tools.prepare(request), { approved: true }), /invocation changed/);
+      await assert.rejects(readFile(output), { code: "ENOENT" });
+    }
+    const tools = createScriptTools({ grant, exception: { writePaths: [output] }, run: options => runSandbox({
+      ...options, async approveOnce(action) {
+        assert.equal(await options.approveOnce(action), true);
+        assert.equal(await options.approveOnce(action), false);
+        return true;
+      },
+    }) });
+    const result = await tools.execute(await tools.prepare(request), { approved: true });
+    assert.equal(result.failed, false, receipt(result).stderr);
+  });
+
+  test("changed grants and cancelled calls do not dispatch, and native output is bounded", async t => {
+    const { grant } = await project(t);
+    const tools = createScriptTools({ grant, run: () => assert.fail("Invalid calls cannot reach the runner") });
+    const request = call("shell", "echo fixture");
+    await assert.rejects(tools.execute(await tools.prepare(request), {
+      validateGrant() { throw new Error("grant changed"); },
+    }), /grant changed/);
+    const action = await tools.prepare(request);
+    const signal = AbortSignal.abort(new Error("cancelled"));
+    await assert.rejects(tools.prepare(request, { signal }), /cancelled/);
+    await assert.rejects(tools.execute(action, { signal }), /cancelled/);
+    await assert.rejects(tools.execute(action), /already used/);
+    const native = createScriptTools({ grant });
+    const noisy = await native.prepare(call("node", "process.stdout.write('x'.repeat(40000)); process.stderr.write('y')"));
+    const result = await native.execute(noisy);
+    assert.equal(result.failed, true);
+    const { stdout, stderr, interrupted } = receipt(result);
+    assert.equal(interrupted, "output-limit");
+    assert.equal(Buffer.byteLength(stdout) + Buffer.byteLength(stderr), 32_768);
+    assert.match(stdout, /^x+$/);
+  });
+
+  test("a live script invocation observes cancellation", async t => {
+    const { grant, root } = await project(t);
+    const controller = new AbortController();
+    const cancelled = new Error("script stopped");
+    const started = join(root, "started.txt");
+    const tools = createScriptTools({ grant, async run(options) {
+      assert.equal(options.signal, controller.signal);
+      const running = runSandbox(options);
+      const outcome = running.then(result => ({ result }), error => ({ error }));
+      const deadline = Date.now() + 3000;
+      try {
+        while (Date.now() < deadline) {
+          const marker = await readFile(started, "utf8").catch(error => {
+            if (error.code !== "ENOENT") throw error;
+          });
+          if (marker === "started") {
+            controller.abort(cancelled);
+            const { result, error } = await outcome;
+            if (error) throw error;
+            assert.equal(result.interrupted, "cancelled");
+            return result;
+          }
+          await new Promise(resolve => setTimeout(resolve, 25));
+        }
+        assert.fail("Script did not start");
+      } finally {
+        controller.abort(cancelled);
+        await outcome;
+      }
+    } });
+    const action = await tools.prepare(call("shell", "printf started > started.txt; /bin/sleep 15"));
+    await assert.rejects(tools.execute(action, { signal: controller.signal }), error => error === cancelled);
+  });
+}

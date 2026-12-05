@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
-import { copyFile, mkdtemp, readFile, rm } from "node:fs/promises";
+import { chmod, copyFile, lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { createServer } from "node:net";
 import { invocation, runSandbox } from "../src/run.mjs";
 import { seatbeltArgs } from "../src/seatbelt.mjs";
 
@@ -17,6 +19,18 @@ test("workspace grants are SBPL parameters and read-only grants no directory wri
   assert.throws(() => seatbeltArgs({ ...options, mode: "danger-full-access" }));
 });
 
+test("checking a Node or Python working directory does not grant the shell toolset", () => {
+  for (const command of ["/runtime/node", "/runtime/python3"]) {
+    const argv = seatbeltArgs({ mode: "workspace-write", workspace: "/project", scratch: "/tmp/private",
+      runtime: "/runtime", command, args: [], cwdIdentity: "1:2:3" });
+    const profile = argv[argv.indexOf("-p") + 1];
+    assert.ok(profile.includes('(literal "/bin/dash")'));
+    for (const unrelated of ["/bin/sh", "/bin/bash", "/bin/zsh", "/usr/bin/grep"]) {
+      assert.ok(!profile.includes(`(literal "${unrelated}")`));
+    }
+  }
+});
+
 test("Windows policies preserve argv and require the packaged native runner", () => {
   const policy = { workspace: "C:\\Project A", scratch: "D:\\private", runtime: "C:\\runtime",
     command: "C:\\runtime\\node.exe", args: ["-e", "process.exit(0)"] };
@@ -26,10 +40,22 @@ test("Windows policies preserve argv and require the packaged native runner", ()
     assert.deepEqual(args, [mode, policy.workspace, policy.scratch, policy.runtime, policy.command, ...policy.args]);
   }
   assert.throws(() => invocation("win32", { ...policy, mode: "unknown" }));
+  assert.throws(() => invocation("win32", { ...policy, mode: "workspace-write", excludedPaths: ["C:\\private"] }),
+    /cannot enforce/);
   assert.throws(() => invocation("other", { ...policy, mode: "workspace-write" }));
 });
 
 if (process.platform === "darwin") {
+  async function assertGone(pid) {
+    assert.ok(pid > 1);
+    for (let attempt = 0; attempt < 40; attempt++) {
+      try { process.kill(pid, 0); }
+      catch (error) { assert.equal(error.code, "ESRCH"); return; }
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    assert.fail("child survived sandbox cleanup");
+  }
+
   test("full access approval is requested separately for each invocation", async t => {
     const workspace = await mkdtemp(join(tmpdir(), "officedex-approval-"));
     t.after(() => rm(workspace, { recursive: true, force: true }));
@@ -78,14 +104,17 @@ if (process.platform === "darwin") {
       args: ["-c", "/bin/sleep 30 & echo $! > child; wait"], signal: controller.signal,
       timeoutMs: reason === "timeout" ? 800 : 5000 });
     assert.equal(result.interrupted, reason);
-    const pid = Number(await readFile(join(workspace, "child"), "utf8"));
-    assert.ok(pid > 1);
-    for (let i = 0; i < 40; i++) {
-      try { process.kill(pid, 0); }
-      catch (error) { assert.equal(error.code, "ESRCH"); return; }
-      await new Promise(resolve => setTimeout(resolve, 50));
-    }
-    assert.fail("child survived sandbox timeout");
+    await assertGone(Number(await readFile(join(workspace, "child"), "utf8")));
+  });
+
+  test("normal exit also reaps background work from the same run", async t => {
+    const workspace = await mkdtemp(join(tmpdir(), "officedex-tree-"));
+    t.after(() => rm(workspace, { recursive: true, force: true }));
+    const result = await runSandbox({ workspace, runtime: "/bin", command: "/bin/sh",
+      args: ["-c", "/bin/sleep 30 & echo $! > child"], timeoutMs: 3000 });
+    assert.equal(result.code, 0, result.stderr);
+    assert.equal(result.interrupted, undefined);
+    await assertGone(Number(await readFile(join(workspace, "child"), "utf8")));
   });
 
   test("Node and Python read the marked XLSX and save a result in the workspace", async t => {
@@ -110,5 +139,155 @@ const xml = require('node:child_process').execFileSync('/usr/bin/unzip',['-p','i
 require('node:fs').writeFileSync('node.txt',String((xml.match(/<c\\s/g)||[]).length));`] });
     assert.equal(result.code, 0, result.stderr);
     assert.equal(Number(await readFile(join(workspace, "node.txt"), "utf8")), count);
+  });
+}
+
+if (process.platform === "darwin") {
+  async function project(t) {
+    const base = await mkdtemp(join(await realpath(tmpdir()), "officedex-sandbox-policy-"));
+    t.after(() => rm(base, { recursive: true, force: true }));
+    const root = join(base, "project");
+    await mkdir(root);
+    const entry = await lstat(root, { bigint: true });
+    const grant = { root, rootIdentity: `${entry.dev}:${entry.ino}:${entry.birthtimeNs}`, excludedPaths: [], protectedPaths: [] };
+    return { base, root, grant };
+  }
+
+  const shell = { runtime: "/bin", command: "/bin/sh" };
+  const pythonRuntime = "/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework";
+  const python = { runtime: pythonRuntime, command: `${pythonRuntime}/Versions/Current/bin/python3` };
+
+  test("workspace shell grants permit analysis while excluding private entries and protecting managed files", async t => {
+    const { root, grant } = await project(t);
+    const excluded = join(root, "private");
+    const managed = join(root, "managed.txt");
+    grant.excludedPaths.push(excluded);
+    grant.protectedPaths.push(managed);
+    await mkdir(excluded);
+    await Promise.all([
+      writeFile(join(excluded, "memo.txt"), "private"),
+      writeFile(managed, "managed\n"),
+      writeFile(join(root, "input.txt"), "Alpha\nBeta\n"),
+    ]);
+
+    const result = await runSandbox({ ...shell, grant, args: ["-c", "cat input.txt | wc -l > count.txt"] });
+    assert.equal(result.code, 0, result.stderr);
+    assert.equal((await readFile(join(root, "count.txt"), "utf8")).trim(), "2");
+    assert.equal((await runSandbox({ ...shell, grant, args: ["-c", "cat managed.txt"] })).stdout, "managed\n");
+
+    const events = [];
+    const failed = await runSandbox({ ...shell, grant, args: ["-c", "cat private/memo.txt"],
+      onEscalation: event => events.push(event) });
+    assert.notEqual(failed.code, 0);
+    assert.equal(failed.stdout, "");
+    assert.deepEqual(events[0].grant.excludedPaths, [excluded]);
+    assert.deepEqual(events[0].args, ["-c", "cat private/memo.txt"]);
+    assert.notEqual((await runSandbox({ ...shell, grant, args: ["-c", "printf update > managed.txt"] })).code, 0);
+    assert.equal(await readFile(managed, "utf8"), "managed\n");
+
+    const input = join(root, "input.txt");
+    await chmod(input, 0o600);
+    const permissions = await runSandbox({ ...python, grant,
+      args: ["-IB", "-c", "import os\nos.chmod('input.txt', 0o644)"] });
+    assert.notEqual(permissions.code, 0);
+    assert.equal((await lstat(input)).mode & 0o777, 0o600);
+  });
+
+  test("one-time file approval binds the exact action and keeps project protections", async t => {
+    const { base, root, grant } = await project(t);
+    const external = join(base, "export.txt");
+    const managed = join(root, "managed.txt");
+    grant.protectedPaths.push(managed);
+    await writeFile(managed, "managed");
+    const args = ["-c", 'printf export > "$1" && { printf update > managed.txt || :; }', "export", external];
+    const options = { ...shell, grant, args, exception: { writePaths: [external, managed] } };
+    await assert.rejects(runSandbox(options), /Explicit approval/);
+    await assert.rejects(readFile(external), { code: "ENOENT" });
+
+    let review;
+    const result = await runSandbox({ ...options, approveOnce(action) {
+      review = action;
+      assert.ok(Object.isFrozen(action.args));
+      assert.ok(Object.isFrozen(action.exception.writePaths[0]));
+      assert.deepEqual(action.args, args);
+      assert.equal(action.grant.rootIdentity, grant.rootIdentity);
+      assert.deepEqual(action.exception.writePaths.map(entry => entry.path).sort(), [external, managed].sort());
+      return true;
+    } });
+    assert.equal(result.code, 0, result.stderr);
+    assert.equal(await readFile(external, "utf8"), "export");
+    assert.equal(await readFile(managed, "utf8"), "managed");
+    assert.equal(review.command, "/bin/sh");
+    assert.notEqual((await runSandbox({ ...shell, grant, args })).code, 0);
+    assert.equal(await readFile(external, "utf8"), "export");
+  });
+
+  test("loopback outbound access requires one explicit approval per invocation", async t => {
+    const { grant } = await project(t);
+    let received = 0;
+    const server = createServer(socket => {
+      received++;
+      socket.end("analysis");
+    });
+    t.after(() => server.close());
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const args = ["-IB", "-c", `import socket
+with socket.create_connection(('127.0.0.1', ${server.address().port}), timeout=2) as connection:
+    print(connection.makefile('r').read())`];
+    const options = { ...python, grant, args };
+    assert.notEqual((await runSandbox(options)).code, 0);
+    assert.equal(received, 0);
+    const allowed = await runSandbox({ ...options, exception: { network: true }, approveOnce(action) {
+      assert.equal(action.exception.network, true);
+      assert.deepEqual(action.args, args);
+      return true;
+    } });
+    assert.equal(allowed.code, 0, allowed.stderr);
+    assert.equal(allowed.stdout.trim(), "analysis");
+    assert.notEqual((await runSandbox(options)).code, 0);
+    assert.equal(received, 1);
+  });
+
+  test("a cancelled approval and a changed project directory never launch the approved action", async t => {
+    const { root, base, grant } = await project(t);
+    const destination = join(base, "export.txt");
+    const controller = new AbortController();
+    const options = { ...shell, grant, exception: { writePaths: [destination] },
+      args: ["-c", 'printf exported > "$1"', "export", destination] };
+    await assert.rejects(runSandbox({ ...options, signal: controller.signal, approveOnce() {
+      controller.abort();
+      return new Promise(() => {});
+    } }), { name: "AbortError" });
+
+    await assert.rejects(runSandbox({ ...options, async approveOnce() {
+      await rename(root, join(base, "previous-project"));
+      await mkdir(root);
+      return true;
+    } }), /project directory changed/);
+    await assert.rejects(runSandbox({ ...shell, grant, args: ["-c", "printf unexpected"] }), /project directory changed/);
+    await assert.rejects(readFile(destination), { code: "ENOENT" });
+  });
+
+  test("accepts bounded stdin and stops stdout and stderr at their combined byte limit", async t => {
+    const { grant } = await project(t);
+    const input = await runSandbox({ ...shell, grant, stdin: "input\n", args: ["-c", "cat"] });
+    assert.equal(input.code, 0, input.stderr);
+    assert.equal(input.stdout, "input\n");
+    await assert.rejects(runSandbox({ ...shell, grant, stdin: "x".repeat(1024 * 1024 + 1) }), /Invalid sandbox input/);
+    const result = await runSandbox({ ...python, grant, maxOutputBytes: 73,
+      args: ["-IB", "-c", "import os\nos.write(1, b'a' * 40)\nos.write(2, b'b' * 40)"] });
+    assert.equal(result.interrupted, "output-limit");
+    assert.equal(Buffer.byteLength(result.stdout) + Buffer.byteLength(result.stderr), 73);
+  });
+
+  test("decoded subprocess output also respects the combined byte limit", async t => {
+    const { grant } = await project(t);
+    const result = await runSandbox({ ...python, grant, maxOutputBytes: 7,
+      args: ["-IB", "-c", "import os\nos.write(1, b'ok')\nos.write(2, b'\\xff' * 3)"] });
+    assert.equal(result.interrupted, "output-limit");
+    assert.equal(result.stdout, "ok");
+    assert.equal(result.stderr, "\ufffd");
+    assert.ok(Buffer.byteLength(result.stdout) + Buffer.byteLength(result.stderr) <= 7);
   });
 }

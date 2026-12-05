@@ -1,6 +1,8 @@
 import { isAbsolute } from "node:path";
 import { createFsTools, fsToolDefinitions } from "../../packages/harness-tools/src/fs-tools.mjs";
+import { createScriptTools, scriptToolDefinitions } from "../../packages/harness-tools/src/script-tools.mjs";
 import { createAgentFiles } from "./src/agent-files.mjs";
+import { createAgentScripts } from "./src/agent-scripts.mjs";
 import { startGateway } from "./src/gateway.mjs";
 import { createLibrary } from "./src/library.mjs";
 import { createSessions } from "./src/sessions.mjs";
@@ -50,6 +52,9 @@ process.once("message", async boot => {
       onEvent: event => gateway?.publish({ type: "session.event", sessionId: event.sessionId, event }),
       publish, generate,
       agentFiles: createAgentFiles({ resolveFsGrant: library.resolveFsGrant, fsToolDefinitions, createFsTools }),
+      agentScripts: process.platform === "darwin" ? createAgentScripts({
+        resolveFsGrant: library.resolveFsGrant, resolveScriptFile: library.resolveScriptFile, scriptToolDefinitions, createScriptTools,
+      }) : undefined,
       complete: request => settings.complete(request, hostedComplete),
       async findFile(id) {
         try {
