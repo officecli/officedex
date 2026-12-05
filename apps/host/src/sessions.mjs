@@ -164,7 +164,7 @@ function individualSummaries(events) {
   });
 }
 
-export function createSessions(userData, { onEvent, publish, complete, findFile, generate, agentFiles, agentScripts } = {}) {
+export function createSessions(userData, { onEvent, publish, complete, findFile, generate, agentFiles, agentScripts, agentMcp } = {}) {
   ensureDirectory(userData);
   const versioned = path.join(fs.realpathSync(userData), "v2");
   ensureDirectory(versioned);
@@ -243,7 +243,7 @@ export function createSessions(userData, { onEvent, publish, complete, findFile,
   function agentFor(id) {
     let agent = agents.get(id);
     if (!agent) {
-      agent = createEditorAgent({ store, sessionId: id, complete, findFile, dispatcher, generate, requestGenerationInput, agentFiles, agentScripts,
+      agent = createEditorAgent({ store, sessionId: id, complete, findFile, dispatcher, generate, requestGenerationInput, agentFiles, agentScripts, agentMcp,
         spill: createSpillStore(path.join(root, id), fs.promises), shutdown: shutdown.signal });
       agents.set(id, agent);
     }
@@ -323,9 +323,9 @@ export function createSessions(userData, { onEvent, publish, complete, findFile,
     }
     if (original?.payload.generation) throw failure(409, "Message ID already used for different input");
     const priorScriptGate = input.gateId && events.find(event => event.type === "gate.requested" &&
-      event.payload.gateId === input.gateId && isScriptReview(event.payload));
+      event.payload.gateId === input.gateId && (isScriptReview(event.payload) || event.payload.kind === "mcp_approval"));
     if (priorScriptGate && projectQueue(events).gates.get(priorScriptGate.payload.turnId)?.gateId !== input.gateId) {
-      throw failure(409, "This script review is no longer pending");
+      throw failure(409, "This tool review is no longer pending");
     }
     const duplicateReply = events.some(event => event.type === "gate.resolved" && event.payload.replyId === input.messageId);
     if (!original && !duplicateReply) {
@@ -359,7 +359,7 @@ export function createSessions(userData, { onEvent, publish, complete, findFile,
         if (waiting?.id === id && waiting.turnId === turnId && !waiting.signal.aborted) {
           waiting.resolve(accepted.payload);
         } else if (events.some(event => event.type === "gate.requested" && event.payload.gateId === gateId &&
-          event.payload.turnId === turnId && ["edit_review", "sandbox_escalation"].includes(event.payload.kind))) {
+          event.payload.turnId === turnId && ["edit_review", "sandbox_escalation", "mcp_approval"].includes(event.payload.kind))) {
           run(id, agent, turnId);
         }
       }

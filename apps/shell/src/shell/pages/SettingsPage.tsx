@@ -41,6 +41,7 @@ import {
   type SettingsUpdate,
 } from "./settings/dialogs";
 import { Row, Select, Toggle } from "./settings/kit";
+import { McpSettings } from "./settings/McpSettings";
 
 const LICENSE_URL = "https://github.com/officecli/officedex/blob/main/LICENSE";
 
@@ -610,6 +611,7 @@ function Models({
 
 function Permissions({ settings, update }: { settings: UserSettings; update: SettingsUpdate }) {
   const t = useT();
+  const { mcp } = usePort();
 
   const proxy = settings.proxy;
   return (
@@ -635,6 +637,7 @@ function Permissions({ settings, update }: { settings: UserSettings; update: Set
           {t("dx.settings.viewPolicy")}
         </button>
       </Row>
+      {mcp ? <McpSettings port={mcp} /> : null}
     </>
   );
 }

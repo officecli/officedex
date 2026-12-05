@@ -413,3 +413,14 @@
 
 /* Home's quick-start row: the PPT templates entry, then the create buttons. */
 #shell .dx-quick-start { display: flex; align-items: center; flex-wrap: wrap; gap: 16px; }
+
+.dx-mcp-settings { margin-block-start: 24px; }
+.dx-mcp-settings .dx-section-heading { flex-wrap: wrap; }
+.dx-mcp-settings .dx-section-heading h3 { margin: 0; font: var(--dx-type-section); }
+.dx-mcp-settings .dx-setting-row { flex-wrap: wrap; gap: 8px 16px; }
+.dx-mcp-settings .dx-setting-row .dx-grow { min-width: 0; overflow-wrap: anywhere; }
+.dx-mcp-settings .dx-setting-row > .dx-row { margin-inline-start: auto; gap: 8px; }
+.dx-mcp-arguments { min-width: 0; padding: 0; margin: 0; border: 0; }
+.dx-mcp-arguments legend { padding: 0; }
+.dx-mcp-arguments > * + * { margin-block-start: 8px; }
+.dx-mcp-arguments .dx-grow { min-width: 0; }

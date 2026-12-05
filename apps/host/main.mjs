@@ -1,6 +1,9 @@
 import { isAbsolute } from "node:path";
 import { createFsTools, fsToolDefinitions } from "../../packages/harness-tools/src/fs-tools.mjs";
 import { createScriptTools, scriptToolDefinitions } from "../../packages/harness-tools/src/script-tools.mjs";
+import { createMcpClient } from "../../packages/harness-tools/src/mcp-client.mjs";
+import { createMcpServers } from "./src/mcp-servers.mjs";
+import { createAgentMcp } from "./src/agent-mcp.mjs";
 import { createAgentFiles } from "./src/agent-files.mjs";
 import { createAgentScripts } from "./src/agent-scripts.mjs";
 import { startGateway } from "./src/gateway.mjs";
@@ -45,12 +48,15 @@ process.once("message", async boot => {
     });
     resources.push(templates);
     const updates = createUpdates(boot.userData, { currentVersion: boot.currentVersion });
+    const mcpServers = createMcpServers(boot.userData, { createClient: createMcpClient });
+    resources.push(mcpServers);
     const publish = message => gateway.publish(message);
     const generate = createGeneration({ library, templates, openRunner, publish });
     const hostedComplete = createHostModel();
     const sessions = createSessions(boot.userData, {
       onEvent: event => gateway?.publish({ type: "session.event", sessionId: event.sessionId, event }),
       publish, generate,
+      agentMcp: createAgentMcp(mcpServers),
       agentFiles: createAgentFiles({ resolveFsGrant: library.resolveFsGrant, fsToolDefinitions, createFsTools }),
       agentScripts: process.platform === "darwin" ? createAgentScripts({
         resolveFsGrant: library.resolveFsGrant, resolveScriptFile: library.resolveScriptFile, scriptToolDefinitions, createScriptTools,
@@ -68,7 +74,7 @@ process.once("message", async boot => {
     resources.push(sessions);
     if (closing) return;
     gateway = await startGateway({ token: boot.HOST_AUTH_TOKEN,
-      routes: [library, templates, sessions, updates, settings].map(service => request => service.route(request)),
+      routes: [library, templates, sessions, updates, settings, mcpServers].map(service => request => service.route(request)),
       readEvents: sessions.readEvents, onToolResult: sessions.receiveToolResult });
     if (closing) { await gateway.close(); return; }
     process.send({ type: "host:ready", port: gateway.port });

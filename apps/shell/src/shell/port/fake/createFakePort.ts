@@ -32,6 +32,7 @@ export interface FakePortOptions {
   support?: UiPort["support"];
   system?: UiPort["system"];
   preferences?: UiPort["preferences"];
+  mcp?: UiPort["mcp"];
   update?: UiPort["update"];
   folders?: Folder[];
   files?: FileMeta[];
@@ -339,6 +340,7 @@ export function createFakePort(options: FakePortOptions = {}): UiPort {
     images: images.port(() => files),
 
     pptxTemplates: (options.pptxTemplates ?? createFakePptxTemplates()).port,
+    mcp: options.mcp,
   };
 }
 

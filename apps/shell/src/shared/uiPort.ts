@@ -804,6 +804,17 @@ export interface WindowPort {
 
 /* ------------------------------------------------------------------- port */
 
+export type McpServerConfig = { id: string; name: string; enabled: boolean } & (
+  | { transport: "stdio"; command: string; args: string[] }
+  | { transport: "http"; url: string }
+);
+
+export interface McpPort {
+  list(): Promise<McpServerConfig[]>;
+  save(config: McpServerConfig): Promise<void>;
+  remove(id: string): Promise<void>;
+}
+
 export interface UiPort {
   system: import("@officedex/contracts/services").SystemPort;
   preferences: import("@officedex/contracts/services").PreferencesPort;
@@ -816,6 +827,7 @@ export interface UiPort {
   files: FilePort;
   agent: AgentPort;
   models: ModelPort;
+  mcp?: McpPort;
   settings: SettingsPort;
   window: WindowPort;
   /** Native multi-file picker, when the shell is running in the desktop app. */

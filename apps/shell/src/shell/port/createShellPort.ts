@@ -6,6 +6,7 @@ import { createHostHttp } from "../../services/hostHttp";
 import { createHostPreferences } from "../../services/preferences";
 import { createHostLibrary } from "../../services/hostLibrary";
 import { createHostModels } from "../../services/hostModels";
+import { createHostMcp } from "../../services/hostMcp";
 import { createSettingsService } from "../../services/settings";
 import { createHostDesktopServices } from "../../services/hostDesktopServices";
 import { createHostAccount } from "../../services/hostAccount";
@@ -62,6 +63,7 @@ export function createShellPort(): UiPort {
       account: createHostAccount(request, desktop.system),
       update: createHostUpdate(request),
       models: createHostModels(request, preferences),
+      mcp: createHostMcp(request),
       settings: createSettingsService({ getSettings: preferences.read }),
     };
   }
