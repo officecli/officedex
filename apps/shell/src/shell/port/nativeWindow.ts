@@ -15,6 +15,8 @@ interface NativeWindow {
 type NativeImage = { bytes: Uint8Array<ArrayBuffer>; type: string };
 
 export interface DesktopPreload {
+  readImageEditDraft?(key: string): string | null | false;
+  writeImageEditDraft?(key: string, raw: string | null): boolean;
   window: NativeWindow;
   connection(): Promise<HostConnection>;
   takeOpenFiles?(): Promise<string[]>;

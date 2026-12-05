@@ -39,11 +39,19 @@ export function ImageWorkspace({ agent }: { agent: ReturnType<typeof useAgentTas
   const pictureUrl = useImageBlobUrl(selected?.file.id ?? null);
   const [size, setSize] = useState<{ width: number; height: number } | null>(null);
   const [viewing, setViewing] = useState(false);
+  const [composeFor, setComposeFor] = useState<string | null>(null);
   const pictureRef = useRef<HTMLImageElement>(null);
   const t = useT();
 
   const selectedId = selected?.file.id ?? null;
   useEffect(() => setSize(null), [selectedId]);
+  useEffect(() => {
+    if (composeFor === null) return;
+    setComposeFor(null);
+    if (state.page === "editor" && state.chat && state.panel === "chat" && selectedId === composeFor) {
+      requestComposerFill(t("shell.imageWs.anotherPrompt"));
+    }
+  }, [composeFor, selectedId, state.chat, state.page, state.panel, t]);
 
   /*
    * When this surface is up.
@@ -235,9 +243,15 @@ export function ImageWorkspace({ agent }: { agent: ReturnType<typeof useAgentTas
             <button
               type="button"
               className="shell-image-new-version"
-              onClick={() =>
-                requestComposerFill(t("shell.imageWs.anotherPrompt"))
-              }
+              onClick={() => {
+                if (!file) return;
+                if (!state.chat) {
+                  dispatch({ type: "resume-chat", chat: { folderId: file.folderId, conversationId: null }, fileId: file.id });
+                } else if (state.panel !== "chat") {
+                  dispatch({ type: "set-panel", panel: "chat" });
+                }
+                setComposeFor(file.id);
+              }}
             >
               <Plus size={16} strokeWidth={1.7} aria-hidden="true" />
               {t("shell.imageWs.another")}

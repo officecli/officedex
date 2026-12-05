@@ -119,6 +119,42 @@ describe("the image workspace while a picture is being made", () => {
 });
 
 describe("the image workspace with a finished picture", () => {
+  it("opens a draft for the imported picture and waits for an explicit send", async () => {
+    const file = { ...picture("local-png", "unused"), artifactTaskId: undefined };
+    const shell = await renderShell({ fastAgent: true, files: [...seedFiles(), file] });
+    const send = vi.spyOn(shell.port.agent, "send");
+    await shell.dispatch({ type: "open-local-file", fileId: file.id });
+    fireEvent.click(buttonWith("Create another")!);
+    const input = await shell.view.findByPlaceholderText(/version 1/i);
+    await waitFor(() => expect(input).toHaveFocus());
+    expect(input).not.toHaveValue("");
+    expect(shell.state().chat).toEqual({ folderId: file.folderId, conversationId: null });
+    expect(shell.state().activeFileId).toBe(file.id);
+    expect(send).not.toHaveBeenCalled();
+    fireEvent.change(input, { target: { value: "Change the blue square to orange" } });
+    fireEvent.click(shell.view.getByTitle("Send message"));
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    expect(send.mock.calls[0][0].imageGeneration?.baseFileId).toBe(file.id);
+  });
+
+  it("keeps the picked version and unsent draft when returning from the assets panel", async () => {
+    const shell = await readyShell();
+    const chat = shell.state().chat;
+    const send = vi.spyOn(shell.port.agent, "send");
+    fireEvent.click(document.querySelectorAll<HTMLButtonElement>(".shell-image-version")[0]);
+    const input = await shell.view.findByPlaceholderText(/version 1/i);
+    fireEvent.change(input, { target: { value: "Keep my unfinished instruction" } });
+    await shell.dispatch({ type: "set-panel", panel: "assets" });
+    fireEvent.click(buttonWith("Create another")!);
+    const restored = await shell.view.findByPlaceholderText(/version 1/i);
+    await waitFor(() => expect(restored).toHaveFocus());
+    fireEvent.click(buttonWith("Create another")!);
+    expect(restored).toHaveValue("Keep my unfinished instruction");
+    expect(shell.state().chat).toEqual(chat);
+    expect(shell.state().activeFileId).toBe("f1");
+    expect(send).not.toHaveBeenCalled();
+  });
+
   it("shows the picture, its version and the versions that came before", async () => {
     await readyShell();
 

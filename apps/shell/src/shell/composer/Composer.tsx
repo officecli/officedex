@@ -2,7 +2,7 @@ import { ArrowUp, Square } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 
 import { toast } from "@officedex/ui-shared/ui";
-import { translate, useT } from "@officedex/ui-shared/i18n";
+import { translate, useLocale, useT } from "@officedex/ui-shared/i18n";
 import { referenceRequests } from "../chrome/useFileActions";
 import { useCanvas } from "../canvas/CanvasContext";
 import { useCanvasSelection, selectionForFile } from "../canvas/SelectionContext";
@@ -30,6 +30,7 @@ import {
 } from "./templateReference";
 import { openTaskContext } from "./TaskContextDialog";
 import { useComposerSettings } from "./useComposerSettings";
+import { imageEditKey, readImageEdit, writeImageEdit } from "./imageEditRecovery";
 import { ImageComposerHeader, ImageSummary, ImageTools } from "../image/composer/ImageTools";
 import { ReferenceList, ReferenceStrip } from "../image/composer/ReferenceList";
 import { EMPTY_IMAGE_DRAFT, restoreImageDraft, toImageGenerationInput, type ImageDraft } from "../image/composer/imageDraft";
@@ -75,6 +76,7 @@ const DOCUMENT_TYPES: Record<FileType, NonNullable<SendInput["documentType"]>> =
 
 /** Everything a half-written message carries, not just its words. */
 interface Draft {
+  missing?: string[];
   text: string;
   mentions: Mention[];
   attachments: Attachment[];
@@ -115,6 +117,8 @@ const EMPTY_DRAFT: Draft = { text: "", mentions: [], attachments: [], output: "a
 const OFFICIAL_MODEL_NAME = "OfficeDex";
 
 const drafts = new Map<string, Draft>();
+const imageDraftUpdates = new EventTarget();
+const pendingImageSends = new Set<string>();
 
 /**
  * Whether a placement's kept draft for `draftKey` holds anything the user put
@@ -136,6 +140,7 @@ export function hasComposerDraft(placement: ComposerPlacement, draftKey: string)
 export function resetComposerDrafts(): void {
   drafts.clear();
   lastSent = null;
+  lastSentImageKey = undefined;
   restoredByStop = null;
 }
 
@@ -155,6 +160,7 @@ export function resetComposerDrafts(): void {
  * old message.
  */
 let lastSent: Draft | null = null;
+let lastSentImageKey: string | undefined;
 
 /**
  * The message Stop put back, until something else happens to it.
@@ -252,7 +258,21 @@ export interface ComposerProps {
  * The image creator keeps the interface it already had (§18: "AI image 保留
  * 既有图像创作界面"); that branch of this component is unchanged.
  */
-export function Composer({ placement, draftKey = "", imageOnly = false, busy = false, onSend, onStop, onRegisterFill, onRegisterImageMode, onImageModeChange, imageTask = false }: ComposerProps) {
+export function Composer(props: ComposerProps) {
+  const { state, activeFile, scopeFolderId } = useShell();
+  const suggestedTarget = useImageEditTarget();
+  const folderId = props.placement === "task" ? state.chat?.folderId : scopeFolderId;
+  const recoveryKey = props.placement !== "home" && state.page === "editor" && !state.stage &&
+    activeFile?.type === "image" && activeFile.folderId === folderId && canUseImageBase(activeFile.name) &&
+    suggestedTarget?.source === "open" && suggestedTarget.fileId === activeFile.id
+    ? imageEditKey(folderId, activeFile.id) : undefined;
+  return <ComposerInput key={recoveryKey ?? "ordinary"} {...props} recoveryKey={recoveryKey} suggestedTarget={suggestedTarget} />;
+}
+
+function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = false, onSend, onStop, onRegisterFill, onRegisterImageMode, onImageModeChange, imageTask = false, recoveryKey, suggestedTarget }: ComposerProps & {
+  recoveryKey?: string;
+  suggestedTarget: ReturnType<typeof useImageEditTarget>;
+}) {
   const { state, folders, files, activeFile, scopeFolderId, dispatch } = useShell();
   const t = useT();
   const port = usePort();
@@ -260,15 +280,26 @@ export function Composer({ placement, draftKey = "", imageOnly = false, busy = f
   const canvas = useCanvas();
   const { selection, clear: clearSelection } = useCanvasSelection();
   const inputId = useId();
+  const locale = useLocale();
+  const memoryKey = recoveryKey ?? `${placement}:${draftKey}`;
+  const [storageFailed, setStorageFailed] = useState(false);
 
   const [draft, setDraft] = useState<Draft>(() => {
-    const saved = drafts.get(`${placement}:${draftKey}`);
+    const saved = drafts.get(memoryKey) ?? (recoveryKey ? readImageEdit(recoveryKey) : undefined);
     return saved ? { ...EMPTY_DRAFT, ...saved, image: restoreImageDraft(saved.image) } : EMPTY_DRAFT;
   });
   /** The draft as of the last write, so several in one event build on each other. */
   const latestDraft = useRef(draft);
   const { text, mentions, attachments, output, image } = draft;
-  const suggestedTarget = useImageEditTarget();
+  useLayoutEffect(() => {
+    if (!recoveryKey) return;
+    const refresh = () => {
+      latestDraft.current = drafts.get(recoveryKey) ?? EMPTY_DRAFT;
+      setDraft(latestDraft.current);
+    };
+    imageDraftUpdates.addEventListener(recoveryKey, refresh);
+    return () => imageDraftUpdates.removeEventListener(recoveryKey, refresh);
+  }, [recoveryKey]);
   /*
    * "New image instead", for a version the shell picked rather than one the
    * user opened. Held as the file it was said about, so it lapses by itself
@@ -369,10 +400,27 @@ export function Composer({ placement, draftKey = "", imageOnly = false, busy = f
     const next = { ...latestDraft.current, ...patch(latestDraft.current) };
     latestDraft.current = next;
     const empty = !next.text && next.mentions.length === 0 && next.attachments.length === 0 && next.output === "auto" && next.mode === "agent" && !next.template;
-    if (empty) drafts.delete(`${placement}:${draftKey}`);
-    else drafts.set(`${placement}:${draftKey}`, next);
+    if (empty && !recoveryKey) drafts.delete(memoryKey);
+    else drafts.set(memoryKey, next);
+    if (recoveryKey) {
+      persistEdit(next);
+      imageDraftUpdates.dispatchEvent(new Event(recoveryKey));
+    }
     setDraft(next);
   }
+
+  function persistEdit(next: Draft) {
+    if (!recoveryKey) return;
+    const quote = selectionForFile(selection, state.activeFileId);
+    const missing = [...(next.missing ?? []), ...next.attachments.map(item => item.name),
+      ...next.mentions.map(item => `@${item.label}`), ...next.image.references.map(item => item.name),
+      ...(next.template ? [next.template.name] : []), ...(quote && next.text ? [quote.label] : [])];
+    setStorageFailed(!writeImageEdit(recoveryKey, { text: next.text, image: next.image, missing }));
+  }
+
+  useLayoutEffect(() => {
+    if (recoveryKey && latestDraft.current.text) persistEdit(latestDraft.current);
+  }, [selection, recoveryKey]);
 
   /** React's own setState shape — a value or an updater — for one draft field. */
   type Update<T> = T | ((current: T) => T);
@@ -406,12 +454,13 @@ export function Composer({ placement, draftKey = "", imageOnly = false, busy = f
    * Only the composer beside the task listens: Home's belongs to the next task.
    */
   useComposerFillRequests((next) => {
-    if (placement === "home") return;
-    setText(next);
+    if (placement !== "task") return;
+    const hasText = latestDraft.current.text.length > 0;
+    if (!hasText) setText(next);
     queueMicrotask(() => {
       const input = inputRef.current;
       input?.focus();
-      input?.setSelectionRange(next.length, next.length);
+      if (!hasText) input?.setSelectionRange(next.length, next.length);
     });
   });
 
@@ -452,7 +501,7 @@ export function Composer({ placement, draftKey = "", imageOnly = false, busy = f
   const wasBusy = useRef(busy);
   useEffect(() => {
     if (wasBusy.current && !busy) lastSent = null;
-    if (!wasBusy.current && busy && restoredByStop) {
+    if (!wasBusy.current && busy && restoredByStop && lastSentImageKey === recoveryKey) {
       const restored = restoredByStop;
       restoredByStop = null;
       patchDraft((current) => (sameMessage(current, restored) ? { text: "", mentions: [], attachments: [] } : {}));
@@ -463,7 +512,7 @@ export function Composer({ placement, draftKey = "", imageOnly = false, busy = f
   async function stop() {
     const sent = lastSent;
     const stopped = await onStop?.();
-    if (stopped === false || !sent) return;
+    if (stopped === false || !sent || lastSentImageKey !== recoveryKey) return;
     // Another message went out while the stop was in flight; that one is now
     // the run, and this one is history.
     if (lastSent !== null && lastSent !== sent) return;
@@ -777,7 +826,7 @@ export function Composer({ placement, draftKey = "", imageOnly = false, busy = f
       await stop();
       return;
     }
-    if (!canSend) return;
+    if (!canSend || draft.missing?.length) return;
     if (mode === "image" && hostEditorSessions(port.agent) &&
         (image.references.length || mentions.length || attachments.length || reference ||
           (placement !== "home" && editTarget && !canUseImageBase(files.find(file => file.id === editTarget.fileId)?.name)))) {
@@ -835,8 +884,23 @@ export function Composer({ placement, draftKey = "", imageOnly = false, busy = f
         : {}),
     };
 
+    if (recoveryKey) {
+      if (pendingImageSends.has(recoveryKey)) return;
+      const submitted = drafts.get(memoryKey);
+      pendingImageSends.add(recoveryKey);
+      try {
+        await onSend(submission);
+      } catch (error) {
+        notice(error instanceof Error ? error.message : String(error));
+        return;
+      } finally {
+        pendingImageSends.delete(recoveryKey);
+      }
+      if (drafts.get(memoryKey) !== submitted) return;
+    }
     // Kept whole, before any of it is cleared, so Stop can put it back.
     lastSent = draft;
+    lastSentImageKey = recoveryKey;
     restoredByStop = null;
     setText("");
     setMentions([]);
@@ -865,7 +929,7 @@ export function Composer({ placement, draftKey = "", imageOnly = false, busy = f
       patchDraft(() => ({ modeFileId: null }));
       dispatch({ type: "enter-stage" });
     }
-    await onSend(submission);
+    if (!recoveryKey) await onSend(submission);
   }
 
   /**
@@ -1088,7 +1152,7 @@ export function Composer({ placement, draftKey = "", imageOnly = false, busy = f
       type="button"
       className={imageMode ? "shell-cx-send" : "dx-send"}
       data-act={stopping ? "task-stop" : "send"}
-      disabled={!canSend && !stopping}
+      disabled={(!canSend || Boolean(draft.missing?.length)) && !stopping}
       aria-label={stopping ? t("shell.cx.stop") : t("shell.cx.send")}
       title={stopping ? t("shell.cx.stop") : t("shell.cx.send")}
       onClick={() => void submit()}
@@ -1113,6 +1177,15 @@ export function Composer({ placement, draftKey = "", imageOnly = false, busy = f
       >
         {compactImage ? (
           <>
+            {storageFailed && <p role="alert">{locale === "zh" ? "图片草稿未能保存在此设备上。" : "This image draft could not be saved on this device."}</p>}
+            {Boolean(draft.missing?.length) && <div role="group" aria-label={t("dx.composer.context")}>
+              <p role="status">{locale === "zh" ? "恢复的草稿需要重新选择或移除以下引用。" : "Reattach or remove these references before sending the recovered draft."}</p>
+              {draft.missing?.map((name, index) => <button type="button" key={index}
+                aria-label={t("shell.cx.chip.remove", { name })}
+                onClick={() => patchDraft(current => ({ missing: current.missing?.filter((_, i) => i !== index) }))}>
+                {name} <Icon name="X" />
+              </button>)}
+            </div>}
             <ImageComposerHeader
               draft={image}
               onChange={setImage}

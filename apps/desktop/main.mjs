@@ -13,6 +13,7 @@ import { attachOfficeCliUpdateChannel, createOfficeCliUpdater } from "./officecl
 import { attachNativeFileGrants } from "./native-file-grants.mjs";
 import { assetFilters, createNativeAssets, imageTypes, readImageBytes } from "./native-assets.mjs";
 import { attachTemplateReader } from "./template-reader.mjs";
+import { attachImageEditDrafts, createImageEditDraftStore } from "./image-edit-drafts.mjs";
 import { OfflineService } from "../../packages/kit-host/src/offline-service.mjs";
 import { ResourceCache } from "../../packages/kit-host/src/resources.mjs";
 import { publishFile } from "../../packages/kit-host/src/recovery.mjs";
@@ -229,6 +230,7 @@ async function start() {
   win.webContents.on("will-navigate", event => event.preventDefault());
   const trusted = e => !win.isDestroyed() && e.sender === win.webContents &&
     e.senderFrame === win.webContents.mainFrame && shellPage(e.senderFrame.url);
+  attachImageEditDrafts(ipcMain, trusted, createImageEditDraftStore(dataDir));
   ipcMain.on("desktop:window", (event, action) => {
     if (!trusted(event)) return;
     if (action === "close") win.close();

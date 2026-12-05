@@ -9,6 +9,8 @@ if (process.isMainFrame && location.origin === origin) {
   ipcRenderer.on("tabs:port", (event, id) => window.postMessage({ type: "host:port", id }, origin, event.ports));
   contextBridge.exposeInMainWorld("documents", {
     connection: () => ipcRenderer.invoke("desktop:connection"),
+    readImageEditDraft: key => ipcRenderer.sendSync("desktop:image-edit-draft", "read", key),
+    writeImageEditDraft: (key, raw) => ipcRenderer.sendSync("desktop:image-edit-draft", "write", key, raw),
     takeOpenFiles: () => ipcRenderer.invoke("desktop:take-open-files"),
     pickAssets: kind => ipcRenderer.invoke("editor:pickAssets", kind),
     pickTemplateSource: () => ipcRenderer.invoke("editor:pickTemplateSource"),
