@@ -4,6 +4,7 @@ import { lstat, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 import { StringDecoder } from "node:string_decoder";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { seatbeltArgs } from "./seatbelt.mjs";
 
@@ -97,10 +98,24 @@ export function invocation(platform, policy) {
   throw new Error("Native sandbox runner unavailable on this platform");
 }
 
-function killGroup(child) {
-  if (!child.pid) return;
-  try { process.kill(-child.pid, "SIGKILL"); }
-  catch (error) { if (error.code !== "ESRCH") throw error; }
+export async function reapGroup(pid, signal = process.kill) {
+  if (!pid) return;
+  try { signal(-pid, "SIGKILL"); }
+  catch (error) {
+    if (error.code === "ESRCH") return;
+    if (error.code !== "EPERM") throw error;
+    // A short-lived group can enter exit while its final pipe data is delivered.
+    // Confirm disappearance before accepting a rejected group signal.
+    for (const ms of [0, 5, 20, 50]) {
+      await delay(ms);
+      try { signal(-pid, 0); }
+      catch (probeError) {
+        if (probeError.code === "ESRCH") return;
+        if (probeError.code !== "EPERM") throw probeError;
+      }
+    }
+    throw error;
+  }
 }
 
 async function notify(callback, action, signal) {
@@ -149,12 +164,14 @@ async function execute({ program, args, cwd, scratch, electronNode, stdin, signa
     throw startError(error);
   }
   let interrupted;
-  let stopped = false;
+  let cleanup;
+  let rejectCompletion;
   function reap() {
-    if (!stopped && !windows) {
-      stopped = true;
-      killGroup(child);
+    if (!cleanup && !windows) {
+      cleanup = reapGroup(child.pid);
+      cleanup.catch(rejectCompletion);
     }
+    return cleanup;
   }
   function stop(reason) {
     if (interrupted) return;
@@ -163,6 +180,7 @@ async function execute({ program, args, cwd, scratch, electronNode, stdin, signa
     else reap();
   }
   const completion = new Promise((resolve, reject) => {
+    rejectCompletion = reject;
     child.once("error", error => reject(startError(error)));
     child.once("exit", reap);
     child.once("close", (...status) => resolve(status));
@@ -211,7 +229,7 @@ async function execute({ program, args, cwd, scratch, electronNode, stdin, signa
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener("abort", abort);
-    reap();
+    await reap();
   }
 }
 
