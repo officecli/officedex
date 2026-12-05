@@ -1,7 +1,8 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { waitFor } from "@testing-library/react";
+import { Blob as NodeBlob } from "node:buffer";
 import type { KitViewEvent, KitViewPort, KitViewSession } from "@officedex/contracts/editor-bridge";
-import type { FileMeta } from "../shared/uiPort";
+import type { FileMeta, ImagePort } from "../shared/uiPort";
 import { createShellCanvas } from "../shell/port/createShellCanvas";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -10,7 +11,7 @@ function file(id: string): FileMeta {
   return { id, type: "doc", name: "same.docx", folderId: "folder", pinned: false, dirty: false,
     createdAt: 1, updatedAt: 1, lastOpenedAt: null };
 }
-function host() {
+function host(images?: ImagePort) {
   const observers = new Set<(event: KitViewEvent) => void>();
   const editor = {
     open: vi.fn<KitViewPort["open"]>(async fileId => ({ fileId, sessionId: `s-${fileId}`, suite: "document" })),
@@ -27,7 +28,7 @@ function host() {
   } satisfies KitViewPort;
   const activate = vi.fn();
   vi.stubGlobal("documents", { editor, connect: vi.fn(), activate });
-  const canvas = createShellCanvas()!;
+  const canvas = createShellCanvas(images)!;
   const container = document.body.appendChild(document.createElement("main"));
   canvas.mount(container);
   return { editor, canvas, container, activate, observers,
@@ -38,6 +39,79 @@ function host() {
 function recording(id: string): KitViewSession {
   return { fileId: id, sessionId: id, suite: "presentation" };
 }
+
+it("refreshes a changed image without allowing an earlier read to replace it", async () => {
+  const older = Promise.withResolvers<Blob>();
+  const readFile = vi.fn<ImagePort["readFile"]>().mockResolvedValueOnce(new Blob())
+    .mockReturnValueOnce(older.promise).mockResolvedValueOnce(new Blob());
+  const create = vi.fn().mockReturnValueOnce("blob:first").mockReturnValueOnce("blob:latest");
+  const revoke = vi.fn();
+  vi.stubGlobal("URL", class extends URL {
+    static createObjectURL = create;
+    static revokeObjectURL = revoke;
+  });
+  const { canvas, container, close } = host({ readFile, importReference: vi.fn(), readPath: vi.fn(), saveCopy: vi.fn() });
+  try {
+    canvas.show({ ...file("picture"), name: "picture.gif", type: "image" });
+    await waitFor(() => expect(container.querySelector("img")?.src).toBe("blob:first"));
+    canvas.invalidate!("picture");
+    canvas.invalidate!("picture");
+    await waitFor(() => expect(container.querySelector("img")?.src).toBe("blob:latest"));
+    older.resolve(new Blob());
+    await older.promise;
+    expect(container.querySelectorAll("img")).toHaveLength(1);
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(revoke).toHaveBeenCalledExactlyOnceWith("blob:first");
+  } finally { close(); }
+  expect(revoke).toHaveBeenCalledWith("blob:latest");
+});
+
+it("checks the on-screen image against disk on save, including same-size replacements", async () => {
+  const blob = (text: string) => new NodeBlob([text]) as unknown as Blob;
+  const readFile = vi.fn<ImagePort["readFile"]>().mockResolvedValueOnce(blob("first"))
+    .mockResolvedValueOnce(blob("first")).mockResolvedValueOnce(blob("other")).mockRejectedValueOnce(new Error("missing"));
+  vi.stubGlobal("URL", class extends URL {
+    static createObjectURL = () => "blob:version";
+    static revokeObjectURL = vi.fn();
+  });
+  const { canvas, container, close } = host({ readFile, importReference: vi.fn(), readPath: vi.fn(), saveCopy: vi.fn() });
+  try {
+    canvas.show({ ...file("pic"), type: "image", name: "pic.png" });
+    await waitFor(() => expect(container.querySelector("img")).not.toBeNull());
+    container.querySelector("img")!.dispatchEvent(new Event("load"));
+    await expect(canvas.save("pic")).resolves.toBeUndefined();
+    await expect(canvas.save("pic")).rejects.toThrow("changed on disk");
+    await expect(canvas.save("pic")).rejects.toThrow("missing");
+  } finally { close(); }
+});
+
+it("reports decode and read failures and ignores a read that returns after unmount", async () => {
+  const late = Promise.withResolvers<Blob>();
+  const create = vi.fn(() => "blob:invalid");
+  const revoke = vi.fn();
+  vi.stubGlobal("URL", class extends URL {
+    static createObjectURL = create;
+    static revokeObjectURL = revoke;
+  });
+  const readFile = vi.fn<ImagePort["readFile"]>().mockResolvedValueOnce(new Blob())
+    .mockRejectedValueOnce(new Error("missing")).mockReturnValueOnce(late.promise);
+  const { canvas, container, close } = host({ readFile, importReference: vi.fn(), readPath: vi.fn(), saveCopy: vi.fn() });
+  const failure = vi.fn();
+  canvas.onFileFailure!(failure);
+  try {
+    canvas.show({ ...file("pic"), type: "image", name: "pic.png" });
+    await waitFor(() => expect(container.querySelector("img")).not.toBeNull());
+    container.querySelector("img")!.dispatchEvent(new Event("error"));
+    expect(failure).toHaveBeenCalledWith("pic", expect.objectContaining({ detail: expect.stringContaining("decoded") }));
+    canvas.invalidate!("pic");
+    await waitFor(() => expect(failure).toHaveBeenCalledWith("pic", expect.objectContaining({ detail: "missing" })));
+    canvas.invalidate!("pic");
+  } finally { close(); }
+  late.resolve(new Blob());
+  await late.promise;
+  expect(create).toHaveBeenCalledTimes(1);
+  expect(revoke).toHaveBeenCalledExactlyOnceWith("blob:invalid");
+});
 
 it("restarts a recording for a new timestamp after disposing its previous session", async () => {
   const { canvas, editor, container, emit, observers, close } = host();

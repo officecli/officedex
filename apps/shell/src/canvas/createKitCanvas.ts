@@ -21,6 +21,8 @@ interface View {
   preview?: KitViewSession;
   previewRequest?: symbol;
   image?: HTMLImageElement;
+  imageRead?: symbol;
+  imageBlob?: Blob;
   url?: string;
   ready: boolean;
   dirty: boolean;
@@ -253,25 +255,37 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
       void editor?.close(id).catch(error => options.onError(String(error)));
     }
   }
-  async function open(view: View, show?: CanvasShowOptions) {
+  async function loadImage(view: View) {
     const { file } = view;
-    if (file.type === "image") {
+    const read = view.imageRead = Symbol();
+    const current = () => views.get(file.id) === view && view.imageRead === read;
+    try {
       if (!images) throw new Error("Image service unavailable");
       const blob = await images.readFile(file.id);
-      if (!element || views.get(file.id) !== view) return;
+      if (!element || !current()) return;
       const image = element.ownerDocument.createElement("img");
       image.className = "shell-kit-image";
       image.alt = file.name;
       image.draggable = false;
       image.hidden = view !== active;
-      view.url = URL.createObjectURL(blob);
-      image.onload = () => { if (views.get(file.id) === view) ready(view); };
-      image.onerror = () => fail(view, new Error("Image could not be decoded"));
-      image.src = view.url;
+      const url = URL.createObjectURL(blob);
+      image.onload = () => { if (current()) ready(view); };
+      image.onerror = () => { if (current()) fail(view, new Error("Image could not be decoded")); };
+      image.src = url;
+      view.image?.remove();
+      if (view.url) URL.revokeObjectURL(view.url);
+      view.ready = false;
+      view.imageBlob = blob;
+      view.url = url;
       view.image = image;
       element.append(image);
-      return;
+    } catch (error) {
+      if (current()) fail(view, error);
     }
+  }
+  async function open(view: View, show?: CanvasShowOptions) {
+    const { file } = view;
+    if (file.type === "image") return loadImage(view);
     if (!editor) throw new Error("Desktop editor session service unavailable");
     view.appliedToolbar = view.toolbar;
     const session = await editor.open(file.id, {
@@ -425,7 +439,22 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
     async save(fileId) {
       const view = target(fileId);
       if (view.preview) throw new Error("Timeline snapshot is read-only");
-      if (view.file.type === "image") return;
+      if (view.file.type === "image") {
+        // Image edits create new versions. Verify the displayed version still exists on disk.
+        const shown = view.imageBlob;
+        if (!shown || !images) throw new Error("Image service unavailable");
+        const disk = await images.readFile(view.file.id);
+        const conflict = "The image changed on disk. Reopen it before saving.";
+        if (shown.size !== disk.size) throw new Error(conflict);
+        const chunkSize = 256 * 1024;
+        for (let start = 0; start < shown.size; start += chunkSize) {
+          const [left, right] = await Promise.all([shown, disk].map(async blob =>
+            new Uint8Array(await blob.slice(start, start + chunkSize).arrayBuffer())));
+          if (!left.every((byte, index) => byte === right[index])) throw new Error(conflict);
+        }
+        if (views.get(view.file.id) !== view || shown !== view.imageBlob) throw new Error(conflict);
+        return;
+      }
       if (!view.session || !editor) throw new Error("Editor session unavailable");
       const receipt = await editor.command(view.session.sessionId, { id: crypto.randomUUID(), method: "saveIntent" });
       if (!receipt || typeof receipt !== "object" || !("complete" in receipt) || receipt.complete !== true) {
@@ -447,8 +476,9 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
     },
     invalidate(fileId, options) {
       const view = views.get(fileId);
-      if (view && view.file.type !== "image") {
+      if (view) {
         if (options?.whenClean && view.dirty) return;
+        if (view.file.type === "image") { void loadImage(view); return; }
         view.refreshPending = view.refreshPending === "any" || !options?.whenClean ? "any" : "clean";
         void refresh(view);
       }
