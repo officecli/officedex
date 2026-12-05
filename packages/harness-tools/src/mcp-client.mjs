@@ -156,14 +156,21 @@ function stdioTransport({ command, args }, fail) {
 
 function httpTransport(endpoint, fail) {
   const requests = new Map();
-  const transport = new StreamableHTTPClientTransport(endpoint, {
+  const { origin, protocol } = endpoint;
+  const transport = new StreamableHTTPClientTransport(new URL(endpoint), {
     reconnectionOptions: { maxRetries: 0 },
-    async fetch(url, init) {
+    async fetch(url, init = {}) {
+      const target = URL.parse(url);
+      if (!target || target.origin !== origin || target.protocol !== protocol) {
+        const error = new Error("MCP HTTP request must use the configured server origin.");
+        fail(error);
+        throw error;
+      }
       const deadline = AbortSignal.timeout(init.method === "DELETE" ? 1000 : timeoutMs);
       const signal = init.signal ? AbortSignal.any([init.signal, deadline]) : deadline;
       let response;
       try {
-        response = await fetch(url, { ...init, signal, redirect: "error", credentials: "omit" });
+        response = await fetch(target, { ...init, signal, redirect: "error", credentials: "omit" });
       } catch (error) {
         if (init.method === "POST" && !init.signal?.aborted) fail(deadline.aborted ? timedOut() : transportFailed());
         throw error;

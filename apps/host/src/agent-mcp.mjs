@@ -5,7 +5,7 @@ const display = value => JSON.stringify(value).replace(/[\p{Cf}\p{Zl}\p{Zp}]/gu,
   `\\u{${c.codePointAt(0).toString(16)}}`);
 
 export function createAgentMcp(servers) {
-  async function discover(signal) {
+  async function discover(signal, onUnavailable) {
     const enabled = servers.configured().filter(config => config.enabled);
     const results = await Promise.all(enabled.map(async config => {
       const revision = servers.revision(config.id);
@@ -21,6 +21,7 @@ export function createAgentMcp(servers) {
         });
       } catch {
         signal.throwIfAborted();
+        onUnavailable?.(config.name);
         return [];
       }
     }));
@@ -61,7 +62,7 @@ export function createAgentMcp(servers) {
   }
 
   return {
-    async available(signal) { return (await discover(signal)).map(item => item.definition); },
+    async available(signal, onUnavailable) { return (await discover(signal, onUnavailable)).map(item => item.definition); },
     async review(call, turn, context) { return (await approval(call, turn, context)).gate; },
     async execute(call, turn, context) {
       const { entry, accepted } = await approval(call, turn, context);

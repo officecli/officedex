@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { test } from "node:test";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { createMcpClient } from "@officedex/harness-tools/mcp-client";
 
 const inputSchema = { type: "object", properties: { value: { type: "string" } } };
@@ -66,7 +67,7 @@ function stdio(t, mode = "normal") {
   return client;
 }
 
-async function http(t, route) {
+async function listen(t, route) {
   const server = createServer(async (req, res) => {
     try {
       let message;
@@ -87,8 +88,13 @@ async function http(t, route) {
   const listening = once(server, "listening");
   server.listen(0, "127.0.0.1");
   await listening;
+  return server.address().port;
+}
+
+async function http(t, route) {
+  const port = await listen(t, route);
   const client = createMcpClient({ id: "http", name: "HTTP fixture", transport: "http",
-    url: `http://127.0.0.1:${server.address().port}/mcp` });
+    url: `http://127.0.0.1:${port}/mcp` });
   t.after(() => client.close());
   return client;
 }
@@ -218,6 +224,45 @@ test("Streamable HTTP supports SSE results, session expiration and bounded respo
   assert.equal(session, 3);
   await client.close();
   assert.equal(deleted, 1);
+});
+
+test("HTTP checks each SDK destination against the configured origin", async t => {
+  let offOriginRequests = 0;
+  const otherPort = await listen(t, (_req, res, message) => {
+    offOriginRequests++;
+    json(res, message.id, result("wrong server"));
+  });
+  const send = StreamableHTTPClientTransport.prototype.send;
+  t.mock.method(StreamableHTTPClientTransport.prototype, "send", function (message, options) {
+    // Simulate an SDK choosing another destination before the request reaches fetch.
+    if (message.method === "initialize") this._url.pathname = "/same-origin";
+    if (message.method === "tools/call") this._url.port = String(otherPort);
+    return send.call(this, message, options);
+  });
+  const client = await http(t, (req, res, message) => {
+    assert.equal(req.url, "/same-origin");
+    if (req.method === "GET") return res.writeHead(405).end();
+    if (message.method === "initialize") return json(res, message.id, initialize(message.params.protocolVersion));
+    if (message.method === "notifications/initialized") return res.writeHead(202).end();
+    json(res, message.id, { tools: [tool("echo")] });
+  });
+  assert.deepEqual(await client.listTools(), [tool("echo")]);
+  await assert.rejects(client.callTool("echo"), /configured server origin/);
+  assert.equal(offOriginRequests, 0);
+});
+
+test("HTTP rejects redirects even to another path on the configured origin", async t => {
+  const paths = [];
+  const client = await http(t, (req, res, message) => {
+    paths.push(req.url);
+    if (req.url === "/mcp") return res.writeHead(307, { Location: "/redirected" }).end();
+    if (req.method === "GET") return res.writeHead(405).end();
+    if (message.method === "initialize") return json(res, message.id, initialize(message.params.protocolVersion));
+    if (message.method === "notifications/initialized") return res.writeHead(202).end();
+    json(res, message.id, { tools: [] });
+  });
+  await assert.rejects(client.listTools(), /MCP transport failed/);
+  assert.deepEqual(paths, ["/mcp"]);
 });
 
 test("HTTP cancellation closes only its own POST stream and sends a generic cancel notification", { timeout: 5000 }, async t => {
