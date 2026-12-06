@@ -26,15 +26,19 @@ async function legacyHashes(profile: string) {
 }
 
 for (const profile of ["empty", "heavy", "corruptRecovery"] as const) {
-  const test = desktop.extend({ userData: async ({}, use) => {
-    const root = await mkdtemp(join(tmpdir(), "officedex-v2-dev-upgrade-"));
-    try {
-      const data = generateLegacy(root)[profile];
-      const before = await legacyHashes(data);
-      await use(data);
-      expect(await legacyHashes(data)).toEqual(before);
-    } finally { await rm(root, { recursive: true, force: true }); }
-  } });
+  const test = desktop.extend({
+    // The recovery dialog takes focus before the optional usage notice.
+    dismissUsageNotice: profile !== "corruptRecovery",
+    userData: async ({}, use) => {
+      const root = await mkdtemp(join(tmpdir(), "officedex-v2-dev-upgrade-"));
+      try {
+        const data = generateLegacy(root)[profile];
+        const before = await legacyHashes(data);
+        await use(data);
+        expect(await legacyHashes(data)).toEqual(before);
+      } finally { await rm(root, { recursive: true, force: true }); }
+    },
+  });
   test(`Electron opens the migrated ${profile} profile`, async ({ hostRequest, userData, page }) => {
     const marker = JSON.parse(await readFile(join(userData, "v2", ".migration-v1-done.json"), "utf8"));
     expect(marker.statistics.documents).toBe({ empty: 0, heavy: 10, corruptRecovery: 2 }[profile]);

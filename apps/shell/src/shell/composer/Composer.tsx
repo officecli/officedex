@@ -1,5 +1,5 @@
-import { ArrowUp, Square } from "lucide-react";
-import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { ArrowUp, Hand, ShieldAlert, ShieldCheck, Square } from "lucide-react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
 
 import { toast } from "@officedex/ui-shared/ui";
 import { translate, useLocale, useT } from "@officedex/ui-shared/i18n";
@@ -117,6 +117,13 @@ const EMPTY_DRAFT: Draft = { text: "", mentions: [], attachments: [], output: "a
 const OFFICIAL_MODEL_NAME = "OfficeDex";
 
 const drafts = new Map<string, Draft>();
+type ApprovalMode = NonNullable<SendInput["approvalMode"]>;
+const projectModes = new Map<string, ApprovalMode>();
+const modeChanges = new EventTarget();
+const subscribeModes = (notify: () => void) => {
+  modeChanges.addEventListener("change", notify);
+  return () => modeChanges.removeEventListener("change", notify);
+};
 const imageDraftUpdates = new EventTarget();
 const pendingImageSends = new Set<string>();
 
@@ -183,7 +190,7 @@ const sameMessage = (left: Draft, right: Draft) =>
 /** Everything the composer gathers; the caller adds model and permission. */
 export type ComposerSubmission = Pick<
   SendInput,
-  "text" | "folderId" | "mentions" | "attachments" | "activeFileId" | "reference" | "documentType" | "imageGeneration" | "pptxTemplate" | "generationMode"
+  "text" | "folderId" | "mentions" | "attachments" | "activeFileId" | "reference" | "documentType" | "imageGeneration" | "pptxTemplate" | "generationMode" | "approvalMode"
 >;
 
 export interface ComposerProps {
@@ -281,6 +288,18 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
   const { selection, clear: clearSelection } = useCanvasSelection();
   const inputId = useId();
   const locale = useLocale();
+  const approvalScope = scopeFolderId ?? "";
+  const approvalMode = useSyncExternalStore(subscribeModes, () => projectModes.get(approvalScope) ?? "auto");
+  function setApprovalMode(mode: ApprovalMode) {
+    projectModes.set(approvalScope, mode);
+    modeChanges.dispatchEvent(new Event("change"));
+  }
+  const approvalOptions = [
+    { value: "ask", icon: Hand, label: locale === "zh" ? "询问我" : "Ask for approval", detail: locale === "zh" ? "修改外部文件或联网时询问" : "Ask before editing external files or using the internet" },
+    { value: "auto", icon: ShieldCheck, label: locale === "zh" ? "替我审批" : "Approve for me", detail: locale === "zh" ? "仅在操作可能有风险时询问" : "Ask only for potentially unsafe actions" },
+    { value: "full", icon: ShieldAlert, label: locale === "zh" ? "完全访问" : "Full access", detail: locale === "zh" ? "允许联网并访问电脑上的任何文件" : "Allow internet access and access to any file on your computer" },
+  ] as const;
+  const approval = approvalOptions.find(option => option.value === approvalMode)!;
   const memoryKey = recoveryKey ?? `${placement}:${draftKey}`;
   const [storageFailed, setStorageFailed] = useState(false);
 
@@ -861,6 +880,7 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
     }
 
     const submission: ComposerSubmission = {
+      ...(hostEditorSessions(port.agent) && mode !== "image" && { approvalMode }),
       text: template ? body : text.trim(),
       folderId: scope?.id ?? "",
       mentions,
@@ -884,17 +904,18 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
         : {}),
     };
 
-    if (recoveryKey) {
-      if (pendingImageSends.has(recoveryKey)) return;
+    const sendKey = recoveryKey || (placement !== "home" && hostEditorSessions(port.agent) ? `host:${memoryKey}` : undefined);
+    if (sendKey) {
+      if (pendingImageSends.has(sendKey)) return;
       const submitted = drafts.get(memoryKey);
-      pendingImageSends.add(recoveryKey);
+      pendingImageSends.add(sendKey);
       try {
         await onSend(submission);
       } catch (error) {
         notice(error instanceof Error ? error.message : String(error));
         return;
       } finally {
-        pendingImageSends.delete(recoveryKey);
+        pendingImageSends.delete(sendKey);
       }
       if (drafts.get(memoryKey) !== submitted) return;
     }
@@ -929,7 +950,7 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
       patchDraft(() => ({ modeFileId: null }));
       dispatch({ type: "enter-stage" });
     }
-    if (!recoveryKey) await onSend(submission);
+    if (!sendKey) await onSend(submission);
   }
 
   /**
@@ -1443,6 +1464,15 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
             </button>
           </div>
           <div className="dx-composer-tools-end">
+            {hostEditorSessions(port.agent) && (
+              <button type="button" className="dx-model-button" aria-haspopup="menu" title={approval.detail}
+                aria-label={approval.label} onClick={event => openMenu(event.currentTarget, approvalOptions.map(option => ({
+                  label: option.label, description: option.detail, leading: <option.icon size={16} />,
+                  checked: approvalMode === option.value, onSelect: () => setApprovalMode(option.value),
+                })))}>
+                <approval.icon size={16} /><span className="dx-ellipsis">{approval.label}</span>
+              </button>
+            )}
             <button
               type="button"
               className="dx-model-button"

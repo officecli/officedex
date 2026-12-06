@@ -57,6 +57,7 @@ export const shellSettingsPageEn: Record<string, string> = {
   "dx.settings.gettingStartedDesc": "Clear tutorial progress and start again from the welcome screen.",
   "dx.settings.viewGuide": "Reset tutorial",
   "dx.settings.guideConfirmTitle": "Reset tutorial?",
+  "dx.settings.guideUnavailable": "The setup guide is unavailable in this version.",
   "dx.settings.guideConfirmBody": "Your tutorial progress will be reset and the welcome screen will open immediately. Your files and other settings are kept.",
   "dx.settings.guideConfirmAction": "Reset and start",
 
@@ -361,6 +362,7 @@ export const shellSettingsPageZh: Record<string, string> = {
   "dx.settings.gettingStartedDesc": "清除教程进度，从欢迎页重新开始。",
   "dx.settings.viewGuide": "重置新手教程",
   "dx.settings.guideConfirmTitle": "重置新手教程？",
+  "dx.settings.guideUnavailable": "当前版本暂不提供设置向导。",
   "dx.settings.guideConfirmBody": "将清除新手教程进度，并立即从欢迎页重新开始。你的文件和其他设置都会保留。",
   "dx.settings.guideConfirmAction": "重置并开始",
 

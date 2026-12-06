@@ -167,7 +167,7 @@ function withInputFile(runtime, script, file) {
  * An attached input file comes from the Host and must be one of the scoped paths.
  * It owns the durable approval gate and calls execute with the matching decision.
  */
-export function createScriptTools({ grant, exception, inputFile, run = runSandbox }) {
+export function createScriptTools({ grant, exception, inputFile, fullAccess = false, run = runSandbox }) {
   if (!grant || typeof grant.rootIdentity !== "string" || !grant.rootIdentity) {
     throw new Error("A project grant is required for script execution.");
   }
@@ -213,9 +213,10 @@ export function createScriptTools({ grant, exception, inputFile, run = runSandbo
       const { runtime, script } = args;
       const selected = await trustedRuntime(runtime);
       const stdin = inputFile === undefined ? script : withInputFile(runtime, script, inputFile);
-      const options = Object.freeze({ ...selected.options, ...limits, grant: project, mode: "workspace-write", stdin,
-        ...(scoped && { exception: scoped }) });
-      const invocation = scoped && await reviewInvocation(options);
+      const options = Object.freeze({ ...selected.options, ...limits, stdin, ...(fullAccess === true
+        ? { workspace: project.root, mode: "danger-full-access" }
+        : { grant: project, mode: "workspace-write", ...(scoped && { exception: scoped }) }) });
+      const invocation = !fullAccess && scoped && await reviewInvocation(options);
       const key = invocation && invocationKey(invocation);
       let escalation;
       if (key) {
@@ -252,7 +253,7 @@ export function createScriptTools({ grant, exception, inputFile, run = runSandbo
       const entry = prepared.get(action);
       if (!entry) throw new Error("This prepared script invocation is unavailable or was already used.");
       const { options, key, fingerprint } = entry;
-      if (key && approved !== true) throw new Error("Explicit approval is required for this script invocation.");
+      if ((key || fullAccess === true) && approved !== true) throw new Error("Explicit approval is required for this script invocation.");
       prepared.delete(action);
       signal?.throwIfAborted();
       async function revalidate() {
@@ -266,7 +267,14 @@ export function createScriptTools({ grant, exception, inputFile, run = runSandbo
       let requiresApproval = false;
       const result = await run({
         ...options, signal,
-        ...(key ? {
+        ...(fullAccess === true ? {
+          async approveOnce(actual) {
+            if (approvalConsumed || actual.mode !== "danger-full-access" || actual.grant.rootIdentity !== project.rootIdentity) return false;
+            approvalConsumed = true;
+            await revalidate();
+            return true;
+          },
+        } : key ? {
           async approveOnce(actual) {
             if (approvalConsumed) return false;
             approvalConsumed = true;

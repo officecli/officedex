@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import path from "node:path";
+import { turnApproval } from "./turn-approval.mjs";
 import { editPolicy } from "../../../packages/harness-core/src/edit-policy.ts";
 
 const writeTool = "fs_write";
@@ -80,6 +81,8 @@ export function createAgentFiles({ resolveFsGrant, fsToolDefinitions, createFsTo
       if (detail.length > 64_000) throw new Error("This write is too large to review in one step.");
       const approveOption = approvalId(call, folderId, grant);
       checkApproval(events, turnId, call, approveOption, false);
+      const mode = turnApproval(input);
+      if (mode === "full" || mode === "ask" || (mode === "auto" && !args.overwrite)) return;
       return {
         kind: "edit_review", approveOption,
         question: {
@@ -94,7 +97,9 @@ export function createAgentFiles({ resolveFsGrant, fsToolDefinitions, createFsTo
       if (!grant) throw new Error(unavailable);
       if (call.name === writeTool) {
         checkWriteIntent(input, call.args);
-        checkApproval(events, context.turnId, call, approvalId(call, folderId, grant), true);
+        const mode = turnApproval(input);
+        const required = !mode || (mode === "auto" && call.args?.overwrite === true);
+        checkApproval(events, context.turnId, call, approvalId(call, folderId, grant), required);
       }
       const tools = await createFsTools(grant);
       if (JSON.stringify(grantFor(folderId)) !== JSON.stringify(grant)) throw new Error("Project file permissions changed. Request the operation again.");

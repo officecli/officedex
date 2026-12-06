@@ -84,7 +84,7 @@ type OfficeGeneration =
   | (GenerationMode & { kind: "document"; documentType: "docx" | "xlsx" })
   | { kind: "image"; documentType: "img"; ratio?: "square" | "landscape" | "portrait"; size?: string; style?: string; baseFileId?: string }
   | { kind: "gif"; documentType: "gif"; fps?: number };
-type Turn = Pick<SendInput, "text" | "mentions" | "attachments" | "reference">;
+type Turn = Pick<SendInput, "text" | "mentions" | "attachments" | "reference" | "approvalMode">;
 type Answer = Parameters<AgentPort["answer"]>[0];
 type ProjectionListener = (event: AgentEvent) => void;
 
@@ -195,7 +195,7 @@ export function createHostSessions(request: HostRequest, legacy: AgentPort) {
   async function send(id: string, fileId: string | undefined, turn: Turn, isVisible: () => boolean) {
     const mentions = [...new Set([...(fileId ? [fileId] : []), ...turn.mentions.filter(item => item.kind === "file").map(item => item.id)])];
     await post(id, "turns", {
-      text: turn.text, mentions,
+      text: turn.text, mentions, ...(turn.approvalMode && { approvalMode: turn.approvalMode }),
       ...(turn.attachments.length ? { attachments: turn.attachments.map(({ id, name }) => ({ fileId: id, name })) } : {}),
       ...(turn.reference ? { reference: turn.reference } : {}),
     }, isVisible);
@@ -239,6 +239,23 @@ export function createHostSessions(request: HostRequest, legacy: AgentPort) {
     const id = task.conversationId ?? task.id;
     await hostResult(request("POST", `${sessionPath(id)}/turns/${routeId(task.id)}/${action}`));
     void refresh(id);
+  }
+
+  async function intervene(task: AgentTask, text: string) {
+    const id = task.conversationId ?? task.id;
+    await hostResult(request("POST", `${sessionPath(id)}/turns/${routeId(task.id)}/intervene`, { text }));
+    await refresh(id);
+  }
+
+  async function reviewParagraph(task: AgentTask, action: "edit" | "keep" | "accept", body: { id: string; revision: number; text?: string }) {
+    const id = task.conversationId ?? task.id;
+    await hostResult(request("POST", `${sessionPath(id)}/turns/${routeId(task.id)}/draft/${action}`, body));
+    await refresh(id);
+  }
+
+  async function exportWordDraft(task: AgentTask) {
+    const id = task.conversationId ?? task.id;
+    return hostResult(request<{ id: string; name: string }>("POST", `${sessionPath(id)}/turns/${routeId(task.id)}/draft/export`));
   }
 
   async function reviewEdit(id: string, action: "apply" | "undo" | "reject") {
@@ -293,9 +310,9 @@ export function createHostSessions(request: HostRequest, legacy: AgentPort) {
     else await request("POST", `${base}/continue`);
     void refresh(id);
   }
-  const generate = (id: string, text: string, generation: OfficeGeneration, isVisible: () => boolean) =>
-    post(id, "turns", { text, generation }, isVisible);
-  return { agent, prepare, send, generate, answer, cancel, control, queue, importAttachment, importWorkbookImage,
+  const generate = (id: string, text: string, generation: OfficeGeneration, isVisible: () => boolean, approvalMode?: Turn["approvalMode"]) =>
+    post(id, "turns", { text, generation, ...(approvalMode && { approvalMode }) }, isVisible);
+  return { agent, prepare, send, generate, answer, cancel, control, intervene, reviewParagraph, exportWordDraft, queue, importAttachment, importWorkbookImage,
     owns: (task: AgentTask) => folders.get(task.conversationId ?? task.id) === task.folderId };
 }
 

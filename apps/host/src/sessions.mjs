@@ -13,6 +13,7 @@ import { EditorRequests } from "../../../packages/harness-tools/src/editor-reque
 import { isScriptReview } from "./agent-scripts.mjs";
 import { createAttachmentEdits } from "./attachment-edits.mjs";
 import { createEditorAgent, editorTurnOutcome } from "./editor-agent.mjs";
+import { changeParagraph, draftTask, wordPayload } from "./word-draft.mjs";
 import { documentId } from "./library.mjs";
 import { checkConversationId } from "./session-id.mjs";
 
@@ -71,7 +72,10 @@ function turnInput(body) {
   if (!object(body) || !text(body.messageId) || typeof body.text !== "string") {
     throw failure(400, "Expected messageId and text");
   }
-  const { messageId, text: prompt, mentions, attachments, reference } = body;
+  const { messageId, text: prompt, mentions, attachments, reference, approvalMode } = body;
+  if (approvalMode !== undefined && !["ask", "auto", "full"].includes(approvalMode)) {
+    throw failure(400, "Unknown approval mode");
+  }
   if ((mentions !== undefined && (!Array.isArray(mentions) || !mentions.every(text))) ||
       (attachments !== undefined && (!Array.isArray(attachments) || !attachments.every(a =>
         object(a) && text(a.fileId) && text(a.name) && (a.mimeType === undefined || text(a.mimeType))))) ||
@@ -83,7 +87,7 @@ function turnInput(body) {
     throw failure(400, "Expected text or input context");
   }
   return {
-    messageId, text: prompt, mentions,
+    messageId, text: prompt, mentions, ...(approvalMode !== undefined && { approvalMode }),
     attachments: attachments?.map(({ fileId, name, mimeType }) => ({ fileId, name, mimeType })),
     reference: reference && { fileId: reference.fileId, label: reference.label, text: reference.text },
   };
@@ -186,6 +190,15 @@ export function createSessions(userData, { onEvent, publish, complete, findFile,
 
   const store = new class extends SessionStore {
     append(id, input, expectedSeq) {
+      if (input.type === "turn.start") {
+        const events = this.read(id);
+        const prior = projectUiTask(events);
+        const message = events.find(e => e.type === "user.message" && e.payload.messageId === input.payload.messageId)?.payload;
+        if (prior.networkDeclined && prior.documentType === "docx" && !message?.generation && !message?.attachments?.length &&
+            !message?.reference && !message?.mentions?.length) {
+          input = { ...input, payload: { ...input.payload, documentType: "docx", resumeDraftOf: prior.id } };
+        }
+      }
       if (baseImageTaskId && input.type === "turn.start" && input.payload.documentType === "img") {
         const events = this.read(id);
         const generation = events.find(event => event.type === "user.message" &&
@@ -332,7 +345,8 @@ export function createSessions(userData, { onEvent, publish, complete, findFile,
       }
       const options = generationInput(generation, events[0].payload.documentType);
       if (original) {
-        if (JSON.stringify(original.payload.generation) !== JSON.stringify(options) || original.payload.text !== input.text) {
+        if (JSON.stringify(original.payload.generation) !== JSON.stringify(options) || original.payload.text !== input.text ||
+            original.payload.approvalMode !== input.approvalMode) {
           throw failure(409, "Message ID already used for different input");
         }
         return { status: 202, body: { kind: "accepted", seq: original.seq } };
@@ -406,14 +420,29 @@ export function createSessions(userData, { onEvent, publish, complete, findFile,
     return { status: 200, body: { kind: "stopped" } };
   }
 
-  function control(id, turnId, action) {
+  function control(id, turnId, action, body) {
     if (action === "cancel") return cancel(id, turnId);
     const events = readEvents(id);
     const queue = projectQueue(events);
-    if (!queue.active.has(turnId) || queue.gates.has(turnId)) throw failure(409, "Turn cannot be paused or resumed");
+    if (!queue.active.has(turnId)) throw failure(409, "Turn is no longer active.");
+    const gate = queue.gates.get(turnId);
+    if (gate && !(action === "intervene" && gate.question.options.some(option => option.id === "draft-reviewed"))) {
+      throw failure(409, "Resolve the pending question first.");
+    }
     const task = projectUiTask(events);
     if (task.id !== turnId) throw failure(409, "Turn is no longer selected");
     const agent = agentFor(id);
+    if (action === "intervene") {
+      if (task.status === "paused" || !text(body?.text) || body.text.length > 32_000) {
+        throw failure(400, "Expected a running turn and an updated requirement.");
+      }
+      agent.intervene(turnId, body.text.trim());
+      if (gate) {
+        store.append(id, { type: "gate.resolved", payload: { turnId, gateId: gate.gateId, answer: "", optionId: "draft-superseded" } });
+        run(id, agent, turnId);
+      }
+      return { status: 202, body: { kind: "accepted" } };
+    }
     if (action === "pause") {
       resumeRequests.delete(turnId);
       if (task.status !== "paused") agent.pause(turnId);
@@ -441,6 +470,27 @@ export function createSessions(userData, { onEvent, publish, complete, findFile,
       return queueFor(id, events).next(events, action, classify);
     },
     async route({ method, pathname, body, searchParams }) {
+      const draftRoute = /^\/v1\/sessions\/([^/]+)\/turns\/([^/]+)\/draft\/(edit|keep|accept|export)$/.exec(pathname);
+      if (draftRoute && method === "POST") {
+        const id = routeId(draftRoute[1], checkConversationId);
+        const turnId = routeId(draftRoute[2], checkSessionId);
+        if (draftRoute[3] === "export") {
+          const { task } = draftTask(store, id, turnId);
+          if (!generate?.supportsWordDraft || !task.wordDraft?.paragraphs.length) throw failure(409, "No Word draft to export.");
+          const result = await generate({ options: { kind: "document", documentType: "docx" }, prompt: task.wordDraft.title,
+            sessionId: id, folderId: task.folderId, turnId: randomUUID(), signal: shutdown.signal, draftPayload: wordPayload(task.wordDraft) });
+          result.announce();
+          return { status: 201, body: { name: result.artifact.name, id: result.artifact.id } };
+        }
+        if (!body || typeof body !== "object") throw failure(400, "Expected a paragraph decision.");
+        changeParagraph(store, id, turnId, body, draftRoute[3]);
+        const { task } = draftTask(store, id, turnId);
+        if (task.question?.options.some(option => option.id === "draft-reviewed") &&
+            !task.wordDraft.paragraphs.some(p => p.proposal !== undefined)) {
+          submit(id, { messageId: randomUUID(), gateId: task.question.id, optionId: "draft-reviewed", text: "" });
+        }
+        return { status: 200, body: { kind: "accepted" } };
+      }
       const review = /^\/v1\/sessions\/([^/]+)\/edits\/([^/]+)(?:\/(apply|undo|reject))?$/.exec(pathname);
       if (review) {
         const id = routeId(review[1], checkConversationId);
@@ -500,7 +550,7 @@ export function createSessions(userData, { onEvent, publish, complete, findFile,
         return;
       }
 
-      const match = /^\/v1\/sessions\/([^/]+)\/(projection|turns|gates\/([^/]+)\/resolve|turns\/([^/]+)\/(cancel|pause|resume))$/.exec(pathname);
+      const match = /^\/v1\/sessions\/([^/]+)\/(projection|turns|gates\/([^/]+)\/resolve|turns\/([^/]+)\/(cancel|pause|resume|intervene))$/.exec(pathname);
       if (!match) return;
       const [, sessionSegment, operation, gateSegment, turnSegment, controlAction] = match;
       if (method === "GET" && operation === "projection") {
@@ -509,7 +559,7 @@ export function createSessions(userData, { onEvent, publish, complete, findFile,
       }
       if (method === "POST" && operation !== "projection") {
         const id = routeId(sessionSegment, checkConversationId);
-        if (turnSegment) return control(id, routeId(turnSegment, checkSessionId), controlAction);
+        if (turnSegment) return control(id, routeId(turnSegment, checkSessionId), controlAction, body);
         const input = operation === "turns" ? turnInput(body) : gateInput(body, routeId(gateSegment, checkGateId));
         return submit(id, input, operation === "turns" ? body.generation : undefined);
       }

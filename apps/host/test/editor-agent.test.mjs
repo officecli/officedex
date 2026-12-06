@@ -64,6 +64,32 @@ async function start(t, complete, { userData, findFile = id => id === file.id ? 
   return { close, open, request, fetchRoute, userData };
 }
 
+test("a mid-generation correction replaces pending work on the same turn", { timeout: 5000 }, async t => {
+  const prompts = [];
+  const begun = Promise.withResolvers();
+  const host = await start(t, undefined, {
+    async generate({ prompt, signal }) {
+      prompts.push(prompt);
+      if (prompts.length === 1) {
+        begun.resolve();
+        await once(signal, "abort");
+        signal.throwIfAborted();
+      }
+      return { artifact: { id: "draft", name: "Updates.docx", path: "/draft.docx" }, announce() {} };
+    },
+  });
+  const { id } = await host.request("", { title: "Update notes", folderId: "local", documentType: "docx" });
+  const editor = await host.open(id);
+  await host.request(`/${id}/turns`, { messageId: "first", text: "Summarize official changes", generation: { kind: "document", documentType: "docx" } });
+  await begun.promise;
+  const { payload: { turnId } } = await editor.event("turn.start");
+  await host.request(`/${id}/turns/${turnId}/intervene`, { text: "Only include ranked changes" });
+  assert.equal((await editor.event("turn.end")).payload.outcome, "completed");
+  assert.equal(prompts.length, 2);
+  assert.match(prompts[1], /Summarize official changes[\s\S]+Only include ranked changes/);
+  assert.equal(editor.messages.filter(message => message.event?.type === "artifact.changed").length, 1);
+});
+
 test("editing after cross-format generation still targets the current turn's explicit file", { timeout: 5000 }, async t => {
   const deck = { id: "deck", folderId: "local", path: "/deck.pptx", name: "Deck.pptx", type: "slides" };
   const lookups = [];

@@ -13,7 +13,7 @@ export type SessionEditResult =
   | { status: "unsaved"; editorChanged: boolean; reason: string };
 export interface SessionPayloads {
   "session.created": { title: string; folderId: string; origin?: "legacy-v1"; documentType?: DocumentType };
-  "turn.start": { turnId: string; messageId: string; documentType?: DocumentType; retryOf?: string;
+  "turn.start": { turnId: string; messageId: string; documentType?: DocumentType; retryOf?: string; resumeDraftOf?: string;
     sourceFile?: string; template?: string; resume_images?: boolean; resume_checkpoint?: string; baseTaskId?: string; batch?: SessionBatchFile[] };
   "step.start": { turnId: string; stepId: string; label: string; fileId?: string };
   "step.end": { turnId: string; stepId: string; outline?: AgentOutlinePage[]; checkpoint?: SessionCheckpoint;
@@ -21,17 +21,18 @@ export interface SessionPayloads {
   "turn.end": { turnId: string; outcome: SessionOutcome; error?: string; checkpoint?: SessionCheckpoint | null; edit?: SessionEditResult };
   "edit.reviewed": { turnId: string; suggestionId: string; fileId: string; action: "apply" | "undo" | "reject" };
   "system.message": { text: string };
-  "user.message": { messageId: string; text: string; mentions?: string[]; attachments?: SessionAttachment[]; reference?: AgentReference };
+  "user.message": { messageId: string; text: string; approvalMode?: "ask" | "auto" | "full"; mentions?: string[]; attachments?: SessionAttachment[]; reference?: AgentReference };
   "queue.removed": { messageId: string };
   "assistant.message": { turnId: string; text: string; calls?: RecordedCall[] };
   "assistant.attempt": { turnId: string; outcome: "failed" | "retry" | "cancelled"; reason: string };
   "tool.call": RecordedCall & { turnId: string };
-  "tool.result": { turnId: string; callId: string; text: string; spill?: string; failed?: boolean };
+  "tool.result": { turnId: string; callId: string; text: string; spill?: string; failed?: boolean; superseded?: boolean };
   "client_tool.requested": RecordedCall & { turnId: string; fileId: string };
   "client_tool.resolved": { turnId: string; callId: string; result: unknown };
   "gate.requested": { turnId: string; gateId: string; kind: GateKind; question: AgentQuestion; outline?: AgentOutlinePage[] };
   "gate.resolved": { turnId: string; gateId: string; answer: string; replyId?: string; optionId?: string };
   "turn.intervene": { turnId: string; text: string };
+  "draft.paragraph": { turnId: string; title: string; id: string; paragraph: import("./word-draft").DraftParagraph | null };
   "turn.paused": { turnId: string; reason?: string };
   "turn.resumed": { turnId: string };
   "artifact.changed": { turnId: string; fileId: string; path: string; name: string };

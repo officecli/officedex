@@ -18,7 +18,7 @@ export function submitSessionInput(store: SessionStore, sessionId: string, input
     (event.type === "gate.resolved" && event.payload.replyId === input.messageId));
   if (duplicate?.type === "user.message") {
     const original = duplicate.payload;
-    const same = !input.gateId && !input.optionId && !input.outline && original.text === input.text &&
+    const same = !input.gateId && !input.optionId && !input.outline && original.text === input.text && original.approvalMode === input.approvalMode &&
       JSON.stringify(original.mentions ?? []) === JSON.stringify(input.mentions ?? []) &&
       JSON.stringify((original.attachments ?? []).map(a => [a.fileId, a.name, a.mimeType])) ===
         JSON.stringify((input.attachments ?? []).map(a => [a.fileId, a.name, a.mimeType])) &&
@@ -51,8 +51,8 @@ export function submitSessionInput(store: SessionStore, sessionId: string, input
     } }, events.length);
     return { kind: "accepted" as const, seq: resolved.seq };
   }
-  const { messageId, text, mentions, attachments, reference } = input;
-  const recorded = store.append(sessionId, { type: "user.message", payload: { messageId, text, mentions, attachments, reference } }, events.length);
+  const { messageId, text, mentions, attachments, reference, approvalMode } = input;
+  const recorded = store.append(sessionId, { type: "user.message", payload: { messageId, text, mentions, attachments, reference, approvalMode } }, events.length);
   return { kind: "accepted" as const, seq: recorded.seq };
 }
 

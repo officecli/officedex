@@ -17,7 +17,7 @@ export function createHostDesktopServices(request: HostRequest): {
     async notify(input) { await request("POST", "/v1/system/notifications", input); },
   };
   const setup: SetupPort = {
-    getSetupState: () => hostResult(request<SetupState>("GET", "/v1/setup")),
+    getSetupState: () => hostResult(request<SetupState | null>("GET", "/v1/setup")),
     async saveSetupState(state) { await request("PUT", "/v1/setup", state); },
     async setSetupWindow(stage) { await request("POST", "/v1/setup/window", { stage }); },
     getDefaultDocumentApps: () => hostResult(request<DefaultDocumentApp[]>("GET", "/v1/setup/default-apps")),

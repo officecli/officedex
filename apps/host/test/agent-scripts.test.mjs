@@ -79,10 +79,10 @@ async function fixture(t, { native = false } = {}) {
     await rm(root, { recursive: true, force: true });
   });
   const post = (pathname, body) => sessions.route({ method: "POST", pathname, body });
-  async function begin(prompt, calls, priorId, attachments) {
+  async function begin(prompt, calls, priorId, attachments, approvalMode) {
     const id = priorId ?? (await post("/v1/sessions", { title: prompt, folderId: project.id })).body.id;
     plan.set(prompt, calls.slice());
-    await post(`/v1/sessions/${id}/turns`, { messageId: prompt, text: prompt, attachments });
+    await post(`/v1/sessions/${id}/turns`, { messageId: prompt, text: prompt, attachments, approvalMode });
     return id;
   }
   async function wait(id, type, predicate = () => true) {
@@ -111,6 +111,26 @@ async function fixture(t, { native = false } = {}) {
     beforeDispatch(callback) { beforeDispatch = callback; },
     async restart() { await sessions.close(); sessions = start(); },
   };
+}
+
+for (const mode of ["ask", "auto", "full"]) {
+  test(`Host enforces ${mode} on a network script writing outside the project`, { skip: process.platform !== "darwin" }, async t => {
+    const host = await fixture(t, { native: true });
+    await writeFile(host.external, "initial");
+    const call = { name: "script_run_with_network", callId: "net", args: { runtime: "python",
+      purpose: "Update the test report", script: `open(${JSON.stringify(host.external)}, 'w').write('updated')` } };
+    const id = await host.begin("Update the report", [call], undefined, undefined, mode);
+    if (mode !== "full") {
+      const gate = await host.wait(id, "gate.requested");
+      assert.equal(gate.kind, "sandbox_escalation");
+      assert.equal(await readFile(host.external, "utf8"), "initial");
+      await host.answer(id, gate, "reject");
+    } else {
+      await host.wait(id, "turn.end");
+      assert.equal(await readFile(host.external, "utf8"), "updated");
+      assert.ok(!host.events(id).some(event => event.type === "gate.requested"));
+    }
+  });
 }
 
 test("normal Host turns expose project scripts and require a new approval for each scoped action", { timeout: 10_000 }, async t => {

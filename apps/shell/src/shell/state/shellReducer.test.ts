@@ -600,9 +600,10 @@ describe("Home's draft chat and resuming a chat", () => {
     expect(state.tabContexts.sheet).toEqual(SALES);
   });
 
-  it("resumes a chat with nothing to show to an empty editor region, not Assets", () => {
+  it("resumes a chat without a file at full width and lets the user open Assets", () => {
     const state = run(initialShellState, { type: "resume-chat", chat: SALES, fileId: null });
-    expect(state).toMatchObject({ page: "editor", chat: SALES, activeFileId: null, stage: false });
+    expect(state).toMatchObject({ page: "editor", chat: SALES, activeFileId: null, stage: false, workspaceOpen: false });
+    expect(run(state, { type: "toggle-workspace" })).toMatchObject({ page: "assets", workspaceOpen: true });
     expect(showsEditor(state)).toBe(false);
     // And a relaunch into it keeps the conversation rather than falling to Home.
     expect(hydrateShellState(toPersisted(state)).page).toBe("editor");

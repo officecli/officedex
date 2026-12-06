@@ -380,7 +380,7 @@ it.each(["Apply", "Apply before metadata settles", "Stop", "Stop after dispatch"
   await receive(stream, journal(1));
   await waitFor(() => expect(posts()[1]).toEqual({
     method: "POST", path: `/v1/sessions/${sessionId}/turns`,
-    body: { messageId: expect.any(String), text: "Replace the opening sentence.", mentions: [targetFileId] },
+    body: { messageId: expect.any(String), text: "Replace the opening sentence.", mentions: [targetFileId], approvalMode: "auto" },
   }));
   const option = await shell.view.findByRole("button", { name: "Apply" });
   const form = option.closest("form")!;
@@ -461,7 +461,7 @@ it("passes mentioned and picked image IDs from the workbook composer to Host", a
     ["/v1/files", { path: "/fixture/Product.gif", folderId: workbook.folderId }],
     ["/v1/sessions", { title: workbook.name, folderId: workbook.folderId, documentType: "xlsx" }],
     [`/v1/sessions/${sessionId}/turns`, {
-      messageId: expect.any(String), text: "Insert these images: @Logo.png",
+      messageId: expect.any(String), text: "Insert these images: @Logo.png", approvalMode: "auto",
       mentions: [workbook.id, image.id], attachments: [{ fileId: imported.id, name: imported.name }],
     }],
   ]));
@@ -557,7 +557,8 @@ it.each([
   await waitFor(() => expect(shell.posts).toHaveLength(2));
   expect(shell.posts[0]).toMatchObject({ path: "/v1/sessions", body: { documentType } });
   expect(shell.posts[1]).toEqual({
-    path: `/v1/sessions/${sessionId}/turns`, body: { messageId: expect.any(String), text, generation },
+    path: `/v1/sessions/${sessionId}/turns`, body: { messageId: expect.any(String), text, generation,
+      ...(documentType === "pptx" && { approvalMode: "auto" }) },
   });
   expect(shell.legacySend).not.toHaveBeenCalled();
 });

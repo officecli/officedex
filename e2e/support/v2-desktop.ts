@@ -14,6 +14,7 @@ type HostRequest = <T = unknown>(method: string, route: string, body?: unknown) 
 export const test = base.extend<{
   app: ElectronApplication;
   userData: string;
+  dismissUsageNotice: boolean;
   hostRequest: HostRequest;
   openFixture: (name: string) => Promise<FileMeta>;
 }>({
@@ -37,12 +38,15 @@ export const test = base.extend<{
     const app = await _electron.launch({ executablePath, args, env });
     try { await use(app); } finally { await app.close(); }
   },
-  page: async ({ app }, use) => {
+  dismissUsageNotice: [true, { option: true }],
+  page: async ({ app, dismissUsageNotice }, use) => {
     const page = await app.firstWindow();
     await page.waitForURL("https://workspace.officedex.local/");
     await expect(page.locator("#dx-sidebar")).toBeVisible();
-    const notice = page.getByRole("button", { name: "Got it", exact: true });
-    if (await notice.isVisible()) await notice.click();
+    if (dismissUsageNotice) {
+      const notice = page.getByRole("button", { name: "Got it", exact: true });
+      if (await notice.isVisible()) await notice.click();
+    }
     await use(page);
   },
   hostRequest: async ({ page }, use) => {

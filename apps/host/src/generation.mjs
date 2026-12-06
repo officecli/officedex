@@ -1,4 +1,6 @@
 import { accessSync, constants, statSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
+import { blankOfficeFile } from "./library-blank.mjs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { createOfficecliGeneration } from "../../../packages/harness-tools/src/officecli-generation.mjs";
@@ -74,7 +76,7 @@ function reviewResponse(gate, { optionId, answer }) {
 }
 
 export function createGeneration({ library, templates, openRunner, publish }) {
-  return async function generate({ options, prompt, folderId, sessionId, turnId, signal, requestInput }) {
+  async function generate({ options, prompt, folderId, sessionId, turnId, signal, requestInput, draftPayload, validateDraft }) {
     signal.throwIfAborted();
     const { kind, fileName, slideCount, includeImages, enableWebSearch, templateId, ratio, size, style, fps, generationMode } = options;
     const officeOptions = {
@@ -112,11 +114,20 @@ export function createGeneration({ library, templates, openRunner, publish }) {
           break;
         case "image": output = await runner.generateImage({ ...input, ratio, size, style, referenceImage: stage.referenceImage }, { signal }); break;
         case "gif": output = await runner.generateGif({ ...input, fps }, { signal }); break;
-        case "document": output = await runner.generateDocument({ ...input, documentType, generationMode }, officeOptions); break;
+        case "document":
+          if (documentType === "docx" && draftPayload?.sections.length === 0) {
+            const filePath = path.join(stage.directory, "Draft.docx");
+            await writeFile(filePath, blankOfficeFile("doc"), { flag: "wx" });
+            output = { documentType, filePath };
+          } else if (documentType === "docx" && draftPayload) {
+            output = await runner.renderWordDraft(input, draftPayload, { signal });
+          } else output = await runner.generateDocument({ ...input, documentType, generationMode }, officeOptions);
+          break;
         default: throw new Error("Unsupported generation format.");
       }
       signal.throwIfAborted();
       if (output.documentType !== documentType) throw new Error("OfficeCLI returned the wrong artifact format.");
+      validateDraft?.();
       const { artifact, sha256 } = stage.register(output.filePath, documentType);
       return { artifact, announce: () => publish({
         type: "artifact.changed", fileId: artifact.id, filePath: artifact.path, sha256, source: "officecli",
@@ -125,6 +136,7 @@ export function createGeneration({ library, templates, openRunner, publish }) {
       stage.close();
     }
   };
+  return Object.assign(generate, { supportsWordDraft: true });
 }
 
 export function createHostGenerationRunner({ env = process.env, getProvider } = {}) {

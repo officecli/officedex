@@ -115,7 +115,7 @@ describe("reviewed tools in the conversation", () => {
     const reject = within(form).getByRole("button", { name: "Reject" });
     const submit = within(form).getByRole("button", { name: "Continue" });
     expect(form.querySelector("dt")?.textContent).toBe(label);
-    expect(form.querySelector("dd")?.textContent).toBe(value);
+    expect(form.querySelector("dd pre")?.textContent).toBe(value);
     expect(submit).toBeDisabled();
     expect(allow).toHaveAttribute("aria-pressed", "false");
     fireEvent.submit(form);
@@ -129,6 +129,46 @@ describe("reviewed tools in the conversation", () => {
     expect(answer).toHaveBeenCalledExactlyOnceWith({ optionId: kind === "mcp_approval" ? "reject" : optionId });
     finish();
     await waitFor(() => expect(submit).toBeEnabled());
+  });
+
+  it("does not report a verified source when the network script caught a certificate error", async () => {
+    const run = await stage("complete", task => ({ ...task, toolResults: [{
+      callId: "lookup", kind: "script", name: "script_run_with_network",
+      text: JSON.stringify({ stdout: "URL\nhttps://www.dota2.com/news/updates\nERR URLError(SSLCertVerificationError)", stderr: "", code: 0 }),
+    }] }));
+    const card = run.card().querySelector('[data-tool-result="script"]')!;
+    expect(card.querySelector("summary")).toHaveTextContent("A source could not be verified");
+    expect(card).not.toHaveAttribute("open");
+    expect(run.card().querySelector(".dx-agent-summary")).toHaveTextContent("www.dota2.com · Could not verify");
+  });
+
+  it.each(["Allow once and continue", "Reject this network request"])("submits %s directly", async label => {
+    const run = await stage("input", task => ({ ...task, question: {
+      kind: "sandbox_escalation", id: "network", text: "Allow network access?", allowFreeform: false,
+      details: [{ label: "Outbound network", value: "Any reachable destination for this run." }],
+      options: [{ id: "run-script-once-n", label: "Allow once" }, { id: "reject", label: "Reject" }],
+    } }));
+    const answer = vi.fn(async () => {});
+    run.port.agent.answer = answer;
+    const form = within(run.card()).getByRole("form");
+    fireEvent.click(within(form).getByRole("button", { name: label }));
+    await waitFor(() => expect(answer).toHaveBeenCalledExactlyOnceWith({
+      optionId: label.startsWith("Reject") ? "reject" : "run-script-once-n",
+    }));
+  });
+
+  it("keeps earlier attempts behind the current result only for the same purpose", async () => {
+    const lookup = { kind: "script" as const, name: "script_run_with_network", purpose: "Read the official update" };
+    const run = await stage("complete", task => ({ ...task, toolResults: [
+      { ...lookup, callId: "first", text: "ERR CERTIFICATE_VERIFY_FAILED" },
+      { ...lookup, callId: "second", text: JSON.stringify({ code: 0, stdout: "Update text", stderr: "" }) },
+      { ...lookup, purpose: "Check release date", callId: "third", text: "Date" },
+    ] }));
+    const previous = within(run.card()).getByText("Earlier attempts (1)").closest("details")!;
+    expect(previous.open).toBe(false);
+    expect(previous).toHaveTextContent("Certificate verification failed");
+    expect(previous).not.toHaveTextContent("Update text");
+    expect(previous).not.toHaveTextContent("Check release date");
   });
 
   it("renders script output and MCP previews in their own result cards", async () => {

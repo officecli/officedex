@@ -288,6 +288,14 @@ export function useAgentTask() {
         return;
       }
       const explicitTargets = hasExplicitFileTargets(submission);
+      if (task && hostEditor?.owns(task) && !submission.newConversation && !explicitTargets &&
+          !submission.documentType && !submission.imageGeneration && !submission.reference && !submission.mentions.length &&
+          task.conversationId === (submission.conversationId ?? conversationId) &&
+          task.folderId === (submission.folderId || scopeFolderId) && (["reading", "working", "writing"].includes(task.status) ||
+            task.question?.options.some(option => option.id === "draft-reviewed"))) {
+        await hostEditor.intervene(task, submission.text);
+        return;
+      }
       const target = !explicitTargets && submission.activeFileId
         ? (files.find((file) => file.id === submission.activeFileId) ?? null)
         : null;
@@ -365,7 +373,7 @@ export function useAgentTask() {
           await hostEditor.generate(id, submission.text, outputType === "pptx"
             ? { kind: "pptx", documentType: outputType, templateId: submission.pptxTemplate?.id, ...mode,
                 includeImages: !textOnly && defaults!.enableImages, ...(defaults!.enableWebSearch && { enableWebSearch: true }) }
-            : { kind: "document", documentType: outputType, ...mode }, () => visibleScope.current === `conversation:${folderId}:${id}`);
+            : { kind: "document", documentType: outputType, ...mode }, () => visibleScope.current === `conversation:${folderId}:${id}`, submission.approvalMode);
         });
         return;
       }

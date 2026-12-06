@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { useLocale, useSetLocale } from "@officedex/ui-shared/i18n";
+import { translate, useLocale, useSetLocale } from "@officedex/ui-shared/i18n";
 import { usePort } from "../port/PortContext";
 import type { Credit, DefaultDocumentApp, SetupPort, SetupState } from "@officedex/contracts/services";
 import { useShell } from "../state/ShellContext";
 import { useLibraryActions } from "../nav/useLibraryActions";
+import { notice } from "../kit/layers";
 import { Icon } from "../kit/Icon";
 import { toast } from "@officedex/ui-shared/ui";
 import copy from "./copy.json";
@@ -18,7 +19,11 @@ type Page = SetupState["step"] | "awaiting" | "login-error";
 export const SETUP_OPEN = "officedex:open-setup";
 const extensions = ["docx", "xlsx", "pptx"];
 
-export async function resetSetup(api: Pick<SetupPort, "saveSetupState">) {
+export async function resetSetup(api: Pick<SetupPort, "getSetupState" | "saveSetupState">) {
+  if (await api.getSetupState() === null) {
+    notice(translate("dx.settings.guideUnavailable"));
+    return;
+  }
   await api.saveSetupState({ ...fresh });
   window.dispatchEvent(new CustomEvent(SETUP_OPEN, { detail: "reset" }));
 }
@@ -37,6 +42,7 @@ export function SetupHost({ onVisibility, onAccountChanged }: { onVisibility: (v
   const [setup, setSetup] = useState<SetupState>(fresh);
   const [visible, setVisible] = useState(false);
   const [ready, setReady] = useState(false);
+  const [canSetWindow, setCanSetWindow] = useState(false);
   const [page, setPage] = useState<Page>("welcome");
   const [checked, setChecked] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -60,15 +66,20 @@ export function SetupHost({ onVisibility, onAccountChanged }: { onVisibility: (v
     let disposed = false;
     api.getSetupState().then(value => {
       if (disposed) return;
-      setSetup(value); setPage(value.step); setVisible(value.status === "pending"); setReady(true);
+      setReady(true);
+      setCanSetWindow(value !== null);
+      if (value) { setSetup(value); setPage(value.step); setVisible(value.status === "pending"); }
     }).catch(reason => { if (!disposed) { setReady(true); void toast.error(String(reason)); } });
     const open = (event: Event) => {
       const detail = (event as CustomEvent).detail;
-      const onlyDefaults = detail === "defaults";
-      if (detail === "reset") setSetup({ ...fresh });
-      setSkip(false);
-      setManual(true); setDefaultsOnly(onlyDefaults); setChecked(false); setResults(null); setError("");
-      setPage(onlyDefaults ? "defaults" : detail === "welcome" || detail === "reset" ? "welcome" : "introduction"); setVisible(true);
+      void api.getSetupState().then(value => {
+        if (disposed) return;
+        if (value === null) { notice(translate("dx.settings.guideUnavailable")); return; }
+        const onlyDefaults = detail === "defaults";
+        setCanSetWindow(true); setSetup(detail === "reset" ? { ...fresh } : value); setSkip(false);
+        setManual(true); setDefaultsOnly(onlyDefaults); setChecked(false); setResults(null); setError("");
+        setPage(onlyDefaults ? "defaults" : detail === "welcome" || detail === "reset" ? "welcome" : "introduction"); setVisible(true);
+      }).catch(reason => { if (!disposed) void toast.error(String(reason)); });
     };
     window.addEventListener(SETUP_OPEN, open);
     return () => { disposed = true; window.removeEventListener(SETUP_OPEN, open); };
@@ -77,9 +88,9 @@ export function SetupHost({ onVisibility, onAccountChanged }: { onVisibility: (v
   useEffect(() => { onVisibility(visible); }, [visible, onVisibility]);
   const windowStage = !visible ? "workspace" : ["welcome", "awaiting", "login-error"].includes(page) ? "welcome" : "setup";
   useEffect(() => {
-    if (!ready) return;
+    if (!canSetWindow) return;
     void api.setSetupWindow(windowStage).catch(reason => setError(String(reason)));
-  }, [api, windowStage, ready]);
+  }, [api, windowStage, canSetWindow]);
   useEffect(() => {
     if (visible) panel.current?.querySelector<HTMLElement>("h1")?.focus();
   }, [page, visible]);

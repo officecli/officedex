@@ -26,6 +26,7 @@ import { Dex } from "./dex/Dex";
 import { dexFaceSettings } from "./dex/faceRenderer";
 import { EditorCanvasHost } from "./editor/EditorCanvasHost";
 import { useCanvasSurface } from "./editor/canvasSurface";
+import { WordDraftPane } from "./editor/WordDraftPane";
 import { ImageWorkspace } from "./image/ImageWorkspace";
 import { Icon } from "./kit/Icon";
 import { Layers, closeMenu } from "./kit/layers";
@@ -114,6 +115,14 @@ function Workspace({ hostConnection }: { hostConnection?: () => Promise<HostConn
   const [featureFlyout, setFeatureFlyout] = useState(false);
 
   const hostSessionId = scope.kind === "conversation" ? scope.conversationId : null;
+  const previewed = useRef<string | null>(null);
+  useEffect(() => {
+    const task = agent.task;
+    if (!hostSessionId || task?.conversationId !== hostSessionId || !task.wordDraft?.paragraphs.length ||
+        task.artifact || task.finishedAt !== undefined || state.page !== "editor" || state.activeFileId || previewed.current === task.id) return;
+    previewed.current = task.id;
+    if (!state.stage) dispatch({ type: "enter-stage" });
+  }, [agent.task, hostSessionId, state.page, state.stage, state.activeFileId, dispatch]);
   const stageTaskId = hostSessionId && agent.task?.conversationId === hostSessionId &&
     agent.task.documentType === "pptx" ? agent.task.id : undefined;
   const importFailed = failedPreviewImport?.sessionId === hostSessionId && failedPreviewImport.taskId === stageTaskId;
@@ -240,7 +249,12 @@ function Workspace({ hostConnection }: { hostConnection?: () => Promise<HostConn
    */
   const spokenIn = agent.task !== null && (agent.task.messages.length > 0 || agent.task.status !== "idle");
   const hasWorkspaceToggle = state.chat !== null && (spokenIn || (onEditor && (activeFile !== null || state.stage)));
-  const closed = workspaceClosed(state);
+  const liveWord = onEditor && state.stage && !activeFile && !agent.task?.artifact && agent.task?.conversationId === hostSessionId &&
+    agent.task?.wordDraft?.paragraphs.length ? agent.task : null;
+  const awaitingDraft = Boolean(hostConnection && state.stage && !state.demo && !activeFile && !liveWord &&
+    agent.task?.conversationId === hostSessionId && ["docx", "xlsx", "pptx"].includes(agent.task?.documentType ?? "") &&
+    !stageSlide && !importFailed);
+  const closed = workspaceClosed(state) || awaitingDraft;
   const editorKind = activeFile?.type === "sheet" ? "sheet" : "other";
   /*
    * The attention border shows while the agent is touching the document on
@@ -249,7 +263,7 @@ function Workspace({ hostConnection }: { hostConnection?: () => Promise<HostConn
    */
   const attentionActive = running && onEditor && (activeFile !== null || surface.chrome !== null);
 
-  const classes = workspaceClasses(state, { peek, hasWorkspaceToggle }).join(" ");
+  const classes = workspaceClasses(awaitingDraft ? { ...state, workspaceOpen: false } : state, { peek, hasWorkspaceToggle }).join(" ");
 
   return (
     <div
@@ -304,6 +318,7 @@ function Workspace({ hostConnection }: { hostConnection?: () => Promise<HostConn
           {state.page === "skills" ? <SkillsPage /> : null}
           {state.page === "settings" ? <SettingsPage onOpenAccount={() => setAccountOpen(true)} /> : null}
           {chatEmpty ? <ChatEmpty /> : null}
+          {liveWord && <WordDraftPane key={liveWord.id} task={liveWord} />}
 
           {/* Hidden rather than unmounted: see the note at the top of this file. */}
           <section
@@ -312,7 +327,7 @@ function Workspace({ hostConnection }: { hostConnection?: () => Promise<HostConn
             data-file-editor={activeFile?.id ?? ""}
             data-editor-mode={state.chat ? "agent" : "editor"}
             data-editor-kind={editorKind}
-            hidden={!onEditor || chatEmpty}
+            hidden={!onEditor || chatEmpty || !!liveWord}
           >
             <EditorCanvasHost
               file={activeFile}

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { turnApproval } from "./turn-approval.mjs";
 import { editPolicy } from "../../../packages/harness-core/src/edit-policy.ts";
 
 const unavailable = "Script tools are unavailable for this project.";
@@ -24,6 +25,12 @@ export function createAgentScripts({ resolveFsGrant, resolveScriptFile, scriptTo
   const networkDefinition = {
     ...base, name: networkTool,
     description: "Request one reviewed execution with outbound network access for a project data operation.",
+    parameters: {
+      ...base.parameters,
+      properties: { ...base.parameters.properties, purpose: { type: "string", maxLength: 240,
+        description: "Describe the user's task step and intended source in their language. Reuse the same description when retrying that step." } },
+      required: [...(base.parameters.required ?? []), "purpose"],
+    },
   };
   const scopedDefinition = resolveScriptFile && {
     name: fileTool, description: "Request access to one attached external project file for this script. " +
@@ -75,7 +82,11 @@ export function createAgentScripts({ resolveFsGrant, resolveScriptFile, scriptTo
       request = { ...call, name: normalTool, args };
     } else if (call.name === networkTool) {
       exception = { network: true };
-      request = { ...call, name: normalTool };
+      const { purpose, ...args } = call.args;
+      if (purpose !== undefined && (typeof purpose !== "string" || !purpose.trim() || purpose.length > 240)) {
+        throw new Error("Expected a short description of the network request.");
+      }
+      request = { ...call, args, name: normalTool };
     }
     const snapshot = JSON.stringify(grant);
     function validateGrant() {
@@ -84,11 +95,16 @@ export function createAgentScripts({ resolveFsGrant, resolveScriptFile, scriptTo
           (selected && attachedFile(selected.id, turn)?.path !== selected.path)) throw new Error(changed);
     }
     validateGrant();
-    const tools = await createScriptTools({ grant, exception, inputFile: selected?.path });
+    const mode = turnApproval(turn.input);
+    const fullAccess = mode === "full" && !turn.input.offlineContinuation;
+    const tools = await createScriptTools({ grant, exception, inputFile: selected?.path, fullAccess });
     const action = await tools.prepare(request, { signal: context.signal });
-    if (exception && !action.escalation) throw new Error("Explicit approval is required for this script action.");
+    if (exception && !action.escalation && !fullAccess) throw new Error("Explicit approval is required for this script action.");
     validateGrant();
-    return { action, tools, snapshot, validateGrant };
+    // An attached read-only file without network is a narrower grant than arbitrary network or external writes.
+    const automatic = fullAccess || (["ask", "auto"].includes(mode) && !action.escalation && !exception) ||
+      (mode === "auto" && exception?.readPaths?.length === 1);
+    return { action, tools, snapshot, validateGrant, automatic };
   }
 
   function reviewBinding(call, turn, context, action, snapshot) {
@@ -135,20 +151,23 @@ export function createAgentScripts({ resolveFsGrant, resolveScriptFile, scriptTo
       };
     },
     async review(call, turn, context) {
-      const { action, snapshot } = await prepare(call, turn, context);
+      const { action, snapshot, automatic } = await prepare(call, turn, context);
+      if (automatic) return;
       const { kind, approveOption, text, details } = reviewBinding(call, turn, context, action, snapshot);
       return {
         kind, approveOption,
         question: {
-          id: "", text, details, allowFreeform: false,
+          id: "", text, details: call.name === networkTool && call.args.purpose
+            ? [{ label: "Purpose", value: call.args.purpose }, ...details] : details, allowFreeform: false,
           options: [{ id: approveOption, label: "Allow once" }, { id: rejectOption, label: "Reject" }],
         },
       };
     },
     async execute(call, turn, context) {
-      const { action, tools, snapshot, validateGrant } = await prepare(call, turn, context);
-      const binding = reviewBinding(call, turn, context, action, snapshot);
-      if (!binding.authorized) throw new Error("Explicit approval is required for this script action.");
+      const { action, tools, snapshot, validateGrant, automatic } = await prepare(call, turn, context);
+      if (!automatic && !reviewBinding(call, turn, context, action, snapshot).authorized) {
+        throw new Error("Explicit approval is required for this script action.");
+      }
       validateGrant();
       return tools.execute(action, { ...context, approved: true, validateGrant });
     },

@@ -107,7 +107,7 @@ export function projectUiTask(events: readonly SessionEvent[], labels?: GateLabe
   const prompts = new Map<string, string>();
   const imageRuns = new Map<string, AgentImageRun>();
   const turnPrompts = new Map<string, string>();
-  const pendingTools = new Map<string, { kind: "script" | "mcp"; name: string }>();
+  const pendingTools = new Map<string, { kind: "script" | "mcp"; name: string; purpose?: string }>();
   const confirmedOutlines = new Map<string, NonNullable<AgentTask["outline"]>>();
   const base: AgentTask = {
     id: head.sessionId, conversationId: head.sessionId, title: head.payload.title,
@@ -143,6 +143,8 @@ export function projectUiTask(events: readonly SessionEvent[], labels?: GateLabe
         latest.batch = priorAttempt.batch.map(item => item.status === "completed" ? { ...item } :
           { fileId: item.fileId, name: item.name, status: "queued", suggestion: null });
       }
+      const resumedDraft = event.payload.resumeDraftOf && turns.get(event.payload.resumeDraftOf)?.wordDraft;
+      if (resumedDraft) latest.wordDraft = structuredClone(resumedDraft);
       if (priorAttempt?.outline) latest.outline = priorAttempt.outline.map(page => ({
         ...page, state: event.payload.resume_checkpoint && page.state === "ready" ? "ready" : "queued",
       }));
@@ -165,6 +167,15 @@ export function projectUiTask(events: readonly SessionEvent[], labels?: GateLabe
     if (!("turnId" in event.payload)) continue;
     const task = turns.get(event.payload.turnId);
     if (!task) continue;
+    if (event.type === "draft.paragraph") {
+      const { title, paragraph, id } = event.payload;
+      const draft = task.wordDraft ??= { title, paragraphs: [] };
+      draft.title = title;
+      const index = draft.paragraphs.findIndex(item => item.id === id);
+      if (paragraph && index < 0) draft.paragraphs.push(paragraph);
+      else if (index >= 0) draft.paragraphs.splice(index, 1, ...(paragraph ? [paragraph] : []));
+      continue;
+    }
     if (event.type === "edit.reviewed") {
       if (task.finishedAt !== undefined && task.suggestion?.id === event.payload.suggestionId) {
         const { action } = event.payload;
@@ -184,7 +195,9 @@ export function projectUiTask(events: readonly SessionEvent[], labels?: GateLabe
       case "tool.call": {
         const { name, turnId, callId } = event.payload;
         const kind = name.startsWith("mcp_") ? "mcp" : name.startsWith("script_run") ? "script" : undefined;
-        if (kind) pendingTools.set(JSON.stringify([turnId, callId]), { kind, name });
+        const purpose = event.payload.args.purpose;
+        if (kind) pendingTools.set(JSON.stringify([turnId, callId]), { kind, name,
+          ...(name === "script_run_with_network" && typeof purpose === "string" && { purpose: purpose.slice(0, 240) }) });
         break;
       }
       case "tool.result": {
@@ -214,6 +227,7 @@ export function projectUiTask(events: readonly SessionEvent[], labels?: GateLabe
         if (event.payload.text) messages.push({ id: `${task.id}:${event.seq}`, role: "agent", text: event.payload.text, createdAt: event.at });
         break;
       case "turn.intervene":
+        task.updatedRequirement = event.payload.text;
         messages.push({ id: `${task.id}:${event.seq}`, role: "user", text: event.payload.text, createdAt: event.at });
         break;
       case "gate.requested": {
@@ -227,6 +241,8 @@ export function projectUiTask(events: readonly SessionEvent[], labels?: GateLabe
       }
       case "gate.resolved":
         if (task.question?.id === event.payload.gateId) {
+          if (task.question.kind === "sandbox_escalation" && event.payload.optionId === "reject" &&
+              task.question.details?.some(detail => detail.label === "Outbound network")) task.networkDeclined = true;
           if (task.question.kind === "pptx_outline_gate") {
             const edited = approvedPages(event.payload.answer);
             if (edited) {

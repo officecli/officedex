@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { turnApproval } from "./turn-approval.mjs";
 
 const digest = input => createHash("sha256").update(JSON.stringify(input)).digest("hex");
 const display = value => JSON.stringify(value).replace(/[\p{Cf}\p{Zl}\p{Zp}]/gu, c =>
@@ -51,9 +52,10 @@ export function createAgentMcp(servers) {
     if (requested && (requested.kind !== "mcp_approval" || !requested.question.options.some(o => o.id === approveOption))) {
       throw new Error("This MCP tool call changed during review.");
     }
-    const accepted = !!requested && events.some(e => e.type === "gate.resolved" && e.payload.gateId === gateId &&
+    const automatic = !requested && turnApproval(turn.input) === "full" && !turn.input.offlineContinuation;
+    const accepted = automatic || !!requested && events.some(e => e.type === "gate.resolved" && e.payload.gateId === gateId &&
       e.payload.optionId === approveOption);
-    return { entry, accepted, gate: { kind: "mcp_approval", approveOption, question: {
+    return { entry, accepted, gate: automatic ? undefined : { kind: "mcp_approval", approveOption, question: {
       id: "", text: "Allow this MCP tool call once?", allowFreeform: false,
       details: [{ label: "Server", value: display(config.name) }, { label: "Connection", value: target },
         { label: "Tool", value: display(entry.name) }, { label: "Arguments", value: args }],

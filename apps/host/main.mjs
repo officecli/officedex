@@ -90,7 +90,11 @@ process.once("message", async boot => {
     resources.push(sessions);
     if (closing) return;
     gateway = await startGateway({ token: boot.HOST_AUTH_TOKEN,
-      routes: [library, templates, sessions, updates, officeCliUpdates, settings, mcpServers].map(service => request => service.route(request)),
+      routes: [
+        // No first-run wizard is installed in this Host. The workspace can still open native files.
+        ({ method, pathname }) => method === "GET" && pathname === "/v1/setup" ? { status: 200, body: null } : undefined,
+        ...[library, templates, sessions, updates, officeCliUpdates, settings, mcpServers].map(service => request => service.route(request)),
+      ],
       readEvents: sessions.readEvents, onToolResult: sessions.receiveToolResult });
     if (closing) { await gateway.close(); return; }
     process.send({ type: "host:ready", port: gateway.port });

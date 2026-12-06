@@ -16,7 +16,7 @@ import { useShell } from "../state/ShellContext";
 import { RUN_DATA_STATUS, RUN_TITLE_KEY, isRunning, runStateOf, type RunState } from "./runState";
 import { useReconnect } from "../pages/OfflineBanner";
 import { useOnline } from "../state/useOnline";
-import { approvalNodeKind, ToolApproval, ToolResultCard } from "./ToolConversationNodes";
+import { approvalNodeKind, ToolApproval, ToolAttempts, unverifiedSource } from "./ToolConversationNodes";
 
 type Translate = ReturnType<typeof useT>;
 
@@ -45,6 +45,14 @@ const STATUS_ICON: Record<RunState, IconName | "spinner"> = {
 };
 
 function summaryOf(state: RunState, task: AgentTask, artifact: FileMeta | null, t: Translate): string {
+  if (isRunning(state) && task.updatedRequirement) {
+    const text = Array.from(task.updatedRequirement);
+    return t("dx.run.summary.revised", { text: text.length > 160 ? `${text.slice(0, 160).join("")}…` : task.updatedRequirement });
+  }
+  if (state === "rejected" && task.networkDeclined) return t("dx.run.summary.networkDeclined");
+  if (isRunning(state) && task.wordDraft?.paragraphs.length) {
+    return t("dx.run.summary.drafting", { title: task.wordDraft.title, count: task.wordDraft.paragraphs.length });
+  }
   if (task.noChanges) return t("shell.edit.noChangesMade");
   switch (state) {
     case "queued":
@@ -52,6 +60,11 @@ function summaryOf(state: RunState, task: AgentTask, artifact: FileMeta | null, 
     case "input":
       return t("dx.run.summary.input");
     case "review":
+      if (artifact || task.artifact) {
+        const pending = new Set([task.suggestion, ...(task.batch ?? []).map(item => item.suggestion)]
+          .flatMap(suggestion => suggestion && !suggestion.applied ? [suggestion.id] : []));
+        if (pending.size) return t("dx.run.summary.draftDecisions", { count: pending.size });
+      }
       return t("dx.run.summary.review");
     case "complete":
       if (task.suggestion?.applied) {
@@ -114,7 +127,11 @@ export function AgentRun({ task, agent }: { task: AgentTask; agent: Agent }) {
   const library = useLibraryActions();
   const port = usePort();
   const settings = useComposerSettings();
-  const state = runStateOf(task);
+  const reportedState = runStateOf(task);
+  const draftGate = task.question?.options.some(option => option.id === "draft-reviewed");
+  const decisions = task.wordDraft?.paragraphs.filter(p => p.proposal !== undefined) ?? [];
+  const source = reportedState === "complete" && unverifiedSource(task.toolResults?.at(-1));
+  const state = source ? "partial" : reportedState;
   const running = isRunning(state);
   const [, tick] = useState(0);
 
@@ -292,7 +309,18 @@ export function AgentRun({ task, agent }: { task: AgentTask; agent: Agent }) {
         {(task.attempt ?? 1) > 1 ? <small>{t("dx.run.attempt", { count: task.attempt ?? 1 })}</small> : null}
       </div>
       <p className="dx-metadata dx-agent-target">{task.targetFileName ?? task.title}</p>
-      <p className="dx-agent-summary">{summaryOf(state, task, artifact, t)}</p>
+      {draftGate && decisions.length ? <button type="button" className="dx-btn dx-agent-summary"
+        onClick={() => {
+          dispatch({ type: "enter-stage" });
+          requestAnimationFrame(() => {
+            const anchor = document.querySelector<HTMLElement>(`[data-word-draft="${CSS.escape(task.id)}"] [data-draft-paragraph="${CSS.escape(decisions[0].id)}"]`);
+            anchor?.focus();
+            anchor?.scrollIntoView({ block: "center" });
+          });
+        }}>{t("dx.run.summary.draftDecisions", { count: decisions.length })}</button>
+      : <p className="dx-agent-summary">{source
+        ? [source.host, t("dx.run.summary.sourceUnavailable")].filter(Boolean).join(" · ")
+        : summaryOf(state, task, artifact, t)}</p>}
 
       <RunNodes {...{ task, agent, running, state, artifact, reviewTarget, files, library, reviewSuggestion }} />
 
@@ -415,7 +443,6 @@ const ConversationNodeRegistry = {
   queued: Queued,
   batch: Batch,
   artifacts: Artifacts,
-  toolResult: ToolResultCard,
 };
 
 function RunNodes(props: RunNodeContext) {
@@ -423,10 +450,10 @@ function RunNodes(props: RunNodeContext) {
   const { question, toolResults } = task;
   const approval = question && approvalNodeKind(question);
   const outlineGate = question && !approval && isOutlineGate(task);
-  const nodes: Array<{ kind: Exclude<keyof typeof ConversationNodeRegistry, "toolResult">; id?: string }> = [];
+  const nodes: Array<{ kind: keyof typeof ConversationNodeRegistry; id?: string }> = [];
   if (task.steps.length) nodes.push({ kind: "progress" });
   if (task.outline?.length && !outlineGate) nodes.push({ kind: "pages" });
-  if (question) nodes.push({ kind: approval || (outlineGate ? "outline" : "question"), id: question.id });
+  if (question && !question.options.some(option => option.id === "draft-reviewed")) nodes.push({ kind: approval || (outlineGate ? "outline" : "question"), id: question.id });
   if (task.recovery) nodes.push({ kind: "recovery" });
   if (task.queued?.length) nodes.push({ kind: "queued" });
   if (task.batch) nodes.push({ kind: "batch" });
@@ -437,7 +464,7 @@ function RunNodes(props: RunNodeContext) {
         const Node = ConversationNodeRegistry[kind];
         return <Node key={id ? `${kind}:${id}` : kind} {...props} />;
       })}
-      {toolResults?.map(result => <ConversationNodeRegistry.toolResult key={result.callId} result={result} />)}
+      {toolResults?.length ? <ToolAttempts results={toolResults} /> : null}
     </>
   );
 }
@@ -448,7 +475,7 @@ function Progress({ task, running, state, artifact }: RunNodeContext) {
   const done = steps.filter(step => step.state === "done").length;
   return (
     <details className="dx-agent-process" data-agent-progress={task.id}
-      open={progressChoice.get(task.id) ?? running}
+      open={progressChoice.get(task.id) ?? false}
       onToggle={(event) => progressChoice.set(task.id, event.currentTarget.open)}>
       <summary>
         <Icon name="ChevronRight" size={14} />

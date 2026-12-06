@@ -70,6 +70,31 @@ test("parallel-safe readers overlap, a writer is a barrier for readers on either
   assert.deepEqual(log, [["a"], ["a", "b"], ["c"], ["d"]]);
 });
 
+test("a correction during context preparation restarts the step with the new journal", async () => {
+  const preparing = deferred(), resume = deferred();
+  let attempts = 0;
+  const { loop, start, read } = fixture({
+    async prepareContext(events) {
+      if (attempts++ === 0) {
+        preparing.resolve();
+        await resume.promise;
+        throw new Error("Session revision conflict");
+      }
+      return deriveModelMessages(events);
+    },
+    async model(messages) {
+      assert.equal(messages.at(-1).content, "Only include ranked changes");
+      return { text: "Updated summary" };
+    },
+  });
+  const running = start();
+  await preparing.promise;
+  loop.intervene("t", "Only include ranked changes");
+  resume.resolve();
+  assert.equal(await running, "completed");
+  assert.equal(projectUiTask(read()).updatedRequirement, "Only include ranked changes");
+});
+
 test("pause retains an in-flight answer and intervention gets the next model turn", async () => {
   const started = deferred(), response = deferred();
   const requests = [];

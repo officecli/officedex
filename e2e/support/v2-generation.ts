@@ -1,4 +1,4 @@
-import { expect, type Page, type TestInfo } from "@playwright/test";
+import { errors, expect, type Page, type Request, type TestInfo } from "@playwright/test";
 import { lstat, mkdir, readFile, stat, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parseEnv } from "node:util";
@@ -81,8 +81,22 @@ async function readTestProfile(filename: string) {
 }
 
 export function captureTurn(page: Page, generation?: Output, mode?: "plan") {
-  return page.waitForResponse(response => response.request().method() === "POST" &&
-    /^\/v1\/sessions\/[^/]+\/turns$/.test(new URL(response.url()).pathname), { timeout: 30_000 })
+  const isTurn = (request: Request) => request.method() === "POST" &&
+    /^\/v1\/sessions\/[^/]+\/turns$/.test(new URL(request.url()).pathname);
+  let sent = false;
+  const observeRequest = (request: Request) => {
+    if (isTurn(request)) sent = true;
+  };
+  page.on("request", observeRequest);
+  return page.waitForResponse(response => isTurn(response.request()), { timeout: 30_000 })
+    .catch(error => {
+      if (!(error instanceof errors.TimeoutError)) throw error;
+      throw new Error(sent
+        ? "The Shell sent the turn POST, but no Host response arrived within 30 seconds."
+        : "The Shell did not send a turn POST within 30 seconds. Check session creation and stream subscription.", {
+        cause: error,
+      });
+    })
     .then(response => {
       expect(response.status()).toBe(202);
       const request = response.request().postDataJSON();
@@ -91,7 +105,8 @@ export function captureTurn(page: Page, generation?: Output, mode?: "plan") {
         expect(request.generation.generationMode).toBe(mode);
       } else expect(request.generation).toBeUndefined();
       return new URL(response.url()).pathname.split("/")[3];
-    });
+    })
+    .finally(() => page.off("request", observeRequest));
 }
 
 export async function submitOffice(page: Page, format: OfficeFormat, prompt: string, options: { explicit?: boolean; plan?: boolean } = {}) {

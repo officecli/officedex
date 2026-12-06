@@ -67,7 +67,8 @@ export interface SetupState {
 export interface DefaultDocumentApp { extension: string; isDefault: boolean; error?: string }
 
 export interface SetupPort {
-  getSetupState(): Promise<SetupState>;
+  /** Null when this desktop does not provide the setup wizard. */
+  getSetupState(): Promise<SetupState | null>;
   saveSetupState(value: SetupState): Promise<void>;
   setSetupWindow(stage: "welcome" | "setup" | "workspace"): Promise<void>;
   getDefaultDocumentApps(): Promise<DefaultDocumentApp[]>;

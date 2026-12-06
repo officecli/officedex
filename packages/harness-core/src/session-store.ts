@@ -25,6 +25,7 @@ const fields = {
   "gate.resolved": ["turnId", "gateId", "answer"], "turn.intervene": ["turnId", "text"],
   "turn.paused": ["turnId"], "turn.resumed": ["turnId"], "artifact.changed": ["turnId", "fileId", "path", "name"],
   "compaction.applied": ["summary"],
+  "draft.paragraph": ["turnId", "title", "id"],
 } satisfies Record<SessionInput["type"], string[]>;
 
 function object(value: unknown): value is Record<string, unknown> {
@@ -64,6 +65,14 @@ function checkpoint(value: unknown) {
 
 function validDetails(input: SessionInput, seq: number): boolean {
   switch (input.type) {
+    case "draft.paragraph": {
+      const { id, paragraph } = input.payload;
+      const validBody = (body: unknown) => object(body) && typeof body.text === "string" && typeof body.section === "string" &&
+        (body.source === undefined || typeof body.source === "string");
+      return paragraph === null || (validBody(paragraph) && paragraph.id === id && typeof paragraph.edited === "boolean" &&
+        Number.isSafeInteger(paragraph.revision) && paragraph.revision > 0 &&
+        (paragraph.proposal == null || validBody(paragraph.proposal)));
+    }
     case "session.created": return input.payload.origin === undefined || input.payload.origin === "legacy-v1";
     case "turn.start": {
       const { batch, sourceFile, template, baseTaskId, resume_images, resume_checkpoint } = input.payload;

@@ -465,3 +465,20 @@
 .dx-mcp-arguments legend { padding: 0; }
 .dx-mcp-arguments > * + * { margin-block-start: 8px; }
 .dx-mcp-arguments .dx-grow { min-width: 0; }
+.dx-word-draft {
+  flex: 1;
+  overflow: auto;
+  min-height: 0;
+  padding: 32px max(24px, calc((100% - 720px) / 2));
+  background: var(--dx-surface);
+  color: var(--dx-text);
+  overflow-wrap: anywhere;
+}
+.dx-word-draft h1 { font: var(--dx-type-hero); }
+.dx-word-draft h2 { margin-top: 24px; font: var(--dx-type-section); }
+.dx-draft-paragraph { position: relative; padding: 4px 32px 4px 0; }
+.dx-draft-paragraph p { white-space: pre-wrap; font: var(--dx-type-body); margin: 4px 0; }
+.dx-draft-paragraph small { color: var(--dx-muted); }
+.dx-draft-paragraph > .dx-ib { position: absolute; top: 4px; right: 0; }
+.dx-draft-paragraph textarea { box-sizing: border-box; width: 100%; min-height: 96px; font: var(--dx-type-body); }
+.dx-draft-paragraph aside { border-inline-start: 2px solid var(--dx-warning); margin: 8px 0; padding-inline-start: 12px; }

@@ -113,7 +113,7 @@ export function useChatEntry() {
       if (!ok) return;
       const fileId = resumeFileFor(chat.id, chatMeta[chat.id]?.workspace?.fileId, task, files);
       dispatch({ type: "resume-chat", chat: { folderId: chat.folderId, conversationId: chat.id }, fileId });
-      if (!fileId && isDrawingPresentation(task)) dispatch({ type: "enter-stage" });
+      if (!fileId && isDrawingDraft(task)) dispatch({ type: "enter-stage" });
     },
     [port, chatMeta, files, projects, defaultFolderId, bind, dispatch],
   );
@@ -121,8 +121,9 @@ export function useChatEntry() {
   return { startChat, resumeProjectDraft, openChat };
 }
 
-function isDrawingPresentation(task: AgentTask | null) {
-  return task?.documentType === "pptx" && ["reading", "working", "writing"].includes(task.status);
+function isDrawingDraft(task: AgentTask | null) {
+  return (task?.documentType === "pptx" && ["reading", "working", "writing"].includes(task.status)) ||
+    Boolean(task?.wordDraft?.paragraphs.length && !task.artifact);
 }
 
 /**

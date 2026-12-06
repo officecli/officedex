@@ -361,7 +361,7 @@ export function shellReducer(state: ShellState, action: ShellAction): ShellState
 
     case "resume-chat": {
       const opened = shellReducer(state, { type: "open-chat", chat: action.chat });
-      if (action.fileId === null) return { ...opened, page: "editor" };
+      if (action.fileId === null) return { ...opened, page: "editor", workspaceOpen: false };
       return shellReducer(opened, { type: "open-file", fileId: action.fileId });
     }
 

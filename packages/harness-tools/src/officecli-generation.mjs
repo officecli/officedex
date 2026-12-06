@@ -361,7 +361,7 @@ function openBridge({ binary, env, cwd, timeoutMs }, operation, { signal, onSlid
       if (!bridgeId(session.id)) throw new Error("Invalid OfficeCLI session ID.");
       sessionId = session.id;
       invokeId = send("task/invoke", {
-        session_id: sessionId, tool: "office.generate", interactive,
+        session_id: sessionId, tool: operation.tool ?? "office.generate", interactive,
         output_format: "bundle", args: operation.args,
       }, task => {
         if (!bridgeId(task.task_id) || task.session_id !== sessionId ||
@@ -495,7 +495,7 @@ export function createOfficecliGeneration({ binary, env, cwd, timeoutMs = DEFAUL
   const settings = { binary, env: { ...env }, cwd, timeoutMs };
 
   /** @returns {Promise<GenerationResult>} */
-  async function generate(documentType, { prompt, outputDir, topic, outputFileName, generationMode }, options, extra) {
+  async function generate(documentType, { prompt, outputDir, topic, outputFileName, generationMode }, options, extra, tool = "office.generate") {
     options.signal?.throwIfAborted();
     const modeArgs = ["pptx", "docx", "xlsx"].includes(documentType)
       ? officeModeArgs(generationMode, options.onInput) : undefined;
@@ -517,12 +517,16 @@ export function createOfficecliGeneration({ binary, env, cwd, timeoutMs = DEFAUL
       document_type: documentType, prompt, topic: topic ?? prompt.trim().split(/\r?\n/, 1)[0].slice(0, 160).trim(),
       out: outputDir, output_file_name: outputFileName, publish: false, ...modeArgs, ...extra,
     };
-    const result = await withBridge({ ...settings, cwd: cwd ?? outputDir }, { args }, options);
+    const result = await withBridge({ ...settings, cwd: cwd ?? outputDir }, { args, tool }, options);
     options.signal?.throwIfAborted();
     return readArtifact(documentType, outputDir, result);
   }
 
   return {
+    async renderWordDraft(input, payload, options = {}) {
+      const runtimeMode = env.OFFICE_CLI_RUNTIME_MODE === "custom" ? "external" : env.OFFICE_CLI_RUNTIME_MODE;
+      return generate("docx", input, options, { payload, runtime_mode: runtimeMode }, "office.render");
+    },
     /** @param {GenerationInput & OfficeGenerationMode & {enableImages?: boolean, enableWebSearch?: boolean, slideCount?: number, templateAssetDir?: string}} input
      * @param {OfficeGenerationOptions & {onSlide?: (frame: SlideFrame) => void}} options */
     async generatePptx(input, options = {}) {

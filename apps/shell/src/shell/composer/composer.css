@@ -299,3 +299,9 @@
   color: var(--shell-ink-faint);
   font-size: var(--shell-text-xs);
 }
+.dx-menu-description {
+  display: block;
+  color: var(--dx-muted);
+  white-space: normal;
+  max-width: 32ch;
+}

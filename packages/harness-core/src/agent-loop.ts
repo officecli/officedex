@@ -57,6 +57,7 @@ export class AgentLoop {
   private readonly services: LoopServices;
   private readonly queue: SessionQueue;
   private readonly running = new Map<string, AbortController>();
+  private readonly requests = new Map<string, AbortController>();
 
   constructor(store: SessionStore, sessionId: string, services: LoopServices) {
     this.store = store;
@@ -74,7 +75,9 @@ export class AgentLoop {
   }
   intervene(turnId: string, text: string) {
     if (!text.trim()) throw new Error("Expected intervention text");
-    return this.control(turnId, { type: "turn.intervene", payload: { turnId, text } });
+    const event = this.control(turnId, { type: "turn.intervene", payload: { turnId, text } });
+    this.requests.get(turnId)?.abort();
+    return event;
   }
   pause(turnId: string, reason?: string) {
     return this.control(turnId, { type: "turn.paused", payload: { turnId, reason } });
@@ -139,7 +142,7 @@ export class AgentLoop {
           }
           if (pending.length && (last(turn, "turn.intervene")?.seq ?? 0) > step.seq) {
             for (const call of pending) {
-              record({ type: "tool.result", payload: { turnId, callId: call.callId, failed: true,
+              record({ type: "tool.result", payload: { turnId, callId: call.callId, failed: true, superseded: true,
                 text: "Skipped after user intervention. Reconsider the request." } });
             }
             continue;
@@ -213,9 +216,19 @@ export class AgentLoop {
         }
         if (count >= (this.services.maxSteps ?? 64)) throw new Error("Agent step limit reached");
         const stepId = `${turnId}:${count + 1}`;
-        const context = { sessionId: this.sessionId, turnId, stepId, signal: controller.signal };
+        const request = new AbortController();
+        this.requests.set(turnId, request);
+        const context = { sessionId: this.sessionId, turnId, stepId, signal: AbortSignal.any([controller.signal, request.signal]) };
         record({ type: "step.start", payload: { turnId, stepId, label: "Model request" } });
-        const messages = await waterfall(hooks?.["agent/pre-step"], context, () => this.services.prepareContext(inspect().events, context));
+        let messages;
+        try {
+          messages = await waterfall(hooks?.["agent/pre-step"], context, () => this.services.prepareContext(inspect().events, context));
+        } catch (error) {
+          inspect();
+          if (request.signal.aborted) continue;
+          throw error;
+        }
+        if (request.signal.aborted) continue;
         for (let attempt = 0; ; attempt++) {
           let response;
           try {
@@ -226,6 +239,7 @@ export class AgentLoop {
             });
           } catch (error) {
             inspect();
+            if (request.signal.aborted) break;
             const decision = await waterfall(hooks?.["agent/request-error"], { ...context, error }, async () => "fail" as const);
             const retry = attempt === 0 && decision === "retry";
             record({ type: "assistant.attempt", payload: { turnId, reason: String(error), outcome: retry ? "retry" : "failed" } });
@@ -233,16 +247,18 @@ export class AgentLoop {
             continue;
           }
           const { events: journal } = inspect(true);
+          if (request.signal.aborted) break;
           const calls = journalCalls(journal, response.calls);
           this.append({ type: "assistant.message", payload: { turnId, text: response.text, calls } }, journal.length);
           break;
         }
+        this.requests.delete(turnId);
       }
     } catch (error) {
       if (error instanceof Parked) return error.message;
       try { record({ type: "turn.end", payload: { turnId, outcome: "failed", error: String(error) } }, true); }
       catch (ended) { if (ended instanceof Parked) return ended.message; throw ended; }
       return "failed";
-    } finally { this.running.delete(turnId); }
+    } finally { this.requests.delete(turnId); this.running.delete(turnId); }
   }
 }

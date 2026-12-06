@@ -33,6 +33,7 @@ import { Icon } from "./Icon";
 
 export interface MenuEntry {
   label: string;
+  description?: string;
   onSelect: () => void;
   /** Shown right-aligned, e.g. "⌘S". */
   shortcut?: string;
@@ -283,7 +284,8 @@ function MenuLayer({ request }: { request: MenuRequest }) {
             }}
           >
             {item.leading}
-            {item.leading ? <span className="dx-ellipsis">{item.label}</span> : item.label}
+            {item.description ? <span>{item.label}<small className="dx-menu-description">{item.description}</small></span>
+              : item.leading ? <span className="dx-ellipsis">{item.label}</span> : item.label}
             {item.shortcut ? <span className="dx-key">{item.shortcut}</span> : null}
             {item.unavailable ? <span className="dx-key">{item.unavailable.hint}</span> : null}
             {item.checked ? (
