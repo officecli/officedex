@@ -1,0 +1,18 @@
+{
+  "format": 1,
+  "version": "0.3.0-rc.22",
+  "edition": "community",
+  "sourceRevision": "eac5187d9076e9d9b09fa17c76aa0cf434744669",
+  "artifacts": {
+    "aarch64-apple-darwin": {
+      "file": "officesdk-core-runtime-0.3.0-rc.22-aarch64-apple-darwin.tar.gz",
+      "size": 43299237,
+      "sha256": "6d8ff2ef5f27717e5a90e6beb403fa16892bd6c5e2ba4e1a4fe78ce3dadcb1d1"
+    },
+    "x86_64-apple-darwin": {
+      "file": "officesdk-core-runtime-0.3.0-rc.22-x86_64-apple-darwin.tar.gz",
+      "size": 45028753,
+      "sha256": "b9981c3d37038c0d45205e74d03f3cad7004ffce4e4a2e15308cfc20d736bab9"
+    }
+  }
+}
