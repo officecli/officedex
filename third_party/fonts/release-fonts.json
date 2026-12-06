@@ -1,0 +1,37 @@
+{
+  "197d9f3703b4c00af609178876a8d73e396f64fe438b2c871778566632374be3": {
+    "family": "Go Regular",
+    "source": "https://github.com/golang/image/tree/884d13f747188b6b8581f58ddb403e7a98874f3c/font/gofont/ttfs",
+    "licenseFile": "Go-Regular.BSD.txt",
+    "license": "BSD-3-Clause"
+  },
+  "a961763dcf9872d6ffc7ce14d8169c652413cc7f9c54ef8e0db619fd8fe191d3": {
+    "family": "Source Han Sans CN Normal",
+    "source": "https://github.com/adobe-fonts/source-han-sans/tree/2.004R/SubsetOTF/CN",
+    "licenseFile": "Adobe-Source.OFL.txt",
+    "license": "OFL-1.1"
+  },
+  "49a788794de8d8d561399a698e838724ebc891e6360420d8429ea486d78bdb7f": {
+    "family": "Source Code Pro Regular",
+    "source": "https://github.com/adobe-fonts/source-code-pro/releases/tag/2.030R-ro/1.050R-it",
+    "licenseFile": "Adobe-Source.OFL.txt",
+    "license": "OFL-1.1",
+    "missing": "Writer supplier: exact shipped WOFF provenance, transformation record, and Reserved Font Name compliance or permission."
+  },
+  "46393f41b44cbd2ed2f045745429944aae886416904b622293685a50f94bacb2": {
+    "family": "IcoMoon (6 glyphs)",
+    "missing": "Sheet/Offline Editor supplier: source icon sets, per-set copyright and redistribution terms for this subset."
+  },
+  "e55effb819a63914b1d7b7a4c6847bf63a06e1292f9249a29349c6dd1a4b15bc": {
+    "family": "IcoMoon (7 glyphs)",
+    "missing": "Sheet/Offline Editor supplier: source icon sets, per-set copyright and redistribution terms for this subset."
+  },
+  "1e74837c53b61f435eaea4818e8150ea09675a4d0044eee6abef5069bd8b784e": {
+    "family": "X (period glyph)",
+    "missing": "Presentation supplier: font origin, copyright holder and grant or authorized replacement."
+  },
+  "e5f0e22cc84fb26b8ca9107bdd394f9fd511e592fa3ccb65ada870345becc324": {
+    "family": "SpiderSymbol",
+    "missing": "Offline Kit supplier: upstream font and build provenance, exact copyright and full license for this copy."
+  }
+}

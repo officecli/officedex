@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
 import { sheetAssets } from "./build/sheet-assets.mjs";
+import { dependencyNotices } from "./build/dependency-notices.mjs";
 
 const aliases: Record<string, string> = {};
 for (const name of ["contracts", "ui-shared"]) {
@@ -14,7 +15,7 @@ for (const name of ["contracts", "ui-shared"]) {
 }
 export default defineConfig({
   base: "./",
-  plugins: [react(), sheetAssets()],
+  plugins: [react(), sheetAssets(), dependencyNotices()],
   resolve: { alias: aliases, dedupe: ["react", "react-dom"] },
   test: { environment: "jsdom", setupFiles: ["../../packages/ui-shared/test/setup.ts"],
     include: ["src/{shell,canvas}/**/*.test.{ts,tsx}"], testTimeout: 15000, hookTimeout: 15000 },

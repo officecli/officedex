@@ -171,6 +171,7 @@ jobs:
           ditto -x -k "$zip" "$unpacked"
           app="$unpacked/OfficeDex.app"
           node scripts/verify-packaged-runtime.mjs "$app" --layout=v2 --platform=darwin --arch="$TARGET_ARCH"
+          node scripts/release-licenses.mjs --app "$app"
           node scripts/verify-release-version.mjs --expected "$VERSION" --package scripts/v2-packaging/package.json \
             --app "$app" --tag "$GITHUB_REF_NAME"
           expected_arch="$TARGET_ARCH"
@@ -185,6 +186,7 @@ jobs:
           hdiutil attach -readonly -nobrowse -mountpoint "$mounted" "$dmg"
           trap 'hdiutil detach "$mounted"' EXIT
           codesign --verify --deep --strict "$mounted/OfficeDex.app"
+          node scripts/release-licenses.mjs --app "$mounted/OfficeDex.app"
           cdhash() { codesign -d --verbose=4 "$1" 2>&1 | awk -F= '/^CDHash=/{print $2}'; }
           zip_hash="$(cdhash "$app")"
           test -n "$zip_hash"
@@ -215,6 +217,8 @@ jobs:
           $app = $unpacked[0].FullName
           node scripts/windows-smoke.mjs verify-runtime --package "$app" --arch "$env:TARGET_ARCH"
           if ($LASTEXITCODE -ne 0) { throw 'Windows package layout or runtime verification failed' }
+          node scripts/release-licenses.mjs --app "$app"
+          if ($LASTEXITCODE -ne 0) { throw 'Windows packaged license verification failed' }
           if ($env:SIGNER_THUMBPRINT -notmatch '^[0-9A-Fa-f]{40}$') { throw 'Missing Windows signer pin' }
           $exe = Join-Path $app 'officedex.exe'
           node scripts/verify-release-version.mjs --expected $env:VERSION --package scripts/v2-packaging/package.json --tag $env:GITHUB_REF_NAME
@@ -309,6 +313,7 @@ jobs:
           ditto -x -k "candidate-packages/OfficeDex-$VERSION-mac-arm64.zip" "$unpacked"
           app="$unpacked/OfficeDex.app"
           codesign --verify --deep --strict "$app"
+          export OFFICEDEX_ACCEPTANCE_APP="$app"
           resources="$app/Contents/Resources"
           # Playwright launches the development entry; its engine and editor resources come from the candidate ZIP.
           export OFFICEDEX_ELECTRON_BINARY="$INPUTS_DIR/electron-dist/Electron.app/Contents/MacOS/Electron"

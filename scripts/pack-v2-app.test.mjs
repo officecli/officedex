@@ -103,6 +103,10 @@ test("stages a relocatable app that boots the Host with TypeScript stripping dis
   const notices = await readFile(join(app, "BUNDLED_DEPENDENCY_LICENSES.txt"), "utf8");
   assert.match(notices, /ws@/);
   assert.match(notices, /@modelcontextprotocol\/client@/);
+  assert.match(notices, /^react@.* \(MIT\)$/m);
+  assert.match(notices, /^lucide-react@.* \(ISC\)$/m);
+  const inventory = JSON.parse(await readFile(join(app, "BUNDLED_DEPENDENCY_LICENSES.json"), "utf8"));
+  assert.ok(inventory.some(entry => entry.name === "@shimo/sdk-sheet"));
 
   await verifyHost(t, app, root);
   const workspace = join(root, "search");

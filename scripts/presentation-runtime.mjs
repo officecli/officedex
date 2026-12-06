@@ -122,7 +122,7 @@ export async function presentationBundle(root, { platform, arch }) {
     if (!definitions.length) throw new Error(`Missing SmartArt definitions in ${directory}`);
     for (const name of definitions) await artifactPath(root, `${diagrams}/${kind}/${name}`);
   }
-  return { entries: new Set(presentationSsrEntries.map(entry => entryPoints[entry])), diagrams };
+  return { entries: new Set(presentationSsrEntries.map(entry => entryPoints[entry])), diagrams, metadata };
 }
 
 const probe = `

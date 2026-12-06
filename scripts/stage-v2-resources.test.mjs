@@ -19,7 +19,7 @@ const script = fileURLToPath(new URL("./stage-v2-resources.mjs", import.meta.url
 const run = promisify(execFile);
 const hash = (data, encoding) => createHash("sha256").update(data).digest(encoding);
 const releaseLicenses = ["OfficeDex-GPL-3.0.txt", "OfficeDex-NOTICE.txt", "THIRD_PARTY_NOTICES.md",
-  "OfficeCLI-MIT.txt", "STIXTwoMath-Regular.OFL.txt"];
+  "OfficeCLI-MIT.txt", "STIXTwoMath-Regular.OFL.txt", "Adobe-Source.OFL.txt", "Go-Regular.BSD.txt"];
 const catalogFiles = { "shared/core.wasm": "wasm", "shared/font.woff2": "font", "shared/font.LICENSE": "font license" };
 
 function fakeMacBinary(arch) {
@@ -113,6 +113,24 @@ test("CLI stages exactly the macOS resource roots from explicit artifacts", asyn
   assert.deepEqual(await readFile(path.join(out, relative)), await readFile(path.join(options.kit, "compose-worker")));
   if (process.platform !== "win32") assert.equal((await stat(path.join(out, relative))).mode & 0o777, 0o755);
   await assert.rejects(run(process.execPath, [script, ...args]), /Output already exists/);
+});
+
+test("publishes only portable presentation metadata and leaves the input intact", async t => {
+  const { options, put } = await fixture(t);
+  const relative = "runtime.json";
+  const portable = {
+    name: "officedex-presentation-runtime", platform: options.platform, arch: options.arch,
+    sourceRevision: "1".repeat(40),
+  };
+  await put("presentation", relative, {
+    ...portable, source: options.presentation,
+    converterProvenance: { source: path.join(options.presentation, "tools") },
+  });
+  const input = path.join(options.presentation, relative);
+  const original = await readFile(input);
+  const staged = await stageV2Resources(options);
+  assert.deepEqual(JSON.parse(await readFile(path.join(staged, "presentation", relative), "utf8")), portable);
+  assert.deepEqual(await readFile(input), original);
 });
 
 test("packed editor assets round-trip by their original URL and catalog digest", async t => {

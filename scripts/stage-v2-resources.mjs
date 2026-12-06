@@ -12,6 +12,7 @@ import { assertPortableExecutable } from "./pe-executable.mjs";
 import { assertMacBinary } from "./macho-executable.mjs";
 import { presentationBundle, presentationHost, presentationVitePackages, verifyPresentationRuntime } from "./presentation-runtime.mjs";
 import { MAX_RELATIVE_PATH } from "./verify-packaged-runtime.mjs";
+import { releaseLicenseFiles } from "./bundle-licenses.mjs";
 
 const script = fileURLToPath(import.meta.url);
 const compress = promisify(brotliCompress);
@@ -24,13 +25,6 @@ const skillsToShip = {
   "aippt-jssdk-design": ["SKILL.md", "policy.json", "registry.json", "snapshot.json", "availability.json"],
   "aippt-jssdk-video": ["SKILL.md"],
   "aippt-jssdk-animation": ["SKILL.md", "registry.json", "snapshot.json", "scripts/validate-animation.mjs"],
-};
-const repoLicenses = {
-  "OfficeDex-GPL-3.0.txt": "LICENSE",
-  "OfficeDex-NOTICE.txt": "NOTICE",
-  "THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md",
-  "OfficeCLI-MIT.txt": "third_party/officecli/LICENSE",
-  "STIXTwoMath-Regular.OFL.txt": "third_party/fonts/STIXTwoMath-Regular.OFL.txt",
 };
 const svgRuntimeFiles = [
   "package.json",
@@ -160,7 +154,12 @@ export async function stageV2Resources(options) {
   for (const name of presentationDevelopmentPaths) {
     if (await exists(path.join(presentation, name))) throw new Error(`Unexpected development payload in presentation artifact: ${name}`);
   }
-  const { diagrams } = await presentationBundle(presentation, { platform, arch });
+  const { diagrams, metadata } = await presentationBundle(presentation, { platform, arch });
+  const { sourceRevision } = metadata;
+  const presentationMetadata = { name: metadata.name, platform, arch };
+  if (typeof sourceRevision === "string" && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(sourceRevision)) {
+    presentationMetadata.sourceRevision = sourceRevision;
+  }
   const vitePackages = await presentationVitePackages(presentation, { platform, arch });
   const blankDeck = "tools/fixtures/blank-presentation";
   await regular(presentation, `${blankDeck}/content.json`);
@@ -251,9 +250,12 @@ export async function stageV2Resources(options) {
     const cli = executable("officecli");
     await copy(await regular(officecli, cli), `officecli/${cli}`, true);
     if (windows) await copy(await regular(officecli, "version.json"), "officecli/version.json");
-    for (const name of [...svgRuntimeFiles, "runtime.json", "dist-ssr/manifest.json"]) {
+    for (const name of [...svgRuntimeFiles, "dist-ssr/manifest.json"]) {
       await copy(await regular(presentation, name), `presentation/${name}`);
     }
+    const runtimeMetadataPath = "presentation/runtime.json";
+    claim(runtimeMetadataPath);
+    await writeFile(path.join(temporary, runtimeMetadataPath), JSON.stringify(presentationMetadata, null, 2) + "\n");
     // Keep Vite's package files and installed runtime dependencies together.
     for (const name of vitePackages) {
       await copyTree(path.join(presentation, name), `presentation/${name}`);
@@ -269,7 +271,7 @@ export async function stageV2Resources(options) {
     const converter = `tools/bin/${executable("mop-convert")}`;
     await copy(await regular(presentation, converter), `presentation/${converter}`, true);
     for (const skill of Object.keys(skillsToShip)) await copyTree(await directory(path.join(skills, skill)), `skills/${skill}`);
-    for (const [name, source] of Object.entries(repoLicenses)) {
+    for (const [name, source] of Object.entries(releaseLicenseFiles)) {
       await copy(await regular(licenses, options.licenses ? name : source), `licenses/${name}`);
     }
 

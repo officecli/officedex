@@ -5,6 +5,8 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { stageApp } from "./pack-v2-app.mjs";
+import { electronVersion, stageElectronNotices } from "./electron-licenses.mjs";
+import { auditReleaseLicenses, assertReleaseLicenses } from "./release-licenses.mjs";
 import { kitVersion, stageV2Resources } from "./stage-v2-resources.mjs";
 import { runtimeProbeEnv, verifyRelocatableRuntime } from "./relocatable-runtime.mjs";
 import { tmpdir } from "node:os";
@@ -43,6 +45,13 @@ run(process.execPath, [join(vite, "bin/vite.js"), "build",
 await stageApp(app, { version, platform: process.platform, arch: values.arch });
 await stageV2Resources({ out: resources, platform: process.platform, arch: values.arch,
   kit: values.kit, editor: values.editor, officecli: values.officecli, presentation: values.presentation });
+await stageElectronNotices(join(resources, "licenses"), {
+  platform: process.platform, arch: values.arch, electronDist: values["electron-dist"],
+});
+const licenseAudit = await auditReleaseLicenses({ resources, platform: process.platform, appTree: app, write: true });
+if (values.dir && licenseAudit.blockers.length) {
+  console.warn(`Local --dir build has ${licenseAudit.blockers.length} license blockers. See ${join(resources, "licenses/LICENSE_REVIEW_REQUIRED.txt")}`);
+} else assertReleaseLicenses(licenseAudit);
 const runtime = await verifyRelocatableRuntime(resources, { arch: values.arch, expectedKitVersion: kitVersion });
 console.log(runtime.probed ? `Relocated runtime versions: ${JSON.stringify(runtime.versions)}` : runtime.reason);
 if (values.arch === process.arch) {
@@ -61,7 +70,7 @@ if (values.arch === process.arch) {
 }
 run(process.execPath, [tools.resolve("electron-builder/cli.js"), "--projectDir", app,
   "--config", join(root, "apps/desktop/electron-builder.config.cjs"), process.platform === "darwin" ? "--mac" : "--win",
-  ...(values.dir ? ["dir"] : []), `--${values.arch}`, "--publish", "never", "-c.electronVersion=44.12.0",
+  ...(values.dir ? ["dir"] : []), `--${values.arch}`, "--publish", "never", `-c.electronVersion=${electronVersion}`,
   ...(values["electron-dist"] ? [`-c.electronDist=${resolve(values["electron-dist"])}`] : [])],
 { ...process.env, OFFICEDEX_V2_APP_DIR: app, OFFICEDEX_V2_RESOURCES_DIR: resources, OFFICEDEX_V2_OUTPUT_DIR: dist });
 console.log(dist);

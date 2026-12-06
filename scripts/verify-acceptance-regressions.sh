@@ -89,6 +89,12 @@ if [[ "$mode" == --check-engine ]]; then
   exit 0
 fi
 
+if [[ "$mode" == --full && "${OFFICEDEX_RELEASE_GATE:-0}" == 1 ]]; then
+  [[ -n "${OFFICEDEX_ACCEPTANCE_APP:-}" ]] || fail "Set OFFICEDEX_ACCEPTANCE_APP to the unpacked release app for G3.4"
+  node scripts/verify-license-boundaries.mjs
+  node scripts/release-licenses.mjs --app "$OFFICEDEX_ACCEPTANCE_APP"
+fi
+
 prepare_officecli_regression() {
   local source="$1" revision="$2" presentation="$3"
   local converter="tools/bin/mop-convert"

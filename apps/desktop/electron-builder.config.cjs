@@ -41,6 +41,7 @@ module.exports = async function desktopBuilderConfig({ env = process.env } = {})
     realpath(directory("OFFICEDEX_V2_RESOURCES_DIR")),
     outputPath(directory("OFFICEDEX_V2_OUTPUT_DIR")),
   ]);
+  const { electronVersion } = await import("../../scripts/electron-licenses.mjs");
   const within = (parent, child) => {
     const relative = path.relative(parent, child);
     return relative === "" || (!path.isAbsolute(relative) && relative.split(path.sep)[0] !== "..");
@@ -60,7 +61,7 @@ module.exports = async function desktopBuilderConfig({ env = process.env } = {})
   return {
     appId: "com.wails.OfficeDex",
     productName: "OfficeDex",
-    electronVersion: "44.12.0",
+    electronVersion,
     directories: { app, output, buildResources: path.join(repo, "build") },
     extraMetadata: { main: "apps/desktop/main.mjs" },
     npmRebuild: false,
@@ -115,6 +116,14 @@ module.exports = async function desktopBuilderConfig({ env = process.env } = {})
       guid: "OfficeDexOfficeDex",
       menuCategory: "OfficeDex",
       include: path.join(__dirname, "installer.nsh"),
+    },
+    async afterPack({ appOutDir, electronPlatformName, targets }) {
+      const { auditReleaseLicenses, assertReleaseLicenses, licenseLayout } = await import("../../scripts/release-licenses.mjs");
+      const bundle = electronPlatformName === "darwin" ? path.join(appOutDir, "OfficeDex.app") : appOutDir;
+      const result = await auditReleaseLicenses(licenseLayout(bundle));
+      // A directory build carries the review report. Distributable targets
+      // require all matching components to have evidence.
+      if (targets.some(target => target.name !== "dir")) assertReleaseLicenses(result);
     },
     async afterSign({ appOutDir, electronPlatformName }) {
       if (electronPlatformName !== "darwin") return;

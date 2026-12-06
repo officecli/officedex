@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { bundledModuleNotices, renderNotices, sortNotices } from "./dependency-licenses.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const main = "apps/desktop/main.mjs";
@@ -79,6 +80,7 @@ async function stageRipgrep(directory, platform, arch) {
   await copyAsset(join(dirname(source), "../LICENSE"), join(directory, ripgrep, "LICENSE"));
   await writeFile(join(directory, ripgrep, "index.mjs"),
     `${unpackedFileURL}export const rgPath = fileURLToPath(new URL(${JSON.stringify(`./${name}`)}, import.meta.url));\n`);
+  return source;
 }
 
 async function stageModules(directory) {
@@ -142,47 +144,12 @@ async function stageModules(directory) {
         },
       }],
     });
-    for (const input of Object.keys(metafile.inputs)) {
+    for (const input of Object.keys(metafile.outputs).flatMap(file => Object.entries(metafile.outputs[file].inputs)
+      .filter(([, detail]) => detail.bytesInOutput > 0).map(([input]) => input))) {
       if (input.split(/[\\/]/).includes("node_modules")) dependencies.add(resolve(root, input));
     }
   }
   return dependencies;
-}
-
-async function writeDependencyNotices(directory, inputs) {
-  const licenses = new Map();
-  const checked = new Map();
-  for (const file of [...inputs].sort()) {
-    let path = dirname(file);
-    while (!checked.has(path) && basename(path) !== "node_modules") {
-      const manifest = join(path, "package.json");
-      if ((await exists(manifest))?.isFile()) {
-        const { name, version, license } = JSON.parse(await readFile(manifest, "utf8"));
-        if (name && version) {
-          const display = `${name}@${version} (${license ?? "see license text"})`;
-          const names = (await readdir(path)).filter(name => /^(?:licen[cs]e|copying|notice)(?:$|[.-])/i.test(name));
-          const notices = [];
-          for (const name of names.sort()) {
-            const file = join(path, name);
-            if ((await exists(file))?.isFile()) notices.push(`${name}\n${(await readFile(file, "utf8")).trim()}`);
-          }
-          if (!notices.length && name === "lazy-val" && version === "1.0.5" && license === "MIT") {
-            notices.push(await readFile(new URL("./v2-packaging/lazy-val-LICENSE.txt", import.meta.url), "utf8"));
-          }
-          if (!notices.length) throw new Error(`Missing license notice for bundled dependency ${display}.`);
-          licenses.set(display, notices.join("\n\n"));
-          checked.set(path, true);
-          break;
-        }
-      }
-      const parent = dirname(path);
-      if (path === parent) break;
-      path = parent;
-    }
-  }
-  const text = [...licenses].sort(([a], [b]) => a.localeCompare(b))
-    .map(([dependency, notice]) => `${dependency}\n${notice}`).join("\n\n");
-  await writeFile(join(directory, "BUNDLED_DEPENDENCY_LICENSES.txt"), `${text}\n`);
 }
 
 /**
@@ -220,14 +187,22 @@ export async function stageApp(destination, { version, platform = process.platfo
     await cp(join(root, shell), join(staging, shell), {
       recursive: true,
       async filter(source) {
-        if (basename(source) === ".DS_Store" || basename(source).startsWith("._")) return false;
+        if (basename(source) === ".DS_Store" || basename(source).startsWith("._") ||
+            source === join(root, shell, "BUNDLED_SHELL_LICENSES.json")) return false;
         const stat = await lstat(source);
         if (stat.isFile() || stat.isDirectory()) return true;
         throw new Error(`Unexpected entry in Shell dist: ${source}`);
       },
     });
-    await stageRipgrep(staging, platform, arch);
-    await writeDependencyNotices(staging, await stageModules(staging));
+    const rg = await stageRipgrep(staging, platform, arch);
+    const inputs = await stageModules(staging);
+    inputs.add(rg);
+    const shellNotices = JSON.parse(await readFile(join(root, shell, "BUNDLED_SHELL_LICENSES.json"), "utf8"));
+    const entries = new Map([...shellNotices, ...await bundledModuleNotices(inputs)]
+      .map(entry => [`${entry.name}@${entry.version}`, entry]));
+    const notices = sortNotices(entries.values());
+    await writeFile(join(staging, "BUNDLED_DEPENDENCY_LICENSES.json"), JSON.stringify(notices, null, 2) + "\n");
+    await writeFile(join(staging, "BUNDLED_DEPENDENCY_LICENSES.txt"), renderNotices(notices));
     await writeFile(join(staging, "package.json"), JSON.stringify(manifest, null, 2) + "\n");
     if (existing) await rmdir(target);
     await rename(staging, target);
