@@ -55,3 +55,4 @@
   #shell .dx-source-share { font:var(--dx-type-ui); font-weight:500; }
 }
 #shell .dx-toolbar select { font:var(--dx-type-ui); }
+#dx-workspace .dx-home h1 { text-wrap: balance; }

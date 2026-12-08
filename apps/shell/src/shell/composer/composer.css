@@ -294,6 +294,11 @@
   outline: none;
 }
 
+.shell-dialog-select:focus-visible {
+  outline: 2px solid var(--dx-focus);
+  outline-offset: 2px;
+}
+
 .shell-dialog-label span {
   margin-left: 4px;
   color: var(--shell-ink-faint);
