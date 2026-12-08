@@ -528,7 +528,7 @@
   transform: translateY(0);
   filter: drop-shadow(0 4px 12px rgb(15 23 42 / 10%));
   animation: od-toast-enter 260ms cubic-bezier(.2, .8, .2, 1);
-  transition: grid-template-rows 220ms ease, margin-bottom 220ms ease, opacity 180ms ease, transform 220ms ease;
+  transition: grid-template-rows 220ms ease, opacity 180ms ease, transform 220ms ease;
 }
 .od-toast-slot[data-exiting="true"] {
   grid-template-rows: 0fr;

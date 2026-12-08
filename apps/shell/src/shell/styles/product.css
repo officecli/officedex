@@ -1748,3 +1748,23 @@
 #dx-workspace .dx-switch[aria-checked="true"] {
   background: var(--dx-blue);
 }
+
+/* Smooth hover feedback on primary navigation & Home controls (pointer-gated). */
+@media (hover: hover) and (pointer: fine) {
+  #dx-sidebar .dx-nav-item,
+  #dx-sidebar .dx-project-library-link,
+  #dx-content .dx-home-context-bar button,
+  #dx-content .dx-quick-start button {
+    transition: background-color 120ms ease-out, border-color 120ms ease-out, color 120ms ease-out;
+  }
+}
+
+/* Ensure in-app Reduce Motion suppresses motion across the entire shell. */
+#shell.dx-reduced *,
+#shell.dx-reduced *::before,
+#shell.dx-reduced *::after {
+  animation-duration: 1ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 1ms !important;
+  scroll-behavior: auto !important;
+}
