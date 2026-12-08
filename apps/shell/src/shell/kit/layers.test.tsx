@@ -12,11 +12,14 @@ import {
   Layers,
   closeMenu,
   closeModal,
+  closePopover,
   menuIsOpen,
   modalIsOpen,
   notice,
   openMenu,
   openModal,
+  openPopover,
+  popoverIsOpen,
   resetLayers,
   retitleModal,
   type MenuItem,
@@ -132,6 +135,36 @@ describe("openMenu", () => {
     expect(dark.getAttribute("aria-checked")).toBe("false");
     expect(rename.getAttribute("role")).toBe("menuitem");
     expect(rename.hasAttribute("aria-checked")).toBe(false);
+  });
+
+  it("structures described items with leading icon, title and description elements", () => {
+    const { trigger } = mount();
+    open(trigger, [
+      {
+        label: "Approve for me",
+        description: "Ask only for potentially unsafe actions",
+        leading: <svg data-testid="lead-icon" />,
+        checked: true,
+        onSelect: () => {},
+      },
+      {
+        label: "Plain with leading",
+        leading: <svg data-testid="plain-icon" />,
+        onSelect: () => {},
+      },
+    ]);
+
+    const [described, plain] = items();
+    expect(described.querySelector(".dx-menu-leading")?.getAttribute("aria-hidden")).toBe("true");
+    expect(described.querySelector(".dx-menu-leading [data-testid=lead-icon]")).not.toBeNull();
+    const label = described.querySelector(".dx-menu-item-body .dx-menu-item-label");
+    expect(label?.textContent).toBe("Approve for me");
+    expect(label?.classList.contains("dx-ellipsis")).toBe(true);
+    expect(described.querySelector(".dx-menu-item-body .dx-menu-description")?.textContent).toBe(
+      "Ask only for potentially unsafe actions",
+    );
+    expect(plain.querySelector(".dx-menu-leading [data-testid=plain-icon]")).not.toBeNull();
+    expect(plain.querySelector(".dx-ellipsis")?.textContent).toBe("Plain with leading");
   });
 });
 
@@ -482,6 +515,89 @@ describe("notice", () => {
     fireEvent.click(button);
     expect(undo).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+  });
+});
+
+describe("openPopover", () => {
+  const popover = () => document.querySelector<HTMLElement>("#dx-popover");
+
+  it("opens anchored non-blocking popover, toggles on same anchor, and closes on Escape", () => {
+    const { trigger } = mount();
+    trigger.focus();
+    act(() =>
+      openPopover({
+        anchor: trigger,
+        label: "Task details",
+        title: "Task details",
+        render: () => <p>compact metadata</p>,
+      }),
+    );
+
+    expect(popover()).not.toBeNull();
+    expect(popoverIsOpen()).toBe(true);
+    expect(popover()?.textContent).toContain("compact metadata");
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
+
+    act(() => {
+      fireEvent.keyDown(document, { key: "Escape" });
+    });
+    expect(popover()).toBeNull();
+    expect(popoverIsOpen()).toBe(false);
+    expect(document.activeElement).toBe(trigger);
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+
+    act(() =>
+      openPopover({
+        anchor: trigger,
+        label: "Task details",
+        render: () => <p>second open</p>,
+      }),
+    );
+    expect(popover()).not.toBeNull();
+    act(() =>
+      openPopover({
+        anchor: trigger,
+        label: "Task details",
+        render: () => <p>second open</p>,
+      }),
+    );
+    expect(popover()).toBeNull();
+  });
+
+  it("dismisses on outside pointerDown and stays open on inside pointerDown", () => {
+    const { trigger, other } = mount();
+    act(() =>
+      openPopover({
+        anchor: trigger,
+        label: "File details",
+        render: () => <button type="button">Copy path</button>,
+      }),
+    );
+
+    act(() => {
+      fireEvent.pointerDown(popover()!.querySelector("button")!);
+    });
+    expect(popover()).not.toBeNull();
+
+    act(() => {
+      fireEvent.pointerDown(other);
+    });
+    expect(popover()).toBeNull();
+  });
+
+  it("closes open menus when opened and closes when a modal opens", () => {
+    const { trigger } = mount();
+    open(trigger, [{ label: "Details", onSelect: () => {} }]);
+    expect(panel()).not.toBeNull();
+
+    act(() => openPopover({ anchor: trigger, label: "Details", render: () => <p>info</p> }));
+    expect(panel()).toBeNull();
+    expect(popover()).not.toBeNull();
+
+    act(() => openModal({ title: "Confirm", render: () => <p>sure?</p> }));
+    expect(popover()).toBeNull();
+    expect(dialog()).not.toBeNull();
+    act(() => closePopover());
   });
 });
 

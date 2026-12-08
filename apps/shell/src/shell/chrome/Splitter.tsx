@@ -4,7 +4,7 @@ import { useT } from "@officedex/ui-shared/i18n";
 import { holdTextSelection } from "../kit/dragSelection";
 import { Icon } from "../kit/Icon";
 import { useShell } from "../state/ShellContext";
-import { CHAT_KEYBOARD_STEP, CHAT_MAX_WIDTH, CHAT_MIN_WIDTH } from "../state/shellReducer";
+import { CHAT_DEFAULT_WIDTH, CHAT_KEYBOARD_STEP, CHAT_MAX_WIDTH, CHAT_MIN_WIDTH } from "../state/shellReducer";
 
 /**
  * The divider between the conversation and the content region — §03, §19.
@@ -63,8 +63,8 @@ export function Splitter({ onResizing }: { onResizing: (active: boolean) => void
       return;
     }
     let next = state.chatWidth;
-    if (event.key === "ArrowRight") next += CHAT_KEYBOARD_STEP;
-    else if (event.key === "ArrowLeft") next -= CHAT_KEYBOARD_STEP;
+    if (event.key === "ArrowRight") next += CHAT_KEYBOARD_STEP * sign;
+    else if (event.key === "ArrowLeft") next -= CHAT_KEYBOARD_STEP * sign;
     else if (event.key === "Home") next = CHAT_MIN_WIDTH;
     else if (event.key === "End") next = CHAT_MAX_WIDTH;
     else return;
@@ -87,6 +87,7 @@ export function Splitter({ onResizing }: { onResizing: (active: boolean) => void
         onPointerMove={onPointerMove}
         onPointerUp={finish}
         onPointerCancel={finish}
+        onDoubleClick={() => dispatch({ type: "set-chat-width", width: CHAT_DEFAULT_WIDTH })}
         onKeyDown={onKeyDown}
       />
       <button

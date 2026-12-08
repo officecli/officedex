@@ -2,7 +2,7 @@ import { useCallback } from "react";
 
 import { useT } from "@officedex/ui-shared/i18n";
 import { openConfirmDialog, openNameDialog } from "../kit/dialogs";
-import { notice, openMenu, openModal } from "../kit/layers";
+import { notice, openMenu, openPopover } from "../kit/layers";
 import { usePort } from "../port/PortContext";
 import { attempt } from "../port/reportPortFailure";
 import { activeProject, useShell, type Chat, type Project } from "../state/ShellContext";
@@ -233,15 +233,42 @@ export function useWorkspaceMenus() {
         rename,
         {
           label: t("dx.menu.move"),
-          onSelect: () => openModal({ title: t("dx.menu.move"), render: (close) => <div className="dx-actions">
-            {[{ id: defaultFolderId, name: t("dx.file.noProject") }, ...projects.filter(activeProject)].filter((project) => project.id !== chat.folderId).map((project) => <button key={project.id} type="button" className="dx-btn" onClick={() => void attempt(async () => {
-              if (!port.agent.moveConversation) throw new Error("Moving chats requires the desktop app.");
-              await port.agent.moveConversation(chat.id, project.id);
-              setChatMeta(chat.id, { folderId: project.id });
-              await reload(); close();
-              dispatch({ type: "open-chat", chat: { folderId: project.id, conversationId: chat.id } });
-            })}>{project.name}</button>)}
-          </div> }),
+          onSelect: () => {
+            const destinations = [{ id: defaultFolderId, name: t("dx.file.noProject") }, ...projects.filter(activeProject)]
+              .filter((project) => project.id !== chat.folderId);
+            openPopover({
+              anchor,
+              label: t("dx.menu.move"),
+              title: t("dx.menu.move"),
+              className: "move-popover",
+              render: (close) =>
+                destinations.length === 0 ? (
+                  <p className="dx-helper">{t("dx.menu.moveEmpty")}</p>
+                ) : (
+                  <div className="dx-move-list">
+                    {destinations.map((project) => (
+                      <button
+                        key={project.id}
+                        type="button"
+                        className="dx-move-item"
+                        onClick={() =>
+                          void attempt(async () => {
+                            if (!port.agent.moveConversation) throw new Error(t("dx.menu.moveDesktopOnly"));
+                            await port.agent.moveConversation(chat.id, project.id);
+                            setChatMeta(chat.id, { folderId: project.id });
+                            await reload();
+                            close();
+                            dispatch({ type: "open-chat", chat: { folderId: project.id, conversationId: chat.id } });
+                          })
+                        }
+                      >
+                        <span className="dx-ellipsis">{project.name}</span>
+                      </button>
+                    ))}
+                  </div>
+                ),
+            });
+          },
         },
         {
           label: t(chat.pinned ? "dx.menu.unpin" : "dx.menu.pin"),

@@ -45,6 +45,7 @@ import { filesTouchedBy } from "./pages/fileRows";
 import { useKeyboardShortcuts } from "./chrome/useKeyboardShortcuts";
 import { SettingsPage } from "./pages/SettingsPage";
 import { SkillsPage } from "./pages/SkillsPage";
+import { usePort } from "./port/PortContext";
 import { workspaceClasses } from "./state/workspaceClasses";
 import { useShell } from "./state/ShellContext";
 import { navMaxWidth, tabIsChat, workspaceClosed } from "./state/shellReducer";
@@ -98,6 +99,7 @@ export function App({ hostConnection }: { hostConnection?: () => Promise<HostCon
 
 function Workspace({ hostConnection }: { hostConnection?: () => Promise<HostConnection> }) {
   const t = useT();
+  const port = usePort();
   const { state, dispatch, activeFile, loaded, scope, failedPreviewImport } = useShell();
   const canvas = useCanvas();
   const agent = useAgent();
@@ -168,6 +170,7 @@ function Workspace({ hostConnection }: { hostConnection?: () => Promise<HostConn
   /* ---- one-time mounts ---------------------------------------------------- */
   useEffect(() => (shell.current ? mountTooltips(shell.current) : undefined), []);
   useEffect(() => dexFaceSettings({ paused: reduceMotion }), [reduceMotion]);
+  useEffect(() => port.window.setTheme?.(state.theme), [port, state.theme]);
 
   /* ---- a selection made beside a conversation goes to its composer (§19) --- */
   useEffect(() => {
@@ -264,8 +267,6 @@ function Workspace({ hostConnection }: { hostConnection?: () => Promise<HostConn
         // The expanded sidebar's width (UI-03), clamped to what this window can spare.
         style={{ "--dx-sidebar-width": `${Math.min(state.navWidth, navMaxWidth(viewportWidth))}px` } as React.CSSProperties}
       >
-        <GlobalControls onPeek={startPeek} onPeekEnd={endPeek} />
-
         <Sidebar
           account={account.account}
           peek={peek}
@@ -304,7 +305,7 @@ function Workspace({ hostConnection }: { hostConnection?: () => Promise<HostConn
           >
             <EditorCanvasHost
               file={activeFile}
-              visible={onEditor && !chatEmpty}
+              visible={onEditor && !chatEmpty && !liveWord}
               adapter={canvas}
               // A document beside a conversation gets Writer's single-line
               // toolbar; one opened from Local keeps the full ribbon. The tab
@@ -322,11 +323,19 @@ function Workspace({ hostConnection }: { hostConnection?: () => Promise<HostConn
           </section>
         </main>
 
+        {/*
+          Rendered after `#dx-conversation` and `#dx-content` so Chromium's
+          DOM-ordered draggable-region calculation lets `#dx-global-controls`'s
+          `no-drag` buttons punch through the full-width top drag bars when the
+          sidebar is collapsed or peeking.
+        */}
+        <GlobalControls onPeek={startPeek} onPeekEnd={endPeek} />
+
         {hasWorkspaceToggle ? (
           <button
             type="button"
             id="dx-workspace-toggle"
-            className="dx-ib"
+            className={!state.workspaceOpen && state.openFileIds.length > 0 ? "dx-ib dx-ib-has-badge" : "dx-ib"}
             data-ui-scope="officedex"
             data-act="toggle-workspace"
             aria-pressed={state.workspaceOpen}
@@ -335,6 +344,11 @@ function Workspace({ hostConnection }: { hostConnection?: () => Promise<HostConn
             onClick={() => dispatch({ type: "toggle-workspace" })}
           >
             <Icon name="PanelRight" size={18} />
+            {!state.workspaceOpen && state.openFileIds.length > 0 ? (
+              <span className="dx-ib-badge" aria-hidden="true">
+                {state.openFileIds.length > 99 ? "99+" : state.openFileIds.length}
+              </span>
+            ) : null}
           </button>
         ) : null}
 

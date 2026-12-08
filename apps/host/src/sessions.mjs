@@ -67,14 +67,16 @@ function sessionHeader(body) {
       (body.documentType !== undefined && !documentTypes.has(body.documentType))) {
     throw failure(400, "Expected title, folderId and optional documentType");
   }
+  let id;
   if (body.id !== undefined) {
     try {
       checkConversationId(body.id);
+      id = body.id;
     } catch {
       throw failure(400, "Invalid session ID");
     }
   }
-  return { id: body.id, payload: { title: body.title, folderId: body.folderId, documentType: body.documentType } };
+  return { id, payload: { title: body.title, folderId: body.folderId, documentType: body.documentType } };
 }
 
 function turnInput(body) {
@@ -183,7 +185,7 @@ function individualSummaries(events) {
   });
 }
 
-export function createSessions(userData, { onEvent, publish, complete, findFile, generate, baseImageTaskId, agentFiles, agentScripts, agentMcp,
+export function createSessions(userData, { onEvent, publish, complete, findFile, generate, baseImageTaskId, agentFiles, agentScripts, agentMcp, agentCapabilities,
   withCleanAttachmentSource } = {}) {
   ensureDirectory(userData);
   const versioned = path.join(fs.realpathSync(userData), "v2");
@@ -309,7 +311,7 @@ export function createSessions(userData, { onEvent, publish, complete, findFile,
   function agentFor(id) {
     let agent = agents.get(id);
     if (!agent) {
-      agent = createEditorAgent({ store, sessionId: id, complete, findFile, dispatcher, attachmentEdits, documentReviews, generate, requestGenerationInput, agentFiles, agentScripts, agentMcp,
+      agent = createEditorAgent({ store, sessionId: id, complete, findFile, dispatcher, attachmentEdits, documentReviews, generate, requestGenerationInput, agentFiles, agentScripts, agentMcp, agentCapabilities,
         spill: createSpillStore(path.join(root, id), fs.promises), shutdown: shutdown.signal });
       agents.set(id, agent);
     }

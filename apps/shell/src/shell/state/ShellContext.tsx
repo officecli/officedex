@@ -22,6 +22,7 @@ import {
   patchProjectMeta,
   readLibraryMeta,
   shellConversations,
+  toggleTurnBookmark,
   writeLibraryMeta,
   type ChatMeta,
   type ChatWorkspace,
@@ -133,6 +134,8 @@ interface ShellContextValue {
   setChatMeta: (id: string, patch: ChatMeta) => void;
   /** Merges into a conversation's remembered place (file, reading position). */
   setChatWorkspace: (id: string, patch: ChatWorkspace) => void;
+  /** Toggles a bookmarked timeline turn on a conversation. */
+  toggleChatBookmark: (id: string, turnId: string) => void;
   setProjectMeta: (id: string, patch: ProjectMeta) => void;
 }
 
@@ -353,6 +356,9 @@ export function ShellProvider({
   const setChatWorkspace = useCallback((id: string, patch: ChatWorkspace) => {
     setMeta((current) => patchChatWorkspace(current, id, patch));
   }, []);
+  const toggleChatBookmark = useCallback((id: string, turnId: string) => {
+    setMeta((current) => toggleTurnBookmark(current, id, turnId));
+  }, []);
   const setProjectMeta = useCallback((id: string, patch: ProjectMeta) => {
     setMeta((current) => patchProjectMeta(current, id, patch));
   }, []);
@@ -478,6 +484,7 @@ export function ShellProvider({
       reloadChats,
       setChatMeta,
       setChatWorkspace,
+      toggleChatBookmark,
       setProjectMeta,
     }),
     [
@@ -498,6 +505,7 @@ export function ShellProvider({
       reloadChats,
       setChatMeta,
       setChatWorkspace,
+      toggleChatBookmark,
       setProjectMeta,
     ],
   );

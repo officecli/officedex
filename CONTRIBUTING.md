@@ -19,7 +19,7 @@ Thanks for taking the time to contribute! This document covers everything you ne
 - Be respectful — see [Code of Conduct](./CODE_OF_CONDUCT.md).
 - File an issue (or check the Discussions tab) **before** spending time on a non-trivial change so we can align on direction.
 - Prefer small, focused PRs. One concern per PR.
-- All UI changes must follow the approved OD-UI-1.2 r10 prototype and standard (see `CLAUDE.md`). Its tokens are projected into [`src/shell/tokens.css`](./src/shell/tokens.css) — read that file; do not hard-code colours or type sizes outside it.
+- All UI changes must follow the approved OD-UI-1.2 r10 prototype and standard (see `CLAUDE.md`). Its tokens are projected into [`apps/shell/src/shell/tokens.css`](./apps/shell/src/shell/tokens.css) — read that file; do not hard-code colours or type sizes outside it.
 
 ## Getting set up
 
@@ -114,7 +114,7 @@ Source-level and browser tests do not replace native signed-client acceptance.
 
 ### i18n contract
 
-Renderer strings live in `src/renderer/i18n/zh.ts` and `en.ts`. `i18n.test.ts` enforces that both files declare the same keys — if you add a key on one side, add it on the other.
+Renderer strings live in `packages/ui-shared/src/renderer/i18n/zh.ts` and `en.ts`. `i18n.test.ts` enforces that both files declare the same keys — if you add a key on one side, add it on the other.
 
 ## Commit style
 
@@ -139,7 +139,7 @@ Before opening a PR, please confirm:
 - [ ] `npm run lint` passes
 - [ ] `npm test` and the relevant Electron end-to-end tests pass
 - [ ] If you touched any renderer string, both `zh.ts` and `en.ts` are updated
-- [ ] If you touched UI, the change still matches `src/shell/tokens.css`
+- [ ] If you touched UI, the change still matches `apps/shell/src/shell/tokens.css`
 - [ ] The PR description explains the user-facing impact, not just the diff
 - [ ] Linked issue (or `Fixes #NNN`) when applicable
 

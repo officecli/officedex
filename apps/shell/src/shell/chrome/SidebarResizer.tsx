@@ -128,6 +128,7 @@ export function SidebarResizer({ onResizing }: { onResizing: (active: boolean) =
       onPointerCancel={(event) => {
         if (drag.current?.pointerId === event.pointerId) end(true);
       }}
+      onDoubleClick={() => dispatch({ type: "resize-nav", width: NAV_WIDTH, max: max() })}
       onKeyDown={onKeyDown}
     />
   );

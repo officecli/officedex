@@ -115,7 +115,7 @@ test.describe("zh-CN renders the shell in Chinese", () => {
 
     expect(await text(page, ".dx-home h1")).toBe("今天想处理什么？");
     expect(await text(page, ".dx-quick-start-label")).toBe("快速启动");
-    expect(await text(page, ".dx-feature-highlights .dx-section-heading h2")).toBe("新功能速览");
+    expect(await text(page, ".dx-feature-highlights .dx-section-heading h2")).toBe("功能速览");
     expect(await text(page, ".dx-home-section:not(.dx-feature-highlights) .dx-section-heading h2")).toBe("最近打开");
 
     // The composer is the one input on Home, and its placeholder is the reader's.
@@ -288,7 +288,7 @@ test.describe("en-US is the English the prototype wrote", () => {
     await open(page, "C1");
     expect(await text(page, ".dx-home h1")).toBe("What would you like to work on?");
     expect(await text(page, ".dx-quick-start-label")).toBe("Quick start");
-    expect(await text(page, ".dx-feature-highlights .dx-section-heading h2")).toBe("Hot and fresh features");
+    expect(await text(page, ".dx-feature-highlights .dx-section-heading h2")).toBe("Highlights");
     expect(await text(page, ".dx-home-section:not(.dx-feature-highlights) .dx-section-heading h2")).toBe("Recent");
     const homeHeaders = (await page.locator(".dx-home-recent thead th").allTextContents()).map((entry) => entry.trim());
     expect(homeHeaders.filter(Boolean)).toEqual(["Name", "Type", "Last opened", "Status"]);

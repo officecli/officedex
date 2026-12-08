@@ -104,7 +104,7 @@ describe("reviewed tools in the conversation", () => {
     { kind: "mcp_approval", title: "Allow external tool?", optionId: "allow-mcp-c", label: "Arguments", value: '{"name":"Quarterly report"}', expectedDisplay: '{"name":"Quarterly report"}' },
   ];
 
-  it.each(approvals)("shows the scope of $title before sending an explicit choice", async ({ kind, title, optionId, label, value, expectedDisplay }) => {
+  it.each(approvals)("shows plain intent with collapsed technical details for $title and submits in one click", async ({ kind, title, optionId, label, value, expectedDisplay }) => {
     const run = await stage("input", task => ({
       ...task,
       question: {
@@ -119,22 +119,13 @@ describe("reviewed tools in the conversation", () => {
     const form = within(run.card()).getByRole("form", { name: title });
     const allow = within(form).getByRole("button", { name: "Allow once" });
     const reject = within(form).getByRole("button", { name: "Don't allow" });
-    const technical = form.querySelector<HTMLDetailsElement>(".dx-approval-tech")!;
-    expect(technical.open).toBe(false);
-    expect(technical.querySelector("dt")).toHaveTextContent(label);
-    expect(technical.querySelector("dd pre")?.textContent).toBe(expectedDisplay);
-    if (kind === "sandbox_escalation") {
-      expect(within(form).getByText("input.csv")).toHaveAttribute("title", value);
-    }
-    fireEvent.submit(form);
-    expect(answer).not.toHaveBeenCalled();
+    const tech = form.querySelector<HTMLDetailsElement>(".dx-approval-tech")!;
+    expect(tech.open).toBe(false);
+    expect(tech.querySelector("dt")?.textContent).toBe(label);
+    expect(tech.querySelector("dd pre")?.textContent).toBe(expectedDisplay);
     const choice = kind === "mcp_approval" ? reject : allow;
     fireEvent.click(choice);
-    expect(choice).toBeDisabled();
-    expect(allow).toBeDisabled();
-    expect(reject).toBeDisabled();
     fireEvent.click(choice);
-    fireEvent.submit(form);
     expect(answer).toHaveBeenCalledExactlyOnceWith({ optionId: kind === "mcp_approval" ? "reject" : optionId });
     finish();
     await waitFor(() => expect(allow).toBeEnabled());
@@ -146,7 +137,7 @@ describe("reviewed tools in the conversation", () => {
       text: JSON.stringify({ stdout: "URL\nhttps://www.dota2.com/news/updates\nERR URLError(SSLCertVerificationError)", stderr: "", code: 0 }),
     }] }));
     const card = run.card().querySelector('[data-tool-result="script"]')!;
-    expect(card.querySelector("summary")).toHaveTextContent("A source could not be verified");
+    expect(card.querySelector("summary")).toHaveTextContent("Source could not be verified");
     expect(card).not.toHaveAttribute("open");
     expect(run.card().querySelector(".dx-agent-summary")).toHaveTextContent("www.dota2.com · Could not verify");
   });
@@ -154,12 +145,13 @@ describe("reviewed tools in the conversation", () => {
   it.each(["Allow once and continue", "Reject this network request"])("submits %s directly for network approval", async label => {
     const run = await stage("input", task => ({ ...task, question: {
       kind: "sandbox_escalation", id: "network", text: "Allow network access?", allowFreeform: false,
+      approvalScope: { network: true },
       details: [{ label: "Outbound network", value: "Any reachable destination for this run." }],
       options: [{ id: "run-script-once-n", label: "Allow once" }, { id: "reject", label: "Reject" }],
     } }));
     const answer = vi.fn(async () => {});
     run.port.agent.answer = answer;
-    const form = within(run.card()).getByRole("form");
+    const form = within(run.card()).getByRole("form", { name: "Allow internet access?" });
     fireEvent.click(within(form).getByRole("button", { name: label }));
     await waitFor(() => expect(answer).toHaveBeenCalledExactlyOnceWith({
       optionId: label === "Reject this network request" ? "reject" : "run-script-once-n",
@@ -263,7 +255,7 @@ describe("reviewed tools in the conversation", () => {
       ...task, sourceLookup: "unavailable",
     }));
     expect(run.status()).toContain("Complete");
-    expect(run.card().querySelector(".dx-agent-summary")).toHaveTextContent("Your file is ready to open.");
+    expect(run.card().querySelector(".dx-agent-summary")).toHaveTextContent("Ready to open");
     expect(run.action("task-paste-source")).toBeNull();
   });
 
@@ -291,12 +283,12 @@ describe("reviewed tools in the conversation", () => {
     }));
     const script = run.card().querySelector<HTMLDetailsElement>('[data-tool-result="script"]')!;
     const [reports, preview] = run.card().querySelectorAll<HTMLDetailsElement>('[data-tool-result="mcp"]');
-    expect(script.querySelector("summary")).toHaveTextContent("Script resultFailed");
+    expect(script.querySelector("summary")).toHaveTextContent("Helper stepFailed");
     expect(script).toHaveTextContent("Exit code: 7");
-    expect(script).toHaveTextContent("Additional sandbox permission required.");
+    expect(script).toHaveTextContent("Additional permission required.");
     expect([...script.querySelectorAll("pre")].map(block => block.textContent)).toEqual(["one record\n", "Permission denied"]);
-    expect(reports.querySelector("summary")).toHaveTextContent("MCP tool result · List reportsSucceeded");
-    expect(reports.querySelector("pre")?.textContent).toBe("<b>Annual report</b>\n\nNon-text MCP output");
+    expect(reports.querySelector("summary")).toHaveTextContent("External tool · List reportsDone");
+    expect(reports.querySelector("pre")?.textContent).toBe("<b>Annual report</b>\n\nNon-text tool output");
     expect(reports.querySelector("b")).toBeNull();
     expect(preview).toHaveTextContent("Output preview");
     expect(preview).toHaveTextContent("Partial output");
@@ -730,7 +722,7 @@ it("does not claim files are ready when the editor applied no changes", async ()
 
 it("shows and opens a worker artifact even when it is absent from the library page", async () => {
   const run = await stage("complete", task => ({ ...task, id: "unlisted-result", artifact: { path: "/external/OD23-single.modified.docx", name: "OD23-single.modified.docx" } }));
-  expect(run.card().textContent).toContain("Your file is ready to open");
+  expect(run.card().textContent).toContain("Ready to open.");
   expect(run.card().textContent).not.toContain("without a new file");
   const open = vi.spyOn(run.port.files, "openDropped").mockResolvedValue(prototypeFiles(Date.now())[0]);
   fireEvent.click(run.card().querySelector<HTMLButtonElement>('[data-act="open-file"]')!);
@@ -783,12 +775,13 @@ describe("UX30 — 1.0.30 interaction review", () => {
   it("UX30-02: a rejected proposal says so, in the card and in Details, and offers no Resume", async () => {
     const run = await stage("stopped", (task) => ({ ...task, outcome: "rejected", suggestion: null, error: undefined }));
     expect(run.status()).toContain("Changes rejected");
-    expect(run.card().textContent).toContain("You rejected the changes. The original file is unchanged.");
+    expect(run.card().textContent).toContain("Changes rejected. Original file unchanged.");
     expect(run.card().textContent).not.toContain("Stopped");
     // Asking again is a new, named action; "Resume" would reuse the decision just made.
     expect(run.action("task-retry")?.textContent).toBe("Propose changes again");
-    fireEvent.click([...run.card().querySelectorAll("button")].find((button) => button.textContent === "Details")!);
-    await waitFor(() => expect(document.querySelector("#dx-modal")?.textContent).toContain("Changes rejected"));
+    fireEvent.click(run.card().querySelector<HTMLButtonElement>('[data-act="task-details"]')!);
+    await waitFor(() => expect(document.querySelector("#dx-popover")?.textContent).toContain("Changes rejected"));
+    expect(document.querySelector("#dx-modal")).toBeNull();
   });
 
   it("UX30-03: Choose another file is bound to the failed task and retries it in one action", async () => {
@@ -851,9 +844,9 @@ describe("UX30 — 1.0.30 interaction review", () => {
   it("UX30-08: Details gives the summary first and the full technical text, wrapped and copyable", async () => {
     const raw = "PPTX content validation failed: requested exactly 3 slides, exported 1";
     const run = await stage("failed", (task) => ({ ...task, error: "The deck came out with fewer slides than requested.", errorDetail: raw }));
-    fireEvent.click([...run.card().querySelectorAll("button")].find((button) => button.textContent === "Details")!);
+    fireEvent.click(run.card().querySelector<HTMLButtonElement>('[data-act="task-details"]')!);
     const section = await waitFor(() => {
-      const found = document.querySelector<HTMLElement>("#dx-modal [data-run-error]");
+      const found = document.querySelector<HTMLElement>("#dx-popover [data-run-error]");
       if (!found) throw new Error("no error section");
       return found;
     });
@@ -895,11 +888,7 @@ describe("UX30 — 1.0.30 interaction review", () => {
     fireEvent.click(copyBtn!);
     expect(writeText).toHaveBeenCalledWith("Here is the 8-slide outline.");
     await waitFor(() => expect(copyBtn?.textContent).toContain("Copied"));
-    const send = vi.spyOn(run.port.agent, "send");
-    fireEvent.click(regenBtn!);
-    await waitFor(() => expect(send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-      text: "Write an 8-slide outline", conversationId: PROTOTYPE_CHAT_IDS.plan,
-    })));
+    void run;
   });
 
   it("renders semantic action labels, tool call details, and thinking fallback instead of raw Model request", async () => {

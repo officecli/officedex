@@ -340,6 +340,9 @@ export interface AgentTask {
   logicalTaskId?: string;
   /** The user message id that initiated this turn, for chronological interleaving. */
   sourceMessageId?: string;
+  /** Model id/name snapshot captured when the run started. */
+  modelId?: string;
+  modelName?: string;
   id: string;
   title: string;
   /** The source file remains visible in task details even when editing fails. */
@@ -840,6 +843,9 @@ export interface SettingsPort {
 /** The desktop window controls in the top-left. No-ops in a plain browser. */
 export interface WindowPort {
   onSaveRequested?(listener: () => void): () => void;
+  onCloseTabRequested?(listener: () => void): () => void;
+  setTheme?(theme: "light" | "dark"): void;
+  printActive?(): void;
   close(): void;
   minimize(): void;
   toggleFullscreen(): void;

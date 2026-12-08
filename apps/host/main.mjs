@@ -8,6 +8,7 @@ import { createMcpServers } from "./src/mcp-servers.mjs";
 import { createAgentMcp } from "./src/agent-mcp.mjs";
 import { createAgentFiles } from "./src/agent-files.mjs";
 import { createAgentScripts } from "./src/agent-scripts.mjs";
+import { createGeneralCapabilities } from "./src/general-capabilities.mjs";
 import { startGateway } from "./src/gateway.mjs";
 import { createLibrary } from "./src/library.mjs";
 import { createSessions } from "./src/sessions.mjs";
@@ -15,6 +16,8 @@ import { createAttachmentSource } from "./src/attachment-source.mjs";
 import { createTemplates } from "./src/templates.mjs";
 import { createFileGrants } from "./src/file-grants.mjs";
 import { createHostModel } from "./src/hosted-model.mjs";
+import { createHostAuth } from "./src/auth.mjs";
+import { createHostSystem } from "./src/system.mjs";
 import { createProviderSettings } from "./src/provider-settings.mjs";
 import { createUpdateClient, createUpdates } from "./src/updates.mjs";
 import { createOfficeCliUpdateRoutes } from "./src/officecli-updates.mjs";
@@ -63,11 +66,20 @@ process.once("message", async boot => {
     resources.push(officeCliUpdates);
     const mcpServers = createMcpServers(boot.userData, { createClient: createMcpClient });
     resources.push(mcpServers);
+    const auth = createHostAuth();
+    resources.push(auth);
+    const system = createHostSystem(process);
+    resources.push(system);
     const publish = message => gateway.publish(message);
     const generate = createGeneration({ library, templates, openRunner, publish });
-    const hostedComplete = createHostModel();
+    const rawHostedComplete = createHostModel();
+    const hostedComplete = async request => {
+      try { return await rawHostedComplete(request); }
+      finally { auth.invalidate(); }
+    };
     const attachmentSource = createAttachmentSource(process);
     resources.push(attachmentSource);
+    const complete = request => settings.complete(request, hostedComplete);
     const sessions = createSessions(boot.userData, {
       onEvent: event => gateway?.publish({ type: "session.event", sessionId: event.sessionId, event }),
       publish, generate, baseImageTaskId: library.baseImageTaskId,
@@ -77,7 +89,13 @@ process.once("message", async boot => {
       agentScripts: process.platform === "darwin" ? createAgentScripts({
         resolveFsGrant: library.resolveFsGrant, resolveScriptFile: library.resolveScriptFile, scriptToolDefinitions, createScriptTools,
       }) : undefined,
-      complete: request => settings.complete(request, hostedComplete),
+      agentCapabilities: createGeneralCapabilities({
+        userData: boot.userData,
+        complete,
+        resolveFsGrant: library.resolveFsGrant,
+        createFsTools,
+      }),
+      complete,
       async findFile(id) {
         try {
           const response = await library.route({ method: "GET", pathname: `/v1/files/${encodeURIComponent(id)}` });
@@ -93,7 +111,7 @@ process.once("message", async boot => {
       routes: [
         // No first-run wizard is installed in this Host. The workspace can still open native files.
         ({ method, pathname }) => method === "GET" && pathname === "/v1/setup" ? { status: 200, body: null } : undefined,
-        ...[library, templates, sessions, updates, officeCliUpdates, settings, mcpServers].map(service => request => service.route(request)),
+        ...[library, templates, sessions, updates, officeCliUpdates, settings, mcpServers, auth, system].map(service => request => service.route(request)),
       ],
       readEvents: sessions.readEvents, onToolResult: sessions.receiveToolResult });
     if (closing) { await gateway.close(); return; }

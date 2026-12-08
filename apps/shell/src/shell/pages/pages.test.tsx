@@ -220,7 +220,7 @@ describe("Projects & conversations", () => {
       "Launch presentation",
     ]);
     // A project with none says so rather than looking broken.
-    expect(cards[1].textContent).toContain("No conversations yet.");
+    expect(cards[1].textContent).toContain("No conversations");
   });
 
   it("opens a conversation through the port", async () => {

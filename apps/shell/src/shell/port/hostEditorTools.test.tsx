@@ -499,8 +499,9 @@ async function renderGenerationComposer(pptxTemplates?: ReturnType<typeof create
     const body = JSON.parse(String(init.body));
     posts.push({ path, body });
     if (path === "/v1/sessions") {
+      const createdId = typeof body.id === "string" ? body.id : sessionId;
       projection = {
-        id: sessionId, conversationId: sessionId, folderId: body.folderId, documentType: body.documentType,
+        id: createdId, conversationId: createdId, folderId: body.folderId, documentType: body.documentType,
         title: body.title, status: "idle", phase: "", steps: [], messages: [], question: null, suggestion: null,
       };
       return Response.json(projection, { status: 201 });
@@ -521,29 +522,17 @@ async function renderGenerationComposer(pptxTemplates?: ReturnType<typeof create
       await act(async () => { fireEvent.change(input, { target: { value: text } }); });
       await act(async () => { fireEvent.click(shell.view.getByTitle("Send message")); });
     },
-    async subscribe() {
+    async subscribe(expectedSessionId = sessionId) {
       const socket = await enter(1);
-      expect(socket.messages.at(-1)).toEqual({ type: "session.subscribe", sessionId });
+      expect(socket.messages.at(-1)).toEqual({ type: "session.subscribe", sessionId: expectedSessionId });
       expect(posts).toHaveLength(1);
-      await receive(socket, journal(1));
+      await receive(socket, {
+        type: "session.event", sessionId: expectedSessionId,
+        event: { schemaVersion: 1, sessionId: expectedSessionId, seq: 1 },
+      });
     },
   };
 }
-
-it("creates a Host session using the existing project draft ID", async () => {
-  const { port } = await renderShell();
-  const draftId = "conv-project-draft";
-  const header = { title: "Project draft", folderId: "project", documentType: "pptx" as const };
-  const task = { id: draftId, conversationId: draftId, ...header, status: "idle" };
-  const fetchHost = vi.fn<typeof fetch>(async (input, init) => {
-    const pathname = new URL(String(input)).pathname;
-    if (pathname === `/v1/sessions/${draftId}/projection`) return Response.json(null);
-    const pending = JSON.parse(String(init?.body));
-    return Response.json({ ...task, id: pending.id ?? sessionId, conversationId: pending.id ?? sessionId }, { status: 201 });
-  });
-  const sessions = createHostSessions(createHostHttp(connection, fetchHost), port.agent);
-  await expect(sessions.prepare({ key: draftId, sessionId: draftId, ...header })).resolves.toMatchObject(task);
-});
 
 it("sends the dedicated image composer's dimensions, style, and count through Host", async () => {
   const shell = await renderGenerationComposer();
@@ -682,6 +671,79 @@ it("does not request a GIF when the format is only the topic of an ordinary prom
   expect(shell.posts[1].body).toMatchObject({ text: "Make a list about GIF encoding", mentions: [] });
   expect(shell.posts[1].body).not.toHaveProperty("generation");
   expect(shell.legacySend).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["Summarize the Q4 roadmap", undefined],
+  ["Create a new Word document about Q4 roadmap", "docx"],
+  ["Generate an image of a desk lamp", "img"],
+])("sends a project's New chat draft from Home (%s) without tripping the conversation-changed guard", async (text, documentType) => {
+  const shell = await renderGenerationComposer();
+  const project = (await shell.port.folders.list()).find(folder => !folder.isDefault)!;
+  fireEvent.click(shell.view.container.querySelector(`#dx-sidebar [data-act=project-menu][data-id="${project.id}"]`)!);
+  const newChatItem = [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find(item => item.textContent === "New Chat")!;
+  await act(async () => { fireEvent.click(newChatItem); });
+  const draftId = await waitFor(() => {
+    const id = shell.state().homeChat?.conversationId;
+    if (!id) throw new Error("Project draft chat did not bind on Home");
+    return id;
+  });
+
+  await shell.submit(text);
+  await shell.subscribe(draftId);
+  await waitFor(() => expect(shell.posts).toHaveLength(2));
+  expect(shell.posts[0]).toEqual({
+    path: "/v1/sessions",
+    body: { id: draftId, title: text, folderId: project.id, ...(documentType ? { documentType } : {}) },
+  });
+  expect(shell.posts[1].path).toBe(`/v1/sessions/${draftId}/turns`);
+  expect(shell.posts[1].body).toMatchObject({ text });
+  expect(shell.state().chat).toEqual({ folderId: project.id, conversationId: draftId });
+  expect(shell.view.queryByText(/The conversation changed/)).toBeNull();
+  expect(shell.legacySend).not.toHaveBeenCalled();
+});
+
+it("still aborts a project draft send when the user leaves the chat before Host session creation finishes", async () => {
+  const created = Promise.withResolvers<Response>();
+  const posts: { path: string; body: Record<string, unknown> }[] = [];
+  const request = createHostHttp(connection, async (input, init) => {
+    const path = new URL(String(input)).pathname;
+    if (init?.method !== "POST") return Response.json(path.endsWith("/projection") ? null : []);
+    const body = JSON.parse(String(init.body));
+    posts.push({ path, body });
+    if (path === "/v1/sessions") return created.promise;
+    return Response.json({ kind: "accepted", seq: 2 }, { status: 202 });
+  });
+  const shell = await renderShell({
+    canvas: createTestCanvasAdapter().adapter,
+    hostConnection: connection,
+    wrapAgent: agent => withHostSessions(request, agent),
+  });
+  const project = (await shell.port.folders.list()).find(folder => !folder.isDefault)!;
+  fireEvent.click(shell.view.container.querySelector(`#dx-sidebar [data-act=project-menu][data-id="${project.id}"]`)!);
+  const newChatItem = [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find(item => item.textContent === "New Chat")!;
+  await act(async () => { fireEvent.click(newChatItem); });
+  const draftId = await waitFor(() => {
+    const id = shell.state().homeChat?.conversationId;
+    if (!id) throw new Error("Project draft chat did not bind on Home");
+    return id;
+  });
+
+  const input = shell.view.getByLabelText("Describe your task");
+  await act(async () => { fireEvent.change(input, { target: { value: "Draft a plan" } }); });
+  await act(async () => { fireEvent.click(shell.view.getByTitle("Send message")); });
+  await waitFor(() => expect(posts).toHaveLength(1));
+
+  // Leave the newly opened conversation before POST /v1/sessions responds.
+  await shell.dispatch({ type: "go", page: "local" });
+  await act(async () => {
+    created.resolve(Response.json({
+      id: draftId, conversationId: draftId, folderId: project.id, title: "Draft a plan",
+      status: "idle", phase: "", steps: [], messages: [], question: null, suggestion: null,
+    }, { status: 201 }));
+  });
+  await shell.view.findByText("The conversation changed before sending.");
+  expect(posts).toHaveLength(1);
 });
 
 it("validates every supported tool shape and rejects malformed, unknown and wrong-suite requests", async () => {

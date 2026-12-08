@@ -18,6 +18,7 @@ import {
   patchProjectMeta,
   readLibraryMeta,
   shellConversations,
+  toggleTurnBookmark,
   writeLibraryMeta,
   type LibraryMeta,
 } from "./libraryMeta";
@@ -92,6 +93,20 @@ describe("patchChatMeta", () => {
     const archived = patchChatMeta(emptyLibraryMeta, "plan", { archived: true });
     expect(archived.chats.plan).toEqual({ archived: true });
     expect(patchChatMeta(archived, "plan", { archived: false }).chats).toEqual({});
+  });
+
+  it("toggles per-turn bookmarks and drops the field once empty", () => {
+    const first = toggleTurnBookmark(emptyLibraryMeta, "plan", "m1");
+    expect(first.chats.plan).toEqual({ bookmarkedTurnIds: ["m1"] });
+
+    const second = toggleTurnBookmark(first, "plan", "m3");
+    expect(second.chats.plan).toEqual({ bookmarkedTurnIds: ["m1", "m3"] });
+
+    const removedFirst = toggleTurnBookmark(second, "plan", "m1");
+    expect(removedFirst.chats.plan).toEqual({ bookmarkedTurnIds: ["m3"] });
+
+    const cleared = toggleTurnBookmark(removedFirst, "plan", "m3");
+    expect(cleared.chats).toEqual({});
   });
 });
 

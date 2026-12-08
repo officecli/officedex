@@ -212,7 +212,6 @@ function HomeRecent({ files }: { files: FileMeta[] }) {
     return (
       <div className="dx-empty">
         <h2>{t("dx.home.recentEmpty")}</h2>
-        <p>{t("dx.home.recentEmptyHint")}</p>
         <button type="button" className="dx-btn dx-primary" data-act="open-picker" onClick={() => void library.openFromDisk()}>
           {t("dx.action.open")}
         </button>

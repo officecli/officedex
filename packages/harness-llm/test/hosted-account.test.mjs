@@ -281,3 +281,101 @@ test("emits one terminal failure when verification times out and the CLI subsequ
   await cancel;
   assert.deepEqual(events, [{ type: "failure", message: "officecli login did not print a verification URL", flowId: "timeout" }]);
 });
+
+test("decodes prose whoami and auth status outputs from older OfficeCLI binaries", async () => {
+  const outputs = [
+    {
+      code: 0,
+      stdout: [
+        "Mode: logged in",
+        "User ID: 84",
+        "Email: reader@example.test",
+        "Session: ocli_sess_demo",
+        "Expires at: 2027-05-29T10:32:36Z",
+      ].join("\n"),
+      stderr: "",
+    },
+    { code: 0, stdout: "Mode: logged in (unverified, session validation failed)\n", stderr: "" },
+    { code: 0, stdout: "Mode: logged out (saved CLI session is invalid or expired)\n", stderr: "" },
+    { code: 0, stdout: "Mode: anonymous credit\n", stderr: "" },
+    { code: 0, stdout: "Mode: API key\nCurrent access mode: external\n", stderr: "" },
+    { code: 0, stdout: "unrecognized output\n", stderr: "" },
+    {
+      code: 0,
+      stdout: [
+        "Current access mode: hosted",
+        "Current plan: Pro",
+        "Paid entitlement: false",
+        "",
+        "Quota summary",
+        "Account hosted credits: 9624",
+        "Reward quota remaining: 3",
+        "API key: none configured",
+        "Access checks enabled: true",
+        "Account session configured: true",
+        "API key configured: false",
+      ].join("\n"),
+      stderr: "",
+    },
+    {
+      code: 0,
+      stdout: [
+        "Current access mode: hosted",
+        "Paid entitlement: true",
+        "Account hosted credits: balance -7; 7 outstanding",
+        "Anonymous credit balance (this device): 10 available / 2 reserved / 12 total",
+        "Reward quota remaining: 0",
+        "Paid quota on current key (ocli_paid): 100 total / 15 used / 85 remaining",
+        "Account session configured: false",
+        "API key configured: true",
+      ].join("\n"),
+      stderr: "",
+    },
+    { code: 0, stdout: "not a status report\n", stderr: "" },
+  ];
+  const account = createHostedAccount(async () => outputs.shift());
+  assert.deepEqual(await account.whoami(), {
+    mode: "logged_in", userId: "84", email: "reader@example.test", expiresAt: "2027-05-29T10:32:36Z",
+  });
+  await assert.rejects(account.whoami(), /could not verify the saved session.*retry/i);
+  assert.deepEqual(await account.whoami(), { mode: "anonymous" });
+  assert.deepEqual(await account.whoami(), { mode: "anonymous" });
+  assert.deepEqual(await account.whoami(), { mode: "api_key" });
+  await assert.rejects(account.whoami(), /Invalid officecli whoami JSON/);
+
+  const hosted = await account.status();
+  assert.deepEqual(hosted, {
+    mode: "logged_in",
+    accessMode: "hosted",
+    planName: "Pro",
+    paidEntitlement: false,
+    hostedCreditBalance: 9624,
+    anonymousCreditAvailable: null,
+    anonymousCreditReserved: null,
+    anonymousCreditBalance: null,
+    rewardRemaining: 3,
+    paidKeyPrefix: "",
+    paidKeyTotal: 0,
+    paidKeyUsed: 0,
+    paidKeyRemaining: 0,
+  });
+
+  const paid = await account.status();
+  assert.deepEqual(paid, {
+    mode: "api_key",
+    accessMode: "hosted",
+    planName: "",
+    paidEntitlement: true,
+    hostedCreditBalance: -7,
+    anonymousCreditAvailable: 10,
+    anonymousCreditReserved: 2,
+    anonymousCreditBalance: 12,
+    rewardRemaining: 0,
+    paidKeyPrefix: "ocli_paid",
+    paidKeyTotal: 100,
+    paidKeyUsed: 15,
+    paidKeyRemaining: 85,
+  });
+
+  await assert.rejects(account.status(), /Invalid officecli auth status JSON/);
+});

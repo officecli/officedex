@@ -3,11 +3,11 @@ import { useCallback, useRef } from "react";
 import { useT } from "@officedex/ui-shared/i18n";
 import { useCanvas } from "../canvas/CanvasContext";
 import { openConfirmDialog, openNameDialog } from "../kit/dialogs";
-import { FileIcon, extensionOf } from "../kit/Icon";
-import { closeModal, notice, openMenu, openModal, type MenuItem } from "../kit/layers";
+import { FileIcon, Icon, extensionOf } from "../kit/Icon";
+import { closeModal, notice, openMenu, openModal, openPopover, type MenuItem } from "../kit/layers";
 import { useLibraryActions } from "../nav/useLibraryActions";
 import { usePort } from "../port/PortContext";
-import { attempt, clearFileFailureReport, notBuiltYet, reportFileFailure } from "../port/reportPortFailure";
+import { attempt, clearFileFailureReport, reportFileFailure } from "../port/reportPortFailure";
 import { describeFailure, fileFailureMessageKey } from "@officedex/contracts/fileFailure";
 import type { FileMeta } from "../../shared/uiPort";
 import { useShell } from "../state/ShellContext";
@@ -171,7 +171,6 @@ export function useFileActions() {
             <p>
               <strong>{file.name}</strong> {t("dx.file.closeUnsaved")}
             </p>
-            <p>{t("dx.file.closeChoices")}</p>
             <div className="dx-form-actions">
               <button type="button" className="dx-btn" data-act="cancel-close" onClick={closeModal}>
                 {t("dx.action.cancel")}
@@ -225,6 +224,10 @@ export function useFileActions() {
     [activeFile, canvas, dispatch, port, reload, writeDocument, t],
   );
 
+  /**
+   * Share — OD-UI-1.2 §09. A local file is shared as a copy: its path is not a
+   * link anyone else can open, and nothing is uploaded to make one.
+   */
   const saveCopy = useCallback(
     async (file: FileMeta) => {
       if ((file.type === "doc" || (file.type !== "image" && canvas?.closeView)) && canvas?.saveCopy && (file.dirty || file.failure?.kind === "save")) {
@@ -242,7 +245,6 @@ export function useFileActions() {
         });
         return;
       }
-      // Write any edits before copying the bytes from disk.
       if (file.dirty && !(await save(file))) {
         if (activeFile?.id !== file.id) notice(t("shell.tabs.dirtyActivated"));
         return;
@@ -253,7 +255,6 @@ export function useFileActions() {
     [activeFile, canvas, dispatch, library, port, reload, save, t],
   );
 
-  /** Share a local file as a copy without uploading it. */
   const share = useCallback(
     (file: FileMeta) => {
       const aboutLinks = () =>
@@ -274,7 +275,6 @@ export function useFileActions() {
         render: () => (
           <>
             <p>{t("dx.share.body1")}</p>
-            <p>{t("dx.share.body2")}</p>
             <div className="dx-actions">
               <button
                 type="button"
@@ -321,40 +321,74 @@ export function useFileActions() {
   );
 
   const details = useCallback(
-    (file: FileMeta) => {
+    (file: FileMeta, anchor?: HTMLElement) => {
       const folder = folders.find((entry) => entry.id === file.folderId);
       void (async () => {
         const path = port.files.pathOf ? await port.files.pathOf(file.id).catch(() => "") : "";
-        openModal({
-          title: t("dx.menu.details"),
-          className: "wide",
-          render: () => (
-            <>
-              <div className="dx-row">
-                <FileIcon ext={extensionOf(file)} size={48} />
-                <h3>{file.name}</h3>
-              </div>
-              <dl className="dx-definition">
-                <dt>{t("dx.file.location")}</dt>
-                <dd>{path || folder?.path || t("dx.file.locationUnknown")}</dd>
-                <dt>{t("dx.file.source")}</dt>
-                <dd>{t(file.artifactTaskId ? "dx.file.sourceGenerated" : "dx.file.sourceAddedMac")}</dd>
-                <dt>{t("dx.file.lastUpdated")}</dt>
-                <dd>{formatDateTime(file.updatedAt)}</dd>
-                <dt>{t("dx.file.lastOpened")}</dt>
-                <dd>{file.lastOpenedAt ? formatDateTime(file.lastOpenedAt) : t("dx.file.notOpened")}</dd>
-                <dt>{t("dx.file.status")}</dt>
-                <dd>
+        const location = path || folder?.path || "";
+        const renderContent = () => (
+          <div className="dx-file-details-card">
+            <div className="dx-row dx-file-details-head">
+              <FileIcon ext={extensionOf(file)} size={28} />
+              <div className="dx-grow">
+                <strong className="dx-ellipsis">{file.name}</strong>
+                <small className="dx-metadata">
                   {file.failure
                     ? t(fileFailureMessageKey(file.failure))
                     : t(file.dirty ? "dx.status.unsaved" : "dx.status.saved")}
-                </dd>
-                <dt>{t("dx.file.project")}</dt>
-                <dd>{folder && !folder.isDefault ? folder.name : t("dx.file.noProject")}</dd>
-              </dl>
-              <p className="dx-helper">{t("dx.file.referenceNote")}</p>
-            </>
-          ),
+                </small>
+              </div>
+            </div>
+            <dl className="dx-definition dx-popover-meta">
+              <dt>{t("dx.file.location")}</dt>
+              <dd className="dx-meta-copyable">
+                <span className="dx-ellipsis" title={location || t("dx.file.locationUnknown")}>
+                  {location || t("dx.file.locationUnknown")}
+                </span>
+                {location ? (
+                  <button
+                    type="button"
+                    className="dx-ib dx-meta-copy-btn"
+                    aria-label={t("dx.file.copyPath")}
+                    title={t("dx.file.copyPath")}
+                    onClick={() => {
+                      void navigator.clipboard?.writeText(location).then(() => notice(t("dx.file.copiedPath")), () => undefined);
+                    }}
+                  >
+                    <Icon name="Copy" size={13} />
+                  </button>
+                ) : null}
+              </dd>
+              <dt>{t("dx.file.source")}</dt>
+              <dd>{t(file.artifactTaskId ? "dx.file.sourceGenerated" : "dx.file.sourceAddedShort")}</dd>
+              <dt>{t("dx.file.lastUpdated")}</dt>
+              <dd className="dx-tabular">{formatDateTime(file.updatedAt)}</dd>
+              {file.lastOpenedAt ? (
+                <>
+                  <dt>{t("dx.file.lastOpened")}</dt>
+                  <dd className="dx-tabular">{formatDateTime(file.lastOpenedAt)}</dd>
+                </>
+              ) : null}
+              <dt>{t("dx.file.project")}</dt>
+              <dd>{folder && !folder.isDefault ? folder.name : t("dx.file.noProject")}</dd>
+            </dl>
+            <p className="dx-helper">{t("dx.file.referenceNote")}</p>
+          </div>
+        );
+        if (anchor?.isConnected) {
+          openPopover({
+            anchor,
+            label: t("dx.menu.details"),
+            title: t("dx.menu.details"),
+            align: "end",
+            className: "file-details-popover",
+            render: renderContent,
+          });
+          return;
+        }
+        openModal({
+          title: t("dx.menu.details"),
+          render: renderContent,
         });
       })();
     },
@@ -398,7 +432,6 @@ export function useFileActions() {
           <>
             <p>{t("dx.file.trashNames", { names: targets.map((file) => file.name).join(", ") })}</p>
             <p>{t("dx.file.trashBody", { count: targets.length })}</p>
-            <p>{t("dx.file.trashDiffers")}</p>
           </>
         ),
         action: t("dx.menu.remove"),
@@ -416,19 +449,13 @@ export function useFileActions() {
   );
 
   const fileMenu = useCallback(
-    (file: FileMeta, anchor: HTMLElement, options: { open?: () => void } = {}) => {
-      const missing = (feature: string, key: string) => () => notBuiltYet(feature, t(key));
-      // No backend yet: the row keeps its place but says so before the click.
-      const unavailable = (feature: string, key: string) => ({
-        onSelect: missing(feature, key),
-        disabled: true,
-        unavailable: { hint: t("dx.menu.unavailable"), reason: t(key) },
-      });
+    (file: FileMeta, anchor: HTMLElement, options: { open?: () => void; omitOpen?: boolean } = {}) => {
       const inProject = state.chat !== null;
+      const canPrint = Boolean(port.window.printActive && activeFile?.id === file.id);
+      const canHistory = Boolean(file.type === "slides" && activeFile?.id === file.id && canvas?.timeline);
       const items: MenuItem[] = [
-        { label: t("dx.menu.open"), onSelect: options.open ?? (() => void library.openFile(file.id)) },
-        { label: t("dx.menu.preview"), ...unavailable("file.preview", "dx.notBuilt.preview") },
-        { label: t("dx.menu.details"), onSelect: () => details(file) },
+        ...(options.omitOpen ? [] : [{ label: t("dx.menu.open"), onSelect: options.open ?? (() => void library.openFile(file.id)) }]),
+        { label: t("dx.menu.details"), onSelect: () => details(file, anchor) },
         "-",
         { label: t("dx.menu.rename"), onSelect: () => rename(file) },
         { label: t("dx.menu.saveAs"), onSelect: () => void attempt(async () => {
@@ -448,27 +475,27 @@ export function useFileActions() {
           label: t("dx.menu.saveCopy"),
           onSelect: () => void saveCopy(file),
         },
-        { label: t("dx.menu.export"), ...unavailable("file.export", "dx.notBuilt.export") },
-        { label: t("dx.menu.print"), ...unavailable("file.print", "dx.notBuilt.print") },
+        ...(canPrint ? [{ label: t("dx.menu.print"), onSelect: () => port.window.printActive?.() }] : []),
         { label: t("dx.menu.share"), onSelect: () => share(file) },
         "-",
         {
           label: t(file.pinned ? "dx.menu.unfavorite" : "dx.menu.favorite"),
           onSelect: () => void library.setFavorite(file.id, !file.pinned),
         },
-        { label: t("dx.menu.history"), ...(file.type === "slides" && activeFile?.id === file.id && canvas?.timeline ? {
-          onSelect: () => void attempt(async () => {
-            const nodes = await canvas.timeline!(file.id);
-            openMenu(anchor, [
-              { label: file.name, onSelect: () => canvas.exitTimeline?.(file.id) },
-              ...nodes.map(node => ({ label: node.label, onSelect: () =>
-                void attempt(async () => { await canvas.openTimelineNode!(file.id, node.id); }) })),
-            ], { label: t("dx.menu.history") });
-          }),
-        } : unavailable("file.history", "dx.notBuilt.history")) },
+        ...(canHistory
+          ? [{
+              label: t("dx.menu.history"),
+              onSelect: () => void attempt(async () => {
+                const nodes = await canvas!.timeline!(file.id);
+                openMenu(anchor, [
+                  { label: file.name, onSelect: () => canvas!.exitTimeline?.(file.id) },
+                  ...nodes.map(node => ({ label: node.label, onSelect: () =>
+                    void attempt(async () => { await canvas!.openTimelineNode!(file.id, node.id); }) })),
+                ], { label: t("dx.menu.history") });
+              }),
+            }]
+          : []),
         { label: t("dx.menu.reference"), onSelect: () => referenceRequests.emit(file.id) },
-        { label: t("dx.menu.saveTemplate"), ...unavailable("file.template", "dx.notBuilt.template") },
-        { label: t("dx.menu.newWindow"), ...unavailable("file.newWindow", "dx.notBuilt.newWindow") },
         ...(inProject ? [{ label: t("dx.menu.remove"), onSelect: () => removeFromAssets([file]) }] : []),
         { label: t("dx.menu.trash"), onSelect: () => trash([file]) },
       ];

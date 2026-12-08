@@ -3,7 +3,7 @@ import { useCallback, useMemo, useRef, useState, type KeyboardEvent } from "reac
 import { useT } from "@officedex/ui-shared/i18n";
 import { useFileActions } from "../chrome/useFileActions";
 import { NewPopover } from "../chrome/NewPopover";
-import { formatDateTime, formatSize } from "../kit/format";
+import { formatDateTime } from "../kit/format";
 import { FileIcon, Icon, extensionOf } from "../kit/Icon";
 import { useLibraryActions } from "../nav/useLibraryActions";
 import { useCreateOfType } from "../nav/useCreateOfType";
@@ -17,7 +17,7 @@ import { OfflineBanner } from "./OfflineBanner";
 /** Local's Recent is five cards (WORKSPACE-STANDARD §04); Home's is eight rows. */
 const RECENT_LIMIT = 5;
 
-type Sort = "modified" | "name" | "size";
+type Sort = "modified" | "name";
 type Layout = "list" | "grid";
 
 type Row =
@@ -83,7 +83,6 @@ export function LocalPage() {
     return all.sort(
       (a, b) =>
         Number(b.kind === "folder") - Number(a.kind === "folder") ||
-        // Sizes are not known to the workspace, so "Size" falls through to name.
         (sort === "modified" ? b.modifiedAt - a.modifiedAt : 0) ||
         a.name.localeCompare(b.name),
     );
@@ -141,7 +140,6 @@ export function LocalPage() {
     rows.length === 0 ? (
       <div className="dx-empty">
         <h2>{t(query ? "dx.local.noMatch" : "dx.local.folderEmpty")}</h2>
-        <p>{t(query ? "dx.local.noMatchHint" : "dx.local.folderEmptyHint")}</p>
         {query ? (
           <button type="button" className="dx-btn" data-act="local-clear" onClick={() => setQuery("")}>
             {t("dx.local.clearSearch")}
@@ -178,16 +176,16 @@ export function LocalPage() {
           <thead>
             <tr>
               <th aria-sort={sort === "name" ? "ascending" : undefined}>
-                {t("dx.column.name")}
-                {sort === "name" ? " ↑" : ""}
-              </th>
-              <th aria-sort={sort === "size" ? "descending" : undefined}>
-                {t("dx.column.size")}
-                {sort === "size" ? " ↓" : ""}
+                <button type="button" className="dx-sort-col-btn" onClick={() => setSort("name")}>
+                  {t("dx.column.name")}
+                  {sort === "name" ? " ↑" : ""}
+                </button>
               </th>
               <th aria-sort={sort === "modified" ? "descending" : undefined}>
-                {t("dx.column.modified")}
-                {sort === "modified" ? " ↓" : ""}
+                <button type="button" className="dx-sort-col-btn" onClick={() => setSort("modified")}>
+                  {t("dx.column.modified")}
+                  {sort === "modified" ? " ↓" : ""}
+                </button>
               </th>
               <th />
             </tr>
@@ -208,8 +206,7 @@ export function LocalPage() {
                 onKeyDown={(event) => onRowKeyDown(event, row)}
               >
                 <td>{itemName(row)}</td>
-                <td className="dx-metadata">{formatSize(undefined)}</td>
-                <td className="dx-metadata">{row.modifiedAt ? formatDateTime(row.modifiedAt) : "—"}</td>
+                <td className="dx-metadata dx-tabular">{row.modifiedAt ? formatDateTime(row.modifiedAt) : "—"}</td>
                 <td>{more(row)}</td>
               </tr>
             ))}
@@ -220,7 +217,8 @@ export function LocalPage() {
 
   return (
     <section className="dx-page-scroll dx-local-page" data-ui-scope="officedex">
-      <div className="dx-search dx-local-search">
+      <div className="dx-page-inner">
+        <div className="dx-search dx-local-search">
         <Icon name="Search" />
         <input
           type="search"
@@ -319,7 +317,6 @@ export function LocalPage() {
               >
                 <option value="modified">{t("dx.local.sortModified")}</option>
                 <option value="name">{t("dx.column.name")}</option>
-                <option value="size">{t("dx.local.sortSize")}</option>
               </select>
               {/* One chevron says it opens; the direction is the column header's (UX28-12). */}
               <Icon name="ChevronDown" size={14} />
@@ -348,6 +345,7 @@ export function LocalPage() {
         </div>
         <div id="dx-local-results">{results}</div>
       </section>
+      </div>
     </section>
   );
 }

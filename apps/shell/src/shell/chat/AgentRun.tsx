@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent, type MouseEvent } from "react";
 
 import { useT } from "@officedex/ui-shared/i18n";
 import type { Agent } from "../agent/AgentContext";
@@ -6,7 +6,7 @@ import { wasConfirmedByUser } from "../agent/confirmedSuggestions";
 import { DexFace } from "../dex/DexFace";
 import { formatDateTime, formatElapsed } from "../kit/format";
 import { FileIcon, Icon, extensionOf, type IconName } from "../kit/Icon";
-import { closeModal, openModal } from "../kit/layers";
+import { closeModal, openModal, openPopover } from "../kit/layers";
 import { useLibraryActions } from "../nav/useLibraryActions";
 import { usePort } from "../port/PortContext";
 import { openReplaceFile } from "./ReplaceFileDialog";
@@ -243,51 +243,58 @@ export function AgentRun({ task, agent, hideHeader = false, onPasteSource }: {
 
   const review = () => { if (task.suggestion) reviewSuggestion(task.suggestion); };
 
-  const details = () =>
-    openModal({
+  const details = (event: MouseEvent<HTMLButtonElement>) => {
+    const anchor = event.currentTarget;
+    const taskId = task.logicalTaskId ?? task.id;
+    const modelLabel =
+      task.modelName ??
+      (task.modelId ? settings.models.find((model) => model.id === task.modelId)?.name ?? task.modelId : null) ??
+      settings.models.find((model) => model.id === settings.value.selectedModelId)?.name ??
+      t("settings.about.productName");
+    const relatedNames = [
+      ...new Set(
+        [
+          task.targetFileName,
+          artifact?.name,
+          reviewTarget?.name,
+          ...(task.batch?.map((item) => item.name) ?? []),
+        ].filter((name): name is string => Boolean(name)),
+      ),
+    ];
+    const showModelLink = task.failureKind === "model" || state === "failed" || state === "offline";
+
+    openPopover({
+      anchor,
+      label: t("dx.run.detailsTitle"),
       title: t("dx.run.detailsTitle"),
-      render: () => (
-        <>
-          <dl className="dx-definition">
-            <dt>{t("dx.file.status")}</dt>
-            <dd>{t(task.noChanges ? "shell.edit.noChangesMade" : RUN_TITLE_KEY[state])}</dd>
-            <dt>{t("dx.composer.model")}</dt>
-            <dd>
-              {settings.models.find((model) => model.id === settings.value.selectedModelId)?.name ??
-                t("settings.about.productName")}
-            </dd>
-            <dt>Task ID</dt>
-            <dd>{task.logicalTaskId ?? task.id}</dd>
-            <dt>{t("dx.run.started")}</dt>
-            <dd>{task.startedAt ? formatDateTime(task.startedAt) : "—"}</dd>
-            <dt>{t("dx.run.attempts")}</dt>
-            <dd>{task.attempt ?? 1}</dd>
-            <dt>{t("dx.run.files")}</dt>
-            <dd>{[...new Set([task.targetFileName, artifact?.name, reviewTarget?.name, ...(task.batch?.map((item) => item.name) ?? [])].filter(Boolean))].join(", ") || t("dx.run.newResult")}</dd>
-          </dl>
-          {task.errorDetail || task.error ? <RunError summary={task.error} detail={task.errorDetail} /> : null}
-          {task.batch?.filter(item => item.errorDetail).map(item => (
-            <section key={item.fileId}>
-              <strong>{item.name}</strong>
-              <pre className="dx-error">{item.errorDetail}</pre>
-            </section>
-          ))}
-          <div className="dx-actions">
-            <button
-              type="button"
-              className="dx-btn"
-              data-act="settings"
-              onClick={() => {
-                closeModal();
-                dispatch({ type: "go", page: "settings", section: "models" });
-              }}
-            >
-              {t("dx.run.models")}
-            </button>
-          </div>
-        </>
+      side: "above",
+      className: "task-details-popover",
+      render: (close) => (
+        <TaskDetailsPopover
+          statusLabel={statusLabel}
+          statusKey={RUN_DATA_STATUS[state]}
+          started={task.startedAt ? formatDateTime(task.startedAt) : ""}
+          modelLabel={modelLabel}
+          taskId={taskId}
+          attempts={task.attempt ?? 1}
+          fileNames={relatedNames}
+          files={files}
+          onOpenFile={(fileId) => {
+            close();
+            void library.openFile(fileId);
+          }}
+          errorSummary={task.error}
+          errorDetail={task.errorDetail}
+          batchErrors={task.batch?.filter((item) => item.errorDetail) ?? []}
+          showModelLink={showModelLink}
+          onOpenModels={() => {
+            close();
+            dispatch({ type: "go", page: "settings", section: "models" });
+          }}
+        />
       ),
     });
+  };
 
   const recoveryBlocked = agent.busy || Boolean(agent.task?.question);
   // A batch with unfinished items retries from the one action row below; the
@@ -307,19 +314,26 @@ export function AgentRun({ task, agent, hideHeader = false, onPasteSource }: {
       data-status={RUN_DATA_STATUS[state]}
       aria-label={`${statusLabel}: ${task.title}`}
     >
-      <div className="dx-agent-run-heading">
-        <DexFace variant="tiny" />
-        <strong>{t("settings.about.productName")}</strong>
-        <span className="dx-agent-elapsed" data-elapsed={task.id} aria-hidden="true">
-          {elapsed}
-        </span>
-      </div>
+      {!hideHeader ? (
+        <div className="dx-agent-run-heading">
+          <DexFace variant="tiny" />
+          <strong>{t("settings.about.productName")}</strong>
+          <span className="dx-agent-elapsed" data-elapsed={task.id} aria-hidden="true">
+            {elapsed}
+          </span>
+        </div>
+      ) : null}
       <div className="dx-agent-run-status" role="status">
         {icon === "spinner" ? <span className="dx-spinner" /> : <Icon name={icon} />}
         <span>{activeGoal || statusLabel}</span>
         {(task.attempt ?? 1) > 1 ? <small>{t("dx.run.attempt", { count: task.attempt ?? 1 })}</small> : null}
+        {hideHeader && elapsed ? (
+          <span className="dx-agent-elapsed" data-elapsed={task.id} aria-hidden="true">
+            {elapsed}
+          </span>
+        ) : null}
       </div>
-      <p className="dx-metadata dx-agent-target">{task.targetFileName ?? task.title}</p>
+      {task.targetFileName ? <p className="dx-metadata dx-agent-target">{task.targetFileName}</p> : null}
       {draftGate && decisions.length ? <button type="button" className="dx-btn dx-agent-summary"
         onClick={() => {
           dispatch({ type: "enter-stage" });
@@ -433,9 +447,19 @@ export function AgentRun({ task, agent, hideHeader = false, onPasteSource }: {
         ) : null}
       </div>
       ) : null}
-      <button type="button" className="dx-agent-details" data-act="task-details" data-id={task.id} onClick={details}>
-        {t("dx.run.details")}
-      </button>
+      <div className="dx-agent-footer">
+        <button
+          type="button"
+          className="dx-agent-details"
+          data-act="task-details"
+          data-id={task.id}
+          aria-haspopup="dialog"
+          onClick={details}
+        >
+          <Icon name="Info" size={13} />
+          <span>{t("dx.run.details")}</span>
+        </button>
+      </div>
     </article>
   );
 }
@@ -494,19 +518,19 @@ function RunNodes(props: RunNodeContext) {
   );
 }
 
-function formatStepDuration(ms?: number): string {
-  if (ms === undefined) return "";
-  return ms < 1000 ? `${ms}ms` : `${(ms / 1000).toFixed(1)}s`;
-}
-
-function resolveToolLabel(t: Translate, name: string): string {
+function resolveToolLabel(t: ReturnType<typeof useT>, name: string): string {
   if (name.startsWith("mcp_")) return t("dx.run.tool.mcp", { name: name.slice(4) });
   const key = `dx.run.tool.${name}`;
   const translated = t(key);
   return translated === key ? name.replaceAll("_", " ") : translated;
 }
 
-function resolveStepLabel(t: Translate, step: AgentStep): string {
+function formatStepDuration(ms?: number): string {
+  if (ms === undefined) return "";
+  return ms < 1000 ? `${ms}ms` : `${(ms / 1000).toFixed(1)}s`;
+}
+
+function resolveStepLabel(t: ReturnType<typeof useT>, step: AgentStep): string {
   const translated = t(`shell.task.step.${step.id}`);
   if (translated !== `shell.task.step.${step.id}`) return translated;
   if (step.calls?.length) {
@@ -722,7 +746,6 @@ function StepRow({
   const stepState = isDone ? "completed" : active ? (running ? "running" : state === "stopped" ? "stopped" : "failed") : "pending";
   const label = resolveStepLabel(t, step);
   const calls = step.calls?.filter(call => call.name !== "web_search" && call.name !== "web_fetch");
-  const duration = formatStepDuration(step.durationMs);
   const note = isDone
     ? t("dx.run.stepDone")
     : active
@@ -733,6 +756,7 @@ function StepRow({
         : task.error || t("dx.run.stepHalted")
       : t("dx.run.stepPending");
 
+  const duration = formatStepDuration(step.durationMs);
   return (
     <li className="dx-agent-step" data-step-state={stepState}>
       <span
@@ -1057,4 +1081,138 @@ function SuggestionDiff({ id, agent }: { id: string; agent: Agent }) {
     <strong>{t("dx.review.before")}</strong><pre>{change.before || "—"}</pre>
     <strong>{t("dx.review.after")}</strong><pre>{change.after || "—"}</pre>
   </section>)}</div>;
+}
+
+function TaskDetailsPopover({
+  statusLabel,
+  statusKey,
+  started,
+  modelLabel,
+  taskId,
+  attempts,
+  fileNames,
+  files,
+  onOpenFile,
+  errorSummary,
+  errorDetail,
+  batchErrors,
+  showModelLink,
+  onOpenModels,
+}: {
+  statusLabel: string;
+  statusKey: string;
+  started: string;
+  modelLabel: string;
+  taskId: string;
+  attempts: number;
+  fileNames: string[];
+  files: readonly FileMeta[];
+  onOpenFile: (fileId: string) => void;
+  errorSummary?: string;
+  errorDetail?: string;
+  batchErrors: Array<{ fileId: string; name: string; errorDetail?: string }>;
+  showModelLink: boolean;
+  onOpenModels: () => void;
+}) {
+  const t = useT();
+  const [copiedId, setCopiedId] = useState(false);
+
+  useEffect(() => {
+    if (!copiedId) return;
+    const timer = window.setTimeout(() => setCopiedId(false), 1800);
+    return () => window.clearTimeout(timer);
+  }, [copiedId]);
+
+  const shortId = taskId.length > 14 ? `${taskId.slice(0, 8)}…${taskId.slice(-4)}` : taskId;
+
+  return (
+    <div className="dx-task-details-card">
+      <div className="dx-task-details-status-row">
+        <span className="dx-status-pill" data-status={statusKey}>
+          <i className="dx-status-dot" aria-hidden="true" />
+          <span>{statusLabel}</span>
+        </span>
+        {started ? <span className="dx-metadata dx-tabular">{started}</span> : null}
+      </div>
+
+      <dl className="dx-definition dx-popover-meta">
+        <dt>{t("dx.composer.model")}</dt>
+        <dd className="dx-ellipsis" title={modelLabel}>{modelLabel}</dd>
+
+        <dt>{t("dx.run.taskId")}</dt>
+        <dd className="dx-meta-copyable">
+          <code className="dx-task-id-code" title={taskId}>{shortId}</code>
+          <button
+            type="button"
+            className="dx-ib dx-meta-copy-btn"
+            data-act="copy-task-id"
+            aria-label={t(copiedId ? "dx.run.copiedId" : "dx.run.copyId")}
+            title={t(copiedId ? "dx.run.copiedId" : "dx.run.copyId")}
+            onClick={() => {
+              void navigator.clipboard?.writeText(taskId).then(
+                () => setCopiedId(true),
+                () => setCopiedId(false),
+              );
+            }}
+          >
+            <Icon name={copiedId ? "Check" : "Copy"} size={13} />
+          </button>
+        </dd>
+
+        {attempts > 1 ? (
+          <>
+            <dt>{t("dx.run.attempts")}</dt>
+            <dd className="dx-tabular">{attempts}</dd>
+          </>
+        ) : null}
+
+        {fileNames.length > 0 ? (
+          <>
+            <dt>{t("dx.run.files")}</dt>
+            <dd className="dx-task-details-files">
+              {fileNames.map((name) => {
+                const match = files.find((entry) => entry.name === name);
+                return match ? (
+                  <button
+                    key={match.id}
+                    type="button"
+                    className="dx-file-chip"
+                    onClick={() => onOpenFile(match.id)}
+                  >
+                    <FileIcon ext={extensionOf(match)} size={13} />
+                    <span className="dx-ellipsis">{match.name}</span>
+                  </button>
+                ) : (
+                  <span key={name} className="dx-file-chip dx-file-chip-static">
+                    <span className="dx-ellipsis">{name}</span>
+                  </span>
+                );
+              })}
+            </dd>
+          </>
+        ) : null}
+      </dl>
+
+      {errorDetail || errorSummary ? <RunError summary={errorSummary} detail={errorDetail} /> : null}
+      {batchErrors.map((item) => (
+        <section key={item.fileId} className="dx-batch-error">
+          <strong>{item.name}</strong>
+          <pre className="dx-error">{item.errorDetail}</pre>
+        </section>
+      ))}
+
+      {showModelLink ? (
+        <div className="dx-task-details-footer">
+          <button
+            type="button"
+            className="dx-link-btn"
+            data-act="settings"
+            onClick={onOpenModels}
+          >
+            {t("dx.run.checkModels")}
+          </button>
+        </div>
+      ) : null}
+    </div>
+  );
 }

@@ -1,12 +1,12 @@
 import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 
-import { LocaleProvider } from "../../src/renderer/i18n";
-import { CanvasPlaceholder } from "../../src/shell/editor/CanvasPlaceholder";
-import { fixtureGenerationTask } from "../../src/shell/editor/slidesGenerating/generationTaskFixtures";
-import type { GenerationCanvasPhase } from "../../src/shell/editor/slidesGenerating/pptxGenerationPhase";
-import "../../src/shell/tokens.css";
-import "../../src/shell/app.css";
+import { LocaleProvider } from "../../packages/ui-shared/src/renderer/i18n";
+import { CanvasPlaceholder } from "../../apps/shell/src/shell/editor/CanvasPlaceholder";
+import { fixtureGenerationTask } from "../../apps/shell/src/shell/editor/slidesGenerating/generationTaskFixtures";
+import type { GenerationCanvasPhase } from "../../apps/shell/src/shell/editor/slidesGenerating/pptxGenerationPhase";
+import "../../apps/shell/src/shell/tokens.css";
+import "../../apps/shell/src/shell/app.css";
 
 const PHASES: GenerationCanvasPhase[] = ["research", "outline", "writing", "drawing", "polish"];
 

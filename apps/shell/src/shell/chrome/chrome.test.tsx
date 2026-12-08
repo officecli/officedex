@@ -81,6 +81,15 @@ describe("the sidebar's project tree", () => {
     expect(view.find("#dx-sidebar")?.textContent).not.toContain("MO launch plan.docx");
   });
 
+  it("shows only the header + button and hint text when there are no projects", async () => {
+    const harness = await renderShell({ folders: [] });
+    expect(harness.view.container.querySelectorAll("#dx-sidebar [data-act=new-project]")).toHaveLength(1);
+    expect(harness.view.container.querySelector("#dx-sidebar")?.textContent).toContain(
+      "No projects",
+    );
+    expect(harness.view.container.querySelector("#dx-sidebar")?.textContent).not.toContain("Create project");
+  });
+
   it("opens and closes a project", async () => {
     const view = await shell();
     const toggle = () => view.find("#dx-sidebar [data-act=toggle-project][data-id=launch]")!;
@@ -196,6 +205,16 @@ describe("the top-left band", () => {
     expect(view.find("#dx-sidebar")?.hasAttribute("inert")).toBe(false);
   });
 
+  it("renders after conversation and content so no-drag controls stay clickable over compact drag strips", async () => {
+    const view = await shell();
+    const controls = view.find("#dx-global-controls")!;
+    const conversation = view.find("#dx-conversation")!;
+    const content = view.find("#dx-content")!;
+
+    expect(conversation.compareDocumentPosition(controls) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(content.compareDocumentPosition(controls) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   // The Logo tab is a permanent page tab, not a document tab: it does not close,
   // and it stays where it is when the sidebar goes.
   it("keeps a Home tab that always goes Home", async () => {
@@ -225,6 +244,39 @@ describe("the top-left band", () => {
 
     expect(view.state().chat).toBeNull();
     expect(view.state().page).toBe("home");
+  });
+
+  it("reserves macOS traffic-light space only outside fullscreen and omits left lights on Windows overlay", async () => {
+    const setFullscreenElement = (value: Element | null) => {
+      Object.defineProperty(document, "fullscreenElement", { value, configurable: true });
+      document.dispatchEvent(new Event("fullscreenchange"));
+    };
+
+    document.documentElement.setAttribute("data-window-chrome", "overlay");
+    try {
+      const mac = await shell();
+      expect(mac.find("#dx-global-controls .dx-traffic-reserve")).not.toBeNull();
+      expect(mac.find("#dx-global-controls .dx-traffic")).toBeNull();
+
+      setFullscreenElement(document.documentElement);
+      await waitFor(() => expect(mac.find("#dx-global-controls .dx-traffic-reserve")).toBeNull());
+
+      setFullscreenElement(null);
+      await waitFor(() => expect(mac.find("#dx-global-controls .dx-traffic-reserve")).not.toBeNull());
+    } finally {
+      setFullscreenElement(null);
+      document.documentElement.removeAttribute("data-window-chrome");
+      cleanup();
+    }
+
+    document.documentElement.setAttribute("data-window-chrome", "win-overlay");
+    try {
+      const win = await shell();
+      expect(win.find("#dx-global-controls .dx-traffic-reserve")).toBeNull();
+      expect(win.find("#dx-global-controls .dx-traffic")).toBeNull();
+    } finally {
+      document.documentElement.removeAttribute("data-window-chrome");
+    }
   });
 });
 

@@ -187,3 +187,25 @@ test("reopening the append-only journal restores the same context, pending gate,
   });
   assert.deepEqual(continued.messages.at(-2), { role: "user", content: "Sheet 2" });
 });
+
+test("protectActiveTurn prunes older settled tool results before touching active turn tool results", () => {
+  const oldCall = call("old-call", "inspect");
+  const liveCall = call("live-call", "inspect");
+  const bigOld = big("Old data. ");
+  const bigLive = "Current slide geometry: x=100, y=200, text='Q4 Revenue'";
+  const events = eventsFor(
+    session,
+    user("old", "Inspect old"), start("old"), assistant("old", "Reading old", [oldCall]), result("old", "old-call", bigOld), end("old"),
+    user("live", "Inspect current"), start("live"), assistant("live", "Reading live", [liveCall]), result("live", "live-call", bigLive),
+  );
+  const compacted = compactSession(events, {
+    tokenBudget: 80,
+    keepRecentTurns: 2,
+    protectActiveTurn: true,
+    estimateTokens: m => Math.ceil(m.content.length / 4),
+  });
+  const oldTool = compacted.messages.find(m => m.role === "tool" && m.callId === "old-call");
+  const liveTool = compacted.messages.find(m => m.role === "tool" && m.callId === "live-call");
+  assert.match(oldTool.content, /Tool output shortened/);
+  assert.equal(liveTool.content, bigLive);
+});

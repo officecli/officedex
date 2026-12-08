@@ -124,6 +124,7 @@ OfficeDex is not just "one prompt → one file." It's a **document workspace wit
 <td>
 
 - [❓ FAQ](#-faq)
+- [💬 Practical Guides & Discussions](#-practical-guides--discussions)
 - [📚 Documentation](#-documentation)
 - [🤝 Feedback & Contributing](#-feedback--contributing)
 
@@ -274,7 +275,7 @@ opens and edits documents through the desktop's editor bridge.
 
 The single source of truth is the approved interaction prototype,
 `OfficeDex-Final-Light-Preview-2026-09-17.html`. Its tokens are projected into
-[`src/shell/tokens.css`](src/shell/tokens.css) — read that file before any UI work.
+[`apps/shell/src/shell/tokens.css`](apps/shell/src/shell/tokens.css) — read that file before any UI work.
 
 - **Ink** `#41464b` · **Chrome** `#f5f6f8` · **Accent** `#596f86`
 - **Typography** platform UI stack, `"PingFang SC"` first; 12px body
@@ -404,9 +405,29 @@ Copy the generated markdown and paste it into a GitHub Issue.
 
 ---
 
+## 💬 Practical Guides & Discussions
+
+Workflow checklists and format-handoff discussions (full step-by-step guides live on the [OfficeDex Blog](https://officedex.ai/blog/)):
+
+- **Word (`.docx`)**
+  - [Google Docs to Word (`.docx`): Fixing 5 Layout Settings Before Export](https://github.com/officecli/officedex/discussions/79)
+  - [Gemini to Word (`.docx`): Exporting Chats & Canvas Drafts Cleanly](https://github.com/officecli/officedex/discussions/78)
+  - [Claude to Word (`.docx`): Exporting Chats, Artifacts & Drafts Without Broken Styles](https://github.com/officecli/officedex/discussions/76)
+- **Excel (`.xlsx`)**
+  - [Google Sheets to Excel (`.xlsx`): Fixing Cloud Formulas Before Export](https://github.com/officecli/officedex/discussions/77)
+- **PowerPoint (`.pptx`)**
+  - [PDF to PowerPoint with AI: Building Editable Slides Instead of Flat Images](https://github.com/officecli/officedex/discussions/75)
+  - [Canva to PowerPoint (`.pptx`) Export: Preventing Font Shifts & Flattened Charts](https://github.com/officecli/officedex/discussions/74)
+  - [Google Gemini Slide Deck to PowerPoint (`.pptx`): Two-Step Canvas Export & Checks](https://github.com/officecli/officedex/discussions/73)
+  - [Claude Design Slide Decks to Editable PowerPoint (`.pptx`): Handoff Checklist](https://github.com/officecli/officedex/discussions/72)
+
+Browse all topics or start a new thread in **[GitHub Discussions](https://github.com/officecli/officedex/discussions)**.
+
+---
+
 ## 📚 Documentation
 
-- [`src/shell/tokens.css`](src/shell/tokens.css) — Design tokens, projected from the approved interaction prototype
+- [`apps/shell/src/shell/tokens.css`](apps/shell/src/shell/tokens.css) — Design tokens, projected from the approved interaction prototype
 - [`CLAUDE.md`](CLAUDE.md) — Project conventions & collaboration guidelines
 - [`docs/README.zh-CN.md`](docs/README.zh-CN.md) — 简体中文版
 - [`docs/aippt-jssdk-design-method.md`](docs/aippt-jssdk-design-method.md) — AI PPT JSSDK design, free composition, and layout acceptance method
@@ -418,7 +439,7 @@ Copy the generated markdown and paste it into a GitHub Issue.
 ## 🤝 Feedback & Contributing
 
 - 🐛 Bugs / suggestions: click "Report Issue" in-app — diagnostics are bundled automatically
-- 💬 Discussion: PRs and issues welcome
+- 💬 Discussions: [GitHub Discussions](https://github.com/officecli/officedex/discussions) — PRs, guides, and issues welcome
 - ⭐ Like it? A star is the best encouragement for the team
 
 <div align="center">

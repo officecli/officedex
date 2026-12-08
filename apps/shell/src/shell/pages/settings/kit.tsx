@@ -14,7 +14,7 @@ export function Row({ title, desc, children }: { title: string; desc?: ReactNode
     <div className="dx-setting-row">
       <div className="dx-grow">
         {title}
-        <p>{desc}</p>
+        {desc ? <p>{desc}</p> : null}
       </div>
       {children}
     </div>

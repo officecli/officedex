@@ -286,7 +286,7 @@ export function useAgentTask() {
         if (!task || !hostEditor?.owns(task) || task.id !== submission.steerTurnId ||
             submission.newConversation || submission.attachments.length || submission.mentions.length ||
             submission.reference || submission.documentType || submission.imageGeneration) {
-          return attempt(async () => { throw new Error(translate("shell.cx.steeringUnavailable")); });
+          return attempt(async () => { throw new Error("This message cannot adjust the current turn. Queue it instead."); });
         }
         return attempt(() => hostEditor.intervene(task, submission.text, submission.messageId,
           () => isVisibleHostTask(task, shellState.activeFileId)));

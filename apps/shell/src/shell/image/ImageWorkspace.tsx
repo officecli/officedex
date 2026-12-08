@@ -229,7 +229,6 @@ export function ImageWorkspace({ agent }: { agent: ReturnType<typeof useAgentTas
         <div className="shell-image-versions">
           <div className="shell-image-versions-head">
             <strong>{t("shell.imageWs.versions")}</strong>
-            <span>{t("shell.imageWs.versionsHint")}</span>
           </div>
           <div className="shell-image-version-list" role="group" aria-label={t("shell.imageWs.versionsAria")}>
             {series.versions.map((version) => (

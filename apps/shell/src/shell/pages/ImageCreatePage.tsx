@@ -38,7 +38,6 @@ export function ImageCreatePage() {
     <div className="dx-page-scroll dx-image-create">
       <div className="shell-hero" data-image-mode="true">
         <h1>{t("shell.hero.titleImage")}</h1>
-        <p className="shell-hero-lede">{t("shell.hero.ledeImage")}</p>
         <div className="shell-hero-composer">
           <Composer
             placement="home"

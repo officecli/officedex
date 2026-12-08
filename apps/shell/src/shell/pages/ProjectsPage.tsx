@@ -76,7 +76,8 @@ export function ProjectsPage() {
 
   return (
     <section className="dx-page-scroll" data-ui-scope="officedex">
-      <header className="dx-page-header">
+      <div className="dx-page-inner">
+        <header className="dx-page-header">
         <div>
           <h1>{t("dx.projects.title")}</h1>
           <p>{t("dx.projects.subtitle")}</p>
@@ -152,9 +153,9 @@ export function ProjectsPage() {
       {shown.length === 0 && standalone.length === 0 ? (
         <div className="dx-empty">
           <h2>{t(view === "deleted" ? "dx.projects.emptyDeleted" : view === "archived" ? "dx.projects.emptyArchived" : "dx.projects.empty")}</h2>
-          <p>{t(view === "active" ? "dx.projects.emptyHintActive" : "dx.projects.emptyHint")}</p>
         </div>
       ) : null}
+      </div>
     </section>
   );
 }

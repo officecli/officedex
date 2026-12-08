@@ -736,9 +736,12 @@ input:where([data-ui-scope="officedex"], [data-ui-scope="officedex"] *)[aria-inv
 }
 
 .dx-composer-tools .dx-context-button {
-  width: 32px;
-  flex: 0 0 32px;
-  padding: 0;
+  width: auto;
+  flex: 0 0 auto;
+  gap: 5px;
+  padding: 0 10px 0 8px;
+  font-size: var(--dx-fs-13);
+  font-weight: 500;
   color: var(--dx-text);
 }
 

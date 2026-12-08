@@ -10,6 +10,9 @@ interface NativeWindow {
   fullscreen(): Promise<boolean>;
   onFullscreenChange(listener: (fullscreen: boolean) => void): () => void;
   onSaveRequested(listener: () => void): () => void;
+  onCloseTabRequested?(listener: () => void): () => void;
+  setTheme?(theme: "light" | "dark"): void;
+  printActive?(): void;
 }
 
 type NativeImage = { bytes: Uint8Array<ArrayBuffer>; type: string };
@@ -56,6 +59,9 @@ export function createNativeWindowControls(): WindowPort {
     toggleFullscreen: () => host?.toggleFullscreen(),
     isFullscreen: () => fullscreen,
     onSaveRequested: host?.onSaveRequested,
+    onCloseTabRequested: host?.onCloseTabRequested,
+    setTheme: theme => host?.setTheme?.(theme),
+    printActive: host?.printActive ? () => host.printActive?.() : undefined,
     onFullscreenChange(listener) {
       listeners.add(listener);
       if (host && !unsubscribe) {

@@ -9,6 +9,7 @@ export interface CompactionOptions {
   tokenBudget: number;
   keepRecentTurns?: number;
   summaryTokenBudget?: number;
+  protectActiveTurn?: boolean;
   estimateTokens?: EstimateTokens;
 }
 
@@ -48,6 +49,7 @@ function excerpt(text: string, limit: number) {
 function fit(
   messages: ModelMessage[], tokenBudget: number, estimate: EstimateTokens,
   protectedAttachments: ReadonlySet<SessionAttachment[]>,
+  protectActiveTurn = false,
 ): Context {
   const costs = messages.map(estimate);
   const beforeTokens = costs.reduce((sum, cost) => sum + cost, 0);
@@ -79,12 +81,18 @@ function fit(
       ...(attachments.length ? { attachments } : {}),
     })) offloadedImages += images.length;
   }
-  for (let i = 0; i < messages.length && tokens > tokenBudget; i++) {
+  const pruneToolAt = (i: number) => {
     const message = messages[i];
-    if (message.role !== "tool" || message.content.length <= toolExcerptLength) continue;
+    if (message.role !== "tool" || message.content.length <= toolExcerptLength) return;
     if (replace(i, { ...message,
       content: `${excerpt(message.content, toolExcerptLength)}\n[Tool output shortened. Full result recorded in the session.]`,
     })) prunedToolResults++;
+  };
+  if (protectActiveTurn && latestUser >= 0) {
+    for (let i = 0; i < latestUser && tokens > tokenBudget; i++) pruneToolAt(i);
+    for (let i = latestUser + 1; i < messages.length && tokens > tokenBudget; i++) pruneToolAt(i);
+  } else {
+    for (let i = 0; i < messages.length && tokens > tokenBudget; i++) pruneToolAt(i);
   }
   return { messages, beforeTokens, tokens, offloadedImages, prunedToolResults };
 }
@@ -179,7 +187,13 @@ function summarize(
 
 /** Plan a compaction from a persisted log snapshot without writing to it. */
 export function compactSession(events: readonly SessionEvent[], options: CompactionOptions): CompactionResult {
-  const { tokenBudget, keepRecentTurns = 2, summaryTokenBudget = 512, estimateTokens = estimateMessageTokens } = options;
+  const {
+    tokenBudget,
+    keepRecentTurns = 2,
+    summaryTokenBudget = tokenBudget >= 8192 ? Math.min(2048, Math.max(512, Math.floor(tokenBudget * 0.08))) : 512,
+    protectActiveTurn = false,
+    estimateTokens = estimateMessageTokens,
+  } = options;
   if (![tokenBudget, summaryTokenBudget, keepRecentTurns].every(Number.isSafeInteger) ||
       tokenBudget <= 0 || summaryTokenBudget <= 0 || keepRecentTurns < 0) {
     throw new RangeError("Invalid compaction budget or turn count");
@@ -191,7 +205,7 @@ export function compactSession(events: readonly SessionEvent[], options: Compact
   };
   const messages = deriveModelMessages(events);
   const protectedAttachments = activeAttachments(events);
-  const fitted = fit(messages, tokenBudget, estimate, protectedAttachments);
+  const fitted = fit(messages, tokenBudget, estimate, protectedAttachments, protectActiveTurn);
   const result = ({ tokens, ...context }: Context, event?: CompactionInput): CompactionResult => ({
     ...context, beforeTokens: fitted.beforeTokens, afterTokens: tokens, overBudget: tokens > tokenBudget,
     ...(event ? { event } : {}),
@@ -221,7 +235,7 @@ export function compactSession(events: readonly SessionEvent[], options: Compact
     event.payload.summary = summary;
     return fit(deriveModelMessages([...events, {
       ...event, sessionId: last.sessionId, schemaVersion: 1, seq: last.seq + 1, at: last.at,
-    }]), tokenBudget, estimate, protectedAttachments);
+    }]), tokenBudget, estimate, protectedAttachments, protectActiveTurn);
   }
   const summary = summarize(history, priorSummary, Math.min(summaryTokenBudget, tokenBudget), estimate);
   if (!summary) return result(fitted);

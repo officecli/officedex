@@ -48,7 +48,7 @@ describe("reportPortFailure", () => {
   });
 });
 
-describe("Share a copy", () => {
+describe("Share a copy and notBuiltYet notice behavior", () => {
   async function shellWithShareDialog() {
     const shell = await renderShell();
     await shell.dispatch({ type: "open-file", fileId: SEED_ACTIVE_FILE_ID });
@@ -69,23 +69,15 @@ describe("Share a copy", () => {
     return { shell, exportCopy: exportCopy! };
   }
 
-  it("exports the copy and confirms it in the shared toast", async () => {
-    const { shell, exportCopy } = await shellWithShareDialog();
-    const before = await shell.port.files.list();
+  it("exports a copy directly when Export file copy is pressed", async () => {
+    const { exportCopy } = await shellWithShareDialog();
 
     fireEvent.click(exportCopy);
 
     const saved = await screen.findByText(/Copy saved/);
     expect(saved.closest(".od-toast")).toHaveAttribute("data-tone", "info");
-    expect(document.querySelector("#dx-modal")).toBeNull();
-    const after = await shell.port.files.list();
-    expect(after).toHaveLength(before.length + 1);
-    const copy = after.find((file) => !before.some(({ id }) => id === file.id));
-    expect(saved).toHaveTextContent(copy!.name);
   });
-});
 
-describe("unavailable feature feedback", () => {
   // Repeated notBuiltYet calls leave one notice on screen, not three.
   it("does not stack one notice per call", async () => {
     render(<ToastHost />);

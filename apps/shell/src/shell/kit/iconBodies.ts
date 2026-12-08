@@ -75,6 +75,9 @@ export const ICON_BODIES = {
   GripVertical: "<circle cx=\"9\" cy=\"12\" r=\"1\"></circle><circle cx=\"9\" cy=\"5\" r=\"1\"></circle><circle cx=\"9\" cy=\"19\" r=\"1\"></circle><circle cx=\"15\" cy=\"12\" r=\"1\"></circle><circle cx=\"15\" cy=\"5\" r=\"1\"></circle><circle cx=\"15\" cy=\"19\" r=\"1\"></circle>",
   Bookmark: "<path d=\"M6 3h12v18l-6-4-6 4V3Z\"/>",
   ArrowLeftRight: "<path d=\"M8 3.5 3.5 8 8 12.5M3.5 8H20M16 11.5l4.5 4.5-4.5 4.5M20.5 16H4\"/>",
+  Info: "<circle cx=\"12\" cy=\"12\" r=\"10\"></circle><path d=\"M12 16v-4\"></path><path d=\"M12 8h.01\"></path>",
+  ArrowDown: "<path d=\"M12 5v14\"></path><path d=\"m19 12-7 7-7-7\"></path>",
+  Globe: "<circle cx=\"12\" cy=\"12\" r=\"10\"></circle><path d=\"M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20\"></path><path d=\"M2 12h20\"></path>",
 } as const;
 
 export type IconName = keyof typeof ICON_BODIES;

@@ -1,45 +1,44 @@
 import { useId, useRef, useState } from "react";
 import { useLocale, useT } from "@officedex/ui-shared/i18n";
-import { Globe } from "lucide-react";
 import type { AgentQuestion, AgentStepCall, AgentTask } from "../../shared/uiPort";
 import type { Agent } from "../agent/AgentContext";
 import { Icon } from "../kit/Icon";
 
 const copy = {
   en: {
-    scriptResult: "Script result",
-    mcpResult: "MCP tool result",
-    completed: "Succeeded",
+    scriptResult: "Helper step",
+    mcpResult: "External tool",
+    completed: "Done",
     failed: "Failed",
     exit: "Exit code",
     signal: "Signal",
-    stdout: "Standard output",
-    stderr: "Standard error",
-    permissionRequired: "Additional sandbox permission required.",
-    nonText: "Non-text MCP output",
+    stdout: "Output",
+    stderr: "Error log",
+    permissionRequired: "Additional permission required.",
+    nonText: "Non-text tool output",
     noOutput: "No output.",
     preview: "Output preview",
-    unverified: "A source could not be verified",
+    unverified: "Source could not be verified",
     certificate: "Certificate verification failed. You can paste the source text to continue.",
-    ran: "Script finished",
+    ran: "Finished",
     earlier: "Earlier attempts",
   },
   zh: {
-    scriptResult: "脚本结果",
-    mcpResult: "MCP 工具结果",
-    completed: "成功",
+    scriptResult: "辅助处理",
+    mcpResult: "外部工具",
+    completed: "已完成",
     failed: "失败",
     exit: "退出码",
     signal: "信号",
-    stdout: "标准输出",
-    stderr: "标准错误",
-    permissionRequired: "需要额外的沙箱权限。",
-    nonText: "非文本 MCP 输出",
+    stdout: "输出",
+    stderr: "错误日志",
+    permissionRequired: "需要额外权限。",
+    nonText: "非文本工具输出",
     noOutput: "无输出。",
     preview: "输出预览",
-    unverified: "有来源尚未核实",
+    unverified: "来源尚未核实",
     certificate: "来源网站的证书验证失败。可以粘贴原文继续整理。",
-    ran: "脚本已运行结束",
+    ran: "已完成",
     earlier: "此前的尝试",
   },
 };
@@ -54,10 +53,22 @@ export function approvalNodeKind(question: AgentQuestion) {
 
 type ApprovalKind = NonNullable<ReturnType<typeof approvalNodeKind>>;
 
-function technicalValue(label: string, value: string) {
-  if (label !== "Script source") return value;
-  const parsed = parseOutput(value);
-  return typeof parsed === "string" ? parsed : value;
+function formatTechnicalDetail(label: string, value: string): string {
+  if (label === "Script source") {
+    try {
+      const parsed = JSON.parse(value);
+      if (typeof parsed === "string") return parsed;
+    } catch {
+      /* keep original */
+    }
+  }
+  return value;
+}
+
+function basenameOf(raw: string): string {
+  const cleaned = raw.replace(/^"|"$/g, "");
+  const parts = cleaned.split(/[\\/]/).filter(Boolean);
+  return parts.at(-1) ?? cleaned;
 }
 
 export function ToolApproval({ kind, task, question, agent }: {
@@ -70,25 +81,40 @@ export function ToolApproval({ kind, task, question, agent }: {
   const titleId = useId();
   const [pending, setPending] = useState(false);
   const submitting = useRef(false);
+
   const scope = question.approvalScope;
   const details = question.details ?? [];
-  const network = kind === "sandboxApproval" &&
+  const network =
+    kind === "sandboxApproval" &&
     (scope?.network === true || details.some(detail => detail.label === "Outbound network"));
-  const files = [...new Set([
+  const requestedPaths = [
     ...(scope?.readPaths ?? []),
     ...(scope?.writePaths ?? []),
-    ...details.filter(({ label }) => label === "Allow reading" || label === "Allow writing").map(({ value }) => value),
-  ])].filter(Boolean);
+    ...details
+      .filter(detail => detail.label === "Allow reading" || detail.label === "Allow writing")
+      .map(detail => detail.value),
+  ].filter((value, index, array) => Boolean(value) && array.indexOf(value) === index);
   const purpose = details.find(detail => detail.label === "Purpose")?.value;
-  const tool = scope?.toolName ?? details.find(detail => detail.label === "Tool")?.value;
-  const heading = network ? t("dx.approval.networkTitle")
-    : kind === "sandboxApproval" ? t("dx.approval.filesTitle")
-    : kind === "mcpApproval" ? t("dx.approval.mcpTitle")
-    : t("dx.approval.scriptTitle");
-  const summary = network ? t(files.length > 0 ? "dx.approval.networkAndFilesBody" : "dx.approval.networkBody")
-    : kind === "sandboxApproval" ? t("dx.approval.filesBody")
-    : kind === "mcpApproval" ? t("dx.approval.mcpBody", { name: tool || heading })
-    : t("dx.approval.scriptBody");
+  const mcpToolName = scope?.toolName ?? details.find(detail => detail.label === "Tool")?.value ?? "";
+
+  const heading = (() => {
+    if (network) return t("dx.approval.networkTitle");
+    if (kind === "sandboxApproval") return t("dx.approval.filesTitle");
+    if (kind === "mcpApproval") return t("dx.approval.mcpTitle");
+    return t("dx.approval.scriptTitle");
+  })();
+
+  const summary = (() => {
+    if (network) {
+      return requestedPaths.length > 0
+        ? t("dx.approval.networkAndFilesBody")
+        : t("dx.approval.networkBody");
+    }
+    if (kind === "sandboxApproval") return t("dx.approval.filesBody");
+    if (kind === "mcpApproval") return t("dx.approval.mcpBody", { name: mcpToolName || t("dx.run.tool.mcp", { name: "MCP" }) });
+    return t("dx.approval.scriptBody");
+  })();
+
   const current = task.status === "awaiting-review" &&
     agent.task?.id === task.id && agent.task.question?.id === question.id;
 
@@ -105,24 +131,30 @@ export function ToolApproval({ kind, task, question, agent }: {
   }
 
   return (
-    <form className="dx-agent-question dx-tool-approval" data-form="task-input" data-id={task.id}
-      data-approval={kind} aria-labelledby={titleId} aria-busy={pending}
-      onSubmit={(event) => event.preventDefault()}>
+    <form
+      className="dx-agent-question dx-tool-approval"
+      data-form="task-input"
+      data-id={task.id}
+      data-approval={kind}
+      aria-labelledby={titleId}
+      aria-busy={pending}
+      onSubmit={(event) => event.preventDefault()}
+    >
       <div className="dx-tool-node-heading">
-        {network ? <Globe className="dx-icon" size={16} aria-hidden="true" /> : <Icon name="LockKeyhole" size={16} />}
+        <Icon name={network ? "Globe" : "LockKeyhole"} size={15} />
         <strong id={titleId}>{heading}</strong>
       </div>
-      <p>{[purpose, summary].filter(Boolean).join(" · ")}</p>
-      {files.length ? (
+      <p className="dx-approval-summary">{purpose ? `${purpose} — ${summary}` : summary}</p>
+      {requestedPaths.length > 0 ? (
         <div className="dx-approval-files" aria-label={t("dx.approval.targetFiles")}>
-          {files.map(file => (
-            <span className="dx-file-chip dx-file-chip-static" title={file} key={file}>
-              {file.replace(/^"|"$/g, "").split(/[\\/]/).filter(Boolean).at(-1) ?? file}
+          {requestedPaths.map((filePath) => (
+            <span key={filePath} className="dx-approval-file-chip" title={filePath}>
+              {basenameOf(filePath)}
             </span>
           ))}
         </div>
       ) : null}
-      <div className="dx-actions dx-approval-actions" role="group" aria-label={t("dx.run.suggestedAnswers")}>
+      <div className="dx-approval-actions" role="group" aria-label={t("dx.run.suggestedAnswers")}>
         {question.options.map((option) => {
           const isReject = option.id === "reject";
           return (
@@ -143,14 +175,19 @@ export function ToolApproval({ kind, task, question, agent }: {
           );
         })}
       </div>
-      {details.length ? (
-        <details className="dx-agent-tool dx-approval-tech">
-          <summary><span>{t("dx.approval.showTechnical")}</span><Icon name="ChevronRight" size={12} /></summary>
+      {details.length > 0 ? (
+        <details className="dx-approval-tech">
+          <summary>
+            <Icon name="ChevronRight" size={12} />
+            <span>{t("dx.approval.showTechnical")}</span>
+          </summary>
           <dl className="dx-definition dx-agent-question-details" data-question-details>
             {details.map(({ label, value }, index) => (
               <div key={index}>
                 <dt>{label}</dt>
-                <dd><pre className="dx-tool-node-output">{technicalValue(label, value)}</pre></dd>
+                <dd>
+                  <pre className="dx-tool-node-output">{formatTechnicalDetail(label, value)}</pre>
+                </dd>
               </div>
             ))}
           </dl>
@@ -234,20 +271,17 @@ export function WebLookupAttempts({ calls }: { calls: AgentStepCall[] }) {
         <Icon name="ChevronRight" size={12} />
       </summary>
       <ul className="dx-step-calls dx-agent-tool-detail">
-        {lookups.map(call => {
-          const action = t(`dx.run.tool.${call.name}`);
-          return (
+        {lookups.map(call => (
           <li key={call.callId} className="dx-step-call" data-call-status={call.status}>
             <div className="dx-step-call-head">
-              <span>{call.target ? t("dx.run.stepActionWithTarget", { action, target: call.target }) : action}</span>
+              <span>{t(`dx.run.tool.${call.name}`)}{call.target ? `: ${call.target}` : ""}</span>
               <small>{outcome(call)}</small>
             </div>
             {call.name === "web_search" && /^[1-9]\d* results$/.test(call.summary ?? "") ? (
               <p className="dx-step-call-summary">{call.summary}</p>
             ) : null}
           </li>
-          );
-        })}
+        ))}
       </ul>
     </details>
   );
@@ -283,7 +317,7 @@ export function ToolResultCard({ result, history }: { result: ToolResult; histor
     <details className="dx-agent-tool dx-tool-result" data-tool-result={result.kind}>
       <summary>
         <span className="dx-tool-node-heading">
-          <Icon name={result.failed || certificateIssue ? "CircleHelp" : "CircleCheck"} size={16} />
+          <Icon name={result.failed || certificateIssue ? "CircleHelp" : "CircleCheck"} size={15} />
           <span>{certificateIssue ? [result.purpose, certificateIssue.host, text.certificate].filter(Boolean).join(" · ") :
             result.purpose ?? [title, result.name].filter(Boolean).join(" · ")}</span>
         </span>
@@ -293,7 +327,7 @@ export function ToolResultCard({ result, history }: { result: ToolResult; histor
       <div className="dx-agent-tool-detail">
         {script ? (
           <>
-            {script.code !== undefined ? <p>{text.exit}: {script.code}</p> : null}
+            {script.code !== undefined && script.code !== 0 ? <p>{text.exit}: {script.code}</p> : null}
             {script.signal ? <p>{text.signal}: {script.signal}</p> : null}
             {script.requiresApproval ? <p>{text.permissionRequired}</p> : null}
             {script.stdout ? <><strong>{text.stdout}</strong><pre className="dx-tool-node-output">{script.stdout}</pre></> : null}

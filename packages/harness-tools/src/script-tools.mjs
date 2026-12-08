@@ -16,7 +16,7 @@ export const scriptToolDefinitions = [{
   parameters: {
     type: "object",
     properties: {
-      runtime: { type: "string", enum: runtimes, description: "Choose POSIX shell, Node 24 JavaScript/TypeScript, or Python 3." },
+      runtime: { type: "string", enum: runtimes, description: "Choose POSIX shell, Node 24 JavaScript/TypeScript (built-in fetch/fs, supports top-level await, import, and require), or isolated Python 3 (standard library only, no third-party packages like requests; use urllib.request for HTTP)." },
       script: { type: "string", minLength: 1, maxLength: maxScriptBytes, description: "Inline source, at most 8192 UTF-8 bytes." },
     },
     required: ["runtime", "script"],
@@ -69,7 +69,7 @@ async function trustedRuntime(kind) {
     const contents = dirname(bin);
     if (!electronNode || (basename(bin) === "MacOS" && basename(contents) === "Contents" && dirname(contents).endsWith(".app"))) {
       candidates.push({ runtime: electronNode ? contents : bin, command,
-        args: ["--input-type=commonjs-typescript", "-"], electronNode });
+        args: ["--input-type=module-typescript", "-"], electronNode });
     }
   } else if (kind === "python") {
     for (const runtime of [
@@ -148,12 +148,22 @@ function reviewValue(value, quote = false) {
   });
 }
 
-function withInputFile(runtime, script, file) {
+const nodePrelude =
+  'globalThis.require ??= process.getBuiltinModule("node:module").createRequire(' +
+  'process.getBuiltinModule("node:url").pathToFileURL(process.getBuiltinModule("node:path").join(process.cwd(), "_"))); ' +
+  'globalThis.__dirname ??= process.cwd(); ' +
+  'globalThis.__filename ??= process.getBuiltinModule("node:path").join(process.cwd(), "[stdin]");';
+
+function prepareScript(runtime, script, file) {
+  if (runtime === "node") {
+    const body = script.replace(/^\uFEFF?(?:#![^\r\n]*(?:\r?\n|$))?/, "");
+    const input = file === undefined ? "" : ` globalThis.OFFICEDEX_INPUT_FILE = ${JSON.stringify(file)};`;
+    return `${nodePrelude}${input}\n${body}`;
+  }
+  if (file === undefined) return script;
   switch (runtime) {
     case "shell":
       return `readonly OFFICEDEX_INPUT_FILE='${file.replaceAll("'", "'\\''")}'\n${script}`;
-    case "node":
-      return `globalThis.OFFICEDEX_INPUT_FILE = ${JSON.stringify(file)};\n${script}`;
     case "python":
       return `exec(compile(${JSON.stringify(script)}, "<officedex-script>", "exec"), ` +
         `{"__name__": "__main__", "OFFICEDEX_INPUT_FILE": ${JSON.stringify(file)}})\n`;
@@ -212,7 +222,7 @@ export function createScriptTools({ grant, exception, inputFile, fullAccess = fa
       const { callId } = call;
       const { runtime, script } = args;
       const selected = await trustedRuntime(runtime);
-      const stdin = inputFile === undefined ? script : withInputFile(runtime, script, inputFile);
+      const stdin = prepareScript(runtime, script, inputFile);
       const options = Object.freeze({ ...selected.options, ...limits, stdin, ...(fullAccess === true
         ? { workspace: project.root, mode: "danger-full-access" }
         : { grant: project, mode: "workspace-write", ...(scoped && { exception: scoped }) }) });
@@ -241,6 +251,12 @@ export function createScriptTools({ grant, exception, inputFile, fullAccess = fa
         escalation = Object.freeze({
           identity: sha256(JSON.stringify([callId, key, selected.fingerprint])),
           text: `Run this script with project write access and allow it to ${scope} once?`,
+          approvalScope: Object.freeze({
+            network: Boolean(scoped.network),
+            readPaths: Object.freeze([...scoped.readPaths]),
+            writePaths: Object.freeze([...scoped.writePaths]),
+            runtime,
+          }),
           details: Object.freeze(details.map(detail => Object.freeze(detail))),
         });
       }

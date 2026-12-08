@@ -189,7 +189,7 @@ test.describe("S8-008: an empty state names an action this screen has", () => {
     const empty = page.locator(".dx-empty");
     await expect(empty).toBeVisible();
     await expect(empty.locator("h2")).toHaveText("No recent files");
-    await expect(empty.locator("p")).toHaveText("Open a file to get started.");
+    await expect(empty.locator("p")).toHaveCount(0);
 
     // Exactly one action, it is the one the sentence names, and it works. The
     // original defect was a sentence naming two actions the screen could not do.
@@ -215,8 +215,7 @@ test.describe("S8-008: an empty state names an action this screen has", () => {
     const empty = page.locator("#dx-local-results .dx-empty");
     await expect(empty).toBeVisible();
     await expect(empty.locator("h2")).toHaveText("This folder is empty");
-    // The sentence says "from your Mac", and Open is the control that does that.
-    await expect(empty.locator("p")).toHaveText("Open a file from your Mac to get started.");
+    await expect(empty.locator("p")).toHaveCount(0);
     const actions = empty.locator("button");
     await expect(actions).toHaveCount(1);
     await expect(actions).toHaveAttribute("data-act", "open-picker");
@@ -306,7 +305,7 @@ test.describe("S6-013: the loading phase looks different from an empty workspace
 
     // And "empty" is stated in words while "loading" is not, which is the
     // distinction the finding was about.
-    await expect(page.locator(".dx-empty p")).toHaveText("Open a file to get started.");
+    await expect(page.locator(".dx-empty h2")).toHaveText("No recent files");
   });
 });
 

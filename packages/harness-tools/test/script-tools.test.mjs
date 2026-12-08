@@ -34,6 +34,7 @@ test("the model can select only one known interpreter and bounded inline source"
   assert.equal(definition.name, "script_run");
   assert.deepEqual(definition.parameters.required, ["runtime", "script"]);
   assert.deepEqual(definition.parameters.properties.runtime.enum, ["shell", "node", "python"]);
+  assert.match(definition.parameters.properties.runtime.description, /standard library only/i);
   assert.equal(definition.parameters.additionalProperties, false);
   const valid = call("node", "console.log(1)");
   const extraKeys = ["command", "args", "root", "cwd", "executable", "inputFile", "exception", "network", "timeoutMs", "mode"];
@@ -82,12 +83,13 @@ if (process.platform !== "darwin") {
       const action = await tools.prepare(call(kind, source, kind));
       const result = await tools.execute(action);
       assert.equal(result.failed, false, receipt(result).stderr);
-      assert.equal(dispatches.at(-1).stdin, source);
+      if (kind === "node") assert.ok(dispatches.at(-1).stdin.endsWith(`\n${source}`));
+      else assert.equal(dispatches.at(-1).stdin, source);
       assert.equal(dispatches.at(-1).mode, "workspace-write");
       assert.equal(dispatches.at(-1).exception, undefined);
       assert.deepEqual(dispatches.at(-1).grant, grant);
     }
-    assert.deepEqual(dispatches.map(item => item.args), [["-s"], ["--input-type=commonjs-typescript", "-"], ["-IB", "-"]]);
+    assert.deepEqual(dispatches.map(item => item.args), [["-s"], ["--input-type=module-typescript", "-"], ["-IB", "-"]]);
     assert.equal(dispatches[0].command, await realpath("/bin/sh"));
     assert.equal(dispatches[1].command, await realpath(process.execPath));
     assert.equal(dispatches[1].electronNode, Boolean(process.versions.electron));
@@ -99,6 +101,39 @@ if (process.platform !== "darwin") {
     assert.equal(deniedRead.stdout, "");
     assert.notEqual(deniedWrite.code, 0);
     assert.equal(await readFile(protectedFile, "utf8"), "original fixture");
+  });
+
+  test("Node 24 scripts support top-level await with both require and ESM import", async t => {
+    const { grant, root } = await project(t);
+    await writeFile(join(root, "data.json"), JSON.stringify({ patch: "7.41" }));
+    const tools = createScriptTools({ grant });
+    const cases = [
+      [
+        "hybrid-require-tla",
+        "const fs = require('fs'); const data = require('./data.json'); const patch = await Promise.resolve(data.patch); fs.writeFileSync('hybrid.txt', `${patch}:${__dirname === process.cwd()}`);",
+        "hybrid.txt",
+        "7.41:true",
+      ],
+      [
+        "esm-import-tla",
+        "#!/usr/bin/env node\nimport fs from 'node:fs'; const raw: string = await Promise.resolve(fs.readFileSync('data.json', 'utf8')); fs.writeFileSync('esm.txt', JSON.parse(raw).patch);",
+        "esm.txt",
+        "7.41",
+      ],
+      [
+        "shadow-require",
+        "const require = () => 'custom'; process.stdout.write(await Promise.resolve(require()));",
+        null,
+        "custom",
+      ],
+    ];
+    for (const [id, script, file, expected] of cases) {
+      const action = await tools.prepare(call("node", script, id));
+      const result = await tools.execute(action);
+      assert.equal(result.failed, false, receipt(result).stderr);
+      if (file) assert.equal(await readFile(join(root, file), "utf8"), expected);
+      else assert.equal(receipt(result).stdout, expected);
+    }
   });
 
   test("file exceptions require approval of exactly one prepared invocation", async t => {

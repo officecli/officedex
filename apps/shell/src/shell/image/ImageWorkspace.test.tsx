@@ -57,7 +57,7 @@ describe("the image workspace while a picture is being made", () => {
     const shell = await runningShell();
 
     await waitFor(() => expect(text()).toContain("Creating your image"));
-    expect(text()).toContain("You can leave this task and come back.");
+    expect(text()).toContain("Runs in the background.");
 
     /*
      * Stopping is `agent.stop`, which is the port's `finish` — the same call
@@ -103,7 +103,7 @@ describe("the image workspace while a picture is being made", () => {
     await shell.dispatch({ type: "enter-stage" });
 
     await waitFor(() => expect(text()).toContain("Try again"));
-    expect(text()).toContain("Your prompt and reference files are still here.");
+    expect(text()).toContain("Your prompt and references are kept.");
 
     const send = vi.spyOn(shell.port.agent, "send");
     fireEvent.click(buttonWith("Try again")!);

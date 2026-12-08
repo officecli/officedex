@@ -24,7 +24,7 @@ export function createAgentScripts({ resolveFsGrant, resolveScriptFile, scriptTo
   const base = scriptToolDefinitions.find(({ name }) => name === normalTool);
   const networkDefinition = {
     ...base, name: networkTool,
-    description: "Request one reviewed execution with outbound network access for a project data operation.",
+    description: "Request one reviewed execution with outbound network access for a project data operation. Prefer web_fetch for simple HTTP/JSON/text endpoints; if running Python, use only the standard library (e.g. urllib.request, not requests) or use Node 24 built-in fetch.",
     parameters: {
       ...base.parameters,
       properties: { ...base.parameters.properties, purpose: { type: "string", maxLength: 240,
@@ -154,10 +154,16 @@ export function createAgentScripts({ resolveFsGrant, resolveScriptFile, scriptTo
       const { action, snapshot, automatic } = await prepare(call, turn, context);
       if (automatic) return;
       const { kind, approveOption, text, details } = reviewBinding(call, turn, context, action, snapshot);
+      const approvalScope = action.escalation?.approvalScope ?? {
+        network: false,
+        readPaths: [],
+        writePaths: [],
+        runtime: call.args.runtime,
+      };
       return {
         kind, approveOption,
         question: {
-          id: "", text, details: call.name === networkTool && call.args.purpose
+          id: "", text, approvalScope, details: call.name === networkTool && call.args.purpose
             ? [{ label: "Purpose", value: call.args.purpose }, ...details] : details, allowFreeform: false,
           options: [{ id: approveOption, label: "Allow once" }, { id: rejectOption, label: "Reject" }],
         },

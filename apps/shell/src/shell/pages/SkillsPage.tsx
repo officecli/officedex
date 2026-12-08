@@ -41,10 +41,10 @@ function SkillsLibrary() {
   const { snapshot } = useTemplateLibrary(port);
   return (
     <section className="dx-page-scroll dx-skills-page" data-ui-scope="officedex">
-      <header className="dx-page-header">
+      <div className="dx-page-inner">
+        <header className="dx-page-header">
         <div>
           <h1>{t("dx.skills.title")}</h1>
-          <p>{t("dx.skills.subtitle")}</p>
         </div>
       </header>
       <div className="dx-skills-library-grid">
@@ -75,6 +75,7 @@ function SkillsLibrary() {
           </span>
         </button>
       </div>
+      </div>
     </section>
   );
 }
@@ -100,7 +101,8 @@ function PptTemplatesPage() {
 
   return (
     <section className="dx-page-scroll dx-skills-page" data-ui-scope="officedex">
-      <nav className="dx-skills-breadcrumb" aria-label={t("dx.skills.breadcrumb")}>
+      <div className="dx-page-inner">
+        <nav className="dx-skills-breadcrumb" aria-label={t("dx.skills.breadcrumb")}>
         <button type="button" data-act="skill-library" onClick={() => dispatch({ type: "go", page: "skills" })}>
           <Icon name="ArrowLeft" />
           {t("dx.skills.title")}
@@ -149,15 +151,9 @@ function PptTemplatesPage() {
           <button type="button" className="dx-btn dx-primary" data-act="skill-upload" onClick={() => openUploadDialog(t, library)}>
             {t("dx.skills.uploadFile")}
           </button>
-          <div className="dx-skills-empty-steps">
-            <span>{t("dx.skills.stepUpload")}</span>
-            <Icon name="ChevronRight" size={14} />
-            <span>{t("dx.skills.stepLearn")}</span>
-            <Icon name="ChevronRight" size={14} />
-            <span>{t("dx.skills.stepUse")}</span>
-          </div>
         </div>
       )}
+      </div>
     </section>
   );
 }
@@ -455,7 +451,6 @@ function UploadForm({
         learn();
       }}
     >
-      <p className="dx-skill-dialog-intro">{t("dx.skills.uploadIntro")}</p>
       <div className="dx-skill-dropzone" data-has-file={source ? "true" : undefined}>
         <FileIcon ext="pptx" size={40} />
         <strong>{source ? source.fileName : t("dx.skills.chooseTitle")}</strong>

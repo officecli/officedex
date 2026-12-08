@@ -10,6 +10,9 @@ import type { WindowPort } from "../shared/uiPort";
  */
 export interface WindowControls {
   onSaveRequested?(listener: () => void): () => void;
+  onCloseTabRequested?(listener: () => void): () => void;
+  setTheme?(theme: "light" | "dark"): void;
+  printActive?(): void;
   close(): void;
   minimize(): void;
   toggleFullscreen(): void;
@@ -21,6 +24,9 @@ export interface WindowControls {
 export function createWindowService(controls: WindowControls): WindowPort {
   return {
     onSaveRequested: controls.onSaveRequested,
+    onCloseTabRequested: controls.onCloseTabRequested,
+    setTheme: controls.setTheme,
+    printActive: controls.printActive,
     close: () => controls.close(),
     minimize: () => controls.minimize(),
     toggleFullscreen: () => controls.toggleFullscreen(),

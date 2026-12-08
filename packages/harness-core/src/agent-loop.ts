@@ -171,6 +171,23 @@ export class AgentLoop {
                   return "gate";
                 }
                 if (resolved.type !== "gate.resolved" || resolved.payload.optionId !== approval.approveOption) {
+                  const feedback = resolved.type === "gate.resolved" ? resolved.payload.answer?.trim() ?? "" : "";
+                  const wantsRevise = resolved.type === "gate.resolved" &&
+                    (resolved.payload.optionId === "revise" || (resolved.payload.optionId !== "reject" && feedback.length > 0));
+                  if (wantsRevise) {
+                    const reason = feedback
+                      ? `User rejected this action and requested revision: ${feedback}`
+                      : "User rejected this action and requested a revised approach.";
+                    record({ type: "tool.result", payload: { turnId, callId: call.callId, failed: true, text: reason } });
+                    for (const rest of pending) {
+                      if (rest.callId !== call.callId) {
+                        record({ type: "tool.result", payload: { turnId, callId: rest.callId, failed: true, superseded: true,
+                          text: "Skipped after user requested revision on an earlier call." } });
+                      }
+                    }
+                    group.length = 0;
+                    break;
+                  }
                   record({ type: "turn.end", payload: { turnId, outcome: "rejected" } });
                   return "rejected";
                 }

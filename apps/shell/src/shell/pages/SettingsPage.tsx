@@ -61,7 +61,9 @@ const LICENSE_URL = "https://github.com/officecli/officedex/blob/main/LICENSE";
  * else. A preference takes effect when it is changed — there is no Save, and
  * nothing here can lose what was typed in a conversation.
  *
- * Controls are grouped by their settings section.
+ * Every control the previous settings page had is here, under the section the
+ * approved design files it in. Rows the design draws for something this version
+ * cannot do keep their place and say so when pressed.
  */
 export function SettingsPage({ onOpenAccount }: { onOpenAccount: () => void }) {
   const t = useT();
@@ -180,10 +182,10 @@ export function SettingsPage({ onOpenAccount }: { onOpenAccount: () => void }) {
 
   return (
     <section className="dx-page-scroll" data-ui-scope="officedex">
-      <header className="dx-page-header">
+      <div className="dx-page-inner dx-page-inner--settings">
+        <header className="dx-page-header">
         <div>
           <h1>{t("dx.settings.title")}</h1>
-          <p>{t("dx.settings.subtitle")}</p>
         </div>
       </header>
       <div className="dx-settings-layout">
@@ -217,6 +219,7 @@ export function SettingsPage({ onOpenAccount }: { onOpenAccount: () => void }) {
             body()
           )}
         </div>
+      </div>
       </div>
     </section>
   );
@@ -252,7 +255,7 @@ function General({ settings, save }: { settings: UserSettings; save: (patch: Par
           <option value="dark">{t("dx.settings.theme.dark")}</option>
         </Select>
       </Row>
-      <Row title={t("dx.settings.language")} desc={t("dx.settings.languageDesc")}>
+      <Row title={t("dx.settings.language")}>
         <Select
           aria-label={t("dx.settings.language")}
           data-pref="language"
@@ -763,7 +766,7 @@ function Account({
           {t("dx.settings.section.models")}
         </button>
       </Row>
-      <Row title={t("dx.settings.redeem")} desc={t("dx.settings.redeemDesc")}>
+      <Row title={t("dx.settings.redeem")}>
         <button type="button" className="dx-btn" data-act="redeem" onClick={() => openRedeem(t, onRedeemed)}>
           {t("dx.settings.redeemAction")}
         </button>
@@ -884,7 +887,7 @@ function AboutBody({
         ? t("dx.settings.updatesAvailable", { version: release.version })
         : status.lastCheckedAt && !status.lastError
           ? t("dx.settings.updatesCurrent")
-          : t("dx.settings.updatesIdle");
+          : undefined;
 
   // A paid account reads its own preference; a free one always shows the mark.
   const paid = credit?.paidEntitlement === true;
@@ -944,7 +947,7 @@ function AboutBody({
           {t("dx.settings.activity")}
         </button>
       </Row>
-      <Row title={t("dx.settings.help")} desc={t("dx.settings.helpDesc")}>
+      <Row title={t("dx.settings.help")}>
         <button type="button" className="dx-btn" data-act="help" onClick={() => openHelp(t, onModels)}>
           {t("dx.settings.helpCenter")}
         </button>
@@ -954,7 +957,7 @@ function AboutBody({
           {t("dx.settings.prepareDiagnostics")}
         </button>
       </Row>
-      <Row title={t("dx.settings.shortcuts")} desc={t("dx.settings.shortcutsAboutDesc")}>
+      <Row title={t("dx.settings.shortcuts")}>
         <button type="button" className="dx-btn" data-act="shortcuts" onClick={() => openShortcuts(t)}>
           {t("dx.settings.viewShortcuts")}
         </button>

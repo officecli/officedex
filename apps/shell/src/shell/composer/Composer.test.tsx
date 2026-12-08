@@ -477,6 +477,21 @@ describe("model choice", () => {
     expect(modelButton(shell)).toHaveAttribute("title", "GPT-5.6 Sol");
   });
 
+  it("disambiguates the default OfficeDex model label and labels the context button", async () => {
+    const shell = await conversation(SEED_FOLDER_ID, {
+      models: [{ id: "official", name: "OfficeDex", provider: "OfficeDex" }],
+      settings: {
+        permission: "full",
+        enterToSend: true,
+        customInstructions: "",
+        reduceMotion: false,
+        selectedModelId: "official",
+      },
+    });
+    expect(modelButton(shell)).toHaveTextContent("Auto · OfficeDex");
+    expect(shell.view.getByRole("button", { name: "Add task context" })).toHaveTextContent("Context");
+  });
+
   it("lists the models and sends the one that was picked", async () => {
     const shell = await conversation();
     const sent = watchSends(shell);
@@ -883,7 +898,7 @@ describe("Stop hands the message back for editing", () => {
     };
     await press(shell.view.getByLabelText("Stop task"));
 
-    // The run is still active and Stop is still available.
+    // Still running: a full input would turn Stop into Send beside a live run.
     expect(chatInput(shell).value).toBe("");
     expect(shell.view.getByLabelText("Stop task")).toBeEnabled();
   });
@@ -893,7 +908,7 @@ describe("Stop hands the message back for editing", () => {
    * scripted delays to ~1ms — a live run is past `working` before `waitFor`
    * gets its first look, so asserting on one would be asserting on a race.
    */
-  it("keeps exactly one Stop available while drafting a follow-up", async () => {
+  it("offers Stop in the composer beside the run, with an empty input", async () => {
     const shell = await conversation(SEED_FOLDER_ID, {
       tasks: [
         {
@@ -913,6 +928,8 @@ describe("Stop hands the message back for editing", () => {
     await waitFor(() => expect(shell.view.getByLabelText("Stop task")).toBeEnabled());
     expect(shell.view.queryByLabelText("Send message")).toBeNull();
 
+    // Typing takes the send button back: the run is still going, but the thing
+    // the button would do now is send this.
     await type(chatInput(shell), "Actually, make it shorter");
     expect(shell.view.getByLabelText("Send message")).toBeEnabled();
     expect(shell.view.getByLabelText("Stop task")).toBeEnabled();

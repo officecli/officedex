@@ -107,7 +107,6 @@ export function CompactAssets() {
         ) : (
           <div className="dx-empty">
             <h3>{t("dx.assets.empty")}</h3>
-            <p>{t("dx.assets.emptyCompactHint")}</p>
           </div>
         )}
       </div>
@@ -163,9 +162,7 @@ function AddAssets({ folderId, shared, conversationId }: { folderId: string; sha
 
   return (
     <>
-      <p>
-        {t("dx.assets.addIntro")} {t(shared ? "dx.assets.addShared" : "dx.assets.addChatOnly")}
-      </p>
+      <p>{t(shared ? "dx.assets.addShared" : "dx.assets.addChatOnly")}</p>
       <div className="dx-actions">
         <button
           type="button"

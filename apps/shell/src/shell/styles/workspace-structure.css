@@ -47,6 +47,7 @@
   white-space: nowrap;
   box-shadow: none;
   cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
 }
 
 #dx-global-controls .dx-home-tab .dx-face {
@@ -57,6 +58,28 @@
 
 #dx-global-controls .dx-home-tab:hover {
   background: var(--dx-hover);
+  border-color: var(--dx-border);
+}
+
+.dx-ib-has-badge {
+  position: relative;
+}
+
+.dx-ib-badge {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 999px;
+  background: var(--dx-text);
+  color: var(--dx-white);
+  font-size: var(--dx-fs-9);
+  font-weight: 600;
+  line-height: 14px;
+  text-align: center;
+  pointer-events: none;
 }
 
 #dx-global-controls .dx-home-tab:active {

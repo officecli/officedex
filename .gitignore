@@ -39,7 +39,6 @@ demo/pptx-template-lab/work/
 # Wails / Go build artifacts.
 build/bin/
 /officedex
-src/renderer/generated/
 
 # Tooling caches (Claude Code, OMC, Playwright MCP).
 .claude/

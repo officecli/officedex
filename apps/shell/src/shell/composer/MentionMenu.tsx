@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { useT } from "@officedex/ui-shared/i18n";
@@ -23,8 +23,9 @@ const LIMIT = 8;
  */
 export function buildMentionOptions(_folders: Folder[], files: FileMeta[], query: string): MentionOption[] {
   const needle = query.trim().toLowerCase();
-  return files
+  return [...files]
     .filter((file) => file.name.toLowerCase().includes(needle))
+    .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
     .slice(0, LIMIT)
     .map((file) => ({
       id: `file:${file.id}`,
@@ -54,14 +55,18 @@ export interface MentionMenuProps {
 /**
  * The `@` list.
  *
- * It opens over the composer it belongs to and typing carries on in the
- * textarea: Enter takes the first match, ArrowDown steps into the list, Escape
- * closes it. A list that has nothing to offer says so rather than vanishing.
+ * Keeps focus in the textarea while ArrowUp/ArrowDown highlight candidates,
+ * Enter/Tab confirms the active option, and Escape closes the list.
  */
 export function MentionMenu({ open, query, folders, files, onPick, onClose, inputId }: MentionMenuProps) {
   const t = useT();
   const options = useMemo(() => buildMentionOptions(folders, files, query), [folders, files, query]);
   const panel = useRef<HTMLDivElement>(null);
+  const [activeIndex, setActiveIndex] = useState(0);
+
+  useEffect(() => {
+    setActiveIndex(0);
+  }, [open, query]);
 
   useLayoutEffect(() => {
     if (!open) return;
@@ -78,7 +83,6 @@ export function MentionMenu({ open, query, folders, files, onPick, onClose, inpu
     const input = document.getElementById(inputId);
     const onKeyDown = (event: KeyboardEvent) => {
       if (isImeKeyEvent(event)) return;
-      const element = panel.current;
       if (event.key === "Escape") {
         event.preventDefault();
         event.stopImmediatePropagation();
@@ -86,21 +90,26 @@ export function MentionMenu({ open, query, folders, files, onPick, onClose, inpu
         input?.focus();
         return;
       }
-      if (event.target === input && (event.key === "Enter" || event.key === "ArrowDown")) {
-        const first = element?.querySelector<HTMLButtonElement>("button");
-        if (!first) return;
+      if (event.target !== input && !panel.current?.contains(event.target as Node)) return;
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        if (options.length === 0) return;
         event.preventDefault();
         event.stopImmediatePropagation();
-        if (event.key === "Enter") first.click();
-        else first.focus();
+        setActiveIndex((current) => (current + (event.key === "ArrowDown" ? 1 : -1) + options.length) % options.length);
         return;
       }
-      if (element?.contains(event.target as Node) && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+      if (event.key === "Enter" || event.key === "Tab") {
+        if (options.length === 0) {
+          if (event.key === "Enter") {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+          }
+          return;
+        }
         event.preventDefault();
         event.stopImmediatePropagation();
-        const rows = [...element.querySelectorAll<HTMLButtonElement>("button")];
-        const index = rows.indexOf(event.target as HTMLButtonElement);
-        rows[(index + (event.key === "ArrowDown" ? 1 : -1) + rows.length) % rows.length]?.focus();
+        const picked = options[Math.min(activeIndex, options.length - 1)];
+        if (picked) onPick(picked);
       }
     };
     const onPointerDown = (event: PointerEvent) => {
@@ -115,7 +124,7 @@ export function MentionMenu({ open, query, folders, files, onPick, onClose, inpu
       document.removeEventListener("keydown", onKeyDown, true);
       document.removeEventListener("pointerdown", onPointerDown, true);
     };
-  }, [open, inputId, onClose]);
+  }, [open, inputId, onClose, onPick, options, activeIndex]);
 
   if (!open || typeof document === "undefined") return null;
   const host = document.getElementById("dx-layers");
@@ -129,14 +138,17 @@ export function MentionMenu({ open, query, folders, files, onPick, onClose, inpu
       aria-label={t("dx.composer.mentionAria")}
     >
       {options.length > 0 ? (
-        options.map((option) => (
+        options.map((option, index) => (
           <button
             key={option.id}
             type="button"
             role="option"
-            aria-selected="false"
+            className={index === activeIndex ? "dx-option-active" : undefined}
+            aria-selected={index === activeIndex}
             data-act="mention-file"
             data-id={option.file?.id}
+            onMouseEnter={() => setActiveIndex(index)}
+            onMouseDown={(event) => event.preventDefault()}
             onClick={() => onPick(option)}
           >
             {option.file ? <FileIcon ext={extensionOf(option.file)} /> : null}

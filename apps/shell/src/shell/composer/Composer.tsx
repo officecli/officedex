@@ -119,7 +119,37 @@ const OFFICIAL_MODEL_NAME = "OfficeDex";
 
 const drafts = new Map<string, Draft>();
 type ApprovalMode = NonNullable<SendInput["approvalMode"]>;
-const projectModes = new Map<string, ApprovalMode>();
+const APPROVAL_MODE_STORAGE_KEY = "officedex.shell.approval-modes";
+const VALID_APPROVAL_MODES = new Set<ApprovalMode>(["ask", "auto", "full"]);
+
+function loadPersistedModes(): Map<string, ApprovalMode> {
+  const map = new Map<string, ApprovalMode>();
+  try {
+    const raw = typeof localStorage === "undefined" ? null : localStorage.getItem(APPROVAL_MODE_STORAGE_KEY);
+    if (!raw) return map;
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== "object") return map;
+    for (const [scope, mode] of Object.entries(parsed)) {
+      if (typeof mode === "string" && VALID_APPROVAL_MODES.has(mode as ApprovalMode)) {
+        map.set(scope, mode as ApprovalMode);
+      }
+    }
+  } catch {
+    /* storage unavailable */
+  }
+  return map;
+}
+
+function savePersistedModes(map: Map<string, ApprovalMode>) {
+  try {
+    if (typeof localStorage === "undefined") return;
+    localStorage.setItem(APPROVAL_MODE_STORAGE_KEY, JSON.stringify(Object.fromEntries(map)));
+  } catch {
+    /* storage unavailable */
+  }
+}
+
+const projectModes = loadPersistedModes();
 const modeChanges = new EventTarget();
 const subscribeModes = (notify: () => void) => {
   modeChanges.addEventListener("change", notify);
@@ -292,16 +322,17 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
   const { selection, clear: clearSelection } = useCanvasSelection();
   const inputId = useId();
   const locale = useLocale();
-  const approvalScope = scopeFolderId ?? "";
+  const approvalScope = (placement === "task" ? state.chat?.folderId : scopeFolderId) ?? "";
   const approvalMode = useSyncExternalStore(subscribeModes, () => projectModes.get(approvalScope) ?? "auto");
   function setApprovalMode(mode: ApprovalMode) {
     projectModes.set(approvalScope, mode);
+    savePersistedModes(projectModes);
     modeChanges.dispatchEvent(new Event("change"));
   }
   const approvalOptions = [
-    { value: "ask", icon: Hand, label: locale === "zh" ? "询问我" : "Ask for approval", detail: locale === "zh" ? "修改外部文件或联网时询问" : "Ask before editing external files or using the internet" },
-    { value: "auto", icon: ShieldCheck, label: locale === "zh" ? "替我审批" : "Approve for me", detail: locale === "zh" ? "仅在操作可能有风险时询问" : "Ask only for potentially unsafe actions" },
-    { value: "full", icon: ShieldAlert, label: locale === "zh" ? "完全访问" : "Full access", detail: locale === "zh" ? "允许联网并访问电脑上的任何文件" : "Allow internet access and access to any file on your computer" },
+    { value: "ask", icon: Hand, label: t("dx.composer.approvalAsk"), detail: t("dx.composer.approvalAskDesc") },
+    { value: "auto", icon: ShieldCheck, label: t("dx.composer.approvalAuto"), detail: t("dx.composer.approvalAutoDesc") },
+    { value: "full", icon: ShieldAlert, label: t("dx.composer.approvalFull"), detail: t("dx.composer.approvalFullDesc") },
   ] as const;
   const approval = approvalOptions.find(option => option.value === approvalMode)!;
   const memoryKey = recoveryKey ?? `${placement}:${draftKey}`;
@@ -1107,8 +1138,9 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
   );
 
   /** The "add" button: which files this message may use, and what it should make. */
-  function chooseContext() {
+  function chooseContext(anchor?: HTMLElement | null) {
     openTaskContext({
+      anchor,
       files,
       currentFile: openFile,
       selected: mentions.filter((mention) => mention.kind === "file").map((mention) => mention.id),
@@ -1157,7 +1189,7 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
       })),
       "-",
       { label: t("dx.composer.manageModels"), onSelect: () => dispatch({ type: "go", page: "settings", section: "models" }) },
-    ]);
+    ], { side: "above" });
   }
 
   /** "@" at the caret, and the mention menu open on it — the @ tool's job. */
@@ -1370,8 +1402,12 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
    * unless the user picked another — and follows a switch made anywhere. It is
    * the configuration's display name, not a claim about the model underneath.
    */
-  const modelName =
-    settings.models.find((model) => model.id === settings.value.selectedModelId)?.name || OFFICIAL_MODEL_NAME;
+  const selectedModel = settings.models.find((model) => model.id === settings.value.selectedModelId);
+  const modelName = selectedModel?.name || OFFICIAL_MODEL_NAME;
+  const modelDisplayLabel =
+    !selectedModel || selectedModel.id === "official" || modelName === OFFICIAL_MODEL_NAME
+      ? t("dx.composer.modelDefault")
+      : modelName;
 
   /*
    * What "this" refers to: the passage selected in the document, with its
@@ -1531,9 +1567,10 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
               data-act="context"
               aria-label={t("dx.composer.context")}
               title={t("dx.composer.context")}
-              onClick={chooseContext}
+              onClick={(event) => chooseContext(event.currentTarget)}
             >
               <Icon name="Plus" />
+              <span>{t("dx.composer.contextShort")}</span>
             </button>
           </div>
           <div className="dx-composer-tools-end">
@@ -1565,7 +1602,7 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
               title={modelName}
               onClick={(event) => chooseModel(event.currentTarget)}
             >
-              <span className="dx-ellipsis">{modelName}</span>
+              <span className="dx-ellipsis">{modelDisplayLabel}</span>
               <Icon name="ChevronDown" />
             </button>
             <button
@@ -1620,6 +1657,7 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
           />
         ) : null}
         {hiddenInputs}
+        {dragging ? <div className="dx-composer-drop" aria-hidden="true">{t("dx.composer.dropFiles")}</div> : null}
       </div>
     </>
   );

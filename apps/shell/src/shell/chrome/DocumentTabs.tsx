@@ -4,7 +4,6 @@ import { ExternalLink } from "lucide-react";
 import { useT } from "@officedex/ui-shared/i18n";
 import followIcon from "../assets/titlebar/follow.svg";
 import moreIcon from "../assets/titlebar/more.svg";
-import presentIcon from "../assets/titlebar/present.svg";
 import savedIcon from "../assets/titlebar/saved.svg";
 import shareIcon from "../assets/titlebar/share.svg";
 import { useCanvas } from "../canvas/CanvasContext";
@@ -13,7 +12,6 @@ import { useCanvasContentSync } from "../canvas/useCanvasContentSync";
 import { DexFace } from "../dex/DexFace";
 import { FileIcon, Icon, extensionOf } from "../kit/Icon";
 import { usePort } from "../port/PortContext";
-import { notBuiltYet } from "../port/reportPortFailure";
 import { fileFailureMessageKey } from "@officedex/contracts/fileFailure";
 import type { FileMeta } from "../../shared/uiPort";
 import { useShell } from "../state/ShellContext";
@@ -79,15 +77,23 @@ export function DocumentTabs({ workingFileIds }: { workingFileIds: ReadonlySet<s
    * is left alone and keeps meaning "close the window".
    */
   useEffect(() => {
-    if (!activeFile) return;
+    const removeCloseTab = port.window.onCloseTabRequested?.(() => {
+      if (document.getElementById("dx-workspace")?.inert) return;
+      if (activeFile) fileActions.close(activeFile);
+      else port.window.close();
+    });
+    if (!activeFile) return removeCloseTab;
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
       if (document.getElementById("dx-workspace")?.inert || !isCloseTabShortcut(event)) return;
       event.preventDefault();
       fileActions.close(activeFile);
     };
     window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [activeFile, fileActions]);
+    return () => {
+      removeCloseTab?.();
+      window.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, [activeFile, fileActions, port]);
 
   /*
    * The tab on screen is always in view (UX28-08). Opening or creating a file
@@ -231,10 +237,22 @@ export function DocumentTabs({ workingFileIds }: { workingFileIds: ReadonlySet<s
                 ? t(fileFailureMessageKey(activeFile.failure))
                 : t("dx.file.saveAria", { name: activeFile.name })
             }
-            title={activeFile.failure ? t(fileFailureMessageKey(activeFile.failure)) : undefined}
+            title={
+              activeFile.failure
+                ? t(fileFailureMessageKey(activeFile.failure))
+                : t(statusKeyOf(activeStatus, activeFile))
+            }
             onClick={() => void (activeFile.failure ? fileActions.retry(activeFile) : fileActions.save(activeFile))}
           >
-            <img src={savedIcon} alt="" />
+            {activeFile.failure ? (
+              <Icon name="CircleHelp" size={14} />
+            ) : activeStatus === "working" ? (
+              <span className="dx-spinner" aria-hidden="true" />
+            ) : activeStatus === "unsaved" ? (
+              <i className="dx-unsaved-dot" aria-hidden="true" />
+            ) : (
+              <img src={savedIcon} alt="" />
+            )}
             <span>{t(activeFile.failure ? "dx.status.failed" : statusKeyOf(activeStatus, activeFile))}</span>
           </button>
           {activeFile.failure ? (
@@ -275,18 +293,6 @@ export function DocumentTabs({ workingFileIds }: { workingFileIds: ReadonlySet<s
               type="button"
               className="dx-source-title-button"
               data-act="editor-command"
-              data-id="present"
-              aria-label={t("dx.editor.present")}
-              title={t("dx.notBuilt.present")}
-              aria-disabled="true"
-              onClick={() => notBuiltYet("editor.present", t("dx.notBuilt.present"))}
-            >
-              <img src={presentIcon} alt="" />
-            </button>
-            <button
-              type="button"
-              className="dx-source-title-button"
-              data-act="editor-command"
               data-id="fullscreen"
               aria-label={t("dx.editor.fullscreen")}
               title={t("dx.editor.fullscreen")}
@@ -303,7 +309,7 @@ export function DocumentTabs({ workingFileIds }: { workingFileIds: ReadonlySet<s
               title={t("dx.file.options")}
               onClick={(event) =>
                 fileActions.fileMenu(activeFile, event.currentTarget, {
-                  open: () => dispatch({ type: "activate-file", fileId: activeFile.id }),
+                  omitOpen: true,
                 })
               }
             >

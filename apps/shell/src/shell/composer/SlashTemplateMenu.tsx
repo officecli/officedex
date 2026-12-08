@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { useT } from "@officedex/ui-shared/i18n";
@@ -10,10 +10,8 @@ import { isImeKeyEvent } from "./MentionMenu";
  * The `/` list — 1.0.12 §五: Ready PPT templates whose name contains what was
  * typed after `/`, and a way to Skills to add or manage them.
  *
- * Like the `@` list it opens over its composer and typing carries on in the
- * textarea: Enter takes the first match, ArrowDown steps into the list, Escape
- * closes it. Only Ready templates are offered: one still learning, or failed,
- * cannot be used.
+ * Keeps focus in the textarea while ArrowUp/ArrowDown highlight candidates,
+ * Enter/Tab confirms the active template, and Escape closes the list.
  */
 export function SlashTemplateMenu({
   open,
@@ -37,7 +35,15 @@ export function SlashTemplateMenu({
   const t = useT();
   const panel = useRef<HTMLDivElement>(null);
   const needle = query.trim().toLocaleLowerCase();
-  const options = templates.filter((template) => template.name.toLocaleLowerCase().includes(needle));
+  const options = useMemo(
+    () => templates.filter((template) => template.name.toLocaleLowerCase().includes(needle)),
+    [templates, needle],
+  );
+  const [activeIndex, setActiveIndex] = useState(0);
+
+  useEffect(() => {
+    setActiveIndex(0);
+  }, [open, query]);
 
   useLayoutEffect(() => {
     if (!open) return;
@@ -57,7 +63,6 @@ export function SlashTemplateMenu({
     const input = document.getElementById(inputId);
     const onKeyDown = (event: KeyboardEvent) => {
       if (isImeKeyEvent(event)) return;
-      const element = panel.current;
       if (event.key === "Escape") {
         event.preventDefault();
         event.stopImmediatePropagation();
@@ -65,21 +70,26 @@ export function SlashTemplateMenu({
         input?.focus();
         return;
       }
-      if (event.target === input && (event.key === "Enter" || event.key === "ArrowDown")) {
-        const first = element?.querySelector<HTMLButtonElement>("[role=option]");
-        if (!first) return;
+      if (event.target !== input && !panel.current?.contains(event.target as Node)) return;
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        if (options.length === 0) return;
         event.preventDefault();
         event.stopImmediatePropagation();
-        if (event.key === "Enter") first.click();
-        else first.focus();
+        setActiveIndex((current) => (current + (event.key === "ArrowDown" ? 1 : -1) + options.length) % options.length);
         return;
       }
-      if (element?.contains(event.target as Node) && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+      if (event.key === "Enter" || event.key === "Tab") {
+        if (options.length === 0) {
+          if (event.key === "Enter") {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+          }
+          return;
+        }
         event.preventDefault();
         event.stopImmediatePropagation();
-        const rows = [...element.querySelectorAll<HTMLButtonElement>("button")];
-        const index = rows.indexOf(event.target as HTMLButtonElement);
-        rows[(index + (event.key === "ArrowDown" ? 1 : -1) + rows.length) % rows.length]?.focus();
+        const picked = options[Math.min(activeIndex, options.length - 1)];
+        if (picked) onPick(picked);
       }
     };
     const onPointerDown = (event: PointerEvent) => {
@@ -94,7 +104,7 @@ export function SlashTemplateMenu({
       document.removeEventListener("keydown", onKeyDown, true);
       document.removeEventListener("pointerdown", onPointerDown, true);
     };
-  }, [open, inputId, onClose]);
+  }, [open, inputId, onClose, onPick, options, activeIndex]);
 
   if (!open || typeof document === "undefined") return null;
   const host = document.getElementById("dx-layers");
@@ -106,14 +116,17 @@ export function SlashTemplateMenu({
         {t("dx.composer.skillsHeading")} <span>{t("dx.composer.skillsTemplates")}</span>
       </div>
       {options.length > 0 ? (
-        options.map((template) => (
+        options.map((template, index) => (
           <button
             key={template.id}
             type="button"
             role="option"
-            aria-selected={template.id === selectedId}
+            className={index === activeIndex ? "dx-option-active" : undefined}
+            aria-selected={index === activeIndex || template.id === selectedId}
             data-act="skill-select"
             data-id={template.id}
+            onMouseEnter={() => setActiveIndex(index)}
+            onMouseDown={(event) => event.preventDefault()}
             onClick={() => onPick(template)}
           >
             <FileIcon ext="pptx" size={20} />

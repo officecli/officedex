@@ -207,3 +207,30 @@ test("session agent persists compaction before contacting the provider; an impos
   assert.equal(requests.length, 1);
   assert.match(projectUiTask(read()).error, /input budget/);
 });
+
+test("gate rejection with revise feeds user feedback back to the model instead of ending the turn", async () => {
+  let step = 0;
+  const { loop, store, start, read } = fixture({
+    tools: new Map([["edit", {
+      approval: () => ({ kind: "edit_review", approveOption: "approve", question: { id: "", text: "Apply?", options: [{ id: "approve", label: "Apply" }, { id: "revise", label: "Revise" }, { id: "reject", label: "Reject" }], allowFreeform: true } }),
+      execute: async c => ({ text: `applied:${JSON.stringify(c.args)}` }),
+    }]]),
+    model: async messages => {
+      step++;
+      if (step === 1) return { text: "", calls: [{ callId: "c1", name: "edit", args: { target: "all" } }] };
+      if (step === 2) {
+        const feedback = messages.find(m => m.role === "tool" && m.callId === "c1");
+        assert.match(feedback.content, /Only update slide 5/);
+        return { text: "", calls: [{ callId: "c2", name: "edit", args: { target: "slide5" } }] };
+      }
+      return { text: "Updated slide 5 only." };
+    },
+  });
+  assert.equal(await start(), "gate");
+  const gateReq = read().findLast(e => e.type === "gate.requested");
+  store.append("s", { type: "gate.resolved", payload: { turnId: "t", gateId: gateReq.payload.gateId, optionId: "revise", answer: "Only update slide 5" } });
+  assert.equal(await loop.resume("t"), "gate");
+  const gateReq2 = read().findLast(e => e.type === "gate.requested");
+  store.append("s", { type: "gate.resolved", payload: { turnId: "t", gateId: gateReq2.payload.gateId, optionId: "approve", answer: "Apply" } });
+  assert.equal(await loop.resume("t"), "completed");
+});

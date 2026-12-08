@@ -56,8 +56,8 @@
   min-height: 88px;
   max-height: 220px;
   padding: 0 5px 16px;
-  font-size: 16px;
-  line-height: 26px;
+  font-size: var(--shell-text-lg);
+  line-height: 22px;
 }
 
 .shell-cx-input::placeholder {
@@ -298,12 +298,6 @@
   margin-left: 4px;
   color: var(--shell-ink-faint);
   font-size: var(--shell-text-xs);
-}
-.dx-menu-description {
-  display: block;
-  color: var(--dx-muted);
-  white-space: normal;
-  max-width: 32ch;
 }
 .dx-compose-queue {
   display: grid;

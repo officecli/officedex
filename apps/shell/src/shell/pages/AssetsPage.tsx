@@ -154,7 +154,7 @@ export function AssetsPage({ scope = "project" }: { scope?: "project" | "local" 
       <div className="dx-empty">
         <Icon name="Folder" />
         <h2>{t(filtered ? "dx.local.noMatch" : scope === "local" ? "dx.local.empty" : "dx.assets.empty")}</h2>
-        <p>{t(filtered ? "dx.assets.noMatchHint" : scope === "local" ? "dx.local.emptyHint" : "dx.assets.emptyHint")}</p>
+        {!filtered && scope === "project" ? <p>{t("dx.assets.emptyHint")}</p> : null}
         {scope === "local" && !filtered && <button type="button" className="dx-btn" onClick={() => void library.openFromDisk()}>{t("dx.local.openFile")}</button>}
         {filtered ? (
           <div className="dx-actions">
@@ -287,7 +287,8 @@ export function AssetsPage({ scope = "project" }: { scope?: "project" | "local" 
 
   return (
     <section className="dx-page-scroll" data-ui-scope="officedex">
-      <header className="dx-page-header">
+      <div className="dx-page-inner">
+        <header className="dx-page-header">
         <div>
           <h1>{t("dx.assets.title")}</h1>
           <p>{heading}</p>
@@ -350,6 +351,7 @@ export function AssetsPage({ scope = "project" }: { scope?: "project" | "local" 
           </div>
         ) : null}
         {results}
+      </div>
       </div>
     </section>
   );

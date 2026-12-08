@@ -1,4 +1,4 @@
-import { app, autoUpdater, BrowserWindow, dialog, Menu, safeStorage, session, ipcMain, MessageChannelMain } from "electron";
+import { app, autoUpdater, BrowserWindow, dialog, Menu, safeStorage, session, ipcMain, MessageChannelMain, shell as electronShell } from "electron";
 import { copyFile, mkdtemp, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { get } from "node:http";
@@ -124,6 +124,22 @@ async function start() {
       }
       attachmentSource.attach(launched.child);
       attachTemplateReader(launched.child, dataDir, service);
+      launched.child.on("message", async message => {
+        if (message?.type !== "host:open-external" || typeof message.id !== "string") return;
+        let ok = false;
+        try {
+          if (typeof message.url === "string") {
+            const parsed = new URL(message.url);
+            if (parsed.protocol === "mailto:" || (parsed.protocol === "https:" && !parsed.username && !parsed.password)) {
+              await electronShell.openExternal(message.url);
+              ok = true;
+            }
+          }
+        } catch {
+          ok = false;
+        }
+        if (launched.child.connected) launched.child.send({ type: "desktop:open-external", id: message.id, ok });
+      });
       nativeFiles = attachNativeFileGrants(launched.child, async () => {
         const result = await chooseFiles(false);
         return result.canceled ? null : result.filePaths[0];
@@ -221,7 +237,19 @@ async function start() {
     console.error("Resource failed", new URL(request.url).pathname, error.message);
     return new Response(null, { status: error.code === "media-range-unsatisfiable" ? 416 : 500 });
   }));
-  win = new BrowserWindow({ width: 1060, height: 760, webPreferences: { sandbox: true, contextIsolation: true, preload: path.join(here, "preload.cjs") } });
+  const chrome = process.platform === "darwin"
+    ? { titleBarStyle: "hiddenInset", trafficLightPosition: { x: 14, y: 14 } }
+    : process.platform === "win32"
+      ? { titleBarStyle: "hidden", titleBarOverlay: { color: "#eef0f3", symbolColor: "#1f2328", height: 40 } }
+      : {};
+  win = new BrowserWindow({
+    width: 1060,
+    height: 760,
+    minWidth: 720,
+    minHeight: 540,
+    ...chrome,
+    webPreferences: { sandbox: true, contextIsolation: true, preload: path.join(here, "preload.cjs") },
+  });
   focusWindow = () => {
     if (win.isDestroyed()) return;
     if (win.isMinimized()) win.restore();
@@ -239,6 +267,18 @@ async function start() {
     else if (action === "minimize") win.minimize();
     else if (action === "toggleFullscreen") win.setFullScreen(!win.isFullScreen());
     else if (action === "toggleMaximize") win.isMaximized() ? win.unmaximize() : win.maximize();
+  });
+  ipcMain.on("desktop:theme", (event, theme) => {
+    if (!trusted(event) || process.platform !== "win32" || typeof win.setTitleBarOverlay !== "function") return;
+    if (theme === "dark") {
+      win.setTitleBarOverlay({ color: "#24272c", symbolColor: "#e6edf3", height: 40 });
+    } else if (theme === "light") {
+      win.setTitleBarOverlay({ color: "#eef0f3", symbolColor: "#1f2328", height: 40 });
+    }
+  });
+  ipcMain.on("desktop:print-active", event => {
+    if (!trusted(event)) return;
+    documentCommand("p");
   });
   ipcMain.handle("desktop:fullscreen", e => {
     if (!trusted(e)) throw new Error("Untrusted window request");
@@ -566,13 +606,23 @@ async function start() {
     }
     port.postMessage({ id, method: "saveIntent" });
   }
+  function requestCloseTab() {
+    if (win.isDestroyed()) return;
+    if (shellPage(win.webContents.mainFrame.url)) {
+      win.webContents.send("desktop:close-active-tab");
+      return;
+    }
+    win.close();
+  }
   win.webContents.on("before-input-event", (event, input) => {
     const modifier = process.platform === "darwin" ? input.meta && !input.control : input.control && !input.meta;
     const key = input.key?.toLowerCase();
     if (input.type !== "keyDown" || !modifier || input.shift || input.alt || input.isComposing ||
-        !["p", "s"].includes(key)) return;
+        !["p", "s", "w"].includes(key)) return;
     event.preventDefault();
-    if (!input.isAutoRepeat) documentCommand(key);
+    if (input.isAutoRepeat) return;
+    if (key === "w") requestCloseTab();
+    else documentCommand(key);
   });
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     ...(process.platform === "darwin" ? [{ role: "appMenu" }] : []),
@@ -587,7 +637,8 @@ async function start() {
       } },
       { label: "Save", accelerator: "CmdOrCtrl+S", click: () => documentCommand("s") },
       { label: "Print…", accelerator: "CmdOrCtrl+P", click: () => documentCommand("p") },
-      { role: "close" },
+      { label: "Close Tab", accelerator: "CmdOrCtrl+W", click: () => requestCloseTab() },
+      { label: "Close Window", accelerator: "CmdOrCtrl+Shift+W", role: "close" },
     ] },
     { role: "editMenu" }, { role: "windowMenu" },
   ]));

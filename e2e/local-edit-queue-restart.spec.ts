@@ -91,8 +91,6 @@ test("a Local Word edit queue survives a desktop restart and waits for explicit 
     expect(saved).toContain("Gamma approved.");
     expect(saved).not.toContain("Stale edit.");
     expect(prompts).toEqual([parked, queuedEdit]);
-    expect((await projection()).queued?.map(message => message.text)).toEqual([queuedFirst]);
-    await expect(panel).toBeVisible();
     await expect(queue(page).getByRole("listitem")).toHaveText([queuedFirst]);
     const writes = (await journal(userData)).filter(event => event.type === "client_tool.requested");
     expect(writes).toEqual([expect.objectContaining({

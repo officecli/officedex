@@ -73,6 +73,8 @@ export interface ChatMeta {
    * chat or Local never lends it theirs.
    */
   workspace?: ChatWorkspace;
+  /** Turn ids bookmarked from the conversation timeline rail. */
+  bookmarkedTurnIds?: string[];
 }
 
 export interface ChatWorkspace {
@@ -135,6 +137,15 @@ export function patchChatMeta(meta: LibraryMeta, id: string, patch: ChatMeta): L
 /** Merges into a conversation's remembered place, keeping what the patch does not name. */
 export function patchChatWorkspace(meta: LibraryMeta, id: string, patch: ChatWorkspace): LibraryMeta {
   return patchChatMeta(meta, id, { workspace: { ...meta.chats[id]?.workspace, ...patch } });
+}
+
+/** Toggles a bookmarked turn id on a conversation, dropping the field once empty. */
+export function toggleTurnBookmark(meta: LibraryMeta, id: string, turnId: string): LibraryMeta {
+  const existing = meta.chats[id]?.bookmarkedTurnIds ?? [];
+  const next = existing.includes(turnId)
+    ? existing.filter((entry) => entry !== turnId)
+    : [...existing, turnId];
+  return patchChatMeta(meta, id, { bookmarkedTurnIds: next.length > 0 ? next : undefined });
 }
 
 export function patchProjectMeta(meta: LibraryMeta, id: string, patch: ProjectMeta): LibraryMeta {

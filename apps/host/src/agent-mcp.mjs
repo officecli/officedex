@@ -57,6 +57,7 @@ export function createAgentMcp(servers) {
       e.payload.optionId === approveOption);
     return { entry, accepted, gate: automatic ? undefined : { kind: "mcp_approval", approveOption, question: {
       id: "", text: "Allow this MCP tool call once?", allowFreeform: false,
+      approvalScope: { toolName: entry.name },
       details: [{ label: "Server", value: display(config.name) }, { label: "Connection", value: target },
         { label: "Tool", value: display(entry.name) }, { label: "Arguments", value: args }],
       options: [{ id: approveOption, label: "Allow once" }, { id: "reject", label: "Reject" }],

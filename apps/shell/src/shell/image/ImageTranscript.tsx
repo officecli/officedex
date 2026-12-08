@@ -23,7 +23,13 @@ import "./imageTranscript.css";
  * and one thing the user said, so the four arrive as four result cards under a
  * single bubble; `useImageSeries` does that folding, and this only draws it.
  */
-export function ImageTranscript({ agent }: { agent: ReturnType<typeof useAgentTask> }) {
+export function ImageTranscript({
+  agent,
+  highlightedTurnId,
+}: {
+  agent: ReturnType<typeof useAgentTask>;
+  highlightedTurnId?: string | null;
+}) {
   const { dispatch } = useShell();
   const t = useT();
   const series = useImageSeries(agent.task);
@@ -41,7 +47,10 @@ export function ImageTranscript({ agent }: { agent: ReturnType<typeof useAgentTa
 
       {series.batches.map((batch) => (
         <Fragment key={batch.id}>
-          <div className="shell-task-user">
+          <div
+            className={highlightedTurnId === batch.id ? "shell-task-user dx-timeline-target" : "shell-task-user"}
+            data-turn-id={batch.id}
+          >
             {batch.baseVersion !== null ? (
               <small className="shell-image-based-on">{t("shell.imageWs.basedOn", { version: batch.baseVersion })}</small>
             ) : null}

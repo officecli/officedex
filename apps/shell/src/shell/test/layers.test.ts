@@ -279,22 +279,6 @@ const STACKING_CONTEXTS: StackingContext[] = [
 
   // ---- leaves -------------------------------------------------------------
   {
-    file: "src/shell/styles/product.css",
-    selector: '#dx-workspace .dx-source-title-button[aria-disabled="true"]',
-    property: "opacity",
-    traps: [],
-    localRungs: [],
-    why: LEAF + " — the unavailable source title button",
-  },
-  {
-    file: "src/shell/styles/product.css",
-    selector: ".dx-table-wrap",
-    property: "container-type",
-    traps: [],
-    localRungs: [],
-    why: "The file table measures its own width. Row menus are rendered outside the table in the Shell menu host.",
-  },
-  {
     file: V11,
     selector: 'button:where([data-ui-scope="officedex"], [data-ui-scope="officedex"] *):disabled',
     property: "opacity",
@@ -349,6 +333,22 @@ const STACKING_CONTEXTS: StackingContext[] = [
     traps: [],
     localRungs: [],
     why: LEAF + " — \"Latest update ↓\", centring itself over the composer",
+  },
+  {
+    file: "src/shell/styles/product.css",
+    selector: '#dx-workspace .dx-source-title-button[aria-disabled="true"]',
+    property: "opacity",
+    traps: [],
+    localRungs: [],
+    why: LEAF + " — dimmed disabled title button with no positioned descendants",
+  },
+  {
+    file: "src/shell/styles/product.css",
+    selector: ".dx-table-wrap",
+    property: "container-type",
+    traps: [],
+    localRungs: [],
+    why: LEAF + " — file table container query; menus and popovers portal to #dx-layers",
   },
   { file: ATTENTION, selector: ".dx-od-agent-effects .dx-agent-work-pointer", property: "filter", traps: [], localRungs: [], why: EFFECT },
   { file: ATTENTION, selector: ".dx-od-agent-effects [data-corner=tr] .dx-agent-work-pointer", property: "transform", traps: [], localRungs: [], why: EFFECT },
@@ -814,8 +814,10 @@ describe("the z-index ladder", () => {
   });
 
   it("is not quietly bypassed by a stylesheet that declares no z-index of its own", () => {
-    // The narrow scope above is only safe while no other stylesheet wraps
-    // a registered z-index in an unaccounted stacking context.
+    // The narrow scope above is only safe while no *other* shell stylesheet
+    // wraps one of the registered z-indexes. `app.css` and `product.css` style
+    // ancestors of the workspace's regions and declare neither a z-index nor
+    // an opener; if either grows one, that assumption needs re-checking by hand.
     const files = new Set(zIndexes.map((declaration) => declaration.file));
     const elsewhere = shellCss
       .filter(

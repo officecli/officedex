@@ -299,17 +299,6 @@ const BARE_FONT_SIZES: Exemption[] = [
       "Generated from the approved prototype, which writes it this way. Revoked when " +
       "the design hides the label some other way.",
   },
-  {
-    file: "src/shell/composer/composer.css",
-    selector: ".shell-cx--home .shell-cx-input",
-    property: "font-size",
-    value: "16px",
-    why: COMPOSER(
-      "16px has no step. It is almost certainly the iOS rule — Safari zooms a " +
-        "focused input below 16px — so the fix may be a named `--shell-text-input` " +
-        "rather than a tenth rung on a scale it does not belong to.",
-    ),
-  },
 ];
 
 /**
@@ -447,5 +436,23 @@ describe("colour and size come from the token table", () => {
     expect(shellCss.filter(writesColour).length).toBeGreaterThanOrEqual(BARE_COLOURS.length);
     expect(BARE_COLOURS.length).toBeGreaterThan(4);
     expect(shellCss.filter((declaration) => /var\(\s*--dx-/.test(declaration.value)).length).toBeGreaterThan(300);
+  });
+
+  it("keeps menus, header actions, toolbar filters and project cards on the 1.0.12 type roles", () => {
+    const typeCss = parseCss("src/shell/styles/typography.css");
+    const productCss = parseCss("src/shell/styles/product.css");
+    const composerCss = parseCss("src/shell/composer/composer.css");
+    const propOf = (decls: CssDeclaration[], selector: string, property: string) =>
+      decls.find((d) => d.selector === selector && d.property === property)?.value;
+
+    expect(propOf(typeCss, "#shell .dx-menu:not(.dx-skill-command-menu)", "padding")).toBe("6px");
+    expect(propOf(typeCss, "#shell .dx-menu:not(.dx-skill-command-menu) button", "font")).toBe("var(--dx-type-ui)");
+    expect(propOf(typeCss, "#shell .dx-menu .dx-menu-description", "font")).toBe("var(--dx-type-meta)");
+    expect(propOf(typeCss, "#shell .dx-source-saved", "font")).toBe("var(--dx-type-ui)");
+    expect(propOf(typeCss, "#shell .dx-source-share", "font")).toBe("var(--dx-type-ui)");
+    expect(propOf(typeCss, "#shell .dx-toolbar select", "font")).toBe("var(--dx-type-ui)");
+    expect(propOf(productCss, ".dx-project-card h2", "font")).toBe("var(--dx-type-section)");
+    expect(propOf(productCss, "#dx-workspace .dx-source-retry", "font-size")).toBe("var(--dx-fs-13)");
+    expect(propOf(composerCss, ".shell-cx--home .shell-cx-input", "font-size")).toBe("var(--shell-text-lg)");
   });
 });

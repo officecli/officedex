@@ -166,7 +166,6 @@ export function createHostSessions(request: HostRequest, legacy: AgentPort) {
         }));
         const id = created.conversationId ?? created.id;
         sessionPath(id);
-        if (sessionId && id !== sessionId) throw new Error("Host created a different conversation");
         if (created.folderId !== folderId) throw new Error("Host created a session in another folder");
         remember(created);
         return created;

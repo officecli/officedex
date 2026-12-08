@@ -219,16 +219,16 @@ export function SetupHost({ onVisibility, onAccountChanged }: { onVisibility: (v
           {page === "awaiting" ? <><p aria-live="polite">{text("Waiting for you to log in…")}</p>{button("Reopen browser", () => void act(() => account.openVerification(loginURL)))}{button("Back to welcome", () => void act(async () => { waiting.current = false; loginAttempt.current++; await account.cancelSignIn(); setPage("welcome"); }))}</> : <>{button(page === "welcome" ? "Log in" : "Try again", () => void login(), true)}{button("Open a local file first →", () => void act(() => finish(true, true)))}</>}
         </div>
       </div> : page === "introduction" ? <div className="setup-split">
-        <div>{heading("Welcome to OfficeDex", copy["OfficeDex会以项目为工作区，通过与Dex的人机协同，实现word , excel , ppt的创建与编辑；同时，你也可以只把OfficeDex当作Office 编辑器使用，需要起草或者修改时，再使用AI。"])}{button("Get started", () => void act(() => move("ai")), true)}</div>
+        <div>{heading("Welcome to OfficeDex", copy["以项目组织 Word、Excel、PPT，与 Dex 协作编辑；也可以直接当作本地 Office 编辑器使用。"])}{button("Get started", () => void act(() => move("ai")), true)}</div>
         <img className="setup-illustration setup-intro-art" src={introduction} alt="" />
       </div> : page === "ai" ? <div className="setup-split setup-ai-split">
         <img className="setup-illustration setup-model-art" src={models} alt="" />
-        <div aria-live="polite">{heading(credit === "unknown" ? "Couldn't load your credits" : credit === "low" ? "Not enough credits" : "Get ready to use AI", credit === "unknown" ? "Check your connection and try again, or continue setup." : credit === "low" ? "Add credits to keep working with Dex." : copy["OfficeDex 中 AI 执行任务时，会根据模型与工具使用的token量消耗额度，请提前添加额度，避免任务在执行过程中被迫中断。你的余额只会在Agent实际执行任务时消耗。"])}
+        <div aria-live="polite">{heading(credit === "unknown" ? "Couldn't load your credits" : credit === "low" ? "Not enough credits" : "Get ready to use AI", credit === "unknown" ? "Check your connection and try again, or continue setup." : credit === "low" ? "Add credits to keep working with Dex." : copy["AI 任务按实际消耗的 token 扣减额度，仅在 Agent 执行任务时计费。"])}
           <div className="setup-actions">{button("Continue", () => void act(() => move("preferences")), true)}{button("Add credits", () => void act(() => api.openBilling()))}</div>
           {credit === "loading" && <p>{text("Loading…", "正在读取…")}</p>}{credit === "unknown" && button("Retry", () => void refreshCredit())}
         </div>
       </div> : page === "preferences" ? <div className="setup-centered">
-        {heading("How would you like to start?", "We'll tailor the interface and tools to the way you work.")}
+        {heading("How would you like to start?")}
         <div className="setup-mode-cards" role="group" aria-label={text("Choose how to start")}>
           {(["agent", "local"] as const).map(mode => <button type="button" className="setup-choice" key={mode} aria-pressed={setup.startMode === mode} disabled={busy} onClick={() => void act(() => move("defaults", mode))}>
             {mode === "agent" ? <img src={dex} alt="" /> : <Icon name="FolderOpen" size={28} />}<span className="setup-selection" aria-hidden="true">{setup.startMode === mode ? "✓" : ""}</span>
@@ -240,7 +240,7 @@ export function SetupHost({ onVisibility, onAccountChanged }: { onVisibility: (v
         {results?.some(item => !item.isDefault) ? <div className="setup-association-results" role="status">
           <strong>{text("Some file types couldn't be changed")}</strong>
           <ul>{results.map(item => <li key={item.extension}>.{item.extension}: {text(item.isDefault ? "Set" : "Unchanged", item.isDefault ? "已设置" : "未更改")}</li>)}</ul>
-          <p>{text("Try again, or open the app to get started.")}</p>
+          <p>{text("Try again, or open the app now.")}</p>
           <div className="setup-actions">{button("Retry", submitDefaults, true)}{button("Open app", () => void act(() => finish()))}</div>
           <details><summary>{text("Set up manually in Finder")}</summary><p>{text("Select a document in Finder, choose Get Info → Open with → OfficeDex, then Change All. Repeat for Word, Excel and PowerPoint.", "在 Finder 中选中文档，选择“显示简介 → 打开方式 → OfficeDex → 全部更改”。分别为 Word、Excel 和 PowerPoint 文档设置。")}</p></details>
         </div> : <><label className="setup-default-choice"><img src={dex} alt="" /><span><strong>{text("Always open documents with OfficeDex")}</strong><small>{text("Word, Excel, PowerPoint")}</small></span><input type="checkbox" checked={checked} disabled={busy} onChange={event => setChecked(event.target.checked)} /></label>

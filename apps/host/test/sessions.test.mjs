@@ -94,13 +94,9 @@ test("restored queue entries can be removed or explicitly continued through Host
 
 test("an edited and reordered queue survives a Host restart without replaying the interrupted turn", async t => {
   const { userData, store } = fixture(t);
-  const first = createSessions(userData);
-  const header = { id: "durable", title: "Project draft", folderId: "project" };
-  await assert.rejects(request(first, "POST", "", { ...header, id: "workspace-artifacts" }), { status: 400 });
-  const { status, body } = await request(first, "POST", "", header);
-  assert.equal(status, 201);
-  assert.equal(body.conversationId, header.id);
+  createInStore(store, "durable", "project");
   startTurn(store, "durable", "interrupted", "pptx");
+  const first = createSessions(userData);
   const base = "/durable/queue/messages";
   for (const messageId of ["one", "two", "remove"]) {
     await request(first, "POST", "/durable/turns", { messageId, text: messageId, intent: "queue", approvalMode: "ask" });
@@ -483,6 +479,15 @@ test("rejects malformed input and avoids creating sessions for read or write mis
     await assert.rejects(request(sessions, "GET", `/${id}/projection`), { status: 400 });
   }
   await assert.rejects(request(sessions, "POST", "", { folderId: "local", title: "" }), { status: 400 });
+  for (const id of ["", "../escape", "CON", "workspace-artifacts"]) {
+    await assert.rejects(request(sessions, "POST", "", { id, folderId: "local", title: "Draft" }), { status: 400 });
+  }
+  const custom = await request(sessions, "POST", "", { id: "conv-draft-1", folderId: "local", title: "Draft" });
+  assert.equal(custom.status, 201);
+  assert.equal(custom.body.id, "conv-draft-1");
+  assert.equal(custom.body.conversationId, "conv-draft-1");
+  await assert.rejects(request(sessions, "POST", "", { id: "conv-draft-1", folderId: "local", title: "Duplicate" }), { status: 409 });
+  fs.rmSync(path.join(root, "conv-draft-1"), { recursive: true, force: true });
   await assert.rejects(request(sessions, "GET", "", undefined, { limit: "-1" }), { status: 400 });
   assert.deepEqual(await request(sessions, "GET", "/unknown/projection"), { status: 200, body: null });
   assert.deepEqual(sessions.readEvents("unknown"), []);

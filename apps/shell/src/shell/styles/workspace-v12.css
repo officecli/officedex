@@ -1390,6 +1390,38 @@
   overflow: auto;
 }
 
+.dx-message-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 8px;
+}
+
+.dx-message-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dx-muted);
+  font-size: var(--dx-fs-12);
+  line-height: 16px;
+  cursor: pointer;
+}
+
+.dx-message-action:hover {
+  background: var(--dx-hover);
+  color: var(--dx-text);
+}
+
+.dx-message-action:focus-visible {
+  outline: 2px solid var(--dx-home-tab-focus);
+  outline-offset: 1px;
+}
+
 [data-ui-scope=officedex] .dx-menu [aria-checked=true] {
   background: var(--dx-selected);
   color: var(--dx-text);

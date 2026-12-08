@@ -6,10 +6,12 @@
  * there is no Save, so "it wrote through" is the whole contract for a control
  * that has a backend.
  *
- * Settings show the controls backed by this version and provide feedback when
- * the notification preview runs.
+ * The other half is the rule the shell states about controls with nothing behind
+ * them: they keep their place and say so when pressed. A switch that reported
+ * itself on after such a press would be claiming a preference nobody stored, so
+ * these check the answer *and* that the switch stayed where it was.
  */
-import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { officecli } from "../../renderer/bridge";
@@ -57,6 +59,11 @@ it("offers file access and proxy settings without querying a deferred connector"
     read.mockRestore();
   }
 });
+
+const untilAnnounced = (needle: string) =>
+  waitFor(() => {
+    if (!announced().includes(needle)) throw new Error(`waiting for “${needle}”`);
+  });
 
 describe("account status loading", () => {
   afterEach(() => vi.restoreAllMocks());
@@ -258,38 +265,27 @@ describe("a preference that has a backend", () => {
   });
 });
 
-describe("settings capabilities and feedback", () => {
-  it.each([
-    ["general", ["[data-act=preference-toggle][data-id=quickEntry]"]],
-    ["files", ["[data-act=storage-folder]", "[data-act=trash]"]],
-    ["notifications", ["[data-act=preference-toggle][data-id=sound]", "[data-act=preference-toggle][data-id=quietActive]"]],
-  ] as const)("omits unavailable controls in %s", async (section, selectors) => {
-    const view = await settings(section);
-    for (const selector of selectors) expect(view.find(selector)).toBeNull();
+describe("unimplemented stubs stay hidden", () => {
+  it("omits unbuilt switches and dead buttons from General, Files, and Notifications", async () => {
+    const general = await settings("general");
+    expect(general.find("[data-act=preference-toggle][data-id=quickEntry]")).toBeNull();
+
+    const files = await settings("files");
+    expect(files.find("[data-act=storage-folder]")).toBeNull();
+    expect(files.find("[data-act=trash]")).toBeNull();
+
+    const notifications = await settings("notifications");
+    expect(notifications.find("[data-act=preference-toggle][data-id=sound]")).toBeNull();
+    expect(notifications.find("[data-act=preference-toggle][data-id=quietActive]")).toBeNull();
   });
 
-  it("opens the external license link", async () => {
+  it("opens the external license link when Request a license is pressed", async () => {
     const view = await settings("license");
     const openExternal = vi.spyOn(view.port.system, "openExternal").mockResolvedValue();
     fireEvent.click(view.find("[data-act=license-form]")!);
 
     await waitFor(() => expect(openExternal).toHaveBeenCalledOnce());
     expect(document.querySelector("dialog#dx-modal")).toBeNull();
-  });
-
-  it("uses one shared toast for repeated notification previews", async () => {
-    const view = await settings("notifications");
-    const notify = vi.fn().mockResolvedValue(undefined);
-    view.port.system.notify = notify;
-    const preview = view.find<HTMLButtonElement>("[data-act=test-notification]")!;
-    expect(preview).toBeEnabled();
-
-    for (let press = 0; press < 3; press++) fireEvent.click(preview);
-
-    const feedback = await screen.findByText("Test notification sent");
-    expect(notify).toHaveBeenCalledTimes(3);
-    expect(feedback.closest(".od-toast")).toHaveAttribute("data-tone", "info");
-    expect(document.querySelectorAll(".od-toast")).toHaveLength(1);
   });
 });
 

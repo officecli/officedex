@@ -21,6 +21,5 @@
     "types": ["vite/client"],
     "noEmit": true,
     "jsx": "react-jsx"
-  },
-  "include": ["src"]
+  }
 }

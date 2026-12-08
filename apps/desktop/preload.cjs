@@ -49,6 +49,9 @@ if (process.isMainFrame && location.origin === origin) {
       fullscreen: () => ipcRenderer.invoke("desktop:fullscreen"),
       onFullscreenChange: listener => subscribe("desktop:fullscreen-changed", listener),
       onSaveRequested: listener => subscribe("desktop:save-active", listener),
+      onCloseTabRequested: listener => subscribe("desktop:close-active-tab", listener),
+      setTheme: theme => ipcRenderer.send("desktop:theme", theme),
+      printActive: () => ipcRenderer.send("desktop:print-active"),
     },
     droppedPath: file => {
       try {

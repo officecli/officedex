@@ -101,8 +101,108 @@ function mode(value: unknown, command: string): Mode {
   throw malformed(command);
 }
 
+function safeTextInteger(raw: string, command: string): number {
+  const value = Number(raw);
+  if (!Number.isSafeInteger(value)) throw malformed(command);
+  return value;
+}
+
+function decodeWhoamiText(stdout: string): HostedIdentity {
+  const lines = stdout.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  const modeLine = lines.find(line => /^Mode:\s*/i.test(line));
+  if (!modeLine) throw malformed("whoami");
+  const rawMode = modeLine.replace(/^Mode:\s*/i, "").trim();
+  if (/^logged in\s*\(unverified\b/i.test(rawMode)) {
+    throw new Error("OfficeCLI could not verify the saved session. Check your connection and retry.");
+  }
+  if (/^api key$/i.test(rawMode)) return { mode: "api_key" };
+  if (/^(?:anonymous\b|logged out\b)/i.test(rawMode)) return { mode: "anonymous" };
+  if (/^logged in$/i.test(rawMode)) {
+    const field = (prefix: RegExp) => lines.find(line => prefix.test(line))?.replace(prefix, "").trim() || undefined;
+    const userId = field(/^User ID:\s*/i);
+    if (!userId) {
+      throw new Error("OfficeCLI could not verify the saved session. Check your connection and retry.");
+    }
+    const email = field(/^Email:\s*/i);
+    const expiresAt = field(/^Expires at:\s*/i);
+    return { mode: "logged_in", userId, ...(email && { email }), ...(expiresAt && { expiresAt }) };
+  }
+  throw malformed("whoami");
+}
+
+function decodeStatusText(stdout: string): HostedCreditStatus {
+  const command = "auth status";
+  const lines = stdout.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  const field = (prefix: RegExp) => lines.find(line => prefix.test(line))?.replace(prefix, "").trim();
+  const accessMode = field(/^Current access mode:\s*/i);
+  if (accessMode === undefined) throw malformed(command);
+  const planName = field(/^Current plan:\s*/i) ?? "";
+  const paidEntitlement = field(/^Paid entitlement:\s*/i)?.toLowerCase() === "true";
+  const sessionConfigured = field(/^Account session configured:\s*/i)?.toLowerCase() === "true";
+  const apiKeyConfigured = field(/^API key configured:\s*/i)?.toLowerCase() === "true";
+
+  let hostedCreditBalance: number | null = null;
+  const hostedLine = field(/^Account hosted credits:\s*/i);
+  if (hostedLine !== undefined) {
+    const match = hostedLine.match(/^(?:balance\s+)?(-?\d+)\b/i);
+    if (!match) throw malformed(command);
+    hostedCreditBalance = safeTextInteger(match[1], command);
+  }
+
+  let anonymousCreditAvailable: number | null = null;
+  let anonymousCreditReserved: number | null = null;
+  let anonymousCreditBalance: number | null = null;
+  const anonLine = field(/^Anonymous credit balance(?:\s*\([^)]*\))?:\s*/i);
+  if (anonLine !== undefined) {
+    const match = anonLine.match(/^(-?\d+)\s+available\s*\/\s*(-?\d+)\s+reserved\s*\/\s*(-?\d+)\s+total\b/i);
+    if (!match) throw malformed(command);
+    anonymousCreditAvailable = safeTextInteger(match[1], command);
+    anonymousCreditReserved = safeTextInteger(match[2], command);
+    anonymousCreditBalance = safeTextInteger(match[3], command);
+  }
+
+  let rewardRemaining = 0;
+  const rewardLine = field(/^Reward quota remaining:\s*/i);
+  if (rewardLine !== undefined) {
+    const match = rewardLine.match(/^(-?\d+)\b/);
+    if (!match) throw malformed(command);
+    rewardRemaining = safeTextInteger(match[1], command);
+  }
+
+  let paidKeyPrefix = "";
+  let paidKeyTotal = 0;
+  let paidKeyUsed = 0;
+  let paidKeyRemaining = 0;
+  const paidLine = lines.find(line => /^Paid quota on current key\s*\(/i.test(line));
+  if (paidLine) {
+    const match = paidLine.match(/^Paid quota on current key\s*\(([^)]+)\):\s*(\d+)\s+total\s*\/\s*(\d+)\s+used\s*\/\s*(\d+)\s+remaining\b/i);
+    if (!match) throw malformed(command);
+    paidKeyPrefix = match[1].trim();
+    paidKeyTotal = safeTextInteger(match[2], command);
+    paidKeyUsed = safeTextInteger(match[3], command);
+    paidKeyRemaining = safeTextInteger(match[4], command);
+  }
+
+  return {
+    mode: apiKeyConfigured ? "api_key" : sessionConfigured ? "logged_in" : "anonymous",
+    accessMode,
+    planName,
+    paidEntitlement,
+    hostedCreditBalance,
+    anonymousCreditAvailable,
+    anonymousCreditReserved,
+    anonymousCreditBalance,
+    rewardRemaining,
+    paidKeyPrefix,
+    paidKeyTotal,
+    paidKeyUsed,
+    paidKeyRemaining,
+  };
+}
+
 function decodeStatus(stdout: string): HostedCreditStatus {
   const command = "auth status";
+  if (!stdout.trimStart().startsWith("{")) return decodeStatusText(stdout);
   const value = parse(stdout, command);
   const anonymous = value.anonymous_credit == null ? {} : report(value.anonymous_credit, command);
   const paid = value.paid_key == null ? {} : report(value.paid_key, command);
@@ -179,6 +279,7 @@ export function createHostedAccount(run: OfficeCliRunner, {
     if (result.code !== 0) {
       throw new Error(`OfficeCLI account status is unavailable (whoami exited ${result.code}). Check your connection and retry.`);
     }
+    if (!result.stdout.trimStart().startsWith("{")) return decodeWhoamiText(result.stdout);
     const value = parse(result.stdout, "whoami");
     const reportedMode = mode(value.mode, "whoami");
     if (reportedMode === "anonymous" || reportedMode === "api_key") return { mode: reportedMode };

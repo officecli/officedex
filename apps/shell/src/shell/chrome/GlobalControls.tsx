@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { useT } from "@officedex/ui-shared/i18n";
-import { hasOverlayWindowChrome } from "../../renderer/windowChrome";
+import { hasOverlayWindowChrome, hasWindowsOverlayChrome } from "../../renderer/windowChrome";
 import { DexFace } from "../dex/DexFace";
 import { Icon } from "../kit/Icon";
 import { usePort } from "../port/PortContext";
@@ -56,6 +56,7 @@ export function GlobalControls({
           className={atHome ? "dx-home-tab dx-selected" : "dx-home-tab"}
           aria-label={t("dx.home.tabAria")}
           aria-current={atHome ? "page" : "false"}
+          title={t("dx.home.tab")}
           data-tooltip={t("dx.home.tab")}
           data-act="home"
           onClick={() => dispatch({ type: "go", page: "home" })}
@@ -83,8 +84,12 @@ function TrafficLights() {
   const [fullscreen, setFullscreen] = useState(() => port.window.isFullscreen());
   useEffect(() => port.window.onFullscreenChange(setFullscreen), [port]);
 
+  if (hasWindowsOverlayChrome()) {
+    return null;
+  }
+
   if (hasOverlayWindowChrome()) {
-    return <span className="dx-traffic-reserve" data-system-drawn="true" aria-hidden="true" />;
+    return fullscreen ? null : <span className="dx-traffic-reserve" data-system-drawn="true" aria-hidden="true" />;
   }
 
   return (
