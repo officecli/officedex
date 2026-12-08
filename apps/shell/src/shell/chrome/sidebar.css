@@ -103,6 +103,7 @@
 .dx-conversation-search .dx-conversation-search-input {
   margin-bottom: 8px;
   width: 100%;
+  max-width: none;
 }
 
 .dx-conversation-search-input input {
