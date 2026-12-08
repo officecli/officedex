@@ -1,14 +1,12 @@
 .shell-usage-notice {
   position: fixed;
   right: 20px;
-  /* Clear of Dex, which sits in this corner of a document (42px, 48px up): a
-     notice over it would take its clicks until the notice was dismissed. */
-  bottom: 106px;
+  bottom: 20px;
   /* A floating panel, so it sorts with the workspace's: over Dex and the
      conversation, under any menu, tip or dialog opened while it is showing. */
   z-index: var(--dx-z-flyout);
-  width: 320px;
-  padding: 16px;
+  width: min(320px, calc(100vw - 32px));
+  padding: 14px 16px;
   border: 1px solid var(--shell-line);
   border-radius: var(--shell-radius-card);
   background: var(--shell-paper);
@@ -34,5 +32,9 @@
   display: flex;
   justify-content: flex-end;
   gap: 8px;
-  margin-top: 14px;
+  margin-top: 12px;
+}
+
+.shell-usage-notice-actions button {
+  font: var(--dx-type-ui);
 }
