@@ -908,7 +908,9 @@
 
   #dx-workspace .dx-page-inner--settings .dx-settings-nav {
     flex-direction: row;
-    overflow-x: auto;
+    flex-wrap: wrap;
+    overflow-x: visible;
+    gap: 4px;
     margin-left: 0;
   }
 
