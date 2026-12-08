@@ -27,6 +27,7 @@
   flex: 1;
   width: auto;
   min-width: 0;
+  justify-content: flex-start;
   padding-inline: 12px;
   text-align: start;
   color: inherit;
