@@ -575,6 +575,19 @@
   --dx-card-preview: var(--dx-dark-chrome);
   --dx-card-hover-line: var(--dx-control);
   --dx-canvas-veil: #191e23ed;
+
+  /* Pre-r10 & shared shell surfaces that otherwise stay light under dark text. */
+  --shell-canvas: var(--dx-canvas);
+  --shell-sunken: var(--dx-dark-chrome);
+  --shell-line-soft: var(--dx-line);
+  --shell-ink-inverse: var(--dx-dark-on-primary);
+  --shell-menu-line: var(--dx-line);
+  --shell-menu-ink: var(--dx-text);
+  --shell-menu-hover: var(--dx-hover);
+  --shell-tab-ink: var(--dx-text);
+  --shell-action-ink: var(--dx-muted);
+  --shell-bubble-fill: var(--dx-hover);
+  --shell-reply-ink: var(--dx-muted);
 }
 
 @media (prefers-reduced-motion: reduce) {

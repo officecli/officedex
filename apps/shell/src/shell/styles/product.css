@@ -1739,3 +1739,12 @@
 .dx-sort-col-btn:hover {
   color: var(--dx-text);
 }
+
+/* Clear ON/OFF contrast on Settings toggle switches in both themes. */
+#dx-workspace .dx-switch[aria-checked="false"] {
+  background: var(--dx-line);
+}
+
+#dx-workspace .dx-switch[aria-checked="true"] {
+  background: var(--dx-blue);
+}
