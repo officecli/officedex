@@ -6,16 +6,17 @@ export interface RadioGroupCompatProps extends Omit<HTMLAttributes<HTMLDivElemen
   readonly value?: string;
   readonly defaultValue?: string;
   readonly options: readonly RadioOption[];
+  readonly disabled?: boolean;
   readonly optionType?: "button";
   readonly onChange?: (event: { target: { value: string } }) => void;
 }
 
-function GroupRoot({ value, defaultValue, options, optionType: _optionType, onChange, className, ...props }: RadioGroupCompatProps) {
+function GroupRoot({ value, defaultValue, options, disabled, optionType: _optionType, onChange, className, ...props }: RadioGroupCompatProps) {
   const generatedId = useId();
   const [uncontrolledValue, setUncontrolledValue] = useState(defaultValue);
   const current = value ?? uncontrolledValue;
   return (
-    <div {...props} className={["od-radio-group", className].filter(Boolean).join(" ")} role="radiogroup">
+    <div {...props} aria-disabled={disabled || undefined} className={["od-radio-group", className].filter(Boolean).join(" ")} role="radiogroup">
       {options.map((option, index) => {
         const optionId = `${generatedId}-${index}`;
         const selected = current === option.value;
@@ -23,7 +24,7 @@ function GroupRoot({ value, defaultValue, options, optionType: _optionType, onCh
           <label className="od-radio-group__item" data-selected={selected ? "true" : "false"} htmlFor={optionId} key={option.value}>
             <input
               checked={selected}
-              disabled={option.disabled}
+              disabled={disabled || option.disabled}
               id={optionId}
               name={generatedId}
               type="radio"

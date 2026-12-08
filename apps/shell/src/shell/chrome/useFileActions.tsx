@@ -225,10 +225,35 @@ export function useFileActions() {
     [activeFile, canvas, dispatch, port, reload, writeDocument, t],
   );
 
-  /**
-   * Share — OD-UI-1.2 §09. A local file is shared as a copy: its path is not a
-   * link anyone else can open, and nothing is uploaded to make one.
-   */
+  const saveCopy = useCallback(
+    async (file: FileMeta) => {
+      if ((file.type === "doc" || (file.type !== "image" && canvas?.closeView)) && canvas?.saveCopy && (file.dirty || file.failure?.kind === "save")) {
+        if (activeFile?.id !== file.id) {
+          dispatch({ type: "activate-file", fileId: file.id });
+          notice(t("shell.tabs.dirtyActivated"));
+          return;
+        }
+        await attempt(async () => {
+          const result = await canvas.saveCopy!(file.id);
+          if (!result) return;
+          const copy = await port.files.openDropped(result.filePath);
+          await reload();
+          if (copy) notice(t("dx.file.copySaved", { name: copy.name }));
+        });
+        return;
+      }
+      // Write any edits before copying the bytes from disk.
+      if (file.dirty && !(await save(file))) {
+        if (activeFile?.id !== file.id) notice(t("shell.tabs.dirtyActivated"));
+        return;
+      }
+      const copy = await library.duplicateFile(file.id);
+      if (copy) notice(t("dx.file.copySaved", { name: copy.name }));
+    },
+    [activeFile, canvas, dispatch, library, port, reload, save, t],
+  );
+
+  /** Share a local file as a copy without uploading it. */
   const share = useCallback(
     (file: FileMeta) => {
       const aboutLinks = () =>
@@ -257,9 +282,8 @@ export function useFileActions() {
                 data-act="export"
                 data-id={file.id}
                 onClick={() => {
-                  // A dialog is drawn over everything in the page, a notice included.
                   closeModal();
-                  notBuiltYet("file.export", t("dx.notBuilt.export"));
+                  void saveCopy(file);
                 }}
               >
                 {t("dx.share.export")}
@@ -272,7 +296,7 @@ export function useFileActions() {
         ),
       });
     },
-    [t],
+    [saveCopy, t],
   );
 
   const rename = useCallback(
@@ -369,6 +393,7 @@ export function useFileActions() {
       if (targets.length === 0) return;
       openConfirmDialog({
         title: t("dx.file.trashTitle"),
+        danger: true,
         body: (
           <>
             <p>{t("dx.file.trashNames", { names: targets.map((file) => file.name).join(", ") })}</p>
@@ -421,35 +446,7 @@ export function useFileActions() {
         }) },
         {
           label: t("dx.menu.saveCopy"),
-          onSelect: () =>
-            void (async () => {
-              if ((file.type === "doc" || (file.type !== "image" && canvas?.closeView)) && canvas?.saveCopy && (file.dirty || file.failure?.kind === "save")) {
-                if (activeFile?.id !== file.id) {
-                  dispatch({ type: "activate-file", fileId: file.id });
-                  notice(t("shell.tabs.dirtyActivated"));
-                  return;
-                }
-                await attempt(async () => {
-                  const result = await canvas.saveCopy!(file.id);
-                  if (!result) return;
-                  const copy = await port.files.openDropped(result.filePath);
-                  await reload();
-                  if (copy) notice(t("dx.file.copySaved", { name: copy.name }));
-                });
-                return;
-              }
-              // The copy is made from the bytes on disk. An editor still
-              // holding edits writes them first, or the copy is the file as
-              // it was opened — and is announced as a copy of what is on
-              // screen. A save that fails, or a document whose editor is not
-              // the one mounted, makes no copy at all.
-              if (file.dirty && !(await save(file))) {
-                if (activeFile?.id !== file.id) notice(t("shell.tabs.dirtyActivated"));
-                return;
-              }
-              const copy = await library.duplicateFile(file.id);
-              if (copy) notice(t("dx.file.copySaved", { name: copy.name }));
-            })(),
+          onSelect: () => void saveCopy(file),
         },
         { label: t("dx.menu.export"), ...unavailable("file.export", "dx.notBuilt.export") },
         { label: t("dx.menu.print"), ...unavailable("file.print", "dx.notBuilt.print") },
@@ -477,7 +474,7 @@ export function useFileActions() {
       ];
       openMenu(anchor, items);
     },
-    [t, state.chat, library, details, rename, share, removeFromAssets, trash, save, activeFile, port, reload, canvas, dispatch],
+    [t, state.chat, library, details, rename, share, saveCopy, removeFromAssets, trash, save, activeFile, port, reload, canvas, dispatch],
   );
 
   const statusOf = useCallback(

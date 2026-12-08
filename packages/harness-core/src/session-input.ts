@@ -15,10 +15,13 @@ export function submitSessionInput(store: SessionStore, sessionId: string, input
   if (events[0]?.type !== "session.created") throw new Error("Unknown session");
   const duplicate = events.find(event =>
     (event.type === "user.message" && event.payload.messageId === input.messageId) ||
+    (event.type === "turn.intervene" && event.payload.messageId === input.messageId) ||
     (event.type === "gate.resolved" && event.payload.replyId === input.messageId));
+  if (duplicate?.type === "turn.intervene") throw new Error("Message ID already used for different input");
   if (duplicate?.type === "user.message") {
     const original = duplicate.payload;
-    const same = !input.gateId && !input.optionId && !input.outline && original.text === input.text && original.approvalMode === input.approvalMode &&
+    const same = !input.gateId && !input.optionId && !input.outline && original.text === input.text &&
+      original.intent === input.intent && original.approvalMode === input.approvalMode &&
       JSON.stringify(original.mentions ?? []) === JSON.stringify(input.mentions ?? []) &&
       JSON.stringify((original.attachments ?? []).map(a => [a.fileId, a.name, a.mimeType])) ===
         JSON.stringify((input.attachments ?? []).map(a => [a.fileId, a.name, a.mimeType])) &&
@@ -29,12 +32,12 @@ export function submitSessionInput(store: SessionStore, sessionId: string, input
   }
   if (duplicate?.type === "gate.resolved") {
     const answer = input.outline ? outlineAnswer(input.outline) : input.optionId ? "" : input.text.trim();
-    if ((input.gateId && input.gateId !== duplicate.payload.gateId) || input.optionId !== duplicate.payload.optionId ||
+    if (input.intent || (input.gateId && input.gateId !== duplicate.payload.gateId) || input.optionId !== duplicate.payload.optionId ||
         answer !== duplicate.payload.answer) throw new Error("Message ID already used for a different gate reply");
     return { kind: "accepted" as const, seq: duplicate.seq };
   }
   const { gates } = projectQueue(events);
-  const pending = [...gates.values()];
+  const pending = input.intent === "queue" ? [] : [...gates.values()];
   const gate = input.gateId ? pending.find(item => item.gateId === input.gateId) : pending.length === 1 ? pending[0] : undefined;
   if (!gate && (input.gateId || input.optionId || input.outline)) throw new Error("No matching open gate");
   if (pending.length > 1 && !gate) return { kind: "choose-gate" as const };
@@ -51,9 +54,35 @@ export function submitSessionInput(store: SessionStore, sessionId: string, input
     } }, events.length);
     return { kind: "accepted" as const, seq: resolved.seq };
   }
-  const { messageId, text, mentions, attachments, reference, approvalMode } = input;
-  const recorded = store.append(sessionId, { type: "user.message", payload: { messageId, text, mentions, attachments, reference, approvalMode } }, events.length);
+  const { messageId, text, mentions, attachments, reference, approvalMode, intent } = input;
+  const recorded = store.append(sessionId, { type: "user.message", payload: { messageId, text, mentions, attachments, reference, approvalMode, intent } }, events.length);
   return { kind: "accepted" as const, seq: recorded.seq };
+}
+
+type QueueMutation = { messageId: string; operationId: string } & ({ text: string } | { beforeId: string | null });
+
+export function mutateQueue(store: SessionStore, sessionId: string, change: QueueMutation) {
+  const events = store.read(sessionId);
+  const previous = events.find(event => (event.type === "queue.edited" || event.type === "queue.moved") &&
+    event.payload.operationId === change.operationId);
+  const type = "text" in change ? "queue.edited" : "queue.moved";
+  if (previous) {
+    if (previous.type !== type || previous.payload.messageId !== change.messageId ||
+      (previous.type === "queue.edited" ? !("text" in change) || previous.payload.text !== change.text
+        : !("beforeId" in change) || previous.payload.beforeId !== change.beforeId)) {
+      throw new Error("Queue operation ID already used");
+    }
+    return previous;
+  }
+  const pending = projectQueue(events).pending;
+  if (!pending.some(item => item.messageId === change.messageId)) throw new Error("Message is no longer queued");
+  if ("beforeId" in change && change.beforeId !== null &&
+    (change.beforeId === change.messageId || !pending.some(item => item.messageId === change.beforeId))) {
+    throw new Error("Queue position changed");
+  }
+  return "text" in change
+    ? store.append(sessionId, { type: "queue.edited", payload: change }, events.length)
+    : store.append(sessionId, { type: "queue.moved", payload: change }, events.length);
 }
 
 export function removeQueuedMessage(store: SessionStore, sessionId: string, messageId: string) {

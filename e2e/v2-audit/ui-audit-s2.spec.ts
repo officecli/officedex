@@ -41,9 +41,10 @@ test("settings opens in the main column from a narrow sidebar", async ({ page })
   await expect(page.locator("#dx-content .dx-settings-layout")).toBeVisible();
   await expect(menu(page)).toHaveCount(0);
 });
-test("the new document picker fits beside its sidebar trigger", async ({ page }) => {
+test("the new document picker fits beside its Local trigger", async ({ page }) => {
   await open(page, "C1", session);
-  await page.locator('#dx-sidebar [data-act="new-file"]').click();
+  await page.locator('#dx-sidebar [data-act="local"]').click();
+  await page.locator('.dx-local-page [data-act="new-file"]').click();
   await expectNoClip(page, ".dx-new-popover");
   await expect(dialog(page).locator('[data-act="create-local"]')).toHaveCount(4);
 });
@@ -95,11 +96,12 @@ test("Escape cancels folder rename without altering the title", async ({ page })
 test("a save notice and file menu leave the active document accessible", async ({ page }) => {
   await open(page, "C9", session);
   await page.locator('[data-act="save"]:visible').click();
-  await expect(page.locator("#dx-notice")).toContainText(/\S/);
+  const saved = page.locator(".od-toast-slot:not([data-exiting]) .od-toast").filter({ hasText: "Saved" });
+  await expect(saved).toBeVisible();
   await page.locator('.dx-source-header-actions [data-act="file-menu"]').click();
-  const preview = menu(page).getByRole("menuitem", { name: /preview/i });
-  await expect(preview).toBeDisabled();
-  await expect(preview).toHaveAttribute("title", /preview/i);
+  await menu(page).getByRole("menuitem", { name: "Details", exact: true }).click();
+  await expect(dialog(page).filter({ hasText: "Details" })).toBeVisible();
+  await expect(saved).toBeVisible();
   await expect(page.getByRole("tab", { selected: true })).toBeVisible();
 });
 test("the default Dex panel leaves the tab strip available", async ({ page }) => {
@@ -151,9 +153,26 @@ test("the rename modal receives focus and dismisses from its close control", asy
 test("a saved-file notice leaves the active tab available for keyboard navigation", async ({ page }) => {
   await open(page, "C9", session);
   await page.locator('[data-act="save"]:visible').click();
-  const notice = page.locator("#dx-notice");
-  await expect(notice).toHaveClass(/dx-visible/);
+  await expect(page.locator(".od-toast").filter({ hasText: "Saved" })).toBeVisible();
   const tab = page.getByRole("tab", { selected: true });
   await tab.press("ArrowRight");
   await expect(page.getByRole("tab").nth(1)).toBeFocused();
+});
+
+test("archive toast opens on the right in a dark palette and can restore a project", async ({ page }) => {
+  await open(page, "C1", session);
+  const project = page.locator('#dx-sidebar [data-act="toggle-project"][data-id="folder-launch"]');
+  await expect(project).toBeVisible();
+  await projectMenu(page).click();
+  await menu(page).getByRole("menuitem", { name: "Archive", exact: true }).click();
+  await expect(project).toHaveCount(0);
+
+  const notification = page.getByRole("status").filter({ hasText: "Project archived" });
+  await expect(notification).toHaveCSS("background-color", "rgb(37, 42, 48)");
+  await expect(notification).toHaveCSS("color", "rgb(255, 255, 255)");
+  await expect(page.locator(".od-toast-host")).toHaveCSS("right", "16px");
+  await expectNoClip(page, ".od-toast");
+  await notification.getByRole("button", { name: "Undo" }).click();
+  await expect(project).toBeVisible();
+  await expect(notification).toHaveCount(0);
 });

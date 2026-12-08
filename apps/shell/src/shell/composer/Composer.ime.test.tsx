@@ -88,6 +88,26 @@ describe("composer with an IME", () => {
     expect(sent).toEqual(["hello"]);
   });
 
+  it("recalls the last message with Up only when the input is empty and the IME is inactive", async () => {
+    const { shell, sent } = await chatWithSpy();
+    const input = () => shell.view.getByLabelText("Message OfficeDex") as HTMLTextAreaElement;
+    await act(async () => {
+      fireEvent.change(input(), { target: { value: "Review the meeting notes" } });
+      fireEvent.keyDown(input(), { key: "Enter" });
+    });
+    await act(async () => {
+      fireEvent.compositionStart(input());
+      fireEvent.keyDown(input(), { key: "ArrowUp", isComposing: true, keyCode: 229 });
+    });
+    expect(input().value).toBe("");
+    await act(async () => {
+      fireEvent.compositionEnd(input());
+      fireEvent.keyDown(input(), { key: "ArrowUp" });
+    });
+    expect(input().value).toBe("Review the meeting notes");
+    expect(sent).toEqual(["Review the meeting notes"]);
+  });
+
   it("does not pick a mention while the IME owns Enter", async () => {
     const { shell, input } = await chatWithSpy();
     const list = () => shell.view.getByRole("listbox", { name: "Files to add to this message" });

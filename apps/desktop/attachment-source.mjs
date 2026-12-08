@@ -83,12 +83,16 @@ export function attachmentSourceGuard(docs, getPort, opening) {
   return {
     attach,
     isLocked: (fileId, file) => Boolean(lockFor(fileId, file)),
+    async waitForRefresh(fileId, file) {
+      const entry = lockFor(fileId, file);
+      if (entry?.refreshing || entry?.releasing) await entry.released.promise;
+    },
     async refreshWhenClean(fileId, file, action) {
       await lockFor(fileId, file)?.released.promise;
       const entry = reserve(randomUUID(), fileId, file, true);
       if (!entry) return;
       try {
-        if (await inspect(entry) === "clean") await action();
+        if (await inspect(entry) === "clean") return await action();
       } finally {
         await release(entry);
       }

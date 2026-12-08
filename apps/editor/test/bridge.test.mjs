@@ -9,6 +9,10 @@ test("only a standalone Sheet calculation cache update leaves the save indicator
   assert.equal(sheetCalculationMetadata(cache.replace('] 0 1[', ']17@13@De:3@4#9@7# 0 1 2["$2ev","$2ef","$2et"] 0 1[')), true);
   assert.equal(sheetCalculationMetadata(cache + '["P:cell edit"]'), false);
   assert.equal(sheetCalculationMetadata(cache.replace("$2ev", "$2ex")), false);
+  const recalculated = '3u:3s@3m@T0$3g:3@1#1y@1u@Ds:3@1#9@1# 0 1 23@1#9@1# 1 2 3["$2ev*12","$2et","$2ef","$2ev*32"]1a@16@De:3@1#9@1# 0 1 2["$2ev*13","$2et","$2ef"] 0["G:KT6rr"]';
+  assert.equal(sheetCalculationMetadata(recalculated), true);
+  assert.equal(sheetCalculationMetadata(recalculated.replace('"$2ev*32"', '"P:changed cell"')), false);
+  assert.equal(sheetCalculationMetadata(recalculated.replace('"$2ev*32"', '"$8eformula"')), false);
 });
 
 test("uploads from a remounted sheet accept foreign buffers and isolate subviews", () => {

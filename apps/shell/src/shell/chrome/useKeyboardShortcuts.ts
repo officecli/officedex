@@ -5,6 +5,7 @@ import { useLibraryActions } from "../nav/useLibraryActions";
 import { useShell } from "../state/ShellContext";
 import { useFileActions } from "./useFileActions";
 import { usePort } from "../port/PortContext";
+import { modalIsOpen } from "../kit/layers";
 
 /**
  * Application shortcuts — OD-UI-1.2 §13.
@@ -17,7 +18,15 @@ import { usePort } from "../port/PortContext";
  * Shortcuts that belong to an editor — and ⌘F, which searches whatever has
  * focus — are left to whatever has focus.
  */
-export function useKeyboardShortcuts({ onNew, enabled = true }: { onNew: () => void; enabled?: boolean }) {
+export function useKeyboardShortcuts({
+  onNew,
+  onSearch,
+  enabled = true,
+}: {
+  onNew: () => void;
+  onSearch?: () => void;
+  enabled?: boolean;
+}) {
   const library = useLibraryActions();
   const { dispatch, activeFile } = useShell();
   const { save } = useFileActions();
@@ -31,7 +40,11 @@ export function useKeyboardShortcuts({ onNew, enabled = true }: { onNew: () => v
       // The embedded editor may already prevent Cmd+S while flushing its
       // session. That is not a disk save: the shell must still export it.
       if (event.defaultPrevented && !(key === "s" && !event.shiftKey && activeFile)) return;
-      if (key === "o") {
+      if (modalIsOpen()) return;
+      if (key === "k" && !event.shiftKey && onSearch) {
+        event.preventDefault();
+        onSearch();
+      } else if (key === "o") {
         event.preventDefault();
         void library.openFromDisk();
       } else if (key === "n" && !event.shiftKey) {
@@ -55,5 +68,5 @@ export function useKeyboardShortcuts({ onNew, enabled = true }: { onNew: () => v
       if (activeFile) void save(activeFile, { quiet: true });
     });
     return () => { removeKeys(); removeSave?.(); };
-  }, [windowPort, library, dispatch, activeFile, save, onNew, enabled]);
+  }, [windowPort, library, dispatch, activeFile, save, onNew, onSearch, enabled]);
 }

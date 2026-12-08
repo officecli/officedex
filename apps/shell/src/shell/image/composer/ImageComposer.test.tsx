@@ -55,11 +55,14 @@ describe("the way into the image creator", () => {
     expect(shell.state().chat).toBeNull();
   });
 
-  it("is New → AI image", async () => {
+  it("opens AI image from Local's New file picker", async () => {
     const shell = await renderShell({ fastAgent: true });
 
     await act(async () => {
-      fireEvent.click(shell.view.getByRole("button", { name: "New" }));
+      fireEvent.click(shell.view.container.querySelector('#dx-sidebar [data-act="local"]')!);
+    });
+    await act(async () => {
+      fireEvent.click(shell.view.getByRole("button", { name: "New file", exact: true }));
     });
     await act(async () => {
       fireEvent.click(

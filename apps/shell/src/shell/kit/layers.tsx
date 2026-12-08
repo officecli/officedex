@@ -1,11 +1,10 @@
 /**
- * The workspace's temporary layers: menus, dialogs and the notice.
+ * The workspace's temporary layers: menus, popovers and dialogs.
  *
  * OD-UI-1.2 §05 orders them content → sticky tools → Dex and floating panels →
  * menus and tips → modal, and §08 says a dialog is never stacked on another.
- * So there is one menu, one dialog and one notice at a time, each a slot rather
- * than a component a caller mounts: opening a second replaces the first, which
- * is also how the prototype behaves (`A.menu`, `A.modal`, `A.toast`).
+ * Opening another layer of the same kind replaces the first. Notifications
+ * use the shared toast host.
  *
  * The slots are module state rendered by `<Layers />`, which lives inside the
  * provider stack — so a dialog's body can use the port and the shell state —
@@ -23,10 +22,12 @@ import {
   useRef,
   useSyncExternalStore,
   type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from "react";
 
 import { useT } from "@officedex/ui-shared/i18n";
+import { toast, type ToastOptions } from "@officedex/ui-shared/ui";
 import { Icon } from "./Icon";
 
 /* -------------------------------------------------------------------- store */
@@ -66,7 +67,7 @@ interface MenuRequest {
 
 export interface ModalRequest {
   title: string;
-  /** `wide` is 920px; anything else is a dialog-specific width from the stylesheet. */
+  /** `wide` is reserved for content comparisons. */
   className?: string;
   /** `close` dismisses the dialog and returns focus to whatever opened it. */
   render: (close: () => void) => ReactNode;
@@ -75,16 +76,30 @@ export interface ModalRequest {
   onClose?: () => void;
 }
 
-interface LayerState {
-  menu: MenuRequest | null;
-  modal: (ModalRequest & { returnFocus: Element | null }) | null;
-  notice: { text: string; id: number } | null;
+export interface PopoverRequest {
+  anchor: HTMLElement;
+  /** Accessible name for the popover region. */
+  label: string;
+  /** Optional compact header title shown at the top of the popover. */
+  title?: string;
+  /** Preferred vertical placement; flips automatically when space is tighter. */
+  side?: "auto" | "above" | "below";
+  /** Horizontal alignment relative to the anchor. */
+  align?: "start" | "end";
+  className?: string;
+  render: (close: () => void) => ReactNode;
+  onClose?: () => void;
 }
 
-let state: LayerState = { menu: null, modal: null, notice: null };
+interface LayerState {
+  menu: MenuRequest | null;
+  popover: (PopoverRequest & { id: number }) | null;
+  modal: (ModalRequest & { id: number; returnFocus: Element | null; markedTrigger: Element | null }) | null;
+}
+
+let state: LayerState = { menu: null, popover: null, modal: null };
 const listeners = new Set<() => void>();
-let noticeTimer: ReturnType<typeof setTimeout> | undefined;
-let noticeSeq = 0;
+let layerSeq = 0;
 
 function set(next: Partial<LayerState>) {
   state = { ...state, ...next };
@@ -112,6 +127,7 @@ export function openMenu(
   items: MenuItem[],
   options: Partial<Pick<MenuRequest, "side" | "role" | "label" | "className" | "takeFocus" | "emptyText">> = {},
 ) {
+  if (state.popover) closePopover();
   if (state.menu) markTrigger(state.menu.anchor, false, "menu");
   markTrigger(anchor, true, "menu");
   set({
@@ -138,19 +154,54 @@ export function closeMenu(focusAnchor = false) {
 
 export const menuIsOpen = () => state.menu !== null;
 
-export function openModal(request: ModalRequest) {
+/**
+ * Opens a non-blocking anchored popover for lightweight metadata, pickers,
+ * and quick contextual controls. Clicking the same anchor toggles it closed.
+ */
+export function openPopover(request: PopoverRequest) {
+  if (state.popover?.anchor === request.anchor) {
+    closePopover(true);
+    return;
+  }
   closeMenu();
+  if (state.popover) {
+    markTrigger(state.popover.anchor, false, "dialog");
+    state.popover.onClose?.();
+  }
+  markTrigger(request.anchor, true, "dialog");
+  layerSeq += 1;
+  set({ popover: { ...request, id: layerSeq } });
+}
+
+export function closePopover(focusAnchor = false) {
+  const current = state.popover;
+  if (!current) return;
+  markTrigger(current.anchor, false, "dialog");
+  set({ popover: null });
+  current.onClose?.();
+  if (focusAnchor && current.anchor.isConnected) current.anchor.focus();
+}
+
+export const popoverIsOpen = () => state.popover !== null;
+
+export function openModal(request: ModalRequest) {
+  const fallbackAnchor = state.menu?.anchor ?? state.popover?.anchor ?? null;
+  closeMenu();
+  closePopover();
   const active = typeof document === "undefined" ? null : document.activeElement;
+  const activeOpener = active && active !== document.body ? active : null;
   // Replacing the dialog's content keeps the element that opened the first one.
-  const returnFocus = state.modal ? state.modal.returnFocus : active;
-  if (!state.modal) markTrigger(returnFocus, true, "dialog");
-  set({ modal: { ...request, returnFocus } });
+  const returnFocus = state.modal ? state.modal.returnFocus : (activeOpener ?? fallbackAnchor);
+  const markedTrigger = state.modal ? state.modal.markedTrigger : activeOpener;
+  if (!state.modal && markedTrigger) markTrigger(markedTrigger, true, "dialog");
+  layerSeq += 1;
+  set({ modal: { ...request, id: layerSeq, returnFocus, markedTrigger } });
 }
 
 export function closeModal() {
   const current = state.modal;
   if (!current) return;
-  markTrigger(current.returnFocus, false, "dialog");
+  markTrigger(current.markedTrigger, false, "dialog");
   // Closed before focus is handed back: while a dialog is modal everything
   // outside it is inert, and focusing the opener then does nothing at all.
   const element = typeof document === "undefined" ? null : document.getElementById("dx-modal");
@@ -161,6 +212,18 @@ export function closeModal() {
 }
 
 export const modalIsOpen = () => state.modal !== null;
+
+/** Own this dialog's pending request, including a response arriving after replacement. */
+export function beginModalSubmission() {
+  const current = state.modal;
+  if (!current || current.busy) return;
+  set({ modal: { ...current, busy: true } });
+  return (success: boolean) => {
+    if (state.modal?.id !== current.id) return;
+    if (success) closeModal();
+    else set({ modal: { ...state.modal, busy: false } });
+  };
+}
 
 /**
  * Renames the open dialog, and says whether it can be dismissed.
@@ -175,18 +238,36 @@ export function retitleModal(title: string, busy = false) {
   set({ modal: { ...current, title, busy } });
 }
 
-/** A short, self-dismissing confirmation. A failure that needs action is not one of these (§08). */
-export function notice(text: string) {
-  clearTimeout(noticeTimer);
-  noticeSeq += 1;
-  set({ notice: { text, id: noticeSeq } });
-  noticeTimer = setTimeout(() => set({ notice: null }), 3200);
+type NoticeAction = NonNullable<ToastOptions["action"]> & { key: string };
+
+/** Ordinary confirmations replace each other; each undo has its own countdown. */
+export function notice(text: string, action?: NoticeAction) {
+  if (!action) {
+    toast.info({ key: "shell-notice", content: text, duration: 3200 });
+    return;
+  }
+
+  let used = false;
+  const id = toast.info({
+    key: `shell-notice:${action.key}`,
+    content: text,
+    duration: 8000,
+    action: {
+      label: action.label,
+      onClick: () => {
+        if (used) return;
+        used = true;
+        toast.dismiss(id);
+        action.onClick();
+      },
+    },
+  });
 }
 
 /** Test seam: a fresh slate between renders. */
 export function resetLayers() {
-  clearTimeout(noticeTimer);
-  state = { menu: null, modal: null, notice: null };
+  toast.destroy();
+  state = { menu: null, popover: null, modal: null };
   listeners.forEach((listener) => listener());
 }
 
@@ -200,11 +281,22 @@ function MenuLayer({ request }: { request: MenuRequest }) {
     if (!element) return;
     const place = () => {
       const rect = request.anchor.getBoundingClientRect();
-      const left = Math.max(8, Math.min(rect.left, window.innerWidth - element.offsetWidth - 8));
-      const top =
+      const pad = 8;
+      const gap = request.side === "above" ? 12 : 4;
+      const spaceBelow = Math.max(0, window.innerHeight - rect.bottom - pad - gap);
+      const spaceAbove = Math.max(0, rect.top - pad - gap);
+      const naturalHeight = element.scrollHeight || element.offsetHeight;
+      const openAbove =
         request.side === "above"
-          ? Math.max(8, rect.top - element.offsetHeight - 12)
-          : Math.max(8, Math.min(rect.bottom + 4, window.innerHeight - element.offsetHeight - 8));
+          ? spaceAbove >= naturalHeight || spaceAbove >= spaceBelow
+          : naturalHeight > spaceBelow && spaceAbove > spaceBelow;
+      const availableHeight = Math.max(120, openAbove ? spaceAbove : spaceBelow);
+      element.style.maxHeight = `${Math.min(availableHeight, window.innerHeight - pad * 2)}px`;
+      const renderedHeight = Math.min(element.offsetHeight || naturalHeight, availableHeight);
+      const left = Math.max(pad, Math.min(rect.left, window.innerWidth - element.offsetWidth - pad));
+      const top = openAbove
+        ? Math.max(pad, rect.top - renderedHeight - gap)
+        : Math.max(pad, Math.min(rect.bottom + gap, window.innerHeight - renderedHeight - pad));
       element.style.left = `${left}px`;
       element.style.top = `${top}px`;
     };
@@ -283,9 +375,21 @@ function MenuLayer({ request }: { request: MenuRequest }) {
               item.onSelect();
             }}
           >
-            {item.leading}
-            {item.description ? <span>{item.label}<small className="dx-menu-description">{item.description}</small></span>
-              : item.leading ? <span className="dx-ellipsis">{item.label}</span> : item.label}
+            {item.leading ? (
+              <span className="dx-menu-leading" aria-hidden="true">
+                {item.leading}
+              </span>
+            ) : null}
+            {item.description ? (
+              <span className="dx-menu-item-body">
+                <span className="dx-menu-item-label dx-ellipsis">{item.label}</span>
+                <small className="dx-menu-description">{item.description}</small>
+              </span>
+            ) : item.leading ? (
+              <span className="dx-ellipsis">{item.label}</span>
+            ) : (
+              item.label
+            )}
             {item.shortcut ? <span className="dx-key">{item.shortcut}</span> : null}
             {item.unavailable ? <span className="dx-key">{item.unavailable.hint}</span> : null}
             {item.checked ? (
@@ -300,9 +404,114 @@ function MenuLayer({ request }: { request: MenuRequest }) {
   );
 }
 
+function PopoverLayer({ request }: { request: NonNullable<LayerState["popover"]> }) {
+  const t = useT();
+  const panel = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    const element = panel.current;
+    if (!element) return;
+    const place = () => {
+      const rect = request.anchor.getBoundingClientRect();
+      const pad = 10;
+      const gap = 8;
+      const spaceBelow = Math.max(0, window.innerHeight - rect.bottom - pad - gap);
+      const spaceAbove = Math.max(0, rect.top - pad - gap);
+      const naturalHeight = element.scrollHeight || element.offsetHeight;
+      const preferred = request.side ?? "auto";
+      const openAbove =
+        preferred === "above"
+          ? spaceAbove >= naturalHeight || spaceAbove >= spaceBelow
+          : preferred === "below"
+            ? naturalHeight > spaceBelow && spaceAbove > spaceBelow
+            : spaceAbove > spaceBelow && naturalHeight > spaceBelow;
+      const maxHeight = Math.max(160, Math.min(openAbove ? spaceAbove : spaceBelow, window.innerHeight - pad * 2));
+      element.style.maxHeight = `${maxHeight}px`;
+      const renderedHeight = Math.min(element.offsetHeight || naturalHeight, maxHeight);
+      const width = element.offsetWidth;
+      const preferredLeft = request.align === "end" ? rect.right - width : rect.left;
+      const left = Math.max(pad, Math.min(preferredLeft, window.innerWidth - width - pad));
+      const top = openAbove
+        ? Math.max(pad, rect.top - renderedHeight - gap)
+        : Math.max(pad, Math.min(rect.bottom + gap, window.innerHeight - renderedHeight - pad));
+      element.style.left = `${left}px`;
+      element.style.top = `${top}px`;
+    };
+    place();
+    const frame = requestAnimationFrame(() => {
+      const target =
+        element.querySelector<HTMLElement>("[autofocus]") ??
+        element.querySelector<HTMLElement>("input:not([type=checkbox]):not([type=hidden]),textarea");
+      if (target) target.focus();
+      else element.focus({ preventScroll: true });
+    });
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(place);
+    observer?.observe(element);
+    window.addEventListener("resize", place);
+    return () => {
+      cancelAnimationFrame(frame);
+      observer?.disconnect();
+      window.removeEventListener("resize", place);
+    };
+  }, [request]);
+
+  useEffect(() => {
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Node;
+      if (panel.current?.contains(target) || request.anchor.contains(target)) return;
+      closePopover();
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      event.preventDefault();
+      event.stopPropagation();
+      closePopover(true);
+    };
+    const onBlur = () => closePopover();
+    document.addEventListener("pointerdown", onPointerDown, true);
+    document.addEventListener("keydown", onKeyDown);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown, true);
+      document.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("blur", onBlur);
+    };
+  }, [request]);
+
+  return (
+    <div
+      ref={panel}
+      id="dx-popover"
+      tabIndex={-1}
+      data-ui-scope="officedex"
+      className={request.className ? `dx-popover ${prefixClasses(request.className)}` : "dx-popover"}
+      role="dialog"
+      aria-label={request.label}
+    >
+      {request.title ? (
+        <header className="dx-popover-head">
+          <h3>{request.title}</h3>
+          <button
+            type="button"
+            className="dx-ib"
+            aria-label={t("dx.dialog.close")}
+            title={t("dx.dialog.close")}
+            data-act="popover-close"
+            onClick={() => closePopover(true)}
+          >
+            <Icon name="X" size={14} />
+          </button>
+        </header>
+      ) : null}
+      <div className="dx-popover-body">{request.render(() => closePopover(true))}</div>
+    </div>
+  );
+}
+
 function ModalLayer({ request }: { request: NonNullable<LayerState["modal"]> }) {
   const t = useT();
   const dialog = useRef<HTMLDialogElement>(null);
+  const editedDialog = useRef<number | null>(null);
   const busy = request.busy === true;
 
   useLayoutEffect(() => {
@@ -315,19 +524,20 @@ function ModalLayer({ request }: { request: NonNullable<LayerState["modal"]> }) 
     }
   }, []);
 
-  // Focus goes to the first thing the user is here to do, once per dialog.
+  // Focus goes to the first input when one exists; otherwise to the dialog container
+  // itself so read-only dialogs never flash an unintended focus ring on the X button.
   useEffect(() => {
     const element = dialog.current;
     if (!element) return;
     const frame = requestAnimationFrame(() => {
       const target =
-        element.querySelector<HTMLElement>("[autofocus]") ??
-        element.querySelector<HTMLElement>("input:not([type=checkbox]):not([type=hidden]),textarea") ??
-        element.querySelector<HTMLElement>("[data-act=modal-close]");
-      target?.focus();
+        element.querySelector<HTMLElement>("[data-initial-focus],[autofocus]") ??
+        element.querySelector<HTMLElement>("input:not([type=checkbox]):not([type=hidden]),textarea");
+      if (target) target.focus();
+      else element.focus({ preventScroll: true });
     });
     return () => cancelAnimationFrame(frame);
-  }, [request.title]);
+  }, [request.id]);
 
   const onCancel = useCallback(
     (event: { preventDefault: () => void }) => {
@@ -336,6 +546,22 @@ function ModalLayer({ request }: { request: NonNullable<LayerState["modal"]> }) 
       if (!busy) closeModal();
     },
     [busy],
+  );
+
+  const onBackdropClick = useCallback(
+    (event: ReactMouseEvent<HTMLDialogElement>) => {
+      if (busy) return;
+      const element = dialog.current;
+      if (!element || event.target !== element) return;
+      const rect = element.getBoundingClientRect();
+      const outside =
+        event.clientX < rect.left ||
+        event.clientX > rect.right ||
+        event.clientY < rect.top ||
+        event.clientY > rect.bottom;
+      if (outside && editedDialog.current !== request.id) closeModal();
+    },
+    [busy, request.id],
   );
 
   /*
@@ -363,11 +589,17 @@ function ModalLayer({ request }: { request: NonNullable<LayerState["modal"]> }) 
     <dialog
       ref={dialog}
       id="dx-modal"
+      tabIndex={-1}
       data-ui-scope="officedex"
       className={request.className ? prefixClasses(request.className) : undefined}
       aria-labelledby="dx-modal-title"
       data-busy={String(busy)}
+      aria-busy={busy}
+      onChangeCapture={(event) => {
+        if ((event.target as HTMLElement).closest("form")) editedDialog.current = request.id;
+      }}
       onCancel={onCancel}
+      onClick={onBackdropClick}
       onKeyDown={onKeyDown}
     >
       <header className="dx-modal-head">
@@ -400,28 +632,21 @@ const prefixClasses = (names: string) =>
  * The layer hosts. Rendered once, by `App`, as the last children of `#shell`.
  */
 export function Layers() {
-  const { menu, modal, notice: current } = useSyncExternalStore(subscribe, snapshot, snapshot);
+  const { menu, popover, modal } = useSyncExternalStore(subscribe, snapshot, snapshot);
 
-  // A menu left open by a view that went away would point at nothing.
+  // A menu or popover left open by a view that went away would point at nothing.
   useEffect(() => {
     if (menu && !menu.anchor.isConnected) closeMenu();
+    if (popover && !popover.anchor.isConnected) closePopover();
   });
 
   return (
     <>
       <div id="dx-layers" data-ui-scope="officedex">
         {menu ? <MenuLayer request={menu} /> : null}
+        {popover ? <PopoverLayer key={popover.id} request={popover} /> : null}
       </div>
       {modal ? <ModalLayer key="modal" request={modal} /> : null}
-      <div
-        id="dx-notice"
-        data-ui-scope="officedex"
-        role="status"
-        aria-live="polite"
-        className={current ? "dx-visible" : undefined}
-      >
-        {current?.text ?? ""}
-      </div>
     </>
   );
 }

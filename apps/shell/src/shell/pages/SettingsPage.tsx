@@ -19,7 +19,7 @@ import { DexFace } from "../dex/DexFace";
 import { openConfirmDialog } from "../kit/dialogs";
 import { notice, openModal } from "../kit/layers";
 import { useDraftRecovery } from "./DraftRecovery";
-import { attempt, notBuiltYet } from "../port/reportPortFailure";
+import { attempt } from "../port/reportPortFailure";
 import { SETTINGS_SECTIONS, type SettingsSectionId } from "../state/shellReducer";
 import { useShell } from "../state/ShellContext";
 import {
@@ -61,9 +61,7 @@ const LICENSE_URL = "https://github.com/officecli/officedex/blob/main/LICENSE";
  * else. A preference takes effect when it is changed — there is no Save, and
  * nothing here can lose what was typed in a conversation.
  *
- * Every control the previous settings page had is here, under the section the
- * approved design files it in. Rows the design draws for something this version
- * cannot do keep their place and say so when pressed.
+ * Controls are grouped by their settings section.
  */
 export function SettingsPage({ onOpenAccount }: { onOpenAccount: () => void }) {
   const t = useT();
@@ -281,6 +279,16 @@ function General({ settings, save }: { settings: UserSettings; save: (patch: Par
           onChange={(checked) => void composer.patch({ enterToSend: checked })}
         />
       </Row>
+      <Row title={t("shell.cx.runningDefault")}>
+        <Select
+          aria-label={t("shell.cx.runningDefault")}
+          value={composer.value.runningInputDefault ?? "steer"}
+          onChange={(event) => void composer.patch({ runningInputDefault: event.target.value === "queue" ? "queue" : "steer" })}
+        >
+          <option value="steer">{t("shell.cx.steer")}</option>
+          <option value="queue">{t("shell.cx.queue")}</option>
+        </Select>
+      </Row>
       <Row title={t("dx.settings.defaultType")} desc={t("dx.settings.defaultTypeDesc")}>
         <Select
           aria-label={t("dx.settings.defaultType")}
@@ -309,14 +317,6 @@ function General({ settings, save }: { settings: UserSettings; save: (patch: Par
           label={t("dx.settings.webSearch")}
           checked={defaults.enableWebSearch}
           onChange={(checked) => setDefaults({ enableWebSearch: checked })}
-        />
-      </Row>
-      <Row title={t("dx.settings.quickEntry")} desc={t("dx.settings.quickEntryDesc")}>
-        <Toggle
-          id="quickEntry"
-          label={t("dx.settings.quickEntry")}
-          checked={false}
-          onChange={() => notBuiltYet("settings.quickEntry", t("dx.notBuilt.quickEntry"))}
         />
       </Row>
       <Row title={t("dx.settings.shortcuts")} desc={t("dx.settings.shortcutsDesc")}>
@@ -354,19 +354,11 @@ function Files({ location }: { location: string }) {
   const showDrafts = () => void attempt(async () => {
     showRecovery(await files.listDrafts());
   });
-  const missing = (feature: string, key: string) => () => notBuiltYet(feature, t(key));
   return (
     <>
       <h2>{t("dx.settings.section.files")}</h2>
       <Row title={t("dx.settings.workspaceLocation")} desc={location || t("dx.settings.workspaceDefault")}>
-        <button
-          type="button"
-          className="dx-btn"
-          data-act="storage-folder"
-          onClick={missing("settings.workspaceLocation", "dx.notBuilt.workspaceLocation")}
-        >
-          {t("dx.settings.change")}
-        </button>
+        {null}
       </Row>
       <Row title={t("dx.settings.defaultApps")} desc={t("dx.settings.defaultAppsDesc")}>
         <button
@@ -389,11 +381,6 @@ function Files({ location }: { location: string }) {
           onClick={showDrafts}
         >
           {t("dx.settings.viewDrafts")}
-        </button>
-      </Row>
-      <Row title={t("dx.settings.trash")} desc={t("dx.settings.trashDesc")}>
-        <button type="button" className="dx-btn" data-act="trash" onClick={missing("settings.trash", "dx.notBuilt.trash")}>
-          {t("dx.settings.viewTrash")}
         </button>
       </Row>
       <Row title={t("dx.settings.formats")} desc={t("dx.settings.formatsDesc")}>
@@ -674,22 +661,6 @@ function Notifications() {
           {t("dx.settings.showPreview")}
         </button>
       </Row>
-      <Row title={t("dx.settings.sound")} desc={t("dx.settings.soundDesc")}>
-        <Toggle
-          id="sound"
-          label={t("dx.settings.soundAria")}
-          checked={false}
-          onChange={() => notBuiltYet("settings.sound", t("dx.notBuilt.sound"))}
-        />
-      </Row>
-      <Row title={t("dx.settings.quiet")} desc={t("dx.settings.quietDesc")}>
-        <Toggle
-          id="quietActive"
-          label={t("dx.settings.quiet")}
-          checked={false}
-          onChange={() => notBuiltYet("settings.quietActive", t("dx.notBuilt.quiet"))}
-        />
-      </Row>
     </>
   );
 }
@@ -834,7 +805,7 @@ function License() {
           type="button"
           className="dx-btn dx-primary"
           data-act="license-form"
-          onClick={() => notBuiltYet("settings.license", t("dx.notBuilt.license"))}
+          onClick={() => void system.openExternal(LICENSE_URL).catch(() => undefined)}
         >
           {t("dx.settings.licenseRequest")}
         </button>
@@ -925,6 +896,7 @@ function AboutBody({
   const reset = () =>
     openConfirmDialog({
       title: t("dx.settings.resetTitle"),
+      danger: true,
       body: <p>{t("dx.settings.resetBody")}</p>,
       action: t("dx.settings.resetAction"),
       onConfirm: async () => {

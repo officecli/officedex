@@ -2,18 +2,11 @@ import { useEffect, useLayoutEffect, useRef, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 
 import { useT } from "@officedex/ui-shared/i18n";
-import dexFlatInk from "../assets/dex/officedex-agent-flat-ink.svg";
 import { FileIcon } from "../kit/Icon";
 import { NEW_GROUPS, type NewType } from "../pages/fileRows";
 
 /**
- * New — an anchored, grouped picker, not a dialog (OD-UI-1.2 §04, §18).
- *
- *   AI Chat      New chat
- *   ─────────────────────
- *   Local
- *     Office Documents   Document · Spreadsheet · Presentation
- *     AI Create          AI image
+ * Local's anchored picker for blank Office files and the image creator.
  *
  * 360px wide with 24px padding, three columns, 32px icons over 14/20 labels.
  * It opens to the right of the New button and keeps 8px from every window
@@ -22,18 +15,14 @@ import { NEW_GROUPS, type NewType } from "../pages/fileRows";
  * Escape hands focus back to New. Blank space between the groups is part of
  * the picker, not "outside".
  *
- * AI Chat focuses Home's composer. Everything under Local opens a Local
- * editor and adds nothing to a conversation that happens to be open.
  */
 export function NewPopover({
   anchor,
   onClose,
-  onNewChat,
   onCreate,
 }: {
   anchor: HTMLElement;
   onClose: (focusAnchor: boolean) => void;
-  onNewChat: () => void;
   onCreate: (type: NewType) => void;
 }) {
   const t = useT();
@@ -44,9 +33,9 @@ export function NewPopover({
     if (!element) return;
     const place = () => {
       const rect = anchor.isConnected ? anchor.getBoundingClientRect() : null;
-      const right = rect?.right ?? 132;
-      const top = rect?.top ?? 40;
-      element.style.left = `${Math.max(8, Math.min(right + 8, window.innerWidth - element.offsetWidth - 8))}px`;
+      const left = rect?.left ?? 8;
+      const top = (rect?.bottom ?? 40) + 6;
+      element.style.left = `${Math.max(8, Math.min(left, window.innerWidth - element.offsetWidth - 8))}px`;
       element.style.top = `${Math.max(8, Math.min(top, window.innerHeight - element.offsetHeight - 8))}px`;
     };
     place();
@@ -104,20 +93,10 @@ export function NewPopover({
       className="dx-new-popover"
       role="dialog"
       aria-modal="false"
-      aria-label={t("dx.nav.new")}
+      aria-label={t("dx.sidebar.createFile")}
       onKeyDown={onKeyDown}
     >
-      <section className="dx-new-ai-chat" aria-labelledby="dx-new-ai-title">
-        <h2 id="dx-new-ai-title">{t("dx.new.aiChat")}</h2>
-        <div className="dx-new-type-grid">
-          <button type="button" data-act="start-ai-chat" aria-label={t("dx.new.aiChatAria")} onClick={onNewChat}>
-            <img className="dx-new-chat-icon" src={dexFlatInk} alt="" />
-            <span>{t("dx.new.newChat")}</span>
-          </button>
-        </div>
-      </section>
-      <section className="dx-new-local" aria-labelledby="dx-new-local-title">
-        <h2 id="dx-new-local-title">{t("dx.nav.local")}</h2>
+      <div>
         {NEW_GROUPS.map((group, index) => (
           <section key={group.id} aria-labelledby={`dx-new-group-${index}`}>
             <h3 id={`dx-new-group-${index}`}>{t(group.labelKey)}</h3>
@@ -131,7 +110,7 @@ export function NewPopover({
             </div>
           </section>
         ))}
-      </section>
+      </div>
     </section>,
     host,
   );

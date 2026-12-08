@@ -131,3 +131,67 @@ test("N27-01 a review staging file cannot replace the public result during repla
       { path: "/desk/Brief.docx", name: "Brief.docx" });
   }
 });
+
+test("projects tool call targets, summaries, durations, and plan updates onto steps", () => {
+  const events = toLog(
+    user,
+    start,
+    ["step.start", { turnId: "t1", stepId: "s1", label: "Model request" }],
+    ["tool.call", { turnId: "t1", callId: "c1", name: "web_search", args: { query: "DoTA2 7.42a patch" } }],
+    ["tool.call", { turnId: "t1", callId: "c2", name: "plan_update", args: { steps: [
+      { title: "Search patch notes", status: "done" },
+      { title: "Draft slides", status: "in_progress" },
+    ] } }],
+    ["tool.result", { turnId: "t1", callId: "c1", text: JSON.stringify({ query: "DoTA2 7.42a patch", results: [{ title: "A" }, { title: "B" }] }) }],
+    ["tool.result", { turnId: "t1", callId: "c2", text: JSON.stringify({ updated: true, completed: 1, total: 2, steps: [] }) }],
+    ["step.end", { turnId: "t1", stepId: "s1" }],
+  );
+  const task = projectUiTask(events);
+  assert.equal(task.steps.length, 1);
+  assert.equal(task.steps[0].state, "done");
+  assert.equal(task.steps[0].calls.length, 2);
+  assert.deepEqual(task.steps[0].calls[0], {
+    callId: "c1",
+    name: "web_search",
+    target: "DoTA2 7.42a patch",
+    status: "done",
+    sourceLookup: "found",
+    summary: "2 results",
+    durationMs: 2,
+  });
+  assert.equal(task.plan.length, 2);
+  assert.equal(task.phase, "Draft slides");
+});
+
+test("distinguishes empty and unavailable lookups from obtaining source material", () => {
+  const lookup = (callId, name, result) => [
+    ["tool.call", { turnId: "t1", callId, name, args: {} }],
+    ["tool.result", { turnId: "t1", callId, text: JSON.stringify(result) }],
+  ];
+  const empty = [
+    user, start, ["step.start", { turnId: "t1", stepId: "s1", label: "Model request" }],
+    ...lookup("first", "web_search", { results: [] }),
+    ...lookup("challenged", "web_search", { results: [], unavailable: true, status: 202 }),
+    ...lookup("last", "web_search", { results: [] }),
+  ];
+  const task = projectUiTask(toLog(...empty));
+  assert.equal(task.sourceLookup, "empty");
+  assert.deepEqual(task.steps[0].calls.map(call => call.sourceLookup), ["empty", "unavailable", "empty"]);
+  assert.ok(task.steps[0].calls.every(call => call.summary === undefined));
+  const recovered = projectUiTask(toLog(...empty,
+    ...lookup("fetch", "web_fetch", { text: "Official patch notes" }),
+    ...lookup("fallback", "web_fetch", { text: "   " }),
+  ));
+  assert.equal(recovered.sourceLookup, "found");
+  assert.equal(recovered.steps[0].calls.at(-1).sourceLookup, "empty");
+});
+
+test("a superseded lookup does not create a source failure", () => {
+  const task = projectUiTask(toLog(user, start,
+    ["step.start", { turnId: "t1", stepId: "s1", label: "Model request" }],
+    ["tool.call", { turnId: "t1", callId: "old", name: "web_search", args: { query: "old requirements" } }],
+    ["tool.result", { turnId: "t1", callId: "old", failed: true, superseded: true, text: "The user changed the task" }],
+  ));
+  assert.equal(task.sourceLookup, undefined);
+  assert.equal(task.steps[0].calls[0].status, "skipped");
+});

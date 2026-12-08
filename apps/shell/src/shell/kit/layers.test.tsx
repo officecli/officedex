@@ -1,14 +1,13 @@
 /**
  * The workspace's temporary layers — OD-UI-1.2 §05, §08, §17.
  *
- * Three slots, one of each: a menu, a dialog and a notice. Opening a second
- * replaces the first rather than stacking on it, which is the rule §08 states
- * for dialogs and the prototype applies to all three. The trigger says whether
- * its popup is open, and stops saying it the moment it closes.
+ * A menu, popover or dialog has one slot. The trigger says whether its popup
+ * is open, and stops saying it the moment it closes.
  */
-import { act, cleanup, fireEvent, render } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { ToastHost, toast } from "@officedex/ui-shared/ui";
 import {
   Layers,
   closeMenu,
@@ -32,7 +31,7 @@ afterEach(() => {
 
 /** The host, plus a couple of triggers that are real buttons in the document. */
 function mount(): { trigger: HTMLButtonElement; other: HTMLButtonElement } {
-  render(<Layers />);
+  render(<><Layers /><ToastHost /></>);
   const trigger = document.createElement("button");
   trigger.textContent = "more";
   const other = document.createElement("button");
@@ -44,7 +43,7 @@ function mount(): { trigger: HTMLButtonElement; other: HTMLButtonElement } {
 const panel = () => document.querySelector<HTMLElement>("#dx-layers .dx-menu");
 const items = () => [...document.querySelectorAll<HTMLButtonElement>("#dx-layers .dx-menu button")];
 const dialog = () => document.querySelector<HTMLDialogElement>("dialog#dx-modal");
-const noticeText = () => document.querySelector("#dx-notice")?.textContent ?? "";
+const noticeText = () => screen.queryByRole("status")?.textContent ?? "";
 
 const open = (trigger: HTMLElement, entries: MenuItem[], options?: Parameters<typeof openMenu>[2]) =>
   act(() => openMenu(trigger, entries, options));
@@ -438,20 +437,15 @@ describe("notice", () => {
   it("says its line, politely, then takes it back", () => {
     vi.useFakeTimers();
     mount();
-    const host = document.querySelector("#dx-notice")!;
-    expect(host.getAttribute("role")).toBe("status");
-    expect(host.getAttribute("aria-live")).toBe("polite");
-
     act(() => notice("Avatar updated"));
     expect(noticeText()).toBe("Avatar updated");
-    expect(host.className).toContain("dx-visible");
+    expect(screen.getByRole("status").closest(".od-toast-host")).toHaveAttribute("aria-live", "polite");
 
     act(() => vi.advanceTimersByTime(3199));
     expect(noticeText()).toBe("Avatar updated");
 
     act(() => vi.advanceTimersByTime(1));
     expect(noticeText()).toBe("");
-    expect(host.className).not.toContain("dx-visible");
   });
 
   it("replaces the line it was showing, and restarts its clock", () => {
@@ -469,10 +463,30 @@ describe("notice", () => {
     act(() => vi.advanceTimersByTime(200));
     expect(noticeText()).toBe("");
   });
+
+  it("keeps Undo available alongside ordinary and shared toasts, then dismisses it when used", () => {
+    vi.useFakeTimers();
+    mount();
+    const undo = vi.fn();
+    act(() => {
+      notice("Chat archived", { key: "archive-chat:one", label: "Undo", onClick: undo });
+      notice("Saved");
+      toast.error("Network unavailable");
+    });
+    expect(document.querySelectorAll(".od-toast-host")).toHaveLength(1);
+    expect(screen.getAllByRole("status")).toHaveLength(3);
+
+    act(() => vi.advanceTimersByTime(4000));
+    const button = screen.getByRole("button", { name: "Undo" });
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(undo).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+  });
 });
 
 describe("resetLayers", () => {
-  it("clears all three slots", () => {
+  it("clears the layers and shared toasts", () => {
     vi.useFakeTimers();
     const { trigger } = mount();
     open(trigger, [{ label: "Rename", onSelect: () => {} }]);

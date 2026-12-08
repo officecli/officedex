@@ -6,12 +6,10 @@
  * there is no Save, so "it wrote through" is the whole contract for a control
  * that has a backend.
  *
- * The other half is the rule the shell states about controls with nothing behind
- * them: they keep their place and say so when pressed. A switch that reported
- * itself on after such a press would be claiming a preference nobody stored, so
- * these check the answer *and* that the switch stayed where it was.
+ * Settings show the controls backed by this version and provide feedback when
+ * the notification preview runs.
  */
-import { act, cleanup, fireEvent, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { officecli } from "../../renderer/bridge";
@@ -59,11 +57,6 @@ it("offers file access and proxy settings without querying a deferred connector"
     read.mockRestore();
   }
 });
-
-const untilAnnounced = (needle: string) =>
-  waitFor(() => {
-    if (!announced().includes(needle)) throw new Error(`waiting for “${needle}”`);
-  });
 
 describe("account status loading", () => {
   afterEach(() => vi.restoreAllMocks());
@@ -265,63 +258,38 @@ describe("a preference that has a backend", () => {
   });
 });
 
-describe("a control with nothing behind it", () => {
-  /*
-   * Every row the approved design draws that this version cannot do. Each keeps
-   * its place and answers when pressed; hiding them would mean editing the
-   * layout twice and losing the record of what was designed.
-   */
-  const switches: Array<[SettingsSectionId, string, string]> = [
-    ["general", "quickEntry", "Quick entry from the menu bar is not available in this version."],
-    ["notifications", "sound", "Notification sounds are not available in this version."],
-    ["notifications", "quietActive", "Quiet while active is not available in this version."],
-  ];
+describe("settings capabilities and feedback", () => {
+  it.each([
+    ["general", ["[data-act=preference-toggle][data-id=quickEntry]"]],
+    ["files", ["[data-act=storage-folder]", "[data-act=trash]"]],
+    ["notifications", ["[data-act=preference-toggle][data-id=sound]", "[data-act=preference-toggle][data-id=quietActive]"]],
+  ] as const)("omits unavailable controls in %s", async (section, selectors) => {
+    const view = await settings(section);
+    for (const selector of selectors) expect(view.find(selector)).toBeNull();
+  });
 
-  for (const [section, id, message] of switches) {
-    it(`answers when ${id} is pressed, and stays off`, async () => {
-      const view = await settings(section);
-      const toggle = view.find<HTMLButtonElement>(`[data-act=preference-toggle][data-id=${id}]`)!;
-      expect(toggle.getAttribute("aria-checked")).toBe("false");
+  it("opens the external license link", async () => {
+    const view = await settings("license");
+    const openExternal = vi.spyOn(view.port.system, "openExternal").mockResolvedValue();
+    fireEvent.click(view.find("[data-act=license-form]")!);
 
-      fireEvent.click(toggle);
+    await waitFor(() => expect(openExternal).toHaveBeenCalledOnce());
+    expect(document.querySelector("dialog#dx-modal")).toBeNull();
+  });
 
-      await untilAnnounced(message);
-      expect(document.querySelector("#dx-notice")?.textContent).toBe(message);
-      // Nothing was stored, so nothing may claim to be on.
-      expect(toggle.getAttribute("aria-checked")).toBe("false");
-    });
-  }
-
-  const buttons: Array<[SettingsSectionId, string, string]> = [
-    ["files", "storage-folder", "Choosing another workspace location is not available in this version."],
-    ["files", "trash", "Trash is not available in this version. Files removed from OfficeDex stay on disk where they were and can be opened again."],
-    ["license", "license-form", "Requesting a commercial license from the app is not available in this version."],
-  ];
-
-  for (const [section, act, message] of buttons) {
-    it(`answers when ${act} is pressed`, async () => {
-      const view = await settings(section);
-      fireEvent.click(view.find(`[data-act=${act}]`)!);
-
-      await untilAnnounced(message);
-      expect(document.querySelector("#dx-notice")?.textContent).toBe(message);
-      // A notice, not a dialog: nothing was started that has to be closed.
-      expect(document.querySelector("dialog#dx-modal")).toBeNull();
-    });
-  }
-
-  // The workspace has one notice, so leaning on a switch leaves one rather than three.
-  it("does not stack one notice per press", async () => {
+  it("uses one shared toast for repeated notification previews", async () => {
     const view = await settings("notifications");
-    const toggle = view.find<HTMLButtonElement>("[data-act=preference-toggle][data-id=sound]")!;
+    const notify = vi.fn().mockResolvedValue(undefined);
+    view.port.system.notify = notify;
+    const preview = view.find<HTMLButtonElement>("[data-act=test-notification]")!;
+    expect(preview).toBeEnabled();
 
-    fireEvent.click(toggle);
-    fireEvent.click(toggle);
-    fireEvent.click(toggle);
+    for (let press = 0; press < 3; press++) fireEvent.click(preview);
 
-    await untilAnnounced("Notification sounds are not available in this version.");
-    expect(document.body.querySelectorAll("#dx-notice.dx-visible")).toHaveLength(1);
-    expect(document.body.querySelectorAll(".od-toast-slot")).toHaveLength(0);
+    const feedback = await screen.findByText("Test notification sent");
+    expect(notify).toHaveBeenCalledTimes(3);
+    expect(feedback.closest(".od-toast")).toHaveAttribute("data-tone", "info");
+    expect(document.querySelectorAll(".od-toast")).toHaveLength(1);
   });
 });
 
@@ -348,36 +316,34 @@ describe("the avatar picker", () => {
 
   it("moves the selection with the arrow keys, and with Home and End", async () => {
     const { group } = await openPicker();
-    const checked = () =>
-      group.querySelector<HTMLElement>("[aria-checked=true]")?.dataset.id ?? "";
+    const checked = () => group.querySelector<HTMLElement>("[aria-checked=true]")!;
 
-    expect(checked()).toBe("ready");
-    fireEvent.keyDown(group, { key: "ArrowRight" });
-    expect(checked()).toBe("hover");
-    fireEvent.keyDown(group, { key: "ArrowDown" });
-    expect(checked()).toBe("done");
-    fireEvent.keyDown(group, { key: "ArrowLeft" });
-    expect(checked()).toBe("hover");
-    fireEvent.keyDown(group, { key: "End" });
-    expect(checked()).toBe("celebrate");
-    fireEvent.keyDown(group, { key: "Home" });
-    expect(checked()).toBe("ready");
-    // And it wraps, rather than stopping at the end of the grid.
-    fireEvent.keyDown(group, { key: "ArrowLeft" });
-    expect(checked()).toBe("celebrate");
+    expect(checked().dataset.id).toBe("ready");
+    for (const [key, id] of [
+      ["ArrowRight", "hover"],
+      ["ArrowDown", "done"],
+      ["ArrowLeft", "hover"],
+      ["End", "celebrate"],
+      ["Home", "ready"],
+      ["ArrowLeft", "celebrate"],
+    ]) {
+      fireEvent.keyDown(checked(), { key });
+      expect(checked().dataset.id).toBe(id);
+      expect(checked()).toHaveFocus();
+    }
   });
 
   // Choosing only changes the temporary selection; Save is what commits it.
   it("keeps the change until Save", async () => {
     const { view, dialog, group } = await openPicker();
-    fireEvent.keyDown(group, { key: "ArrowRight" });
+    fireEvent.keyDown(group.querySelector("[aria-checked=true]")!, { key: "ArrowRight" });
     expect(view.state().avatar).toBe("ready");
 
     fireEvent.click(dialog.querySelector<HTMLElement>("[data-act=avatar-save]")!);
 
     expect(view.state().avatar).toBe("hover");
     expect(document.querySelector("dialog#dx-modal")).toBeNull();
-    expect(document.querySelector("#dx-notice")?.textContent).toBe("Avatar updated");
+    expect(document.querySelector('.od-toast[data-tone="info"]')).toHaveTextContent("Avatar updated");
   });
 
   it("discards the change on Cancel", async () => {

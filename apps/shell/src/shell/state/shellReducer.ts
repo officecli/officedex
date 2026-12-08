@@ -213,7 +213,7 @@ export type ShellAction =
   | { type: "toggle-folder"; folderId: string }
   | { type: "reveal-folder"; folderId: string }
   /** Opens a file in the context on screen: the open conversation, or Local. */
-  | { type: "open-file"; fileId: string }
+  | { type: "open-file"; fileId: string; besideChat?: boolean }
   /** Opens a file as Local, leaving any conversation. */
   | { type: "open-local-file"; fileId: string }
   /** Activates an open tab, restoring the context it was opened in. */
@@ -481,6 +481,7 @@ export function shellReducer(state: ShellState, action: ShellAction): ShellState
         tabContexts: { ...state.tabContexts, [action.fileId]: state.chat },
         unreadFileIds: state.unreadFileIds.filter((id) => id !== action.fileId),
         workspaceOpen: state.chat !== null,
+        ...(action.besideChat && state.chat ? { panel: "chat", chatFloating: false } : {}),
         dexOpen: false,
         stage: false,
         demo: false,

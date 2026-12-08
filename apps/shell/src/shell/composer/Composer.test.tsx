@@ -883,7 +883,7 @@ describe("Stop hands the message back for editing", () => {
     };
     await press(shell.view.getByLabelText("Stop task"));
 
-    // Still running: a full input would turn Stop into Send beside a live run.
+    // The run is still active and Stop is still available.
     expect(chatInput(shell).value).toBe("");
     expect(shell.view.getByLabelText("Stop task")).toBeEnabled();
   });
@@ -893,7 +893,7 @@ describe("Stop hands the message back for editing", () => {
    * scripted delays to ~1ms — a live run is past `working` before `waitFor`
    * gets its first look, so asserting on one would be asserting on a race.
    */
-  it("offers Stop in the composer beside the run, with an empty input", async () => {
+  it("keeps exactly one Stop available while drafting a follow-up", async () => {
     const shell = await conversation(SEED_FOLDER_ID, {
       tasks: [
         {
@@ -913,11 +913,9 @@ describe("Stop hands the message back for editing", () => {
     await waitFor(() => expect(shell.view.getByLabelText("Stop task")).toBeEnabled());
     expect(shell.view.queryByLabelText("Send message")).toBeNull();
 
-    // Typing takes the send button back: the run is still going, but the thing
-    // the button would do now is send this.
     await type(chatInput(shell), "Actually, make it shorter");
     expect(shell.view.getByLabelText("Send message")).toBeEnabled();
-    expect(shell.view.queryByLabelText("Stop task")).toBeNull();
+    expect(shell.view.getByLabelText("Stop task")).toBeEnabled();
   });
 });
 

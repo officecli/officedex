@@ -280,7 +280,8 @@ test.describe("W2-E R8 — focus is visible in the tree and the lists", () => {
 
     const report: Record<string, unknown> = {};
     for (const selector of [
-      "#dx-sidebar [data-act=new-file]",
+      "#dx-sidebar [data-act=new-conversation]",
+      "#dx-sidebar [data-act=search-conversations]",
       "#dx-sidebar [data-act=local]",
       "#dx-sidebar [data-act=project-library]",
       "#dx-sidebar [data-act=new-project]",

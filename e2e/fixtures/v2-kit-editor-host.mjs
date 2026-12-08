@@ -5,6 +5,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { startGateway } from "../../apps/host/src/gateway.mjs";
 import { createGeneration } from "../../apps/host/src/generation.mjs";
+import { createAttachmentSource } from "../../apps/host/src/attachment-source.mjs";
 import { createLibrary } from "../../apps/host/src/library.mjs";
 import { createSessions } from "../../apps/host/src/sessions.mjs";
 import { createSessionDisk } from "../../packages/harness-core/src/session-disk.ts";
@@ -21,6 +22,7 @@ process.once("message", async ({ userData, HOST_AUTH_TOKEN }) => {
   const deliveryEnabled = process.env.OFFICEDEX_E2E_STAGE_DELIVERY === "1";
   const delivery = new EventEmitter();
   const publish = message => gateway.publish(message);
+  const attachmentSource = createAttachmentSource(process);
   const generate = deliveryEnabled ? createGeneration({
     library,
     publish,
@@ -42,6 +44,7 @@ process.once("message", async ({ userData, HOST_AUTH_TOKEN }) => {
     onEvent: event => publish({ type: "session.event", sessionId: event.sessionId, event }),
     publish,
     generate,
+    withCleanAttachmentSource: attachmentSource.withCleanSource,
     async findFile(id) {
       return (await library.route({ method: "GET", pathname: `/v1/files/${encodeURIComponent(id)}` }))?.body;
     },
@@ -56,15 +59,21 @@ process.once("message", async ({ userData, HOST_AUTH_TOKEN }) => {
         },
         "Undo the slide annotation.": { name: "presentation_undo", args: {} },
         "Update the existing slide title.": { name: "presentation_inspect", args: {} },
+        "Update the formulas in B2 and C2.": {
+          name: "sheet_setData",
+          args: { row: 1, column: 1, data: [[{ formula: "=A2*3" }, { formula: "=B2+5" }]] },
+        },
       };
-      const turn = messages.findLastIndex(message => message.role === "user" && Object.hasOwn(prompts, message.content));
+      const findPrompt = message => Object.keys(prompts).find(prompt => typeof message.content === "string" &&
+        (message.content === prompt || message.content.startsWith(prompt + "\n")));
+      const turn = messages.findLastIndex(message => message.role === "user" && findPrompt(message));
       if (turn < 0) throw new Error("Unexpected deterministic model prompt");
       const receipts = messages.slice(turn + 1).filter(message => message.role === "tool");
-      let call = prompts[messages[turn].content];
+      let call = prompts[findPrompt(messages[turn])];
       if (call.name === "presentation_inspect" && receipts.length === 1) {
         const { slides } = JSON.parse(receipts[0].content);
-        const [slide] = slides;
-        const title = slide.shapes.find(shape => shape.text === "After shortcut" && shape.textEditable);
+        const slide = slides.find(entry => entry.shapes.some(shape => shape.text === "After shortcut" && shape.textEditable));
+        const title = slide?.shapes.find(shape => shape.text === "After shortcut" && shape.textEditable);
         if (!title) throw new Error("Inspection did not locate the existing title");
         call = { name: "presentation_runScript", args: { operations: [{
           op: "replaceShapeText", slideId: slide.id, shapeId: title.id,

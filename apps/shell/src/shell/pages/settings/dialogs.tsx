@@ -7,9 +7,10 @@
  * previous settings page used; what changed is where the control sits, not what
  * it does.
  */
-import { useCallback, useEffect, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
 
 import { useT } from "@officedex/ui-shared/i18n";
+import { RadioGroup } from "@officedex/ui-shared/ui";
 import { defaultProxySettings, isValidProxyUrl } from "../../../renderer/defaults";
 import { useAppUpdate, type UseAppUpdateValue } from "../../../renderer/useAppUpdate";
 import { errorMessage } from "../../../renderer/utils/values";
@@ -529,39 +530,27 @@ function AvatarPicker() {
   const { state, dispatch } = useShell();
   const [draft, setDraft] = useState<AvatarId>(state.avatar);
 
-  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    const delta =
-      event.key === "ArrowRight" || event.key === "ArrowDown"
-        ? 1
-        : event.key === "ArrowLeft" || event.key === "ArrowUp"
-          ? -1
-          : 0;
-    if (!delta && event.key !== "Home" && event.key !== "End") return;
-    event.preventDefault();
-    const index = AVATAR_IDS.indexOf(draft);
-    const count = AVATAR_IDS.length;
-    const next = AVATAR_IDS[event.key === "Home" ? 0 : event.key === "End" ? count - 1 : (index + delta + count) % count];
-    setDraft(next);
-    event.currentTarget.querySelector<HTMLElement>(`[data-id="${next}"]`)?.focus();
-  };
-
   return (
     <>
-      <p>{t("dx.settings.avatarBody")}</p>
-      <div className="dx-avatar-options" role="radiogroup" aria-label={t("dx.settings.avatarGroup")} onKeyDown={onKeyDown}>
+      <RadioGroup
+        unstyled
+        className="dx-avatar-options"
+        aria-label={t("dx.settings.avatarGroup")}
+        value={draft}
+        onValueChange={(value) => {
+          const avatar = AVATAR_IDS.find((id) => id === value);
+          if (avatar) setDraft(avatar);
+        }}
+      >
         {AVATAR_IDS.map((id) => (
-          <button
+          <RadioGroup.Item
             key={id}
-            type="button"
+            value={id}
             className="dx-avatar-choice"
-            role="radio"
-            aria-checked={draft === id}
-            tabIndex={draft === id ? 0 : -1}
             autoFocus={draft === id}
             data-act="avatar-select"
             data-id={id}
             aria-label={t(`dx.settings.avatar.${id}`)}
-            onClick={() => setDraft(id)}
           >
             <img src={avatarUrl(id)} alt="" />
             <span>{t(`dx.settings.avatar.${id}`)}</span>
@@ -570,9 +559,9 @@ function AvatarPicker() {
                 <Icon name="Check" size={12} />
               </span>
             ) : null}
-          </button>
+          </RadioGroup.Item>
         ))}
-      </div>
+      </RadioGroup>
       <div className="dx-form-actions">
         <button type="button" className="dx-btn" data-act="modal-close" onClick={closeModal}>
           {t("dx.action.cancel")}

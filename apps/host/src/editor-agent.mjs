@@ -7,6 +7,7 @@ import { createSessionAgent } from "../../../packages/harness-core/src/session-a
 import { editPolicy } from "../../../packages/harness-core/src/edit-policy.ts";
 import { changeParagraph, checkDraftSource, draftTask, paragraphTool, wordPayload } from "./word-draft.mjs";
 import { deriveModelMessages } from "../../../packages/harness-core/src/projection.ts";
+import { claimedMessage } from "../../../packages/harness-core/src/queue.ts";
 
 const string = { type: "string" };
 const index = { type: "integer", minimum: 0 };
@@ -100,12 +101,18 @@ function currentTurn(store, context, scriptNames = []) {
   const { sessionId, turnId } = context;
   const events = store.read(sessionId);
   const start = events.find(event => event.type === "turn.start" && event.payload.turnId === turnId);
-  let input = events.find(event => event.type === "user.message" && event.payload.messageId === start?.payload.messageId)?.payload;
+  let input = start && claimedMessage(events, start);
   if (input && start?.payload.resumeDraftOf) {
-    const original = events.find(event => event.type === "turn.start" && event.payload.turnId === start.payload.resumeDraftOf);
+    let original = start;
+    while (original?.payload.resumeDraftOf) {
+      const { resumeDraftOf } = original.payload;
+      const before = original.seq;
+      original = events.find(event => event.type === "turn.start" && event.seq < before && event.payload.turnId === resumeDraftOf);
+    }
     const originalInput = events.find(event => event.type === "user.message" && event.payload.messageId === original?.payload.messageId)?.payload;
     if (originalInput?.generation?.kind === "document") {
-      input = { ...input, generation: originalInput.generation, offlineContinuation: !/(?:retry|try again|再试|重新联网|重试)/i.test(input.text) };
+      const retry = /^(?:retry(?: the source lookup for the previous request)?|try again|再试(?:一次)?|重新联网|重试|请重新查找上一条请求所需的资料)[.!。！]?$/i.test(input.text.trim());
+      input = { ...input, generation: originalInput.generation, offlineContinuation: !retry };
     }
   }
   const recoverableCalls = new Set(events.flatMap(event => event.type === "tool.call" &&
@@ -154,7 +161,7 @@ export function editorTurnOutcome(events, turnId) {
   } };
 }
 
-export function createEditorAgent({ store, sessionId, complete, findFile, dispatcher, attachmentEdits, spill, shutdown, generate, requestGenerationInput, agentFiles, agentScripts, agentMcp }) {
+export function createEditorAgent({ store, sessionId, complete, findFile, dispatcher, attachmentEdits, documentReviews, spill, shutdown, generate, requestGenerationInput, agentFiles, agentScripts, agentMcp }) {
   const scriptNames = agentScripts?.names ?? [];
   const readTurn = context => currentTurn(store, context, scriptNames);
   const draftsWord = input => generate?.supportsWordDraft && complete && input?.generation?.documentType === "docx" &&
@@ -197,12 +204,16 @@ export function createEditorAgent({ store, sessionId, complete, findFile, dispat
         !turn.input?.mentions?.includes(file.id) && turn.input?.attachments?.some(item => item.fileId === file.id);
       const editStage = detached && attachmentEdits ?
         await attachmentEdits.prepare({ file, sessionId, turnId: context.turnId, args: operation.args }) : undefined;
+      const captureReview = await documentReviews?.capture(file, sessionId, context.turnId, operation);
       let result;
       try {
         result = await dispatcher.dispatch({ sessionId, turnId: context.turnId, targetFileId: file.id,
           ...operation, ...(editStage && { attachmentEditId: editStage.id }),
           timeoutMs: editStage ? attachmentEditTimeoutMs : editorRequestTimeoutMs(operation.tool) }, signal);
-        if (editStage && receipt(result)?.status === "saved") await editStage.commit(signal);
+        if (receipt(result)?.status === "saved") {
+          if (editStage) await editStage.commit(signal);
+          captureReview?.();
+        }
       } finally {
         editStage?.dispose();
       }

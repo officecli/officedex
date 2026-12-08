@@ -15,7 +15,7 @@ import type { FileMeta } from "../../shared/uiPort";
 import { openSkills } from "../skills/templateLibrary";
 import { activeProject, useShell, type Project } from "../state/ShellContext";
 import { FeatureHighlights } from "./FeatureHighlights";
-import { CREATABLE, NEW_GROUPS, recentFiles, type NewType } from "./fileRows";
+import { NEW_GROUPS, recentFiles, type NewType } from "./fileRows";
 
 /** Home's Recent has no run beside it, so nothing is working or under review. */
 const NONE: ReadonlySet<string> = new Set();
@@ -70,13 +70,12 @@ export function Home({ onQuickStart }: { onQuickStart: (type: NewType) => void }
                 setChatMeta(conversationId, { draft: false });
                 dispatch({ type: "open-chat", chat: bound });
                 if (canvas) dispatch({ type: "enter-stage" });
-                await agent.send({ ...submission, folderId: bound.folderId, conversationId });
-                return;
+                return agent.send({ ...submission, folderId: bound.folderId, conversationId });
               }
               // Home's own draft: a conversation of its own, in no project.
               dispatch({ type: "open-chat", chat: { folderId: defaultFolderId, conversationId: null } });
               if (canvas) dispatch({ type: "enter-stage" });
-              await agent.send({ ...submission, folderId: defaultFolderId, newConversation: true });
+              return agent.send({ ...submission, folderId: defaultFolderId, newConversation: true });
             }}
           />
         </div>
@@ -112,7 +111,6 @@ export function Home({ onQuickStart }: { onQuickStart: (type: NewType) => void }
     </div>
   );
 }
-
 /**
  * Which project a new chat goes into — the one control above Home's input.
  *
@@ -298,20 +296,4 @@ function HomeRecent({ files }: { files: FileMeta[] }) {
       </table>
     </div>
   );
-}
-
-/**
- * What choosing a type does, from New and from Quick start alike: the three
- * Office types open a blank Local document; AI image opens the image creator.
- */
-export function useCreateOfType() {
-  const { dispatch } = useShell();
-  const library = useLibraryActions();
-  return (type: NewType) => {
-    if (type === "png") {
-      dispatch({ type: "go", page: "image" });
-      return;
-    }
-    void library.createLocalFile(CREATABLE[type]);
-  };
 }

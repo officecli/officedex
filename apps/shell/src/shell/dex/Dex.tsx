@@ -250,6 +250,7 @@ export function Dex({ host, editorKind }: { host: RefObject<HTMLElement | null>;
 
   /* ---- the panel grows out of the bubble ---------------------------------- */
   const wasOpen = useRef(false);
+  const composer = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const sheet = panel.current;
     const frame = host.current;
@@ -455,7 +456,8 @@ export function Dex({ host, editorKind }: { host: RefObject<HTMLElement | null>;
                     </div>
                   ))}
                 {task.history?.map(run => <AgentRun key={run.id} task={run} agent={agent} />)}
-            <AgentRun task={task} agent={agent} />
+            <AgentRun task={agent.hostQueue ? { ...task, queued: undefined } : task} agent={agent}
+                  onPasteSource={() => composer.current?.querySelector<HTMLTextAreaElement>("textarea[data-draft]")?.focus()} />
               </>
             ) : (
               <div className="dx-dex-empty">
@@ -465,15 +467,18 @@ export function Dex({ host, editorKind }: { host: RefObject<HTMLElement | null>;
             )}
           </div>
           {/* Built once and kept: opening and closing must not rebuild the draft (§16). */}
-          <div className="dx-dex-composer-wrap">
+          <div className="dx-dex-composer-wrap" ref={composer}>
             <Composer
               key={activeFile.id}
               draftKey={activeFile.id}
               placement="floating"
               busy={agent.busy}
+              task={task}
+              queueControls={agent.hostQueue}
+              canStop={agent.busy || (task?.status === "awaiting-review" && Boolean(task.question))}
               imageTask={task?.documentType === "img"}
               onSend={(submission) => agent.send(submission)}
-              onStop={agent.stop}
+              onStop={() => agent.stop(task?.id)}
             />
           </div>
         </section>

@@ -103,7 +103,9 @@ export function ReportIssueDialog({ open, taskId, onClose }: ReportIssueDialogPr
     <Modal
       title={t("report.dialog.title")}
       open={open}
-      onCancel={onClose}
+      onCancel={submitting ? undefined : onClose}
+      keyboard={!submitting}
+      maskClosable={!submitting}
       footer={null}
       destroyOnHidden
     >
@@ -159,7 +161,7 @@ export function ReportIssueDialog({ open, taskId, onClose }: ReportIssueDialogPr
         </Form.Item>
 
         <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
-          <Button onClick={onClose}>{t("report.dialog.cancel")}</Button>
+          <Button disabled={submitting} onClick={onClose}>{t("report.dialog.cancel")}</Button>
           <Button
             type="primary"
             htmlType="submit"

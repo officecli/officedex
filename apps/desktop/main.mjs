@@ -105,6 +105,7 @@ async function start() {
     });
   }
   const ports = new Map();
+  const previewWindows = new Map();
   const openingAttachments = new Map();
   const attachmentSource = attachmentSourceGuard(docs, id => ports.get(id), openingAttachments);
   const officeCliUpdater = app.isPackaged && ["darwin", "win32"].includes(process.platform) &&
@@ -174,7 +175,8 @@ async function start() {
   const staticFiles = new Map([
     [shell + "/", legacyTabs ? path.join(here, "tabs.html") : path.join(shellDist, "index.html")],
     [shell + "/officedex-logo.png", path.join(shellDist, "officedex-logo.png")],
-    ...(legacyTabs ? [[shell + "/tabs.mjs", path.join(here, "tabs.mjs")]] : []),
+    [shell + "/document-preview", path.join(here, "tabs.html")],
+    [shell + "/tabs.mjs", path.join(here, "tabs.mjs")],
     [editor + "/index.html", path.join(here, "../editor/index.html")],
     [editor + "/mount.mjs", path.join(here, "../editor/mount.mjs")],
     [editor + "/frame-clock.mjs", path.join(here, "../editor/frame-clock.mjs")],
@@ -295,6 +297,7 @@ async function start() {
   workspaceAction("importImageReference", nativeAssets.importImageReference);
   workspaceAction("open", async (fileId, options) => {
     const file = await realpath(await libraryPath(connection, fileId));
+    await attachmentSource.waitForRefresh(fileId, file);
     if (attachmentSource.isLocked(fileId, file)) throw new Error("Wait for the reviewed edit to finish before opening this document");
     for (const key of [fileId, file]) openingAttachments.set(key, (openingAttachments.get(key) ?? 0) + 1);
     try {
@@ -410,21 +413,62 @@ async function start() {
       return { sessionId: opened.sessionId, fileId: doc.fileId, suite: opened.suite };
     } catch (error) { await service.closeSession(opened.sessionId); throw error; }
   });
-  workspaceAction("close", async id => {
-    const demo = docs.get(id)?.demo;
+  async function closeDocument(id) {
+    const temporary = docs.get(id)?.demo ?? docs.get(id)?.previewDirectory;
     if (!docs.delete(id)) return;
     if (activeId === id) activeId = null;
     const port = ports.get(id);
     ports.delete(id);
     port?.close();
-    await service.closeSession(id);
-    if (demo) await rm(demo, { recursive: true, force: true });
+    try { await service.closeSession(id); }
+    finally { if (temporary) await rm(temporary, { recursive: true, force: true }); }
+  }
+  workspaceAction("close", closeDocument);
+  workspaceAction("popOut", async id => {
+    const source = docs.get(id);
+    if (!source?.fileId || source.preview || !source.state || source.state.dirty) {
+      throw new Error("Save the document before opening a preview window.");
+    }
+    const file = await libraryPath(connection, source.fileId);
+    const directory = await mkdtemp(path.join(dataDir, "document-preview-"));
+    let previewId;
+    let preview;
+    try {
+      const snapshot = path.join(directory, path.basename(file));
+      const copied = await attachmentSource.refreshWhenClean(source.fileId, file, async () => {
+        await copyFile(file, snapshot);
+        return true;
+      });
+      if (!copied) throw new Error("Save the document before opening a preview window.");
+      const opened = await service.open(snapshot);
+      previewId = opened.sessionId;
+      docs.set(previewId, { file: snapshot, opened, preview: true, previewDirectory: directory });
+      preview = new BrowserWindow({
+        width: 960, height: 680, title: path.basename(file), show: false,
+        webPreferences: { sandbox: true, contextIsolation: true, preload: path.join(here, "preload.cjs") },
+      });
+      const contents = preview.webContents;
+      previewWindows.set(contents, previewId);
+      preview.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+      preview.webContents.on("will-navigate", event => event.preventDefault());
+      preview.on("closed", () => {
+        previewWindows.delete(contents);
+        void closeDocument(opened.sessionId).catch(error => console.error("Document preview cleanup failed", error.message));
+      });
+      await preview.loadURL(shell + "/document-preview");
+      preview.show();
+    } catch (error) {
+      if (preview && !preview.isDestroyed()) preview.destroy();
+      if (previewId) await closeDocument(previewId);
+      else await rm(directory, { recursive: true, force: true });
+      throw error;
+    }
   });
   workspaceAction("command", async (id, command) => {
     if (command?.method === "demo.step" && docs.get(id)?.demo) {
       return editorCommand(ports.get(id), command);
     }
-    if (!docs.has(id) || !["resolveSelection", "saveIntent", "undo", "redo", "setZoom", "setToolbar", "agent.exec"].includes(command?.method)) {
+    if (!docs.has(id) || !["resolveSelection", "saveIntent", "undo", "redo", "setZoom", "setToolbar", "agent.exec", "review.locate"].includes(command?.method)) {
       throw new Error("Invalid document command");
     }
     const port = ports.get(id);
@@ -547,10 +591,19 @@ async function start() {
     ] },
     { role: "editMenu" }, { role: "windowMenu" },
   ]));
-  ipcMain.handle("tabs:list", e => trusted(e) ? Array.from(docs, ([id, doc]) => ({ id, name: path.basename(doc.file), suite: doc.opened.suite,
-    ...(process.env.OFFICEDEX_INPUT_PROBE === "1" && { probe: "input" }) })) : []);
+  const previewSession = event => event.senderFrame === event.sender.mainFrame &&
+    event.senderFrame?.url === shell + "/document-preview" ? previewWindows.get(event.sender) : undefined;
+  ipcMain.handle("tabs:list", e => {
+    const previewId = previewSession(e);
+    return Array.from(docs).filter(([id, doc]) => previewId ? id === previewId : !doc.previewDirectory && trusted(e))
+      .map(([id, doc]) => ({ id, name: path.basename(doc.file), suite: doc.opened.suite,
+      ...(process.env.OFFICEDEX_INPUT_PROBE === "1" && { probe: "input" }),
+      }));
+  });
   ipcMain.on("tabs:connect", (e, id) => {
-    if (!trusted(e) || !docs.has(id)) return;
+    const previewId = previewSession(e);
+    const doc = docs.get(id);
+    if (!doc || (doc.previewDirectory ? previewId !== id : !trusted(e))) return;
     const { port1, port2 } = new MessageChannelMain();
     const previous = ports.get(id);
     ports.set(id, port1);
@@ -558,12 +611,12 @@ async function start() {
     port1.on("close", () => {
       if (ports.get(id) !== port1) return;
       ports.delete(id);
-      if (!legacyTabs && !win.isDestroyed()) win.webContents.send("editor:event", {
+      if (!previewId && !legacyTabs && !win.isDestroyed()) win.webContents.send("editor:event", {
         sessionId: id, type: "failure", detail: "Editor port disconnected",
       });
     });
-    attachEditorPort(port1, service, docs.get(id), () => kit.request("font-catalog"), probe, message => {
-      if (!legacyTabs && ports.get(id) === port1 && !win.isDestroyed()) win.webContents.send("editor:event", message);
+    attachEditorPort(port1, service, doc, () => kit.request("font-catalog"), probe, message => {
+      if (!previewId && !legacyTabs && ports.get(id) === port1 && !win.isDestroyed()) win.webContents.send("editor:event", message);
     });
     e.senderFrame.postMessage("tabs:port", id, [port2]);
   });

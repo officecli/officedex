@@ -217,11 +217,8 @@ export interface TopReading {
  * `src/shell/test/layers.test.ts`), and that gate's own first blind spot says
  * the run-time complement "belongs at run time … in `e2e/`". Here it is.
  *
- * Two overlays in r10 are deliberately `pointer-events: none`: the name tip
- * (`.dx-control-tooltip`, "never holds anything that has to be clicked") and the
- * notice (`#dx-notice`, a self-dismissing confirmation). A hit test cannot see
- * either — they are transparent to it by design — so for those the question is
- * answered by paint order instead: the sort key each element has in `#shell`'s
+ * For a pointer-transparent overlay like the name tip (`.dx-control-tooltip`),
+ * the question is answered by paint order: the sort key it has in `#shell`'s
  * stacking context, which is the z-index of the outermost ancestor between
  * `#shell` and the element that has one. `#shell` and `#dx-workspace` open no
  * stacking context of their own (asserted in `layers.test.ts`), so those keys

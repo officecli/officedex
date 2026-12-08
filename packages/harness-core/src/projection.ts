@@ -1,7 +1,8 @@
 import type { SessionEvent, RecordedCall, SessionAttachment } from "../../contracts/src/session-events";
-import type { AgentImageRun, AgentMessage, AgentQuestion, AgentReference, AgentTask } from "../../contracts/src/uiPort";
+import type { AgentImageRun, AgentMessage, AgentPlanStep, AgentQuestion, AgentReference, AgentStep, AgentStepCall, AgentTask } from "../../contracts/src/uiPort";
 import { approvedPages, settleOutline } from "./outline.ts";
 import { recoveryForTurn } from "./document-state.ts";
+import { projectQueue } from "./queue.ts";
 
 export type ModelMessage =
   | { role: "system"; content: string }
@@ -41,6 +42,10 @@ export function deriveModelMessages(events: readonly SessionEvent[]): ModelMessa
     if (event.type === "user.message" && !inputs.has(event.payload.messageId)) {
       inputs.set(event.payload.messageId, event.payload);
     }
+    if (event.type === "queue.edited" && !sent.has(event.payload.messageId)) {
+      const input = inputs.get(event.payload.messageId);
+      if (input) inputs.set(input.messageId, { ...input, text: event.payload.text });
+    }
     let answered = false;
     if (event.type === "gate.requested") gates.set(event.payload.turnId, event.payload.gateId);
     if (event.type === "queue.removed" && !sent.has(event.payload.messageId)) removed.add(event.payload.messageId);
@@ -59,7 +64,7 @@ export function deriveModelMessages(events: readonly SessionEvent[]): ModelMessa
         const { messageId } = event.payload;
         const input = inputs.get(messageId);
         if (input && !sent.has(messageId) && !removed.has(messageId)) {
-          const { text, messageId: _, ...context } = input;
+          const { text, messageId: _, intent: _intent, ...context } = input;
           messages.push({ role: "user", content: text, ...context });
           sent.add(messageId);
         }
@@ -88,6 +93,62 @@ export function deriveModelMessages(events: readonly SessionEvent[]): ModelMessa
   return messages;
 }
 
+const PLAN_STATUSES = new Set(["pending", "in_progress", "done", "skipped", "failed"]);
+
+function compactText(value: string, limit: number): string {
+  const line = value.replace(/\s+/g, " ").trim();
+  if (line.length <= limit) return line;
+  return `${line.slice(0, limit - 1).replace(/[\uD800-\uDBFF]$/, "").trimEnd()}…`;
+}
+
+function extractCallTarget(name: string, args: Record<string, unknown>): string | undefined {
+  if (name === "plan_update" && Array.isArray(args.steps)) {
+    const active = args.steps.find(s => s && typeof s === "object" && (s as { status?: unknown }).status === "in_progress") as { title?: unknown } | undefined;
+    if (typeof active?.title === "string" && active.title.trim()) return compactText(active.title, 120);
+    return `${args.steps.length} steps`;
+  }
+  for (const field of ["query", "url", "path", "goal", "name", "key", "find", "slideId", "sheet", "purpose"]) {
+    const value = args[field];
+    if (typeof value === "string" && value.trim()) return compactText(value, 120);
+  }
+  return undefined;
+}
+
+function summarizeToolResult(text: string, failed?: boolean): string | undefined {
+  const trimmed = text.trim();
+  if (!trimmed) return undefined;
+  if (!failed && trimmed.startsWith("{")) {
+    try {
+      const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+      if (Array.isArray(parsed.results)) return `${parsed.results.length} results`;
+      if (Array.isArray(parsed.skills)) return `${parsed.skills.length} skills`;
+      if (Array.isArray(parsed.steps) && typeof parsed.total === "number") {
+        return `${typeof parsed.completed === "number" ? parsed.completed : 0}/${parsed.total} steps`;
+      }
+      if (typeof parsed.summary === "string" && parsed.summary.trim()) return compactText(parsed.summary, 160);
+      if (typeof parsed.title === "string" && parsed.title.trim()) return compactText(parsed.title, 160);
+      if (parsed.saved === true && typeof parsed.key === "string") return `Saved ${parsed.key}`;
+      if (parsed.deleted === true && typeof parsed.key === "string") return `Deleted ${parsed.key}`;
+    } catch {
+      // Fall through to plain-text excerpt
+    }
+  }
+  return compactText(trimmed, 160);
+}
+
+function sourceLookupOf(name: string, text: string, failed?: boolean): AgentStepCall["sourceLookup"] {
+  if (name !== "web_search" && name !== "web_fetch") return;
+  if (failed) return "unavailable";
+  try {
+    const result = JSON.parse(text);
+    if (result?.unavailable === true) return "unavailable";
+    if (name === "web_search" && Array.isArray(result?.results)) return result.results.length ? "found" : "empty";
+    if (name === "web_fetch" && typeof result?.text === "string") return result.text.trim() ? "found" : "empty";
+  } catch {
+    // Older tool receipts may contain plain text rather than structured evidence.
+  }
+}
+
 export type GateLabels = (kind: "pptx_brief" | "pptx_outline_gate") => { text: string; approve: string };
 function displayQuestion(event: Extract<SessionEvent, { type: "gate.requested" }>, labels?: GateLabels): AgentQuestion {
   const { question, kind, gateId } = event.payload;
@@ -108,6 +169,8 @@ export function projectUiTask(events: readonly SessionEvent[], labels?: GateLabe
   const imageRuns = new Map<string, AgentImageRun>();
   const turnPrompts = new Map<string, string>();
   const pendingTools = new Map<string, { kind: "script" | "mcp"; name: string; purpose?: string }>();
+  const stepCalls = new Map<string, { call: AgentStepCall; startedAt: number }>();
+  const stepStarts = new Map<string, number>();
   const confirmedOutlines = new Map<string, NonNullable<AgentTask["outline"]>>();
   const base: AgentTask = {
     id: head.sessionId, conversationId: head.sessionId, title: head.payload.title,
@@ -127,13 +190,22 @@ export function projectUiTask(events: readonly SessionEvent[], labels?: GateLabe
       }
       continue;
     }
+    if (event.type === "queue.edited") {
+      const { messageId: id, text } = event.payload;
+      const message = messages.find(item => item.id === id);
+      if (message && queued.has(id)) {
+        message.text = text;
+        prompts.set(id, text);
+      }
+      continue;
+    }
     if (event.type === "turn.start") {
       const { turnId, retryOf, messageId, documentType } = event.payload;
       const previous = retryOf ? turns.get(retryOf) : undefined;
       const root = previous?.logicalTaskId ?? turnId;
       const priorAttempt = attempts.get(root);
       const kind = documentType ?? head.payload.documentType;
-      latest = { ...base, id: turnId, logicalTaskId: root, status: "working", startedAt: event.at,
+      latest = { ...base, id: turnId, logicalTaskId: root, sourceMessageId: messageId, status: "working", startedAt: event.at,
         attempt: (priorAttempt?.attempt ?? 0) + 1, steps: [], messages: [],
         ...(kind === "docx" || kind === "xlsx" || kind === "pptx" || kind === "img" ? { documentType: kind } : {}),
       };
@@ -186,23 +258,64 @@ export function projectUiTask(events: readonly SessionEvent[], labels?: GateLabe
     if (task.finishedAt !== undefined) continue;
     switch (event.type) {
       case "step.start": {
-        task.steps.push({ id: event.payload.stepId, label: event.payload.label, state: "active" });
+        const step: AgentStep = { id: event.payload.stepId, label: event.payload.label, state: "active" };
+        task.steps.push(step);
+        stepStarts.set(`${task.id}:${event.payload.stepId}`, event.at);
         task.phase = event.payload.label;
         const item = task.batch?.find(item => item.fileId === event.payload.fileId);
         if (item && item.status === "queued") { item.status = "running"; item.taskId = task.id; }
         break;
       }
       case "tool.call": {
-        const { name, turnId, callId } = event.payload;
+        const { name, turnId, callId, args } = event.payload;
         const kind = name.startsWith("mcp_") ? "mcp" : name.startsWith("script_run") ? "script" : undefined;
-        const purpose = event.payload.args.purpose;
+        const purpose = args.purpose;
         if (kind) pendingTools.set(JSON.stringify([turnId, callId]), { kind, name,
           ...(name === "script_run_with_network" && typeof purpose === "string" && { purpose: purpose.slice(0, 240) }) });
+        const target = extractCallTarget(name, args);
+        const callEntry: AgentStepCall = { callId, name, ...(target ? { target } : {}), status: "running" };
+        const currentStep = task.steps.at(-1);
+        if (currentStep) {
+          (currentStep.calls ??= []).push(callEntry);
+          stepCalls.set(JSON.stringify([turnId, callId]), { call: callEntry, startedAt: event.at });
+        }
+        if (name === "plan_update" && Array.isArray(args.steps)) {
+          const plan: AgentPlanStep[] = args.steps
+            .filter((s): s is { title: string; status: AgentPlanStep["status"] } =>
+              Boolean(s && typeof s === "object" && typeof (s as { title?: unknown }).title === "string" &&
+                PLAN_STATUSES.has(String((s as { status?: unknown }).status))))
+            .map(s => ({ title: s.title, status: s.status }));
+          if (plan.length) {
+            task.plan = plan;
+            const active = plan.find(s => s.status === "in_progress");
+            if (active) task.phase = active.title;
+          }
+        }
         break;
       }
       case "tool.result": {
         const { turnId, callId, text, failed, spill } = event.payload;
         const key = JSON.stringify([turnId, callId]);
+        const tracked = stepCalls.get(key);
+        if (event.payload.superseded) {
+          if (tracked) tracked.call.status = "skipped";
+          stepCalls.delete(key);
+          pendingTools.delete(key);
+          break;
+        }
+        if (tracked) {
+          tracked.call.status = failed ? "failed" : "done";
+          tracked.call.durationMs = Math.max(0, event.at - tracked.startedAt);
+          const lookup = sourceLookupOf(tracked.call.name, text, failed);
+          if (lookup) {
+            tracked.call.sourceLookup = lookup;
+            // A failed fallback does not erase sources already collected in this turn.
+            if (task.sourceLookup !== "found") task.sourceLookup = lookup;
+          }
+          const summary = lookup === "empty" || lookup === "unavailable" ? undefined : summarizeToolResult(text, failed);
+          if (summary) tracked.call.summary = summary;
+          stepCalls.delete(key);
+        }
         const tool = pendingTools.get(key);
         if (!tool) break;
         pendingTools.delete(key);
@@ -212,7 +325,11 @@ export function projectUiTask(events: readonly SessionEvent[], labels?: GateLabe
       }
       case "step.end": {
         const step = task.steps.find(item => item.id === event.payload.stepId);
-        if (step) step.state = "done";
+        if (step) {
+          step.state = "done";
+          const startedAt = stepStarts.get(`${task.id}:${event.payload.stepId}`);
+          if (startedAt !== undefined) step.durationMs = Math.max(0, event.at - startedAt);
+        }
         if (event.payload.outline) task.outline = event.payload.outline.map(page => ({ ...page }));
         const receipt = event.payload.item;
         const item = receipt && task.batch?.find(item => item.fileId === receipt.fileId);
@@ -228,7 +345,12 @@ export function projectUiTask(events: readonly SessionEvent[], labels?: GateLabe
         break;
       case "turn.intervene":
         task.updatedRequirement = event.payload.text;
-        messages.push({ id: `${task.id}:${event.seq}`, role: "user", text: event.payload.text, createdAt: event.at });
+        if (event.payload.fromQueue) {
+          queued.delete(event.payload.messageId!);
+          const index = messages.findIndex(message => message.id === event.payload.messageId);
+          if (index >= 0) messages.splice(index, 1);
+        }
+        messages.push({ id: event.payload.messageId ?? `${task.id}:${event.seq}`, role: "user", text: event.payload.text, createdAt: event.at });
         break;
       case "gate.requested": {
         task.question = displayQuestion(event, labels);
@@ -242,7 +364,8 @@ export function projectUiTask(events: readonly SessionEvent[], labels?: GateLabe
       case "gate.resolved":
         if (task.question?.id === event.payload.gateId) {
           if (task.question.kind === "sandbox_escalation" && event.payload.optionId === "reject" &&
-              task.question.details?.some(detail => detail.label === "Outbound network")) task.networkDeclined = true;
+              (task.question.approvalScope?.network === true ||
+                task.question.details?.some(detail => detail.label === "Outbound network"))) task.networkDeclined = true;
           if (task.question.kind === "pptx_outline_gate") {
             const edited = approvedPages(event.payload.answer);
             if (edited) {
@@ -301,7 +424,9 @@ export function projectUiTask(events: readonly SessionEvent[], labels?: GateLabe
       }
     }
   }
-  const result = { ...latest, messages, queued: [...queued.values()], history: [...attempts.values()].filter(task => task !== latest) };
+  const result = { ...latest, messages,
+    queued: projectQueue(events).pending.map(({ messageId: id, text }) => ({ id, text })),
+    history: [...attempts.values()].filter(task => task !== latest) };
   if (latest.documentType === "img" && imageRuns.size) {
     const runs = [...imageRuns.values()];
     result.image = { runs };

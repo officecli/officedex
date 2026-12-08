@@ -21,7 +21,9 @@ export interface SessionPayloads {
   "turn.end": { turnId: string; outcome: SessionOutcome; error?: string; checkpoint?: SessionCheckpoint | null; edit?: SessionEditResult };
   "edit.reviewed": { turnId: string; suggestionId: string; fileId: string; action: "apply" | "undo" | "reject" };
   "system.message": { text: string };
-  "user.message": { messageId: string; text: string; approvalMode?: "ask" | "auto" | "full"; mentions?: string[]; attachments?: SessionAttachment[]; reference?: AgentReference };
+  "user.message": { messageId: string; text: string; intent?: "queue"; approvalMode?: "ask" | "auto" | "full"; mentions?: string[]; attachments?: SessionAttachment[]; reference?: AgentReference };
+  "queue.edited": { messageId: string; text: string; operationId: string };
+  "queue.moved": { messageId: string; beforeId: string | null; operationId: string };
   "queue.removed": { messageId: string };
   "assistant.message": { turnId: string; text: string; calls?: RecordedCall[] };
   "assistant.attempt": { turnId: string; outcome: "failed" | "retry" | "cancelled"; reason: string };
@@ -31,7 +33,7 @@ export interface SessionPayloads {
   "client_tool.resolved": { turnId: string; callId: string; result: unknown };
   "gate.requested": { turnId: string; gateId: string; kind: GateKind; question: AgentQuestion; outline?: AgentOutlinePage[] };
   "gate.resolved": { turnId: string; gateId: string; answer: string; replyId?: string; optionId?: string };
-  "turn.intervene": { turnId: string; text: string };
+  "turn.intervene": { turnId: string; text: string; messageId?: string; fromQueue?: boolean };
   "draft.paragraph": { turnId: string; title: string; id: string; paragraph: import("./word-draft").DraftParagraph | null };
   "turn.paused": { turnId: string; reason?: string };
   "turn.resumed": { turnId: string };

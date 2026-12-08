@@ -33,7 +33,7 @@ test("dictation without a speech recognizer explains its availability", async ({
   });
   await open(page, "C1", session);
   await act(page, "voice").click();
-  await expect(page.locator("#dx-notice, .od-toast-host").filter({ hasText: /dictat|speech|voice/i }).first()).toBeVisible();
+  await expect(page.locator(".od-toast").filter({ hasText: /dictat|speech|voice/i }).first()).toBeVisible();
   await expect(page.locator(".dx-home textarea")).toBeEmpty();
 });
 test("permissions can be reviewed without editing or publishing a document", async ({ page }) => {

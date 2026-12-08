@@ -133,9 +133,13 @@ export function useAgentTask() {
   const [localQueue, setLocalQueue] = useState<Array<{ id: string; input: ComposerSubmission }>>([]);
   const queueRef = useRef(localQueue);
   queueRef.current = localQueue;
-  const sendRef = useRef<(input: ComposerSubmission) => Promise<void>>(async () => {});
+  const sendRef = useRef<(input: ComposerSubmission) => Promise<void | boolean>>(async () => {});
   const visibleScope = useRef(scopeKey);
-  visibleScope.current = scopeKey;
+  const scopeVersion = useRef(0);
+  if (visibleScope.current !== scopeKey) {
+    visibleScope.current = scopeKey;
+    scopeVersion.current += 1;
+  }
   const visibleFile = useRef(shellState.activeFileId);
   visibleFile.current = shellState.activeFileId;
   const hostLocalSession = useRef<{ scopeKey: string; id: string } | null>(null);
@@ -278,7 +282,16 @@ export function useAgentTask() {
 
   const send = useCallback(
     async (submission: ComposerSubmission & { newConversation?: boolean; conversationId?: string }) => {
-      if (localRun.current && localSnapshot.current?.question?.allowFreeform) {
+      if (submission.inputIntent === "steer") {
+        if (!task || !hostEditor?.owns(task) || task.id !== submission.steerTurnId ||
+            submission.newConversation || submission.attachments.length || submission.mentions.length ||
+            submission.reference || submission.documentType || submission.imageGeneration) {
+          return attempt(async () => { throw new Error(translate("shell.cx.steeringUnavailable")); });
+        }
+        return attempt(() => hostEditor.intervene(task, submission.text, submission.messageId,
+          () => isVisibleHostTask(task, shellState.activeFileId)));
+      }
+      if (!submission.inputIntent && localRun.current && localSnapshot.current?.question?.allowFreeform) {
         localRun.current.answer({ text: submission.text });
         return;
       }
@@ -288,14 +301,14 @@ export function useAgentTask() {
         return;
       }
       const explicitTargets = hasExplicitFileTargets(submission);
-      if (task && hostEditor?.owns(task) && !submission.newConversation && !explicitTargets &&
-          !submission.documentType && !submission.imageGeneration && !submission.reference && !submission.mentions.length &&
-          task.conversationId === (submission.conversationId ?? conversationId) &&
-          task.folderId === (submission.folderId || scopeFolderId) && (["reading", "working", "writing"].includes(task.status) ||
-            task.question?.options.some(option => option.id === "draft-reviewed"))) {
-        await hostEditor.intervene(task, submission.text);
-        return;
-      }
+      const queueTarget = submission.inputIntent === "queue" && task && hostEditor?.owns(task) ? task : undefined;
+      const queuedSessionId = queueTarget && conversationKey(queueTarget);
+      const startScopeVersion = scopeVersion.current;
+      const stillOnTargetScope = (targetFolderId: string, targetConversationId?: string) => {
+        const targetScope = targetConversationId ? `conversation:${targetFolderId}:${targetConversationId}` : scopeKey;
+        return visibleScope.current === targetScope ||
+          (targetScope !== scopeKey && visibleScope.current === scopeKey && scopeVersion.current === startScopeVersion);
+      };
       const target = !explicitTargets && submission.activeFileId
         ? (files.find((file) => file.id === submission.activeFileId) ?? null)
         : null;
@@ -305,7 +318,7 @@ export function useAgentTask() {
       const media = hostEditor && route.kind !== "unsupported_format" && mediaOutput(submission);
       if (hostEditor && media) {
         const folderId = submission.folderId || scopeFolderId;
-        await attempt(async () => {
+        return attempt(async () => {
           const image = submission.imageGeneration;
           if (submission.mentions.length || submission.attachments.length || submission.reference ||
               image?.references?.length || (image?.baseFileId && !canUseImageBase(
@@ -324,19 +337,27 @@ export function useAgentTask() {
           if (fps !== undefined && (!Number.isInteger(fps) || fps < 4 || fps > 24)) {
             throw new Error("Choose a GIF frame rate from 4 to 24 fps.");
           }
-          const existing = !submission.newConversation && media === "img" && task?.documentType === "img" &&
-            task.folderId === folderId && task.conversationId === conversationId ? conversationId ?? undefined : undefined;
+          const existing = queuedSessionId ?? (!submission.newConversation
+            ? (submission.conversationId ??
+              (media === "img" && task?.documentType === "img" && task.folderId === folderId && task.conversationId === conversationId
+                ? conversationId ?? undefined
+                : undefined))
+            : undefined);
           const prepared = await hostEditor.prepare({
-            key: `${scopeKey}:${folderId}:${media}`, sessionId: existing, folderId, documentType: media,
-            title: shellState.pendingChatName || submission.text.trim().slice(0, 80),
+            key: `${existing ?? scopeKey}:${folderId}:${media}`, sessionId: existing, folderId, documentType: media,
+            title: (existing ? chatMeta[existing]?.name : undefined) || shellState.pendingChatName || submission.text.trim().slice(0, 80),
           });
-          if (visibleScope.current !== scopeKey) throw new Error("The conversation changed before generation started.");
           const id = conversationKey(prepared);
-          dispatch({ type: "resume-chat", chat: { folderId, conversationId: id }, fileId: null });
-          dispatch({ type: "enter-stage" });
-          const isVisible = () => visibleScope.current === `conversation:${folderId}:${id}`;
+          const isVisible = () => queueTarget ? isVisibleHostTask(queueTarget, shellState.activeFileId)
+            : visibleScope.current === `conversation:${folderId}:${id}`;
+          if (!queueTarget) {
+            if (!stillOnTargetScope(folderId, existing)) throw new Error("The conversation changed before generation started.");
+            dispatch({ type: "resume-chat", chat: { folderId, conversationId: id }, fileId: null });
+            dispatch({ type: "enter-stage" });
+          }
+          const { messageId, inputIntent } = submission;
           if (media === "gif") {
-            await hostEditor.generate(id, submission.text, { kind: "gif", documentType: "gif", ...(fps !== undefined && { fps }) }, isVisible);
+            await hostEditor.generate(id, submission.text, { kind: "gif", documentType: "gif", ...(fps !== undefined && { fps }) }, isVisible, { messageId, inputIntent });
             return;
           }
           const longStyle = [...style].length > 64;
@@ -348,34 +369,36 @@ export function useAgentTask() {
               ...(image?.baseFileId && { baseFileId: image.baseFileId }),
               ...(dimension && { ratio: ratioBucket(...dimension), size: dimension.join("x") }),
               ...(style && !longStyle && { style }),
-            }, isVisible);
+            }, isVisible, { inputIntent, messageId: messageId && (index === 0 ? messageId : `${messageId}-${index}`) });
           }
         });
-        return;
       }
       if (hostEditor && newFile && !explicitTargets && !submission.imageGeneration &&
           (outputType === "docx" || outputType === "xlsx" || outputType === "pptx")) {
         const folderId = submission.folderId || scopeFolderId;
         const generationMode = submission.generationMode ?? (planModeRequested() ? "plan" : undefined);
         const mode = generationMode ? { generationMode } : {};
-        await attempt(async () => {
+        return attempt(async () => {
           const defaults = outputType === "pptx" ? (await port.preferences.read()).defaults : undefined;
           const textOnly = /(?:no|without|do not (?:add|include|create|generate))\s+(?:any\s+)?images?\b|不要(?:添加|生成|包含)?图片|无图片|纯文字/i.test(submission.text);
-          const existing = submission.newConversation ? undefined : submission.conversationId ?? conversationId ?? undefined;
+          const existing = queuedSessionId ?? (submission.newConversation ? undefined : submission.conversationId ?? conversationId ?? undefined);
           const task = await hostEditor.prepare({
-            key: `${scopeKey}:${folderId}:${outputType}`, sessionId: existing, folderId, documentType: outputType,
-            title: shellState.pendingChatName || submission.text.trim().slice(0, 80),
+            key: `${existing ?? scopeKey}:${folderId}:${outputType}`, sessionId: existing, folderId, documentType: outputType,
+            title: (existing ? chatMeta[existing]?.name : undefined) || shellState.pendingChatName || submission.text.trim().slice(0, 80),
           });
-          if (visibleScope.current !== scopeKey) throw new Error("The conversation changed before generation started.");
           const id = conversationKey(task);
-          dispatch({ type: "resume-chat", chat: { folderId, conversationId: id }, fileId: null });
-          dispatch({ type: "enter-stage" });
+          if (!queueTarget) {
+            if (!stillOnTargetScope(folderId, existing)) throw new Error("The conversation changed before generation started.");
+            dispatch({ type: "resume-chat", chat: { folderId, conversationId: id }, fileId: null });
+            dispatch({ type: "enter-stage" });
+          }
           await hostEditor.generate(id, submission.text, outputType === "pptx"
             ? { kind: "pptx", documentType: outputType, templateId: submission.pptxTemplate?.id, ...mode,
                 includeImages: !textOnly && defaults!.enableImages, ...(defaults!.enableWebSearch && { enableWebSearch: true }) }
-            : { kind: "document", documentType: outputType, ...mode }, () => visibleScope.current === `conversation:${folderId}:${id}`, submission.approvalMode);
+            : { kind: "document", documentType: outputType, ...mode }, () => queueTarget
+              ? isVisibleHostTask(queueTarget, shellState.activeFileId)
+              : visibleScope.current === `conversation:${folderId}:${id}`, submission);
         });
-        return;
       }
       const hostFile = hostEditor && canvas?.executeClientTool
         ? files.find(file => file.id === submission.activeFileId && file.folderId === scopeFolderId)
@@ -390,8 +413,8 @@ export function useAgentTask() {
         Boolean(submission.reference && submission.reference.fileId !== id);
       if (hostEditor && hostFile && hostType && !newFile && !submission.imageGeneration &&
           !submission.newConversation && !hasOtherFile(hostFile.id)) {
-        await attempt(async () => {
-          const existingId = submission.conversationId ?? conversationId ?? undefined;
+        return attempt(async () => {
+          const existingId = queuedSessionId ?? submission.conversationId ?? conversationId ?? undefined;
           const validateWorkbookImage = (id: string) => {
             const image = files.find(candidate => candidate.id === id);
             if (image?.type !== "image" || image.folderId !== scopeFolderId || !isWorkbookImageName(image.name)) {
@@ -444,17 +467,16 @@ export function useAgentTask() {
             }
           }
           const { question } = task;
-          if (question?.allowFreeform) await hostEditor.answer(task, { text: submission.text }, isVisible);
+          if (!submission.inputIntent && question?.allowFreeform) await hostEditor.answer(task, { text: submission.text }, isVisible);
           else await hostEditor.send(id, hostFile.id, turn, isVisible);
         });
-        return;
       }
 
       if (hostEditor) {
-        await attempt(async () => {
+        return attempt(async () => {
           if (route.kind === "unsupported_format") throw new Error("Choose a supported output format.");
           const folderId = submission.folderId || scopeFolderId;
-          const existing = submission.newConversation ? undefined : (submission.conversationId ?? conversationId ?? undefined);
+          const existing = queuedSessionId ?? (submission.newConversation ? undefined : submission.conversationId ?? conversationId ?? undefined);
           const document = files.find(file => file.id === submission.activeFileId && file.folderId === folderId);
           if (submission.activeFileId && !document) throw new Error("Reopen the document before sending.");
           const attachments = [];
@@ -464,17 +486,20 @@ export function useAgentTask() {
             if (!file) throw new Error("Attach the file again from this project.");
             attachments.push({ ...item, id: file.id, name: file.name });
           }
-          const task = await hostEditor.prepare({ key: existing ?? scopeKey, sessionId: existing, folderId,
-            title: shellState.pendingChatName || submission.text.trim().slice(0, 80) || "Chat" });
-          if (visibleScope.current !== scopeKey) throw new Error("The conversation changed before sending.");
+          const task = await hostEditor.prepare({
+            key: existing ?? scopeKey, sessionId: existing, folderId,
+            title: (existing ? chatMeta[existing]?.name : undefined) || shellState.pendingChatName || submission.text.trim().slice(0, 80) || "Chat",
+          });
           const id = conversationKey(task);
-          if (document) setChatMeta(id, { folderId, fileId: document.id, createdAt: Date.now() });
-          dispatch({ type: "resume-chat", chat: { folderId, conversationId: id }, fileId: document?.id ?? null });
-          const isVisible = () => isVisibleHostTask(task, document?.id ?? null);
-          if (task.question?.allowFreeform) await hostEditor.answer(task, { text: submission.text }, isVisible);
+          if (!queueTarget) {
+            if (!stillOnTargetScope(folderId, existing)) throw new Error("The conversation changed before sending.");
+            if (document) setChatMeta(id, { folderId, fileId: document.id, createdAt: Date.now() });
+            dispatch({ type: "resume-chat", chat: { folderId, conversationId: id }, fileId: document?.id ?? null });
+          }
+          const isVisible = () => isVisibleHostTask(task, queueTarget ? shellState.activeFileId : document?.id ?? null);
+          if (!submission.inputIntent && task.question?.allowFreeform) await hostEditor.answer(task, { text: submission.text }, isVisible);
           else await hostEditor.send(id, document?.id, { ...submission, attachments }, isVisible);
         });
-        return;
       }
 
       /*
@@ -703,6 +728,11 @@ export function useAgentTask() {
   return {
     task: shown,
     busy,
+    hostQueue: shown && hostEditor?.owns(shown) ? {
+      change: (messageId: string, command: Parameters<typeof hostEditor.changeQueued>[2]) =>
+        attempt(() => hostEditor.changeQueued(shown, messageId, command)),
+      remove: (messageId: string) => attempt(() => hostEditor.queue(shown, messageId)),
+    } : undefined,
     send,
     /** Empties the panel; the next message starts a new conversation. */
     newConversation: useCallback(async () => {
@@ -742,6 +772,21 @@ export function useAgentTask() {
     resume: useCallback(async () => void (await attempt(() => shown && hostEditor?.owns(shown)
       ? hostEditor.control(shown, "resume") : port.agent.resume())), [port, hostEditor, shown]),
     retryBatch: useCallback(async (taskId: string) => void (await attempt(async () => { await port.agent.retryBatch?.(taskId); })), [port]),
+    retrySource: useCallback(async (taskId: string) => {
+      if (!shown || shown.id !== taskId || shown.status !== "done" || busy) return;
+      await attempt(async () => {
+        if (!hostEditor?.owns(shown)) {
+          await port.agent.retry?.(taskId);
+          return;
+        }
+        const fileId = shellState.activeFileId;
+        await hostEditor.send(conversationKey(shown), undefined, {
+          text: translate("dx.run.retryLookupPrompt"),
+          mentions: [],
+          attachments: [],
+        }, () => isVisibleHostTask(shown, fileId));
+      });
+    }, [busy, hostEditor, port, shellState.activeFileId, shown]),
     retry: useCallback(async (taskId: string) => {
       if (localSnapshot.current?.id === taskId && lastLocalSubmission.current) {
         localAttempt.current += 1;

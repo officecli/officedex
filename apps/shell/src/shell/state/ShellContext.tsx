@@ -239,7 +239,11 @@ export function ShellProvider({
           try {
             const opened = await port.files.open(sourceId);
             if (cancelled) return;
-            dispatch({ type: "open-file", fileId: opened.id });
+            // Refreshing the active source must leave its Dex composer and queue open.
+            const current = stateRef.current;
+            if (current.page !== "editor" || current.activeFileId !== opened.id) {
+              dispatch({ type: "open-file", fileId: opened.id });
+            }
             await reload();
           } catch {
             // The Apply call already reported its failure.

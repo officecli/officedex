@@ -93,7 +93,7 @@ test("compact navigation reveals actionable icons on hover and withdraws on Esca
 test("navigation is consistent between a home draft and an open editor", async ({ page }) => {
   for (const combo of ["C1", "C5"] as const) {
     await open(page, combo, session);
-    for (const action of ["local", "new-file", "account", "settings"]) {
+    for (const action of ["local", "new-conversation", "search-conversations", "account", "settings"]) {
       await expect(page.locator(`#dx-sidebar [data-act="${action}"]`)).toBeVisible();
     }
   }

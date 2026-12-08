@@ -72,6 +72,15 @@
   --dx-card-hover-line: #aeb8c2;
   --dx-canvas-veil: #f5f6f8ed; /* drop-to-add overlay */
   --dx-tooltip: #252a30;
+  /* Notifications stay dark in both workspace themes. */
+  --dx-toast-surface: #252a30;
+  --dx-toast-muted: #c1cbd4;
+  --dx-toast-line: #46515c;
+  --dx-toast-hover: #3a4651;
+  --dx-toast-info: #9fc7ff;
+  --dx-toast-success: #90ccab;
+  --dx-toast-warning: #e0bd79;
+  --dx-toast-error: #ffa9a5;
   --dx-play-scrim: #343a40c0;
   --dx-backdrop: #0000003d; /* modal backdrop, black 24% */
 
@@ -185,6 +194,7 @@
   --dx-z-global-controls: 45;
   --dx-z-sidebar-resizer: 46; /* the sidebar's drag edge, over the top-left band */
   --dx-z-flyout: 45; /* Hot and fresh features, away from Home */
+  --dx-z-toast-under-popup: 59;
   --dx-z-menu: 60;
   --dx-z-popover: 70; /* New */
   --dx-z-tooltip: 90;

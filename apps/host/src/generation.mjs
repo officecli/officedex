@@ -13,6 +13,36 @@ import { resolveHostOfficeCli, readHostOfficeCliProvider } from "./hosted-model.
 
 const typeFor = { report: "docx" };
 
+const slideNumberWords = "one two three four five six seven eight nine ten eleven twelve".split(" ");
+const chineseSlideNumbers = [..."\u4e00\u4e8c\u4e09\u56db\u4e94\u516d\u4e03\u516b\u4e5d\u5341"];
+const slideNumber = `\\d+|${slideNumberWords.join("|")}`;
+const revisedSlideTotal = new RegExp(
+  `\\b(?:exactly|(?:adjust|change|reduce|increase|shorten|expand|cut|condense)\\b[^.!?\\n]{0,60}\\bto|make(?: it)?)\\s+(?:exactly\\s+)?(${slideNumber})\\s+(?:slides?|pages?)\\b` +
+  `|\\b(${slideNumber})\\s+(?:slides?|pages?)\\s+(?:in total|total)\\b`,
+  "gi",
+);
+const revisedChineseSlideTotal = /(?:改(?:为|成|到)|调整[为成到至]|缩(?:减|短)[为到至]|减少[为到至]|增加[为到至]|共|总共|一共|严格|恰好)\s*(\d+|[一二三四五六七八九十])\s*页/gu;
+
+function fastPptRequest(prompt, slideCount) {
+  // editor-agent appends these paragraphs in journal order on a steered attempt.
+  const [, ...revisions] = prompt.split("\n\nUpdated user requirement: ");
+  for (const revision of revisions.reverse()) {
+    const english = [...revision.matchAll(revisedSlideTotal)].at(-1);
+    const chinese = [...revision.matchAll(revisedChineseSlideTotal)].at(-1);
+    const count = chinese && (!english || chinese.index > english.index) ? chinese[1] : english?.[1] ?? english?.[2];
+    if (count === undefined) continue;
+    return {
+      // The bridge prepends this count for OfficeCLI's first-match validator.
+      slideCount: Number(count) || slideNumberWords.indexOf(count.toLowerCase()) + 1 ||
+        chineseSlideNumbers.indexOf(count) + 1,
+      prompt: `The required slide total takes precedence over any earlier slide count or outline. ` +
+        `Keep the source facts and all other requirements that still apply.\n\n${prompt}`,
+      topic: prompt.trim().split(/\r?\n/, 1)[0].slice(0, 160).trim(),
+    };
+  }
+  return { prompt, slideCount };
+}
+
 function reviewText(value, limit = 4096) {
   return typeof value === "string" ? value.replaceAll("\0", "").trim().slice(0, limit) : "";
 }
@@ -101,9 +131,10 @@ export function createGeneration({ library, templates, openRunner, publish }) {
       const input = { prompt, outputDir: stage.directory, outputFileName: fileName };
       let output;
       switch (kind) {
-        case "pptx":
+        case "pptx": {
+          const pptRequest = generationMode === "plan" ? { prompt, slideCount } : fastPptRequest(prompt, slideCount);
           output = await runner.generatePptx({
-            ...input, generationMode, enableImages: includeImages, enableWebSearch, slideCount,
+            ...input, ...pptRequest, generationMode, enableImages: includeImages, enableWebSearch,
             ...(template && { templateAssetDir: template.localAssetDir }),
           }, {
             ...officeOptions,
@@ -112,6 +143,7 @@ export function createGeneration({ library, templates, openRunner, publish }) {
             },
           });
           break;
+        }
         case "image": output = await runner.generateImage({ ...input, ratio, size, style, referenceImage: stage.referenceImage }, { signal }); break;
         case "gif": output = await runner.generateGif({ ...input, fps }, { signal }); break;
         case "document":

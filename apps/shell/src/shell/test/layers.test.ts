@@ -99,6 +99,7 @@ const LADDER: Record<string, string> = {
   "--dx-z-drop": "40",
   "--dx-z-global-controls": "45",
   "--dx-z-flyout": "45",
+  "--dx-z-toast-under-popup": "59",
   "--dx-z-menu": "60",
   "--dx-z-popover": "70",
   "--dx-z-tooltip": "90",
@@ -277,6 +278,22 @@ const STACKING_CONTEXTS: StackingContext[] = [
   },
 
   // ---- leaves -------------------------------------------------------------
+  {
+    file: "src/shell/styles/product.css",
+    selector: '#dx-workspace .dx-source-title-button[aria-disabled="true"]',
+    property: "opacity",
+    traps: [],
+    localRungs: [],
+    why: LEAF + " — the unavailable source title button",
+  },
+  {
+    file: "src/shell/styles/product.css",
+    selector: ".dx-table-wrap",
+    property: "container-type",
+    traps: [],
+    localRungs: [],
+    why: "The file table measures its own width. Row menus are rendered outside the table in the Shell menu host.",
+  },
   {
     file: V11,
     selector: 'button:where([data-ui-scope="officedex"], [data-ui-scope="officedex"] *):disabled',
@@ -500,6 +517,13 @@ const Z_INDEX_SITES: ZIndexSite[] = [
     note: "Hot and fresh features, opened from the gift button away from Home.",
   },
   {
+    file: "src/shell/styles/product.css",
+    selector: "#shell:has(#dx-layers > :is(.dx-menu, .dx-popover)) .od-toast-host",
+    rung: "--dx-z-toast-under-popup",
+    context: "root",
+    note: "An open Shell popup takes precedence over the toast in the same corner.",
+  },
+  {
     file: V11,
     selector: ".dx-menu",
     rung: "--dx-z-menu",
@@ -507,6 +531,13 @@ const Z_INDEX_SITES: ZIndexSite[] = [
     note: "Drawn in `#dx-layers`, a child of `#shell`, never inside what opened it.",
   },
   { file: V12, selector: ".dx-new-popover", rung: "--dx-z-popover", context: "root" },
+  {
+    file: "src/shell/styles/product.css",
+    selector: ".dx-popover",
+    rung: "--dx-z-popover",
+    context: "root",
+    note: "Non-blocking anchored popovers rendered in `#dx-layers`.",
+  },
   { file: V12, selector: ".dx-control-tooltip", rung: "--dx-z-tooltip", context: "root" },
   {
     file: ATTENTION,
@@ -783,10 +814,8 @@ describe("the z-index ladder", () => {
   });
 
   it("is not quietly bypassed by a stylesheet that declares no z-index of its own", () => {
-    // The narrow scope above is only safe while no *other* shell stylesheet
-    // wraps one of the registered z-indexes. `app.css` and `product.css` style
-    // ancestors of the workspace's regions and declare neither a z-index nor
-    // an opener; if either grows one, that assumption needs re-checking by hand.
+    // The narrow scope above is only safe while no other stylesheet wraps
+    // a registered z-index in an unaccounted stacking context.
     const files = new Set(zIndexes.map((declaration) => declaration.file));
     const elsewhere = shellCss
       .filter(
@@ -837,11 +866,6 @@ describe("the z-index ladder", () => {
       "src/shell/image/composer/imageComposer.css  .shell-ig-tool:disabled, .shell-ig-mode-close:disabled { opacity }",
       'src/shell/image/composer/imageComposer.css  .shell-ig-tool[aria-expanded="true"] > .shell-ig-chevron { transform }',
       "src/shell/image/imageWorkspace.css  .shell-image-action:disabled { opacity }",
-      // A dimmed leaf button with no backend yet, and the file table's own
-      // width query. The table wrapper already scrolls, and the row menu it
-      // holds a button for is portaled to the menu host, not positioned inside.
-      'src/shell/styles/product.css  #dx-workspace .dx-source-title-button[aria-disabled="true"] { opacity }',
-      "src/shell/styles/product.css  .dx-table-wrap { container-type }",
     ]);
   });
 

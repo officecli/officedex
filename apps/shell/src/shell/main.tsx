@@ -81,7 +81,7 @@ function StartupMarker() {
     const deadline = performance.now() + 15_000;
     function observe() {
       const welcome = document.querySelector<HTMLSelectElement>(".setup-overlay .setup-language select");
-      const workspace = document.querySelector<HTMLButtonElement>("#shell[data-loaded=true] #dx-sidebar [data-act=new-file]");
+      const workspace = document.querySelector<HTMLButtonElement>("#shell[data-loaded=true] #dx-sidebar [data-act=new-conversation]");
       const control = welcome ?? workspace;
       if (document.visibilityState === "visible" && control && !control.disabled && !control.closest("[inert]") &&
           getComputedStyle(control).visibility === "visible") {

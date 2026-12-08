@@ -29,7 +29,7 @@ interface View {
   selection: CanvasSelection | null;
   revision: number;
   refreshPending?: "any" | "clean";
-  refreshing?: boolean;
+  refreshing?: Promise<void>;
   toolbar: ToolbarMode;
   appliedToolbar?: ToolbarMode;
   changingToolbar?: boolean;
@@ -184,21 +184,28 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
       if (views.get(view.file.id) === view) options.onError(String(error));
     } finally { view.changingToolbar = false; }
   }
-  async function refresh(view: View) {
-    if (!view.ready || view.refreshing || !view.session || !editor) return;
-    view.refreshing = true;
-    try {
+  function refresh(view: View) {
+    const session = view.session;
+    if (view.refreshing || !view.ready || !session || !editor || !view.refreshPending) return view.refreshing;
+    if (view.refreshPending === "clean" && view.dirty) {
+      view.refreshPending = undefined;
+      return;
+    }
+    view.refreshing = (async () => {
       while (view.refreshPending && views.get(view.file.id) === view && view.ready) {
         const mode = view.refreshPending;
         view.refreshPending = undefined;
         if (mode === "clean" && view.dirty) continue;
-        if (mode === "clean") await editor.importDisk(view.session.sessionId, { whenClean: true });
-        else await editor.importDisk(view.session.sessionId);
+        if (mode === "clean") await editor.importDisk(session.sessionId, { whenClean: true });
+        else await editor.importDisk(session.sessionId);
       }
-    } catch (error) {
-      // A disk conflict still leaves the live editor available to export its changes.
+    })().catch(error => {
       if (views.get(view.file.id) === view) options.onError(String(error));
-    } finally { view.refreshing = false; }
+    }).finally(() => {
+      view.refreshing = undefined;
+      return refresh(view);
+    });
+    return view.refreshing;
   }
   function observe(event: KitViewEvent) {
     const view = sessions.get(event.sessionId);
@@ -480,9 +487,26 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
         if (options?.whenClean && view.dirty) return;
         if (view.file.type === "image") { void loadImage(view); return; }
         view.refreshPending = view.refreshPending === "any" || !options?.whenClean ? "any" : "clean";
-        void refresh(view);
+        return refresh(view);
       }
     },
+    async locateReview(fileId, location, text) {
+      const deadline = Date.now() + attachmentEditorOpenTimeoutMs;
+      let view: View | undefined;
+      while (!(view = active)?.ready || view.file.id !== fileId || view.changingToolbar) {
+        if (Date.now() >= deadline || !element) throw new Error("The review document did not become ready.");
+        await new Promise(resolve => setTimeout(resolve, 50));
+      }
+      await view.refreshing;
+      if (active !== view || !view.session || !editor || view.preview) throw new Error("Open the current document to locate this change.");
+      await editor.command(view.session.sessionId, { id: crypto.randomUUID(), method: "review.locate", location, text });
+    },
+    ...(editor?.popOut && { async popOut(fileId: string) {
+      const view = target(fileId);
+      await view.refreshing;
+      if (active !== view || !view.session) throw new Error("The document is not ready.");
+      await editor.popOut!(view.session.sessionId);
+    } }),
     closeView(fileId) { const view = views.get(fileId); if (view) remove(view); },
     async timeline(fileId) {
       const view = target(fileId);

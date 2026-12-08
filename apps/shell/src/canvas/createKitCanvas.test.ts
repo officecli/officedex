@@ -259,6 +259,27 @@ it("does not import attachment revisions into a dirty or newly dirty editor", as
   } finally { close(); }
 });
 
+it("waits for the reviewed document to reload before locating the edited paragraph", async () => {
+  const { canvas, editor, emit, activate, close } = host();
+  const loading = Promise.withResolvers<void>();
+  editor.importDisk.mockReturnValueOnce(loading.promise);
+  try {
+    canvas.show(file("doc"));
+    await waitFor(() => expect(activate).toHaveBeenLastCalledWith("s-doc"));
+    emit({ type: "state", sessionId: "s-doc", dirty: false });
+    canvas.invalidate!("doc", { whenClean: true });
+    const location = { kind: "word", paragraph: 2 } as const;
+    const located = canvas.locateReview!("doc", location, "Updated paragraph");
+    await Promise.resolve();
+    expect(editor.importDisk).toHaveBeenCalledExactlyOnceWith("s-doc", { whenClean: true });
+    expect(editor.command).not.toHaveBeenCalled();
+    loading.resolve();
+    await located;
+    expect(editor.command).toHaveBeenCalledExactlyOnceWith("s-doc",
+      expect.objectContaining({ method: "review.locate", location, text: "Updated paragraph" }));
+  } finally { loading.resolve(); close(); }
+});
+
 it("applies a conversation toolbar requested before the original file frame is ready", async () => {
   const { canvas, editor, activate, emit, close } = host();
   try {

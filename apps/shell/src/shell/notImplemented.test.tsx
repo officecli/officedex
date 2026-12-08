@@ -1,11 +1,11 @@
-import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { ToastHost, toast } from "@officedex/ui-shared/ui";
+import { ToastHost } from "@officedex/ui-shared/ui";
 import { NotImplementedError } from "../shared/notImplemented";
-import { Layers, resetLayers } from "./kit/layers";
+import { resetLayers } from "./kit/layers";
 import { SEED_ACTIVE_FILE_ID } from "./port/fake/seed";
-import { reportPortFailure } from "./port/reportPortFailure";
+import { notBuiltYet, reportPortFailure } from "./port/reportPortFailure";
 import { renderShell } from "./test/renderShell";
 
 /**
@@ -19,69 +19,36 @@ import { renderShell } from "./test/renderShell";
  * pressed: not hidden, and above all not silent, because a click that vanishes
  * is indistinguishable from a bug in the user's own document.
  *
- * Toasts portal to document.body, so assertions read from there rather than
- * from the render container.
+ * Toasts are portalled, so the tests query the whole document.
  */
 
 afterEach(() => {
-  toast.destroy();
-  resetLayers();
   cleanup();
+  resetLayers();
 });
 
-const notice = () => document.body.textContent ?? "";
-
-const untilNotice = (needle: string) =>
-  waitFor(() => {
-    if (!notice().includes(needle)) throw new Error(`waiting for “${needle}” — saw: ${notice().slice(0, 200)}`);
-  });
-
 describe("reportPortFailure", () => {
-  // The shell mounts both hosts inside App; these exercise the reporter on its
-  // own, so they bring their own.
-  const host = () =>
-    render(
-      <>
-        <ToastHost />
-        <Layers />
-      </>,
-    );
-
-  // Two different things to tell someone, said in two different places: a
-  // missing feature is the workspace's own one-line notice, which asks nothing
-  // of the user; a real failure is an error with a headline.
-  it("separates a missing feature from a real failure", async () => {
-    host();
+  it("distinguishes missing features from failures in one toast host", async () => {
+    render(<ToastHost />);
     reportPortFailure(new NotImplementedError("files.create", "Creating a blank document is not built yet."));
-    await untilNotice("Creating a blank document is not built yet.");
-    expect(document.querySelector("#dx-notice")?.textContent).toBe("Creating a blank document is not built yet.");
-    expect(document.body.querySelectorAll(".od-toast-slot")).toHaveLength(0);
+    const info = (await screen.findByText("Creating a blank document is not built yet.")).closest(".od-toast");
+    expect(info).toHaveAttribute("data-tone", "info");
 
     reportPortFailure(new Error("the disk is full"));
-    await untilNotice("That did not work");
-    expect(notice()).toContain("the disk is full");
+    const error = (await screen.findByText("That did not work")).closest(".od-toast");
+    expect(error).toHaveAttribute("data-tone", "error");
+    expect(error).toHaveTextContent("the disk is full");
+    expect(error?.closest(".od-toast-host")).toBe(info?.closest(".od-toast-host"));
   });
 
   it("survives something thrown that is not an Error", async () => {
-    host();
+    render(<ToastHost />);
     reportPortFailure("just a string");
-    await untilNotice("just a string");
+    await screen.findByText("just a string");
   });
 });
 
-describe("controls with nothing behind them", () => {
-  /*
-   * Share is where this class of control is now reached from, and it is worth
-   * being precise about which half is missing.
-   *
-   * Sharing itself is implemented: a local file is shared as a copy, and
-   * pressing Share opens that dialog (§09). "Export file copy" inside it is the
-   * one with no port method behind it, and it is the representative here —
-   * saying "Share is not built yet" was itself the bug (S8-011).
-   *
-   * Share only exists while a document is open, so these open one first.
-   * Toasts portal outside the render container; the modal is drawn inside it.
-   */
+describe("Share a copy", () => {
   async function shellWithShareDialog() {
     const shell = await renderShell();
     await shell.dispatch({ type: "open-file", fileId: SEED_ACTIVE_FILE_ID });
@@ -102,26 +69,32 @@ describe("controls with nothing behind them", () => {
     return { shell, exportCopy: exportCopy! };
   }
 
-  it("answers when pressed", async () => {
-    const { exportCopy } = await shellWithShareDialog();
+  it("exports the copy and confirms it in the shared toast", async () => {
+    const { shell, exportCopy } = await shellWithShareDialog();
+    const before = await shell.port.files.list();
 
     fireEvent.click(exportCopy);
 
-    await untilNotice("Export is not available yet");
-    expect(document.querySelector("#dx-notice")?.textContent).toContain("Export is not available yet");
+    const saved = await screen.findByText(/Copy saved/);
+    expect(saved.closest(".od-toast")).toHaveAttribute("data-tone", "info");
+    expect(document.querySelector("#dx-modal")).toBeNull();
+    const after = await shell.port.files.list();
+    expect(after).toHaveLength(before.length + 1);
+    const copy = after.find((file) => !before.some(({ id }) => id === file.id));
+    expect(saved).toHaveTextContent(copy!.name);
   });
+});
 
-  // Three presses should leave one notice on screen, not three: the workspace
-  // has one notice, and saying a thing again replaces it.
-  it("does not stack one notice per click", async () => {
-    const { exportCopy } = await shellWithShareDialog();
+describe("unavailable feature feedback", () => {
+  // Repeated notBuiltYet calls leave one notice on screen, not three.
+  it("does not stack one notice per call", async () => {
+    render(<ToastHost />);
 
-    fireEvent.click(exportCopy);
-    fireEvent.click(exportCopy);
-    fireEvent.click(exportCopy);
-    await untilNotice("Export is not available yet");
+    notBuiltYet("test.stub", "Feature is not available yet.");
+    notBuiltYet("test.stub", "Feature is not available yet.");
+    notBuiltYet("test.stub", "Feature is not available yet.");
+    await screen.findByText("Feature is not available yet.");
 
-    expect(document.body.querySelectorAll("#dx-notice.dx-visible")).toHaveLength(1);
-    expect(document.body.querySelectorAll(".od-toast-slot")).toHaveLength(0);
+    expect(screen.getAllByRole("status")).toHaveLength(1);
   });
 });

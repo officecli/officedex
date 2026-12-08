@@ -1,6 +1,6 @@
 import type { DocumentType } from "../../contracts/src/types";
 import type { RecordedCall, SessionEvent, SessionInput, SessionPayloads } from "../../contracts/src/session-events";
-import { SessionQueue, cancelActiveTurns, projectQueue } from "./queue.ts";
+import { SessionQueue, cancelActiveTurns, projectQueue, type QueueDispatch } from "./queue.ts";
 import type { SessionStore } from "./session-store.ts";
 import type { ModelMessage } from "./projection.ts";
 import { waterfall } from "./waterfall.ts";
@@ -69,13 +69,15 @@ export class AgentLoop {
   private append(event: SessionInput, revision: number) {
     return this.store.append(this.sessionId, event, revision);
   }
-  start(turnId: string, classify: (message: SessionPayloads["user.message"]) => DocumentType, action: "live" | "continue" = "live") {
+  start(turnId: string, classify: (message: SessionPayloads["user.message"]) => DocumentType, action: QueueDispatch = "live") {
     const claim = this.queue.claimNext(this.store, this.sessionId, action, turnId, classify);
     return claim.kind === "start" ? this.drive(turnId, claim.seq) : Promise.resolve(claim.reason);
   }
-  intervene(turnId: string, text: string) {
+  isDriving(turnId: string) { return this.running.has(turnId); }
+
+  intervene(turnId: string, text: string, messageId?: string, fromQueue?: true) {
     if (!text.trim()) throw new Error("Expected intervention text");
-    const event = this.control(turnId, { type: "turn.intervene", payload: { turnId, text } });
+    const event = this.control(turnId, { type: "turn.intervene", payload: { turnId, text, messageId, fromQueue } });
     this.requests.get(turnId)?.abort();
     return event;
   }

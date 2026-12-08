@@ -19,6 +19,7 @@ const fields = {
   "turn.end": ["turnId", "outcome"], "system.message": ["text"],
   "edit.reviewed": ["turnId", "suggestionId", "fileId", "action"],
   "user.message": ["messageId", "text"], "queue.removed": ["messageId"], "assistant.message": ["turnId", "text"],
+  "queue.edited": ["messageId", "text", "operationId"], "queue.moved": ["messageId", "operationId"],
   "assistant.attempt": ["turnId", "outcome", "reason"], "tool.call": ["turnId", "callId", "name"],
   "tool.result": ["turnId", "callId", "text"], "client_tool.requested": ["turnId", "callId", "name", "fileId"],
   "client_tool.resolved": ["turnId", "callId"], "gate.requested": ["turnId", "gateId", "kind"],
@@ -97,6 +98,9 @@ function validDetails(input: SessionInput, seq: number): boolean {
     case "client_tool.requested": return call(input.payload);
     case "client_tool.resolved": return Object.hasOwn(input.payload, "result");
     case "gate.resolved": return [input.payload.replyId, input.payload.optionId].every(id => id === undefined || typeof id === "string");
+    case "queue.moved": return input.payload.beforeId === null || typeof input.payload.beforeId === "string";
+    case "turn.intervene": return (input.payload.messageId === undefined || typeof input.payload.messageId === "string") &&
+      (input.payload.fromQueue === undefined || (input.payload.fromQueue === true && typeof input.payload.messageId === "string"));
     case "assistant.message": return input.payload.calls === undefined ||
       (Array.isArray(input.payload.calls) && input.payload.calls.every(call));
     case "gate.requested":
@@ -108,8 +112,10 @@ function validDetails(input: SessionInput, seq: number): boolean {
     case "compaction.applied":
       return Number.isSafeInteger(input.payload.throughSeq) && input.payload.throughSeq > 0 && input.payload.throughSeq < seq;
     case "user.message": {
-      const { mentions, attachments, reference } = input.payload;
-      return (mentions === undefined || (Array.isArray(mentions) && mentions.every(id => typeof id === "string"))) &&
+      const { mentions, attachments, reference, intent, approvalMode } = input.payload;
+      return (intent === undefined || intent === "queue") &&
+        (approvalMode === undefined || ["ask", "auto", "full"].includes(approvalMode)) &&
+        (mentions === undefined || (Array.isArray(mentions) && mentions.every(id => typeof id === "string"))) &&
         (attachments === undefined || (Array.isArray(attachments) && attachments.every(a =>
           object(a) && typeof a.fileId === "string" && typeof a.name === "string"))) &&
         (reference === undefined || (object(reference) && [reference.fileId, reference.label, reference.text]

@@ -551,6 +551,7 @@ function renameTemplate(t: ReturnType<typeof useT>, library: TemplateLibrary, te
 function removeTemplate(t: ReturnType<typeof useT>, library: TemplateLibrary, template: PptxTemplateAssetSummary) {
   openConfirmDialog({
     title: t("dx.skills.removeTitle"),
+    danger: true,
     body: <p>{t("dx.skills.removeBody", { name: template.name })}</p>,
     action: t("dx.skills.remove"),
     onConfirm: () => library.remove(template.id),

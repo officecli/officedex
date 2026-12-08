@@ -99,11 +99,10 @@ test.describe("zh-CN renders the shell in Chinese", () => {
 
     // The fixed navigation rows, including Skills with its Beta badge.
     const rows = await page.locator("#dx-sidebar .dx-sidebar-main .dx-nav-item span").allTextContents();
-    expect(rows.map((row) => row.trim())).toEqual(["新建", "本地文件", "技能", "Beta"]);
-    expect(await text(page, "#dx-project-group .dx-group-heading span")).toBe("项目");
-    expect(await attr(page, "#dx-sidebar [role=tree]", "aria-label")).toBe("项目与对话");
+    expect(rows.map((row) => row.trim())).toEqual(["新对话", "搜索会话", "本地文件", "技能", "Beta"]);
+    expect(await attr(page, "#dx-project-group [role=tree]", "aria-label")).toBe("项目与对话");
     await expect(page.getByRole("button", { name: "新建项目" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "项目库" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "项目", exact: true })).toHaveAttribute("title", "项目库");
 
     // The footer: an account row and a wordless settings button (§03).
     expect(await attr(page, "#dx-sidebar [data-act=account]", "aria-label")).toBe("账户");
@@ -277,9 +276,9 @@ test.describe("en-US is the English the prototype wrote", () => {
     expect(await attr(page, "[data-act=home]", "aria-label")).toBe("OfficeDex Home");
 
     const rows = await page.locator("#dx-sidebar .dx-sidebar-main .dx-nav-item span").allTextContents();
-    expect(rows.map((row) => row.trim())).toEqual(["New", "Local", "Skills", "Beta"]);
-    expect(await text(page, "#dx-project-group .dx-group-heading span")).toBe("Projects");
-    expect(await attr(page, "#dx-sidebar [role=tree]", "aria-label")).toBe("Projects and conversations");
+    expect(rows.map((row) => row.trim())).toEqual(["New chat", "Search conversations", "Local", "Skills", "Beta"]);
+    await expect(page.getByRole("button", { name: "Projects", exact: true })).toHaveAttribute("title", "Project library");
+    expect(await attr(page, "#dx-project-group [role=tree]", "aria-label")).toBe("Projects and conversations");
     await expect(page.getByRole("button", { name: "New project" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Settings" }).first()).toBeVisible();
     expect(await text(page, "#dx-sidebar [data-act=account] .dx-footer-label")).toBe("Guest");

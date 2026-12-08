@@ -30,7 +30,8 @@ const retryButton = (container: HTMLElement) =>
   container.querySelector<HTMLButtonElement>("[data-act=retry-save], [data-act=reopen]");
 const tab = (container: HTMLElement) => container.querySelector<HTMLElement>(`.dx-file-tab[data-tab="${SEED_ACTIVE_FILE_ID}"]`)!;
 const dirtyMark = (container: HTMLElement) => tab(container).querySelector(".dx-dirty-mark");
-const failureToast = () => document.body.querySelector(".od-toast-slot");
+const failureToast = () => document.body.querySelector('.od-toast[data-tone="error"]');
+const savedToast = () => document.body.querySelector('.od-toast[data-tone="info"]');
 
 async function openEditor() {
   const canvas = createTestCanvasAdapter();
@@ -66,6 +67,7 @@ describe("file status", () => {
     await waitFor(() => expect(failureToast()).not.toBeNull());
     expect(failureToast()?.textContent).toContain("not allowed to write this file");
     expect(failureToast()?.querySelector(".dx-failure-details pre")?.textContent).toContain("permission denied");
+    expect(savedToast()).toBeNull();
 
     // The disk relents; Retry is the same save, and only now does it read Saved.
     await act(async () => {
@@ -77,6 +79,7 @@ describe("file status", () => {
     expect(tab(container).dataset.failed).toBeUndefined();
     expect((await shell.port.files.list()).find((entry) => entry.id === SEED_ACTIVE_FILE_ID)?.failure).toBeUndefined();
     await waitFor(() => expect(failureToast()).toBeNull());
+    expect(savedToast()).toHaveTextContent("Saved");
   });
 
   it("records a save the editor ran by itself and failed", async () => {

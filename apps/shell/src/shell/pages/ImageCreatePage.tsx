@@ -48,7 +48,7 @@ export function ImageCreatePage() {
             onSend={async (submission) => {
               dispatch({ type: "open-chat", chat: { folderId: defaultFolderId, conversationId: null } });
               dispatch({ type: "enter-stage" });
-              await agent.send({ ...submission, folderId: defaultFolderId, newConversation: true });
+              return agent.send({ ...submission, folderId: defaultFolderId, newConversation: true });
             }}
           />
         </div>

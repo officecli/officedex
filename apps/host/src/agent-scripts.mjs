@@ -102,7 +102,7 @@ export function createAgentScripts({ resolveFsGrant, resolveScriptFile, scriptTo
     if (exception && !action.escalation && !fullAccess) throw new Error("Explicit approval is required for this script action.");
     validateGrant();
     // An attached read-only file without network is a narrower grant than arbitrary network or external writes.
-    const automatic = fullAccess || (["ask", "auto"].includes(mode) && !action.escalation && !exception) ||
+    const automatic = fullAccess || (mode === "auto" && !action.escalation && !exception) ||
       (mode === "auto" && exception?.readPaths?.length === 1);
     return { action, tools, snapshot, validateGrant, automatic };
   }

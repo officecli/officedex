@@ -44,9 +44,9 @@ const BRIDGE = {
   radiusControl: "6px", // §05 "控件圆角 6"; the library default is 4px
   controlMd: "36px", // §08 常规按钮 高 36; the library default is 32px
   primaryBg: "#1a1c1f", // --dx-text in the current light theme
-  guidance: "#596f86", // the shell's accent; the library default is a blue it has not got
-  surfaceMuted: "#f5f6f8", // §05 color.canvas
-  borderSubtle: "#d9dfe4", // §05 color.borderSubtle
+  guidance: "#9fc7ff", // Shell toast action and info ink
+  surfaceMuted: "#3a4651", // Shell toast hover
+  borderSubtle: "#46515c", // Shell toast border
 } as const;
 
 /** What `document.body` still resolves, i.e. what a portal to it used to pick up. */
@@ -84,9 +84,7 @@ function tokens(page: Page, selector: string) {
  * `.od-toast` from a browser: the shell's other `renderer/ui` overlays need the
  * desktop bridge (the diagnostics table, the report dialog's capability probe).
  *
- * It has to be a *real* notification, not a "not built yet" one: since r10 those
- * go through `kit/layers`' `notice()` into `#dx-notice` and never touch the
- * library's host at all.
+ * This exercises a caller of the shared service directly.
  */
 async function raiseToast(page: Page): Promise<void> {
   await page.locator("#dx-conversation input[type=file]").first().setInputFiles(
@@ -253,7 +251,7 @@ test.describe("W1-C overlays and the token bridge", () => {
           return {
             name: tab.textContent?.trim().slice(0, 20) ?? "",
             hit: hit ? `${hit.tagName}.${hit.className}` : "null",
-            inOverlay: hit !== null && (hit.closest(".od-toast-host") !== null || hit.closest("#dx-notice") !== null),
+            inOverlay: hit?.closest(".od-toast-host") != null,
           };
         }),
       }));
@@ -261,27 +259,19 @@ test.describe("W1-C overlays and the token bridge", () => {
     const before = await hits();
     expect(before.tabs.length).toBeGreaterThan(0);
 
-    /*
-     * Both notification surfaces, because r10 has two and they fail differently.
-     *
-     * `#dx-notice` is the workspace's own (§08) and is what `notBuiltYet` raises
-     * since the r10 port — one line, bottom centre, gone in 3.2s. The library
-     * toast is now only for a real failure ("That did not work"), and it is the
-     * one with a host that has to keep clear of the tab strip.
-     */
+    // Exercise both notification entry points through the same host.
     await page.locator(".dx-source-header-actions [data-act=share]").click();
     await page.locator("#dx-modal [data-act=export]").click();
-    await expect(page.locator("#dx-notice.dx-visible")).toBeVisible();
+    await expect(page.locator(".od-toast").filter({ hasText: "Copy saved" })).toBeVisible();
 
     const withNotice = await hits();
     for (const tab of withNotice.tabs) {
       expect(tab.inOverlay, `"${tab.name}" centre hit ${tab.hit} while the notice was up`).toBe(false);
     }
-    // A notice cannot intercept anything at all: it is not an interactive
-    // surface, which is the structural half of the same promise.
-    expect(await page.locator("#dx-notice").evaluate((node) => getComputedStyle(node).pointerEvents)).toBe("none");
+    await expect(page.locator(".od-toast-host")).toHaveCSS("pointer-events", "none");
 
     await raiseToast(page);
+    await expect(page.locator(".od-toast-host")).toHaveCount(1);
     const withToast = await hits();
 
     // The claim: a notification intercepts nothing. Three of seven tab centres
@@ -292,10 +282,10 @@ test.describe("W1-C overlays and the token bridge", () => {
     // And it changes nothing: whatever owned each centre before still owns it.
     expect(withToast.tabs.map((tab) => tab.hit)).toEqual(before.tabs.map((tab) => tab.hit));
 
-    // Geometry, independent of hit testing: the host opens below the strip,
-    // which is what `--od-toast-inset-top` is set for in `tokens.css`.
+    // Geometry, independent of hit testing: the host opens below the strip at the right edge.
     const host = await page.locator(".od-toast-host").boundingBox();
     expect(host).not.toBeNull();
     expect(host!.y).toBeGreaterThanOrEqual(withToast.strip);
+    expect(host!.x + host!.width).toBeCloseTo(await page.evaluate(() => innerWidth - 16), 0);
   });
 });

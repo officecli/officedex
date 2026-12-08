@@ -11,7 +11,7 @@
  *
  * r10 replaced the engine again. The workspace's menus now come from
  * `openMenu` in `src/shell/kit/layers.tsx` and are drawn in `#dx-layers`; the
- * dialog is a real `<dialog>` (`#dx-modal`), the confirmation is `#dx-notice`,
+ * dialog is a real `<dialog>` (`#dx-modal`), the confirmation is a shared toast,
  * the name tip is drawn by `kit/tooltips.ts` and New is its own anchored
  * popover. The class of defect is unchanged, so the gate is not: every one of
  * those is opened, measured against the viewport, walked for a clipping
@@ -182,7 +182,10 @@ const OVERLAYS: readonly OverlaySite[] = [
     id: "new-popover",
     source: "chrome/NewPopover.tsx",
     overlay: "#dx-new-popover",
-    reach: (page) => page.locator("#dx-sidebar [data-act=new-file]").click(),
+    reach: async (page) => {
+      await page.locator("#dx-sidebar [data-act=local]").click();
+      await page.locator(".dx-local-page [data-act=new-file]").click();
+    },
     closeWith: "escape",
   },
   {
@@ -211,7 +214,7 @@ const OVERLAYS: readonly OverlaySite[] = [
   {
     id: "notice",
     source: "kit/layers.tsx → notice(), raised by Archive or Share → Export",
-    overlay: "#dx-notice.dx-visible",
+    overlay: ".od-toast",
     reach: async (page, combination) => {
       /*
        * Archive a conversation other than the one on screen. When the sidebar
@@ -229,7 +232,7 @@ const OVERLAYS: readonly OverlaySite[] = [
       await page.getByRole("menuitem", { name: "Share", exact: true }).click();
       await page.locator("#dx-modal [data-act=export]").click();
     },
-    // Left open: it dismisses itself after 3.2s and there is nothing to press.
+    // Left open: it dismisses itself.
     // It is measured last in every shell so nothing follows it.
   },
 ];
@@ -335,7 +338,7 @@ test.describe("gate: r10 shell overlays are never clipped and never buried", () 
 
       for (const site of OVERLAYS) {
         // A fresh shell per site. The overlays replace each other by design
-        // (`kit/layers` keeps one menu, one dialog, one notice), and several of
+        // (`kit/layers` keeps one menu and one dialog), and several of
         // these gestures navigate — choosing a project's New chat, opening a
         // file from a row — so measuring them in sequence in one page would
         // make each cell depend on the last one's side effects.

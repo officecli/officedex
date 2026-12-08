@@ -1,14 +1,12 @@
 import { useId, useRef, useState } from "react";
 import { useLocale, useT } from "@officedex/ui-shared/i18n";
-import type { AgentQuestion, AgentTask } from "../../shared/uiPort";
+import { Globe } from "lucide-react";
+import type { AgentQuestion, AgentStepCall, AgentTask } from "../../shared/uiPort";
 import type { Agent } from "../agent/AgentContext";
 import { Icon } from "../kit/Icon";
 
 const copy = {
   en: {
-    scriptApproval: "Script approval",
-    sandboxApproval: "Sandbox exception",
-    mcpApproval: "MCP tool approval",
     scriptResult: "Script result",
     mcpResult: "MCP tool result",
     completed: "Succeeded",
@@ -21,17 +19,12 @@ const copy = {
     nonText: "Non-text MCP output",
     noOutput: "No output.",
     preview: "Output preview",
-    allowNetwork: "Allow once and continue",
-    rejectNetwork: "Reject this network request",
     unverified: "A source could not be verified",
     certificate: "Certificate verification failed. You can paste the source text to continue.",
     ran: "Script finished",
     earlier: "Earlier attempts",
   },
   zh: {
-    scriptApproval: "脚本审批",
-    sandboxApproval: "沙箱例外",
-    mcpApproval: "MCP 工具审批",
     scriptResult: "脚本结果",
     mcpResult: "MCP 工具结果",
     completed: "成功",
@@ -44,8 +37,6 @@ const copy = {
     nonText: "非文本 MCP 输出",
     noOutput: "无输出。",
     preview: "输出预览",
-    allowNetwork: "允许一次并继续",
-    rejectNetwork: "拒绝这次联网",
     unverified: "有来源尚未核实",
     certificate: "来源网站的证书验证失败。可以粘贴原文继续整理。",
     ran: "脚本已运行结束",
@@ -63,6 +54,12 @@ export function approvalNodeKind(question: AgentQuestion) {
 
 type ApprovalKind = NonNullable<ReturnType<typeof approvalNodeKind>>;
 
+function technicalValue(label: string, value: string) {
+  if (label !== "Script source") return value;
+  const parsed = parseOutput(value);
+  return typeof parsed === "string" ? parsed : value;
+}
+
 export function ToolApproval({ kind, task, question, agent }: {
   kind: ApprovalKind;
   task: AgentTask;
@@ -70,13 +67,28 @@ export function ToolApproval({ kind, task, question, agent }: {
   agent: Agent;
 }) {
   const t = useT();
-  const text = copy[useLocale()];
   const titleId = useId();
-  const [picked, setPicked] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const submitting = useRef(false);
-  const network = kind === "sandboxApproval" && question.details?.some(detail => detail.label === "Outbound network");
-  const selected = question.options.find(option => option.id === picked);
+  const scope = question.approvalScope;
+  const details = question.details ?? [];
+  const network = kind === "sandboxApproval" &&
+    (scope?.network === true || details.some(detail => detail.label === "Outbound network"));
+  const files = [...new Set([
+    ...(scope?.readPaths ?? []),
+    ...(scope?.writePaths ?? []),
+    ...details.filter(({ label }) => label === "Allow reading" || label === "Allow writing").map(({ value }) => value),
+  ])].filter(Boolean);
+  const purpose = details.find(detail => detail.label === "Purpose")?.value;
+  const tool = scope?.toolName ?? details.find(detail => detail.label === "Tool")?.value;
+  const heading = network ? t("dx.approval.networkTitle")
+    : kind === "sandboxApproval" ? t("dx.approval.filesTitle")
+    : kind === "mcpApproval" ? t("dx.approval.mcpTitle")
+    : t("dx.approval.scriptTitle");
+  const summary = network ? t(files.length > 0 ? "dx.approval.networkAndFilesBody" : "dx.approval.networkBody")
+    : kind === "sandboxApproval" ? t("dx.approval.filesBody")
+    : kind === "mcpApproval" ? t("dx.approval.mcpBody", { name: tool || heading })
+    : t("dx.approval.scriptBody");
   const current = task.status === "awaiting-review" &&
     agent.task?.id === task.id && agent.task.question?.id === question.id;
 
@@ -95,44 +107,55 @@ export function ToolApproval({ kind, task, question, agent }: {
   return (
     <form className="dx-agent-question dx-tool-approval" data-form="task-input" data-id={task.id}
       data-approval={kind} aria-labelledby={titleId} aria-busy={pending}
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (selected) void submit(selected.id);
-      }}>
+      onSubmit={(event) => event.preventDefault()}>
       <div className="dx-tool-node-heading">
-        <Icon name="LockKeyhole" size={16} />
-        <strong id={titleId}>{text[kind]}</strong>
+        {network ? <Globe className="dx-icon" size={16} aria-hidden="true" /> : <Icon name="LockKeyhole" size={16} />}
+        <strong id={titleId}>{heading}</strong>
       </div>
-      <p>{question.text}</p>
-      {question.details?.length ? (
-        <dl className="dx-definition dx-agent-question-details" data-question-details>
-          {question.details.map(({ label, value }, index) => (
-            <div key={index}>
-              <dt>{label}</dt>
-              <dd>{label === "Script source" ? <details><summary>{label}</summary><pre className="dx-tool-node-output">{value}</pre></details> :
-                <pre className="dx-tool-node-output">{value}</pre>}</dd>
-            </div>
+      <p>{[purpose, summary].filter(Boolean).join(" · ")}</p>
+      {files.length ? (
+        <div className="dx-approval-files" aria-label={t("dx.approval.targetFiles")}>
+          {files.map(file => (
+            <span className="dx-file-chip dx-file-chip-static" title={file} key={file}>
+              {file.replace(/^"|"$/g, "").split(/[\\/]/).filter(Boolean).at(-1) ?? file}
+            </span>
           ))}
-        </dl>
+        </div>
       ) : null}
-      <div className="dx-agent-answer-options" role="group" aria-label={t("dx.run.suggestedAnswers")}>
-        {question.options.map(option => (
-          <button key={option.id} type="button" data-act="agent-answer" aria-pressed={network ? undefined : picked === option.id}
-            disabled={!current || pending} title={option.description}
-            onClick={() => network ? void submit(option.id) : setPicked(option.id)}>
-            {network ? (option.id === "reject" ? text.rejectNetwork : text.allowNetwork) : option.label}
-          </button>
-        ))}
+      <div className="dx-actions dx-approval-actions" role="group" aria-label={t("dx.run.suggestedAnswers")}>
+        {question.options.map((option) => {
+          const isReject = option.id === "reject";
+          return (
+            <button
+              key={option.id}
+              type="button"
+              className={isReject ? "dx-btn" : "dx-btn dx-primary"}
+              data-act="agent-answer"
+              data-option-id={option.id}
+              disabled={!current || pending}
+              title={option.description}
+              onClick={() => void submit(option.id)}
+            >
+              {isReject
+                ? t(network ? "dx.approval.rejectNetwork" : "dx.approval.reject")
+                : t(network ? "dx.approval.allowNetwork" : "dx.approval.allowOnce")}
+            </button>
+          );
+        })}
       </div>
-      {!network && <div className="dx-actions">
-        <button type="submit" className="dx-btn dx-primary" disabled={!current || pending || !selected}>
-          {t("dx.run.continue")}
-        </button>
-        <button type="button" className="dx-btn" data-act="task-stop" data-id={task.id}
-          disabled={!current || pending} onClick={() => void agent.stop(task.id)}>
-          {t("dx.run.stop")}
-        </button>
-      </div>}
+      {details.length ? (
+        <details className="dx-agent-tool dx-approval-tech">
+          <summary><span>{t("dx.approval.showTechnical")}</span><Icon name="ChevronRight" size={12} /></summary>
+          <dl className="dx-definition dx-agent-question-details" data-question-details>
+            {details.map(({ label, value }, index) => (
+              <div key={index}>
+                <dt>{label}</dt>
+                <dd><pre className="dx-tool-node-output">{technicalValue(label, value)}</pre></dd>
+              </div>
+            ))}
+          </dl>
+        </details>
+      ) : null}
     </form>
   );
 }
@@ -164,7 +187,7 @@ function mcpOutput(parsed: unknown, nonText: string) {
 
 type ToolResult = NonNullable<AgentTask["toolResults"]>[number];
 
-export function unverifiedSource(result?: ToolResult) {
+function unverifiedSource(result?: ToolResult) {
   if (result?.name !== "script_run_with_network") return;
   const raw = result.text.slice(0, 16_384);
   const script = scriptOutput(parseOutput(raw));
@@ -177,6 +200,57 @@ export function unverifiedSource(result?: ToolResult) {
     try { host = new URL(url).hostname; } catch { /* Malformed script output has no displayable host. */ }
   }
   return { host };
+}
+
+export function sourceIssueOf(task: AgentTask): { kind: "declined" | "empty" | "unavailable"; host?: string } | undefined {
+  if (task.sourceLookup === "found") return;
+  if (task.networkDeclined) return { kind: "declined" };
+  const networkResult = task.toolResults && [...task.toolResults].reverse().find(result => result.name === "script_run_with_network");
+  const certificate = unverifiedSource(networkResult);
+  if (certificate) return { kind: "unavailable", host: certificate.host };
+  if (task.sourceLookup) return { kind: task.sourceLookup };
+}
+
+export function WebLookupAttempts({ calls }: { calls: AgentStepCall[] }) {
+  const t = useT();
+  const lookups = calls.filter(call => call.status !== "skipped" && (call.name === "web_search" || call.name === "web_fetch"));
+  if (!lookups.length) return null;
+
+  function outcome(call: AgentStepCall) {
+    if (call.status === "running") return t("dx.run.aria.inProgress");
+    if (call.sourceLookup === "empty" || (call.name === "web_search" && call.summary === "0 results")) {
+      return t("dx.run.lookup.empty");
+    }
+    if (call.sourceLookup === "unavailable" || call.status === "failed") return t("dx.run.lookup.unavailable");
+    if (call.sourceLookup === "found") return t("dx.run.lookup.found");
+    return t("dx.run.lookup.finished");
+  }
+
+  return (
+    <details className="dx-agent-tool dx-tool-result" data-web-lookups>
+      <summary>
+        <span>{t("dx.run.lookup.title")}</span>
+        <small>{t("dx.run.lookup.attemptCount", { count: lookups.length })}</small>
+        <Icon name="ChevronRight" size={12} />
+      </summary>
+      <ul className="dx-step-calls dx-agent-tool-detail">
+        {lookups.map(call => {
+          const action = t(`dx.run.tool.${call.name}`);
+          return (
+          <li key={call.callId} className="dx-step-call" data-call-status={call.status}>
+            <div className="dx-step-call-head">
+              <span>{call.target ? t("dx.run.stepActionWithTarget", { action, target: call.target }) : action}</span>
+              <small>{outcome(call)}</small>
+            </div>
+            {call.name === "web_search" && /^[1-9]\d* results$/.test(call.summary ?? "") ? (
+              <p className="dx-step-call-summary">{call.summary}</p>
+            ) : null}
+          </li>
+          );
+        })}
+      </ul>
+    </details>
+  );
 }
 
 export function ToolAttempts({ results }: { results: ToolResult[] }) {

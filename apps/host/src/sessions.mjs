@@ -4,14 +4,15 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { isReadOnlyEditorTool } from "../../../packages/contracts/src/editor-bridge.ts";
 import { projectUiTask } from "../../../packages/harness-core/src/projection.ts";
-import { projectQueue, SessionQueue } from "../../../packages/harness-core/src/queue.ts";
+import { canSteerQueued, claimedMessage, projectQueue, SessionQueue } from "../../../packages/harness-core/src/queue.ts";
 import { createSessionDisk } from "../../../packages/harness-core/src/session-disk.ts";
-import { removeQueuedMessage, submitSessionInput } from "../../../packages/harness-core/src/session-input.ts";
+import { mutateQueue, removeQueuedMessage, submitSessionInput } from "../../../packages/harness-core/src/session-input.ts";
 import { checkSessionId, SessionStore } from "../../../packages/harness-core/src/session-store.ts";
 import { createSpillStore } from "../../../packages/harness-core/src/spill.ts";
 import { EditorRequests } from "../../../packages/harness-tools/src/editor-requests.ts";
 import { isScriptReview } from "./agent-scripts.mjs";
 import { createAttachmentEdits } from "./attachment-edits.mjs";
+import { createDocumentReviews } from "./document-reviews.mjs";
 import { createEditorAgent, editorTurnOutcome } from "./editor-agent.mjs";
 import { changeParagraph, draftTask, wordPayload } from "./word-draft.mjs";
 import { documentId } from "./library.mjs";
@@ -46,6 +47,7 @@ function text(value) {
 
 function routeId(segment, validate) {
   try {
+    if (typeof segment !== "string") throw new Error("Expected route ID");
     const id = decodeURIComponent(segment);
     validate(id);
     return id;
@@ -65,14 +67,23 @@ function sessionHeader(body) {
       (body.documentType !== undefined && !documentTypes.has(body.documentType))) {
     throw failure(400, "Expected title, folderId and optional documentType");
   }
-  return { title: body.title, folderId: body.folderId, documentType: body.documentType };
+  if (body.id !== undefined) {
+    try {
+      checkConversationId(body.id);
+    } catch {
+      throw failure(400, "Invalid session ID");
+    }
+  }
+  return { id: body.id, payload: { title: body.title, folderId: body.folderId, documentType: body.documentType } };
 }
 
 function turnInput(body) {
   if (!object(body) || !text(body.messageId) || typeof body.text !== "string") {
     throw failure(400, "Expected messageId and text");
   }
-  const { messageId, text: prompt, mentions, attachments, reference, approvalMode } = body;
+  const { messageId, text: prompt, mentions, attachments, reference, approvalMode, intent } = body;
+  if (intent !== undefined && intent !== "queue") throw failure(400, "Unknown input intent");
+  if (intent && !text(prompt)) throw failure(400, "Expected queued message text");
   if (approvalMode !== undefined && !["ask", "auto", "full"].includes(approvalMode)) {
     throw failure(400, "Unknown approval mode");
   }
@@ -87,7 +98,7 @@ function turnInput(body) {
     throw failure(400, "Expected text or input context");
   }
   return {
-    messageId, text: prompt, mentions, ...(approvalMode !== undefined && { approvalMode }),
+    messageId, text: prompt, mentions, intent, ...(approvalMode !== undefined && { approvalMode }),
     attachments: attachments?.map(({ fileId, name, mimeType }) => ({ fileId, name, mimeType })),
     reference: reference && { fileId: reference.fileId, label: reference.label, text: reference.text },
   };
@@ -180,6 +191,7 @@ export function createSessions(userData, { onEvent, publish, complete, findFile,
   const root = path.join(versioned, "sessions");
   ensureDirectory(root);
   const attachmentEdits = createAttachmentEdits(path.join(versioned, "attachment-edits"), findFile, withCleanAttachmentSource);
+  const documentReviews = createDocumentReviews(path.join(versioned, "document-reviews"), findFile, withCleanAttachmentSource);
   const disk = createSessionDisk(root, fs, DatabaseSync);
   const queues = new Map();
   const agents = new Map();
@@ -193,8 +205,10 @@ export function createSessions(userData, { onEvent, publish, complete, findFile,
       if (input.type === "turn.start") {
         const events = this.read(id);
         const prior = projectUiTask(events);
-        const message = events.find(e => e.type === "user.message" && e.payload.messageId === input.payload.messageId)?.payload;
-        if (prior.networkDeclined && prior.documentType === "docx" && !message?.generation && !message?.attachments?.length &&
+        const message = projectQueue(events).pending.find(item => item.messageId === input.payload.messageId);
+        const sourceBlocked = prior.networkDeclined || prior.sourceLookup === "empty" || prior.sourceLookup === "unavailable";
+        if (!input.payload.retryOf && sourceBlocked && prior.status === "done" && !prior.artifact &&
+            prior.documentType === "docx" && !message?.generation && !message?.attachments?.length &&
             !message?.reference && !message?.mentions?.length) {
           input = { ...input, payload: { ...input.payload, documentType: "docx", resumeDraftOf: prior.id } };
         }
@@ -213,7 +227,10 @@ export function createSessions(userData, { onEvent, publish, complete, findFile,
         if (edit?.status === "unsaved") {
           input = { ...input, payload: { ...input.payload, outcome: "failed", error: edit.reason, edit } };
         } else if (edit && input.payload.outcome === "completed") {
-          if (edit.status === "saved" && attachmentEdits.metadata(edit.suggestion.id)) edit.suggestion.undoable = true;
+          if (edit.status === "saved") {
+            edit.suggestion.undoable = Boolean(attachmentEdits.metadata(edit.suggestion.id));
+            if (documentReviews.has(id, input.payload.turnId)) edit.suggestion.granularReview = true;
+          }
           input = { ...input, payload: { ...input.payload, edit } };
         }
       }
@@ -261,6 +278,25 @@ export function createSessions(userData, { onEvent, publish, complete, findFile,
     return store.read(id);
   }
 
+  function openProjection(id) {
+    let events = readEvents(id);
+    if (!events.length || agents.has(id)) return events;
+    const { active, gates, pending } = projectQueue(events);
+    if (pending.length) {
+      for (const turnId of active.keys()) {
+        const lastControl = events.findLast(event => event.payload.turnId === turnId &&
+          (event.type === "turn.paused" || event.type === "turn.resumed"));
+        if (gates.has(turnId) || lastControl?.type === "turn.paused") continue;
+        const published = events.some(event => event.type === "artifact.changed" && event.payload.turnId === turnId);
+        const payload = published ? { turnId, outcome: "completed" } : {
+          turnId, outcome: "failed", error: "The Host restarted during this task. Inspect any existing work before sending again.",
+        };
+        events = [...events, store.append(id, { type: "turn.end", payload }, events.length)];
+      }
+    }
+    return events;
+  }
+
   function queueFor(id, events) {
     let queue = queues.get(id);
     if (!queue) {
@@ -273,7 +309,7 @@ export function createSessions(userData, { onEvent, publish, complete, findFile,
   function agentFor(id) {
     let agent = agents.get(id);
     if (!agent) {
-      agent = createEditorAgent({ store, sessionId: id, complete, findFile, dispatcher, attachmentEdits, generate, requestGenerationInput, agentFiles, agentScripts, agentMcp,
+      agent = createEditorAgent({ store, sessionId: id, complete, findFile, dispatcher, attachmentEdits, documentReviews, generate, requestGenerationInput, agentFiles, agentScripts, agentMcp,
         spill: createSpillStore(path.join(root, id), fs.promises), shutdown: shutdown.signal });
       agents.set(id, agent);
     }
@@ -346,12 +382,14 @@ export function createSessions(userData, { onEvent, publish, complete, findFile,
       const options = generationInput(generation, events[0].payload.documentType);
       if (original) {
         if (JSON.stringify(original.payload.generation) !== JSON.stringify(options) || original.payload.text !== input.text ||
-            original.payload.approvalMode !== input.approvalMode) {
+            original.payload.intent !== input.intent || original.payload.approvalMode !== input.approvalMode) {
           throw failure(409, "Message ID already used for different input");
         }
         return { status: 202, body: { kind: "accepted", seq: original.seq } };
       }
-      if (projectQueue(events).gates.size || events.some(event => event.type === "gate.resolved" && event.payload.replyId === input.messageId)) {
+      if ((!input.intent && projectQueue(events).gates.size) || events.some(event =>
+          (event.type === "gate.resolved" && event.payload.replyId === input.messageId) ||
+          (event.type === "turn.intervene" && event.payload.messageId === input.messageId))) {
         throw failure(409, "Resolve the pending question before starting generation");
       }
       const event = store.append(id, { type: "user.message", payload: { ...input, generation: options } }, events.length);
@@ -365,7 +403,7 @@ export function createSessions(userData, { onEvent, publish, complete, findFile,
       throw failure(409, "This tool review is no longer pending");
     }
     const duplicateReply = events.some(event => event.type === "gate.resolved" && event.payload.replyId === input.messageId);
-    if (!original && !duplicateReply) {
+    if (!original && !duplicateReply && !input.intent) {
       const pending = [...projectQueue(events).gates.values()];
       const gate = input.gateId ? pending.find(item => item.gateId === input.gateId) : pending.length === 1 ? pending[0] : undefined;
       if (gate?.gateId.startsWith(generationGatePrefix(gate.turnId))) {
@@ -422,27 +460,17 @@ export function createSessions(userData, { onEvent, publish, complete, findFile,
 
   function control(id, turnId, action, body) {
     if (action === "cancel") return cancel(id, turnId);
+    if (action === "intervene") return steer(id, turnId, body);
     const events = readEvents(id);
     const queue = projectQueue(events);
     if (!queue.active.has(turnId)) throw failure(409, "Turn is no longer active.");
     const gate = queue.gates.get(turnId);
-    if (gate && !(action === "intervene" && gate.question.options.some(option => option.id === "draft-reviewed"))) {
+    if (gate) {
       throw failure(409, "Resolve the pending question first.");
     }
     const task = projectUiTask(events);
     if (task.id !== turnId) throw failure(409, "Turn is no longer selected");
     const agent = agentFor(id);
-    if (action === "intervene") {
-      if (task.status === "paused" || !text(body?.text) || body.text.length > 32_000) {
-        throw failure(400, "Expected a running turn and an updated requirement.");
-      }
-      agent.intervene(turnId, body.text.trim());
-      if (gate) {
-        store.append(id, { type: "gate.resolved", payload: { turnId, gateId: gate.gateId, answer: "", optionId: "draft-superseded" } });
-        run(id, agent, turnId);
-      }
-      return { status: 202, body: { kind: "accepted" } };
-    }
     if (action === "pause") {
       resumeRequests.delete(turnId);
       if (task.status !== "paused") agent.pause(turnId);
@@ -453,6 +481,66 @@ export function createSessions(userData, { onEvent, publish, complete, findFile,
       }
     } else throw failure(409, "Turn is not paused");
     return { status: 202, body: { kind: "accepted" } };
+  }
+
+  function steering(id, events, task, queue = projectQueue(events)) {
+    const turnId = task.id;
+    const gate = queue.gates.get(turnId);
+    const draftReview = gate?.question.options.some(option => option.id === "draft-reviewed");
+    const start = events.find(event => event.type === "turn.start" && event.payload.turnId === turnId);
+    const input = start && claimedMessage(events, start);
+    const generation = input?.generation;
+    const supportedGeneration = generation?.generationMode !== "plan" &&
+      (generation?.kind === "pptx" || (generation?.kind === "document" && generation.documentType === "docx"));
+    const agent = agents.get(id);
+    const published = events.some(event => event.type === "artifact.changed" && event.payload.turnId === turnId);
+    const accepts = queue.active.size === 1 && queue.active.has(turnId) && task.status !== "paused" && !published &&
+      (!gate || draftReview) && (!generation || supportedGeneration) &&
+      Boolean(agent?.isDriving(turnId) || (draftReview && agent));
+    return { accepts, input, gate };
+  }
+
+  function projection(id, events) {
+    const task = projectUiTask(events);
+    const { accepts, input } = steering(id, events, task);
+    if (!accepts) return task;
+    const steerable = new Set(projectQueue(events).pending.filter(message => !message.generation &&
+      canSteerQueued(message, input)).map(message => message.messageId));
+    return { ...task, acceptsSteering: true, activeApprovalMode: input?.approvalMode,
+      queued: task.queued.map(item => steerable.has(item.id) ? { ...item, canSteer: true } : item) };
+  }
+
+  function steer(id, turnId, body, queuedId) {
+    const events = readEvents(id);
+    if (!events.length) throw failure(404, "Unknown session");
+    const messageId = queuedId ?? (body?.messageId === undefined ? undefined : routeId(body.messageId, checkSessionId));
+    const prompt = typeof body?.text === "string" ? body.text.trim() : undefined;
+    const duplicate = messageId && events.find(event => event.type === "turn.intervene" && event.payload.messageId === messageId);
+    if (duplicate) {
+      if (duplicate.payload.turnId !== turnId || Boolean(duplicate.payload.fromQueue) !== Boolean(queuedId) ||
+          (!queuedId && duplicate.payload.text !== prompt)) throw failure(409, "Message ID already used for different input");
+      return { status: 202, body: { kind: "accepted", seq: duplicate.seq } };
+    }
+    if (!queuedId && messageId && events.some(event =>
+      (event.type === "user.message" && event.payload.messageId === messageId) ||
+      (event.type === "gate.resolved" && event.payload.replyId === messageId))) throw failure(409, "Message ID already used");
+    const queue = projectQueue(events);
+    const task = projectUiTask(events);
+    const { accepts, input, gate } = steering(id, events, task, queue);
+    if (task.id !== turnId || !accepts) throw failure(409, "This turn cannot accept adjustments. Queue the message instead.");
+    const next = queuedId && queue.pending.find(item => item.messageId === queuedId);
+    if (queuedId && (!next || next.generation || !canSteerQueued(next, input))) {
+      throw failure(409, "This queued message requires a separate turn.");
+    }
+    const value = next ? next.text : prompt;
+    if (!text(value) || value.length > 32_000 || value.includes("\0")) throw failure(400, "Expected an updated requirement.");
+    const agent = agents.get(id);
+    const event = agent.intervene(turnId, value, messageId, queuedId ? true : undefined);
+    if (gate) {
+      store.append(id, { type: "gate.resolved", payload: { turnId, gateId: gate.gateId, answer: "", optionId: "draft-superseded" } });
+      run(id, agent, turnId);
+    }
+    return { status: 202, body: { kind: "accepted", seq: event.seq } };
   }
 
   return {
@@ -491,6 +579,21 @@ export function createSessions(userData, { onEvent, publish, complete, findFile,
         }
         return { status: 200, body: { kind: "accepted" } };
       }
+      const granular = /^\/v1\/sessions\/([^/]+)\/turns\/([^/]+)\/review(?:\/([^/]+))?$/.exec(pathname);
+      if (granular) {
+        const id = routeId(granular[1], checkConversationId);
+        const turnId = routeId(granular[2], checkSessionId);
+        const events = readEvents(id);
+        if (!events.some(event => event.type === "turn.end" && event.payload.turnId === turnId)) {
+          throw failure(404, "Unknown completed turn.");
+        }
+        if (method === "GET" && !granular[3]) return { status: 200, body: await documentReviews.get(id, turnId) };
+        if (method !== "POST" || !granular[3]) throw failure(405, "Unsupported review operation.");
+        const itemId = routeId(granular[3], checkSessionId);
+        const result = await documentReviews.decide(id, turnId, itemId, body,
+          () => !projectQueue(readEvents(id)).active.size);
+        return { status: 200, body: result };
+      }
       const review = /^\/v1\/sessions\/([^/]+)\/edits\/([^/]+)(?:\/(apply|undo|reject))?$/.exec(pathname);
       if (review) {
         const id = routeId(review[1], checkConversationId);
@@ -506,6 +609,7 @@ export function createSessions(userData, { onEvent, publish, complete, findFile,
           return { status: 200, body: [{ part: "Document", before: record.find, after: record.text }] };
         }
         if (method !== "POST" || !action) throw failure(405, "Unsupported edit operation");
+        if (completed.payload.edit.suggestion.granularReview) throw failure(409, "Use the individual review decisions for this turn.");
         const previous = events.findLast(event => event.type === "edit.reviewed" && event.payload.suggestionId === suggestionId);
         const applied = !previous || previous.payload.action === "apply";
         if (previous?.payload.action === "reject") throw failure(409, "The review was rejected");
@@ -522,14 +626,41 @@ export function createSessions(userData, { onEvent, publish, complete, findFile,
         else await attachmentEdits.toggle(suggestionId, record, action === "apply", finish);
         return { status: 200, body: {} };
       }
-      const queued = /^\/v1\/sessions\/([^/]+)\/queue\/(continue|messages\/([^/]+))$/.exec(pathname);
+      const queued = /^\/v1\/sessions\/([^/]+)\/queue\/(continue|messages\/([^/]+)(?:\/(send))?)$/.exec(pathname);
       if (queued) {
         const id = routeId(queued[1], checkConversationId);
         const events = readEvents(id);
         if (!events.length) throw failure(404, "Unknown session");
-        if (method === "DELETE" && queued[3]) {
+        if (method === "DELETE" && queued[3] && !queued[4]) {
           if (!removeQueuedMessage(store, id, routeId(queued[3], checkSessionId))) throw failure(409, "Message is no longer queued");
           return { status: 200, body: { kind: "removed" } };
+        }
+        if (method === "PATCH" && queued[3] && !queued[4]) {
+          const messageId = routeId(queued[3], checkSessionId);
+          const operationId = routeId(body?.operationId, checkSessionId);
+          const change = typeof body?.text === "string" && body.beforeId === undefined && text(body.text) &&
+            body.text.length <= 32_000 && !body.text.includes("\0")
+            ? { text: body.text.trim() }
+            : body?.text === undefined && Object.hasOwn(body ?? {}, "beforeId")
+              ? { beforeId: body.beforeId === null ? null : routeId(body.beforeId, checkSessionId) }
+              : null;
+          if (!change) throw failure(400, "Expected new text or queue position");
+          let event;
+          try { event = mutateQueue(store, id, { messageId, operationId, ...change }); }
+          catch (error) { throw failure(409, error.message); }
+          return { status: 200, body: { kind: "accepted", seq: event.seq } };
+        }
+        if (method === "POST" && queued[4]) {
+          const messageId = routeId(queued[3], checkSessionId);
+          if (body?.turnId !== undefined) return steer(id, routeId(body.turnId, checkSessionId), undefined, messageId);
+          const claimed = events.find(event => event.type === "turn.start" && event.payload.messageId === messageId);
+          if (claimed) return { status: 202, body: { kind: "accepted", seq: claimed.seq } };
+          const queue = projectQueue(events);
+          if (queue.active.size || !queue.pending.some(item => item.messageId === messageId)) {
+            throw failure(409, "This queued message cannot start now");
+          }
+          run(id, agentFor(id), undefined, { messageId });
+          return { status: 202, body: { kind: "accepted" } };
         }
         if (method === "POST" && queued[2] === "continue") {
           const queue = projectQueue(events);
@@ -542,8 +673,7 @@ export function createSessions(userData, { onEvent, publish, complete, findFile,
       if (pathname === collection) {
         if (method === "GET") return { status: 200, body: list(searchParams) };
         if (method === "POST") {
-          const payload = sessionHeader(body);
-          const id = randomUUID();
+          const { id = randomUUID(), payload } = sessionHeader(body);
           const event = store.append(id, { type: "session.created", payload }, 0);
           return { status: 201, body: projectUiTask([event]) };
         }
@@ -554,8 +684,9 @@ export function createSessions(userData, { onEvent, publish, complete, findFile,
       if (!match) return;
       const [, sessionSegment, operation, gateSegment, turnSegment, controlAction] = match;
       if (method === "GET" && operation === "projection") {
-        const events = readEvents(routeId(sessionSegment, checkConversationId));
-        return { status: 200, body: events.length ? projectUiTask(events) : null };
+        const id = routeId(sessionSegment, checkConversationId);
+        const events = openProjection(id);
+        return { status: 200, body: events.length ? projection(id, events) : null };
       }
       if (method === "POST" && operation !== "projection") {
         const id = routeId(sessionSegment, checkConversationId);

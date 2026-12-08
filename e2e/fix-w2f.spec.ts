@@ -418,10 +418,9 @@ test.describe("W2-F the top row and the keyboard", () => {
     // The empty `catch` was written for "the user dismissed the native share
     // sheet" and went on to eat every other outcome, so pressing Share with a
     // file open produced nothing at all. r10 shares a local file as a copy and
-    // never touches the clipboard — but the route still has an end that is not
-    // built, and that end has to say so rather than go quiet.
+    // never touches the clipboard. Export confirms that the copy was saved.
     await open(page, "C5");
-    await expect(page.locator("#dx-notice.dx-visible")).toHaveCount(0);
+    await expect(page.locator(".od-toast")).toHaveCount(0);
 
     await page.locator("[data-act=share]").click();
     const dialog = page.locator("dialog#dx-modal");
@@ -432,15 +431,7 @@ test.describe("W2-F the top row and the keyboard", () => {
     // The dialog gets out of the way first: a notice drawn under a modal is the
     // same silence with extra steps.
     await expect(dialog).toHaveCount(0);
-    const notice = page.locator("#dx-notice.dx-visible");
-    await expect(notice).toHaveCount(1);
-    const text = await notice.innerText();
-    // eslint-disable-next-line no-console
-    console.log(`W2F share-export ${JSON.stringify(text)}`);
-    expect(text.trim().length).toBeGreaterThan(0);
-    // And it says what is missing, not that sharing does not exist: the other
-    // route out of the same dialog explains what a local file can be shared as.
-    expect(text.toLowerCase()).not.toContain("open a local file first");
+    await expect(page.locator('.od-toast[data-tone="info"]')).toContainText("Copy saved");
   });
 
   /* ------------------------------------------------------------- S1-013 */

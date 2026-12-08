@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, type DragEvent, type KeyboardEvent } from "react";
+import { ExternalLink } from "lucide-react";
 
 import { useT } from "@officedex/ui-shared/i18n";
 import followIcon from "../assets/titlebar/follow.svg";
@@ -19,6 +20,7 @@ import { useShell } from "../state/ShellContext";
 import { showsTabStrip, tabIsChat } from "../state/shellReducer";
 import { closeTabShortcutLabel, isCloseTabShortcut } from "./closeTabShortcut";
 import { statusKeyOf, useFileActions } from "./useFileActions";
+import { notice } from "../kit/layers";
 
 const withoutExtension = (name: string) => name.replace(/\.[^.]+$/, "");
 
@@ -260,6 +262,15 @@ export function DocumentTabs({ workingFileIds }: { workingFileIds: ReadonlySet<s
             {t("dx.menu.share")}
           </button>
           <span className="dx-source-action-icons">
+            {activeFile.type !== "image" && canvas?.popOut ? <button
+              type="button"
+              className="dx-source-title-button"
+              data-act="pop-out-document"
+              aria-label={t("dx.document.popOut")}
+              title={t("dx.document.popOut")}
+              disabled={activeFile.dirty || Boolean(activeFile.failure)}
+              onClick={() => void canvas.popOut!(activeFile.id).catch(() => notice(t("dx.document.popOutError")))}
+            ><ExternalLink size={16} /></button> : null}
             <button
               type="button"
               className="dx-source-title-button"

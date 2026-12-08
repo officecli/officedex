@@ -17,6 +17,9 @@ function addTab(doc) {
   tab.textContent = doc.name;
   tab.setAttribute("role", "tab");
   const frame = document.createElement("iframe");
+  if (location.pathname === "/document-preview") {
+    document.title = doc.name;
+  }
   frame.title = doc.name;
   frame.src = `${origin}/index.html?session=${doc.id}&suite=${doc.suite}&locale=zh-CN`;
   if (doc.suite === "sheet" && doc.probe === "input") inputProbeSessions.add(doc.id);

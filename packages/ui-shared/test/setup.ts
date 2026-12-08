@@ -66,8 +66,9 @@ Object.defineProperty(window, "getComputedStyle", {
   value: (element: Element, _pseudoElement?: string | null) => getComputedStyleWithoutPseudo(element),
 });
 
+let unmountDialogHost: () => void;
 beforeEach(() => {
-  render(createElement(DialogHost));
+  unmountDialogHost = render(createElement(DialogHost)).unmount;
 });
 
 afterEach(async () => {
@@ -76,4 +77,5 @@ afterEach(async () => {
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
+  unmountDialogHost();
 });

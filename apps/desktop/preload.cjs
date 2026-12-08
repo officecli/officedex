@@ -7,7 +7,13 @@ if (process.isMainFrame && location.origin === origin) {
     return () => { ipcRenderer.off(channel, listener); };
   }
   ipcRenderer.on("tabs:port", (event, id) => window.postMessage({ type: "host:port", id }, origin, event.ports));
-  contextBridge.exposeInMainWorld("documents", {
+  const tabs = {
+    onOpened: listener => subscribe("tabs:opened", listener),
+    list: () => ipcRenderer.invoke("tabs:list"),
+    connect: id => ipcRenderer.send("tabs:connect", id),
+    activate: id => ipcRenderer.send("tabs:activate", id),
+  };
+  contextBridge.exposeInMainWorld("documents", location.pathname === "/document-preview" ? tabs : {
     connection: () => ipcRenderer.invoke("desktop:connection"),
     readImageEditDraft: key => ipcRenderer.sendSync("desktop:image-edit-draft", "read", key),
     writeImageEditDraft: (key, raw) => ipcRenderer.sendSync("desktop:image-edit-draft", "write", key, raw),
@@ -25,6 +31,7 @@ if (process.isMainFrame && location.origin === origin) {
       openDemo: () => ipcRenderer.invoke("editor:openDemo"),
       openAttachmentEdit: id => ipcRenderer.invoke("editor:openAttachmentEdit", id),
       open: (id, options) => ipcRenderer.invoke("editor:open", id, options),
+      popOut: id => ipcRenderer.invoke("editor:popOut", id),
       close: id => ipcRenderer.invoke("editor:close", id),
       discard: id => ipcRenderer.invoke("editor:discard", id),
       saveCopy: id => ipcRenderer.invoke("editor:saveCopy", id),
@@ -49,9 +56,6 @@ if (process.isMainFrame && location.origin === origin) {
         return path ? ipcRenderer.sendSync("desktop:grant-drop", path) : "";
       } catch { return ""; }
     },
-    onOpened: listener => subscribe("tabs:opened", listener),
-    list: () => ipcRenderer.invoke("tabs:list"),
-    connect: id => ipcRenderer.send("tabs:connect", id),
-    activate: id => ipcRenderer.send("tabs:activate", id),
+    ...tabs,
   });
 }

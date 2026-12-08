@@ -71,7 +71,7 @@ test("native workspace overlays and three independently saved editor tabs", asyn
     await expect(page.locator("#dx-workspace")).toHaveClass(/dx-sidebar-peek/);
     const sidebar = page.locator("#dx-sidebar");
     await visibleSurface(sidebar);
-    await sidebar.locator('[data-act="new-file"]').click();
+    await sidebar.locator('[data-act="search-conversations"]').click();
     await visibleSurface(page.getByRole("dialog"));
     await page.keyboard.press("Escape");
     await page.mouse.move(600, 250);

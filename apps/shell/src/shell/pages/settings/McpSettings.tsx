@@ -185,6 +185,7 @@ export function McpSettings({ port }: { port: McpPort }) {
   function remove({ id, name }: McpServerConfig) {
     openConfirmDialog({
       title: text.remove,
+      danger: true,
       body: <p>{text.confirm(name)}</p>,
       action: text.remove,
       async onConfirm() {

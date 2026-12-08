@@ -92,6 +92,93 @@ test("restored queue entries can be removed or explicitly continued through Host
   assert.deepEqual(prompts, ["second"]);
 });
 
+test("an edited and reordered queue survives a Host restart without replaying the interrupted turn", async t => {
+  const { userData, store } = fixture(t);
+  const first = createSessions(userData);
+  const header = { id: "durable", title: "Project draft", folderId: "project" };
+  await assert.rejects(request(first, "POST", "", { ...header, id: "workspace-artifacts" }), { status: 400 });
+  const { status, body } = await request(first, "POST", "", header);
+  assert.equal(status, 201);
+  assert.equal(body.conversationId, header.id);
+  startTurn(store, "durable", "interrupted", "pptx");
+  const base = "/durable/queue/messages";
+  for (const messageId of ["one", "two", "remove"]) {
+    await request(first, "POST", "/durable/turns", { messageId, text: messageId, intent: "queue", approvalMode: "ask" });
+  }
+  const edit = { operationId: "edit-two", text: "Two edited" };
+  const { body: edited } = await request(first, "PATCH", `${base}/two`, edit);
+  assert.deepEqual((await request(first, "PATCH", `${base}/two`, edit)).body, edited);
+  await assert.rejects(request(first, "PATCH", `${base}/two`, { ...edit, text: "Different" }), { status: 409 });
+  await request(first, "PATCH", `${base}/two`, { operationId: "move-two", beforeId: "one" });
+  await request(first, "DELETE", `${base}/remove`);
+  await first.close();
+
+  const ended = Promise.withResolvers();
+  const prompts = [];
+  const reopened = createSessions(userData, {
+    onEvent(event) {
+      if (event.type === "turn.end" && event.payload.turnId !== "interrupted") ended.resolve();
+    },
+    async complete({ messages }) {
+      prompts.push(messages.findLast(message => message.role === "user").content);
+      return { text: "Done" };
+    },
+  });
+  t.after(() => reopened.close());
+  const { body: projection } = await request(reopened, "GET", "/durable/projection");
+  assert.match(projection.error, /Host restarted/);
+  assert.deepEqual(projection.queued.map(({ id, text }) => [id, text]), [["two", "Two edited"], ["one", "one"]]);
+  assert.deepEqual(prompts, []);
+  await request(reopened, "POST", `${base}/two/send`, {});
+  await ended.promise;
+  await request(reopened, "POST", `${base}/two/send`, {});
+  assert.deepEqual(prompts, ["Two edited"]);
+  assert.deepEqual((await request(reopened, "GET", "/durable/projection")).body.queued.map(item => item.id), ["one"]);
+});
+
+test("steering is scoped to one turn, is idempotent, and preserves queued permissions", { timeout: 5000 }, async t => {
+  const { userData } = fixture(t);
+  const entered = Promise.withResolvers();
+  const ended = Promise.withResolvers();
+  const finished = Promise.withResolvers();
+  const prompts = [];
+  const sessions = createSessions(userData, {
+    onEvent(event) { if (event.type === "turn.end") ended.resolve(); },
+    async complete({ messages }) {
+      const seen = messages.filter(message => message.role === "user").map(message => message.content);
+      prompts.push(seen);
+      entered.resolve();
+      if (seen.includes("Stay on this turn")) await finished.promise;
+      return { text: "Done" };
+    },
+  });
+  t.after(async () => { finished.resolve(); await sessions.close(); });
+  const { body: { id } } = await request(sessions, "POST", "", { title: "Steering", folderId: "project" });
+  const turns = `/${id}/turns`;
+  await request(sessions, "POST", turns, { messageId: "first", text: "Stay on this turn", approvalMode: "ask" });
+  await entered.promise;
+  const { body: active } = await request(sessions, "GET", `/${id}/projection`);
+  const queue = `/${id}/queue/messages`;
+  await request(sessions, "POST", turns, { messageId: "strict", text: "Later only", approvalMode: "full", intent: "queue" });
+  await assert.rejects(request(sessions, "POST", `${queue}/strict/send`, { turnId: active.id }), { status: 409 });
+  assert.equal(active.acceptsSteering, true);
+  const steer = { messageId: "change", text: "Update the outline" };
+  const steerRoute = `${turns}/${active.id}/intervene`;
+  const receipt = await request(sessions, "POST", steerRoute, steer);
+  assert.deepEqual(await request(sessions, "POST", steerRoute, steer), receipt);
+  await assert.rejects(request(sessions, "POST", steerRoute, { ...steer, text: "Another update" }), { status: 409 });
+  await request(sessions, "POST", turns, { messageId: "promote", text: "Apply now", approvalMode: "ask", intent: "queue" });
+  const sent = await request(sessions, "POST", `${queue}/promote/send`, { turnId: active.id });
+  assert.deepEqual(await request(sessions, "POST", `${queue}/promote/send`, { turnId: active.id }), sent);
+  const { body: updated } = await request(sessions, "GET", `/${id}/projection`);
+  assert.deepEqual(updated.queued.map(item => item.id), ["strict"]);
+  assert.deepEqual(updated.messages.filter(message => message.id === "promote").map(message => message.text), ["Apply now"]);
+  await request(sessions, "DELETE", `${queue}/strict`);
+  finished.resolve();
+  await ended.promise;
+  assert.deepEqual(prompts.at(-1), ["Stay on this turn", "Update the outline", "Apply now"]);
+});
+
 test("creates and reopens a session through the same journal used for stream replay", async t => {
   const { userData, root } = fixture(t);
   const notifications = [];

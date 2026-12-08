@@ -1,9 +1,12 @@
-import { useCallback, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useState, type KeyboardEvent, type ReactNode } from "react";
+import { ChevronDown, ChevronRight, SquarePen } from "lucide-react";
 
-import { useT } from "@officedex/ui-shared/i18n";
+import { useLocale, useT } from "@officedex/ui-shared/i18n";
 import type { Account } from "../account/useAccount";
 import { Icon } from "../kit/Icon";
-import { activeProject, useShell, type Chat, type Project } from "../state/ShellContext";
+import { chatStatusKey, recentChats, RECENT_CHATS_LIMIT, relativeChatTime, sidebarChatLabel } from "../nav/conversationNav";
+import { useConversationSearch } from "../nav/ConversationSearch";
+import { activeProject, usableChat, useShell, type Chat, type Project } from "../state/ShellContext";
 import { sameChat, type AvatarId, type ChatRef } from "../state/shellReducer";
 import { openSkills } from "../skills/templateLibrary";
 import { useChatEntry } from "./useChatEntry";
@@ -22,32 +25,9 @@ export function avatarUrl(id: AvatarId): string {
   return AVATARS[`../assets/avatars/dex-avatar-${id}.svg`] ?? AVATARS["../assets/avatars/dex-avatar-ready.svg"] ?? "";
 }
 
-/**
- * The sidebar — OD-UI-1.2 §07, WORKSPACE-STANDARD §03.
- *
- *   New
- *   Local
- *
- *   Projects                    ⋯  +
- *     [folder] project          ⋯
- *         conversation          ⋯
- *
- *   avatar · account     [gift]  [settings]
- *
- * Home is the Logo tab's job and Open is Local's, so neither is here; there is
- * no Recent and no search. A project row only opens and closes — the folder
- * glyph is the disclosure, there is no chevron — and its management lives in
- * the "more" button. Files never appear in this tree.
- *
- * 244px by default, dragged out to 480 from its edge (`SidebarResizer`, 1.0.12
- * UI-03). Hidden means 0px and no rail: `peek` is the temporary reveal while
- * the pointer rests on the switch or on the sidebar itself.
- */
 export function Sidebar({
   account,
   peek,
-  newPopoverOpen,
-  onNew,
   onPeekHold,
   onPeekEnd,
   onOpenFeatures,
@@ -56,8 +36,6 @@ export function Sidebar({
 }: {
   account: Account;
   peek: boolean;
-  newPopoverOpen: boolean;
-  onNew: (anchor: HTMLElement) => void;
   onPeekHold: () => void;
   onPeekEnd: () => void;
   onOpenFeatures: () => void;
@@ -65,25 +43,30 @@ export function Sidebar({
   children?: ReactNode;
 }) {
   const t = useT();
-  const { state, dispatch, projects, chats, defaultFolderId } = useShell();
+  const locale = useLocale();
+  const { state, dispatch, projects, chats, chatMeta, defaultFolderId, loaded } = useShell();
   const menus = useWorkspaceMenus();
-
   const entry = useChatEntry();
-  // 1.0.12 §一: an unstarted chat goes back to Home; one with history resumes.
-  const openChat = useCallback((chat: Chat) => entry.openChat(chat), [entry]);
+  const openSearch = useConversationSearch();
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   const visibleProjects = projects.filter(activeProject);
-  const projectIds = new Set(visibleProjects.map((project) => project.id));
-  const liveChats = chats.filter((chat) => !chat.archived && !chat.deleted);
-  // A conversation whose project is gone from the tree is unfiled, not lost.
-  const unfiled = liveChats.filter((chat) => chat.folderId === defaultFolderId || !projectIds.has(chat.folderId));
+  const liveChats = chats.filter((chat) => usableChat(chat, projects, defaultFolderId));
+  const projectedIds = new Set(visibleProjects.map((project) => project.id));
+  const recents = recentChats(liveChats.filter((chat) => chat.started)).slice(0, RECENT_CHATS_LIMIT);
+  const recentIds = new Set(recents.map((chat) => chat.id));
+  const unfiled = liveChats.filter((chat) => !projectedIds.has(chat.folderId) && !recentIds.has(chat.id));
   const pendingChat: ChatRef | null = state.chat && state.chat.conversationId === null ? state.chat : null;
   const pendingName = state.pendingChatName || t("dx.chat.untitled");
 
   const onTreeKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (!["ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
     const tree = event.currentTarget;
-    const rows = [...tree.querySelectorAll<HTMLButtonElement>("[data-act=toggle-project],[data-act=open-chat]")];
+    const rows = [...tree.querySelectorAll<HTMLButtonElement>("[data-act=toggle-project],[data-act=open-chat],[data-act=open-recent-chat]")];
     const target = event.target as HTMLElement;
     const index = rows.indexOf(target as HTMLButtonElement);
     if (index < 0) return;
@@ -103,28 +86,47 @@ export function Sidebar({
     if (!projectId) return;
     const expanded = state.expandedFolderIds.includes(projectId);
     const toggle = item.querySelector<HTMLButtonElement>("[data-act=toggle-project]");
-    if (event.key === "ArrowLeft" && target.dataset.act === "open-chat") toggle?.focus();
-    else if (expanded !== (event.key === "ArrowRight")) dispatch({ type: "toggle-folder", folderId: projectId });
-    else if (event.key === "ArrowRight") rows[index + 1]?.focus();
+    if (target.dataset.act === "open-chat") {
+      if (event.key === "ArrowLeft") toggle?.focus();
+      return;
+    }
+    if (expanded !== (event.key === "ArrowRight")) dispatch({ type: "toggle-folder", folderId: projectId });
+    else if (event.key === "ArrowRight") item.querySelector<HTMLButtonElement>("[data-act=open-chat]")?.focus();
   };
 
-  const chatRow = (chat: Chat) => {
+  const chatRow = (chat: Chat, inRecents = false) => {
     const ref = { folderId: chat.folderId, conversationId: chat.id };
     // A draft chat being written on Home is the one in hand (1.0.12 §一).
     const selected = sameChat(state.chat, ref) || (state.page === "home" && sameChat(state.homeChat, ref));
+    const status = chatStatusKey(chat);
+    const at = chat.summary.updatedAt;
+    const time = relativeChatTime(at, now, locale);
+    const projectName = inRecents ? visibleProjects.find((project) => project.id === chat.folderId)?.name : undefined;
+    const title = projectName ? `${chat.name} · ${projectName}` : chat.name;
+    const label = sidebarChatLabel(chat, chatMeta[chat.id]);
+    const duplicateInProject = inRecents && projectedIds.has(chat.folderId);
     return (
       <div key={chat.id} className={selected ? "dx-chat-tree dx-selected" : "dx-chat-tree"} role="treeitem" aria-selected={selected}>
-        <button type="button" data-act="open-chat" data-id={chat.id} title={chat.name} onClick={() => void openChat(chat)}>
-          <span className="dx-ellipsis">{chat.name}</span>
-          {chat.running ? <span className="dx-spinner" /> : null}
-          {chat.pinned ? <Icon name="Bookmark" /> : null}
+        <button type="button" data-act={duplicateInProject ? "open-recent-chat" : "open-chat"} data-id={chat.id} title={title} onClick={() => void entry.openChat(chat)}>
+          <span className="dx-sidebar-chat-name" aria-label={title}>
+            <span className="dx-ellipsis">{label.name}</span>
+            {label.qualifier ? <span className="dx-ellipsis dx-sidebar-qualifier">{label.qualifier}</span> : null}
+          </span>
+          {chat.pinned ? <Icon name="Bookmark" size={12} /> : null}
+          {status ? (
+            <span className="dx-sidebar-status" data-status={chat.summary.status}>{t(status)}</span>
+          ) : at && time !== null ? (
+            <time className="dx-sidebar-status" dateTime={new Date(at).toISOString()} title={new Date(at).toLocaleString(locale)}>
+              {time || t("dx.sidebar.justNow")}
+            </time>
+          ) : null}
         </button>
         <button
           type="button"
           className="dx-ib"
           aria-label={t("dx.chat.manage", { name: chat.name })}
           title={t("dx.chat.manage", { name: chat.name })}
-          data-act="chat-menu"
+          data-act={duplicateInProject ? "recent-chat-menu" : "chat-menu"}
           data-id={chat.id}
           onClick={(event) => menus.chatMenu(chat, event.currentTarget)}
         >
@@ -148,6 +150,7 @@ export function Sidebar({
           onClick={() => dispatch({ type: "open-chat", chat: pendingChat, name: pendingName })}
         >
           <span className="dx-ellipsis">{pendingName}</span>
+            <span className="dx-sidebar-status">{t("dx.sidebar.draft")}</span>
         </button>
         <span className="dx-ib" aria-hidden="true" />
       </div>
@@ -169,8 +172,22 @@ export function Sidebar({
             title={project.name}
             onClick={() => dispatch({ type: "toggle-folder", folderId: project.id })}
           >
+            <span className="dx-sidebar-disclosure">
+              {expanded ? <ChevronDown size={12} aria-hidden="true" /> : <ChevronRight size={12} aria-hidden="true" />}
+            </span>
             <Icon name={expanded ? "FolderOpen" : "Folder"} />
             <span className="dx-ellipsis">{project.name}</span>
+          </button>
+          <button
+            type="button"
+            className="dx-ib"
+            aria-label={t("dx.sidebar.newInProject", { name: project.name })}
+            title={t("dx.sidebar.newInProject", { name: project.name })}
+            data-act="new-chat"
+            data-id={project.id}
+            onClick={() => menus.newChat(project.id)}
+          >
+            <SquarePen className="dx-icon" size={16} aria-hidden="true" />
           </button>
           <button
             type="button"
@@ -187,12 +204,7 @@ export function Sidebar({
         {expanded ? (
           <div role="group" id={`dx-project-children-${project.id}`}>
             {pending}
-            {rows.map(chatRow)}
-            {rows.length === 0 && !pending ? (
-              <button type="button" className="dx-nav-item" data-act="new-chat" data-id={project.id} onClick={() => menus.newChat(project.id)}>
-                <span>{t("dx.chat.start")}</span>
-              </button>
-            ) : null}
+            {rows.map((chat) => chatRow(chat))}
           </div>
         ) : null}
       </div>
@@ -217,16 +229,24 @@ export function Sidebar({
         <button
           type="button"
           className="dx-nav-item"
-          data-act="new-file"
-          title={t("dx.nav.new")}
-          aria-label={t("dx.nav.new")}
-          aria-haspopup="dialog"
-          aria-controls="dx-new-popover"
-          aria-expanded={newPopoverOpen}
-          onClick={(event) => onNew(event.currentTarget)}
+          data-act="new-conversation"
+          title={t("dx.new.newChat")}
+          onClick={() => entry.startChat(null)}
         >
-          <Icon name="Plus" />
-          <span>{t("dx.nav.new")}</span>
+          <SquarePen className="dx-icon" size={16} aria-hidden="true" />
+          <span>{t("dx.new.newChat")}</span>
+        </button>
+        <button
+          type="button"
+          className="dx-nav-item"
+          data-act="search-conversations"
+          aria-haspopup="dialog"
+          aria-keyshortcuts="Meta+K Control+K"
+          title={t("dx.sidebar.search")}
+          onClick={openSearch}
+        >
+          <Icon name="Search" />
+          <span>{t("dx.sidebar.search")}</span>
         </button>
         <button
           type="button"
@@ -261,17 +281,16 @@ export function Sidebar({
 
       <div className="dx-sidebar-scroll">
         <div className="dx-expanded-content" id="dx-project-group">
-          <div className="dx-group-heading">
-            <span>{t("dx.nav.projects")}</span>
+          <div className="dx-group-heading dx-project-group-heading">
             <button
               type="button"
-              className="dx-ib"
-              aria-label={t("dx.project.library")}
+              className="dx-project-library-link"
+              aria-current={state.page === "projects" ? "page" : undefined}
               title={t("dx.project.library")}
               data-act="project-library"
               onClick={() => dispatch({ type: "go", page: "projects" })}
             >
-              <Icon name="MoreHorizontal" />
+              {t("dx.nav.projects")}
             </button>
             <button
               type="button"
@@ -287,23 +306,28 @@ export function Sidebar({
           <div role="tree" aria-label={t("dx.nav.treeAria")} onKeyDown={onTreeKeyDown}>
             {visibleProjects.length > 0 ? (
               visibleProjects.map(projectItem)
-            ) : (
-              <>
-                <p className="dx-metadata">{t("dx.project.emptyHint")}</p>
-                <button type="button" className="dx-btn" data-act="new-project" onClick={menus.newProject}>
-                  {t("dx.project.create")}
-                </button>
-              </>
-            )}
+            ) : loaded ? (
+              <p className="dx-metadata">{t("dx.project.emptyHint")}</p>
+            ) : null}
           </div>
           {unfiled.length > 0 || unfiledPending ? (
             <>
               <div className="dx-group-heading">{t("dx.nav.unfiled")}</div>
-              {unfiledPending}
-              {unfiled.map(chatRow)}
+              <div role="tree" aria-label={t("dx.nav.unfiled")} onKeyDown={onTreeKeyDown}>
+                {unfiledPending}
+                {unfiled.map((chat) => chatRow(chat))}
+              </div>
             </>
           ) : null}
         </div>
+        {recents.length > 0 ? (
+          <div id="dx-recent-conversations">
+            <div className="dx-group-heading">{t("dx.sidebar.recents")}</div>
+            <div role="tree" aria-label={t("dx.sidebar.recents")} onKeyDown={onTreeKeyDown}>
+              {recents.map((chat) => chatRow(chat, true))}
+            </div>
+          </div>
+        ) : null}
         {children}
       </div>
 

@@ -1,4 +1,5 @@
 import { parseWorkbookTool, workbookToolAccess, type WorkbookTool, type WorkbookToolName } from "./sheet-workbook-tools.ts";
+import type { DocumentReviewLocation } from "./document-review";
 
 export type ToolbarMode = "compact" | "full";
 export const editorCommandTimeoutMs = 30_000;
@@ -35,6 +36,7 @@ export interface KitViewPort {
   openDemo?(): Promise<KitViewSession>;
   openAttachmentEdit?(id: string): Promise<KitViewSession>;
   open(fileId: string, options: { toolbar?: ToolbarMode; zoom?: number }): Promise<KitViewSession>;
+  popOut?(sessionId: string): Promise<void>;
   close(sessionId: string): Promise<void>;
   discard(sessionId: string): Promise<void>;
   saveCopy(sessionId: string): Promise<{ filePath: string } | null>;
@@ -250,6 +252,7 @@ export function parseEditorClientTool(tool: unknown, args: unknown): EditorClien
   return { tool, args } as EditorClientTool;
 }
 export type HostToEditorCommand =
+  | { id: string; method: "review.locate"; location: DocumentReviewLocation; text: string }
   | { id: string; method: "demo.step"; slide: number; seq: number; background?: string; shape?: unknown; image?: string }
   | { id: string; method: "exportCopy"; copyToken: string }
   | { id: string; method: "reload"; content: string; nextChangeSetRevision?: number }

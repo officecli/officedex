@@ -9,7 +9,7 @@
  * The workspace is the approved prototype's sample data, so the row counts and
  * names below are the ones a reviewer sees side by side with the prototype.
  */
-import { act, cleanup, fireEvent, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { resetLayers } from "../kit/layers";
@@ -265,6 +265,35 @@ describe("Projects & conversations", () => {
   // moves the item to Deleted, from where it comes back with its project.
   const menuItem = (label: string) =>
     [...document.querySelectorAll<HTMLElement>("[role=menuitem]")].find((entry) => entry.textContent === label)!;
+
+  it("undoes a project and chat archive independently from their toast actions", async () => {
+    const view = await openProjects();
+    let finished = 0;
+    view.port.agent.finish = async () => void (finished += 1);
+
+    const launch = view.all(".dx-project-card")[0];
+    const plan = [...launch.querySelectorAll(".dx-recovery-row")].find((row) => row.textContent?.includes("Launch plan"))!;
+    fireEvent.click(plan.querySelector("[data-act=chat-menu]")!);
+    fireEvent.click(menuItem("Archive"));
+    expect(launch).not.toHaveTextContent("Launch plan");
+
+    fireEvent.click(launch.querySelector("[data-act=project-menu]")!);
+    fireEvent.click(menuItem("Archive"));
+    expect(view.all(".dx-project-card")).toHaveLength(1);
+
+    const undo = (message: RegExp) => {
+      const toast = screen.getAllByRole("status").find((entry) => message.test(entry.textContent ?? ""))!;
+      fireEvent.click(within(toast).getByRole("button", { name: "Undo" }));
+    };
+    undo(/Project archived/);
+    expect(view.all(".dx-project-card")).toHaveLength(2);
+    expect(view.all(".dx-project-card")[0]).not.toHaveTextContent("Launch plan");
+
+    undo(/Chat archived/);
+    expect(view.all(".dx-project-card")[0]).toHaveTextContent("Launch plan");
+    expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+    expect(finished).toBe(0);
+  });
 
   it("moves a deleted conversation to Deleted, stops its run, and restores it", async () => {
     const view = await openProjects();

@@ -151,6 +151,60 @@ async function editWord(word, tool, { find, text, expectedText }, markMutation) 
   return { noChanges: !didChange };
 }
 
+export async function locateReview(editor, { location, text }) {
+  if (location?.kind === "word" && editor.suite === "document" && typeof text === "string" && text.length <= 12_000) {
+    return editor.api.writer.Word.run(async context => {
+      const body = context.document.body.getRange("Content");
+      body.load("text");
+      await context.sync();
+      const lines = body.text.split(/\r\n|\r|\n/);
+      const candidate = lines[location.paragraph - 1];
+      const normalized = value => value?.replace(/[\t ]+/g, " ").trim();
+      const same = value => normalized(value) === normalized(text);
+      const matches = lines.flatMap((line, index) => same(line) ? [index] : []);
+      const index = matches.length === 1 ? matches[0] :
+        same(candidate) && Number.isInteger(location.paragraph) ? location.paragraph - 1 : -1;
+      if (index < 0) throw new Error("The reviewed paragraph could not be located in the current document.");
+      const offset = [...body.text.matchAll(/\r\n|\r|\n/g)][index - 1];
+      const start = offset ? offset.index + offset[0].length : 0;
+      body.getSubrange([...body.text.slice(0, start)].length, [...lines[index]].length).select();
+      await context.sync();
+    });
+  }
+  if (location?.kind === "slides" && editor.suite === "presentation" && Number.isInteger(location.slide) &&
+      location.slide > 0 && typeof location.shapeId === "string") {
+    return editor.api.presentation.getJsApi().PowerPoint.run(async context => {
+      const presentation = context.presentation;
+      const slide = presentation.slides.getItemAt(location.slide - 1);
+      slide.load("id");
+      slide.shapes.load("items/id,name,type");
+      await context.sync();
+      const shape = slide.shapes.items.find(entry => entry.id === location.shapeId && entry.name === location.shape) ??
+        (slide.shapes.items.filter(entry => entry.name === location.shape).length === 1 ?
+          slide.shapes.items.find(entry => entry.name === location.shape) : undefined);
+      if (!shape) throw new Error("The reviewed shape is unavailable.");
+      presentation.setSelectedSlides([slide.id]);
+      await context.sync();
+      presentation.setSelectedShapes([shape.id]);
+      await context.sync();
+    });
+  }
+  if (location?.kind === "sheet" && editor.suite === "sheet" && typeof location.sheet === "string" &&
+      /^[A-Z]{1,3}[1-9]\d{0,6}$/.test(location.address)) {
+    const [, letters, digits] = /^([A-Z]+)(\d+)$/.exec(location.address);
+    const row = Number(digits) - 1;
+    const column = [...letters].reduce((index, letter) => index * 26 + letter.charCodeAt(0) - 64, 0) - 1;
+    const workbook = editor.api.sheet.workbook;
+    const sheet = workbook.getWorksheets().find(entry => entry.name === location.sheet);
+    if (!sheet) throw new Error("The reviewed worksheet is unavailable.");
+    const range = sheetRange(sheet, { row, column, rowCount: 1, columnCount: 1 });
+    workbook.setActiveWorksheet(sheet.id);
+    range.select();
+    return;
+  }
+  throw new Error("This review location is unavailable in the current editor.");
+}
+
 async function replayPresentationStep(api, { slide: number, background, shape: item, image, seq }) {
   if (!Number.isInteger(number) || number < 1 || number > 8 || !Number.isInteger(seq)) {
     throw new Error("Invalid recorded slide");
@@ -525,6 +579,7 @@ export class EditorAgentBridge {
     const editor = this.#editor;
     switch (command.method) {
       case "resolveSelection": return this.selection();
+      case "review.locate": return locateReview(editor, command);
       case "undo":
       case "redo":
         if (editor.suite === "presentation") return editor.api.presentation.editorInternals()[command.method]();
@@ -575,11 +630,25 @@ async function call(method, fields = {}) {
   }
 }
 
-// The Sheet runtime updates this calculation marker when opening an XLSX.
-// Match the entire metadata-only delta. Mixed edits must still mark the file dirty.
+// Only cache fields may be skipped. A mixed formula/value or layout delta must
+// still go through Kit even when it also refreshes calculated values.
 export function sheetCalculationMetadata(body) {
-  return typeof body === "string" &&
-    /^[a-z0-9:@!#]+T0\$(?:[a-z0-9:@!#]+D[a-z0-9:@!# ]+\["\$2ev","\$2ef","\$2et"\])+ 0 1\["\$mspread-custom-calc-csr","G:[A-Za-z0-9_-]+"\]$/u.test(body);
+  if (typeof body !== "string" || !/^[a-z0-9:@!#]+T0\$/u.test(body)) return false;
+  const cacheField = /^\$2e[vft](?:\*-?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?)?$/iu;
+  const parts = body.split(/(\[[^\[\]]*\])/u);
+  if (parts.length < 5 || parts.at(-1) !== "") return false;
+  for (let i = 1; i < parts.length; i += 2) {
+    if (!/^[A-Za-z0-9:@!#$ ]*$/u.test(parts[i - 1])) return false;
+    let fields;
+    try { fields = JSON.parse(parts[i]); } catch { return false; }
+    if (i === parts.length - 2) {
+      return fields.length >= 1 && fields.length <= 2 &&
+        /^G:[A-Za-z0-9_-]+$/u.test(fields.at(-1)) &&
+        (fields.length === 1 || fields[0] === "$mspread-custom-calc-csr");
+    }
+    if (!fields.length || !fields.every(field => typeof field === "string" && cacheField.test(field))) return false;
+  }
+  return false;
 }
 
 export class EditQueue {
@@ -750,7 +819,7 @@ globalThis.window?.addEventListener("message", async function connect(e) {
     if (!activeBridge) throw new Error("Editor is not ready");
     if (attachmentLocked && data.method !== "reload") throw new Error("A reviewed edit is being applied");
     if (data.method === "attachment.lock") {
-      if (mode !== "edit" || activeEditor.suite !== "document") throw new Error("The attachment editor is unavailable");
+      if (mode !== "edit") throw new Error("The document editor is unavailable");
       document.body.inert = attachmentLocked = true;
       await activeBridge.prepare();
       const snapshot = await changes.bootstrap();
@@ -900,8 +969,9 @@ globalThis.window?.addEventListener("message", async function connect(e) {
     if (mode === "edit") editor.on("change", change => {
       if (inputProbe) document.dispatchEvent(new CustomEvent("officedex:probe-change", { detail: change }));
       if (productionBridge) {
+        if (suite === "sheet" && sheetCalculationMetadata(change.body)) return;
         changes.apply(change.body).catch(fault);
-        if (suite !== "sheet" || !sheetCalculationMetadata(change.body)) activeBridge?.reportState(true);
+        activeBridge?.reportState(true);
         const reference = pendingImage?.reference;
         if (reference && change.body.includes(reference.split("/").at(-1))) pendingImage.resolve(reference);
       }

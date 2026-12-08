@@ -290,6 +290,14 @@ describe("the conversation column (§03)", () => {
     expect(state).toMatchObject({ chatFloating: true, page: "editor", activeFileId: "a" });
   });
 
+  it("opens a result beside the same conversation, with the conversation visible", () => {
+    const state = run(chat, { type: "toggle-chat-display" }, { type: "set-panel", panel: "assets" },
+      { type: "open-file", fileId: "result", besideChat: true });
+    expect(state).toMatchObject({ chat: chat.chat, page: "editor", panel: "chat", chatFloating: false,
+      workspaceOpen: true, activeFileId: "result" });
+    expect(state.tabContexts.result).toEqual(chat.chat);
+  });
+
   it("shows the compact Assets list in place of the conversation, and only beside one", () => {
     expect(run(chat, { type: "set-panel", panel: "assets" }).panel).toBe("assets");
     expect(run(initialShellState, { type: "set-panel", panel: "assets" })).toBe(initialShellState);

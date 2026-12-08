@@ -91,7 +91,7 @@ function handle(request) {
 
   assert.equal(params.session_id, sessionId);
   assert.equal(params.tool, "office.generate");
-  assert.equal(params.interactive, scenario === "review");
+  assert.equal(params.interactive, scenario === "review" || params.args.generation_mode === "plan");
   assert.equal(params.output_format, "bundle");
   const { document_type: type, out } = params.args;
   assert.equal(params.args.publish, false);

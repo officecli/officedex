@@ -8,7 +8,7 @@ const maxDocumentBytes = 64 * 1024 * 1024;
 const digest = bytes => createHash("sha256").update(bytes).digest("hex");
 const conflict = () => Object.assign(new Error("The original document changed. Open it and review the current version."), { status: 409 });
 
-function readDocument(file) {
+export function readDocument(file) {
   const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const stat = fstatSync(fd);
@@ -31,7 +31,7 @@ function readDocument(file) {
   }
 }
 
-function publish(file, next, expectedHash) {
+export function publishDocument(file, next, expectedHash) {
   const current = readDocument(file);
   if (current.hash !== expectedHash) throw conflict();
   const dir = mkdtempSync(path.join(path.dirname(file), ".officedex-edit-"));
@@ -90,7 +90,7 @@ export function createAttachmentEdits(root, findFile, withCleanSource = (_fileId
             await withCleanSource(file.id, destination, () => {
               signal.throwIfAborted();
               writeFileSync(path.join(dir, "review.json"), JSON.stringify(record), { flag: "wx", mode: 0o600, flush: true });
-              publish(destination, after, original.hash);
+              publishDocument(destination, after, original.hash);
               committed = true;
             });
           },
@@ -108,7 +108,7 @@ export function createAttachmentEdits(root, findFile, withCleanSource = (_fileId
       if (entry.hash !== wanted) throw new Error("The reviewed document snapshot is unavailable.");
       await withCleanSource(record.fileId, destination, () => complete(() => {
         // A retried request can reconcile the journal after an interrupted response.
-        if (readDocument(destination).hash !== wanted) publish(destination, entry, expected);
+        if (readDocument(destination).hash !== wanted) publishDocument(destination, entry, expected);
       }));
     },
   };

@@ -28,15 +28,16 @@ export function useLibraryActions() {
 
   /** Opens beside the conversation on screen, or as Local when there is none. */
   const openFile = useCallback(
-    async (fileId: string) => {
+    async (fileId: string, options?: { inlineError?: boolean; besideChat?: boolean }) => {
       logShellEvent("file_open_started", { fileId });
       try {
         await port.files.open(fileId);
-        dispatch({ type: "open-file", fileId });
+        dispatch({ type: "open-file", fileId, besideChat: options?.besideChat });
         logShellEvent("file_open_succeeded", { fileId });
         await reload();
       } catch (reason) {
         logShellEvent("file_open_failed", { fileId });
+        if (options?.inlineError) throw reason;
         reportPortFailure(reason);
       }
     },
@@ -47,7 +48,7 @@ export function useLibraryActions() {
   const openArtifact = useCallback(async (path: string) => {
     try {
       const file = await port.files.openDropped(path);
-      dispatch({ type: "open-file", fileId: file.id });
+      dispatch({ type: "open-file", fileId: file.id, besideChat: true });
       await reload();
     } catch (reason) {
       reportPortFailure(reason);

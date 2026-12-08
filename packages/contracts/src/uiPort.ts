@@ -175,10 +175,27 @@ export type AgentStatus =
   | "awaiting-review"
   | "done";
 
+export interface AgentStepCall {
+  callId: string;
+  name: string;
+  target?: string;
+  status: "running" | "done" | "failed" | "skipped";
+  sourceLookup?: "found" | "empty" | "unavailable";
+  summary?: string;
+  durationMs?: number;
+}
+
+export interface AgentPlanStep {
+  title: string;
+  status: "pending" | "in_progress" | "done" | "skipped" | "failed";
+}
+
 export interface AgentStep {
   id: string;
   label: string;
   state: "done" | "active" | "pending";
+  durationMs?: number;
+  calls?: AgentStepCall[];
 }
 
 /** A quoted span the user sent along with a message, captured from the canvas. */
@@ -207,6 +224,7 @@ export interface AgentSuggestion {
   targetFileId: string;
   summary: string;
   applied: boolean;
+  granularReview?: boolean;
   /**
    * The user approved this change — with Review's Apply, or the editor's own
    * review before an in-place edit. Absent or false, it may have been applied
@@ -252,6 +270,17 @@ export interface AgentQuestion {
    * that is its own content.
    */
   details?: Array<{ label: string; value: string }>;
+  /**
+   * Structured approval metadata emitted by host/harness so the UI can render
+   * localized, human-friendly approval prompts without parsing English prose.
+   */
+  approvalScope?: {
+    network?: boolean;
+    readPaths?: string[];
+    writePaths?: string[];
+    runtime?: string;
+    toolName?: string;
+  };
   options: AgentQuestionOption[];
   /** The runtime accepts typed text as well as one of the options. */
   allowFreeform: boolean;
@@ -299,6 +328,7 @@ export interface AgentTask {
   updatedRequirement?: string;
   wordDraft?: import("./word-draft").WordDraft;
   networkDeclined?: boolean;
+  sourceLookup?: AgentStepCall["sourceLookup"];
   toolResults?: Array<{ callId: string; kind: "script" | "mcp"; name?: string; purpose?: string; text: string; failed?: boolean; truncated?: boolean }>;
   /** Worker artifact, independent of whether the current library page lists it. */
   artifact?: { path: string; name?: string } | null;
@@ -307,6 +337,8 @@ export interface AgentTask {
   noChanges?: boolean;
   /** Stable user request identity; id is the current execution attempt. */
   logicalTaskId?: string;
+  /** The user message id that initiated this turn, for chronological interleaving. */
+  sourceMessageId?: string;
   id: string;
   title: string;
   /** The source file remains visible in task details even when editing fails. */
@@ -329,6 +361,7 @@ export interface AgentTask {
   /** Free-text phase shown next to the active step, e.g. "Reading project files". */
   phase: string;
   steps: AgentStep[];
+  plan?: AgentPlanStep[];
   messages: AgentMessage[];
   /**
    * The pages this run is writing.
@@ -392,6 +425,8 @@ export interface AgentTask {
    * order; this is what lets the card say "Queued".
    */
   queued?: AgentQueuedMessage[];
+  acceptsSteering?: boolean;
+  activeApprovalMode?: "ask" | "auto" | "full";
   batch?: Array<{ fileId: string; name: string; taskId?: string; status: "queued" | "running" | "completed" | "failed" | "stopped"; error?: string; errorDetail?: string; suggestion: AgentSuggestion | null }>;
 }
 
@@ -399,6 +434,7 @@ export interface AgentQueuedMessage {
   /** Matches the message's id in `AgentTask.messages`. */
   id: string;
   text: string;
+  canSteer?: boolean;
 }
 
 export interface AgentRecovery {
@@ -474,6 +510,9 @@ export type InputFileReplacement = { fileId: string } | { path: string; name: st
 
 export interface SendInput {
   approvalMode?: "ask" | "auto" | "full";
+  messageId?: string;
+  inputIntent?: "queue" | "steer";
+  steerTurnId?: string;
   pptxTemplate?: { id: string; version: number; localAssetDir: string };
   generationMode?: "fast" | "plan";
   text: string;
@@ -784,6 +823,7 @@ export type PermissionMode = "review" | "full" | "custom";
 export interface ShellSettings {
   permission: PermissionMode;
   enterToSend: boolean;
+  runningInputDefault?: "steer" | "queue";
   customInstructions: string;
   reduceMotion: boolean;
   selectedModelId: string;

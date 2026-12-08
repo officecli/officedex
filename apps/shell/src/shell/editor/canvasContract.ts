@@ -14,6 +14,7 @@
 
 import type { FileFailure } from "@officedex/contracts/fileFailure";
 import type { EditorClientTool } from "@officedex/contracts/editor-bridge";
+import type { DocumentReviewLocation } from "@officedex/contracts/document-review";
 import type { FileMeta } from "../../shared/uiPort";
 
 /** A span the user selected inside the document, offered to the agent as a reference. */
@@ -341,7 +342,9 @@ export interface CanvasAdapter {
    * old editor had not saved goes with it: saving it would have written the
    * stale document over the bytes that were just put there.
    */
-  invalidate?(fileId: string, options?: { whenClean?: boolean }): void;
+  invalidate?(fileId: string, options?: { whenClean?: boolean }): void | Promise<void>;
+  locateReview?(fileId: string, location: DocumentReviewLocation, expected: string): Promise<void>;
+  popOut?(fileId: string): Promise<void>;
   /** Import the selected snapshot into the active presentation session. */
   openTimelineNode?(fileId: string, snapshotId: string): Promise<void>;
   timeline?(fileId: string): Promise<Array<{ id: string; label: string }>>;

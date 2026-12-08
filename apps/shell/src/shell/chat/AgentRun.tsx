@@ -10,13 +10,14 @@ import { closeModal, openModal } from "../kit/layers";
 import { useLibraryActions } from "../nav/useLibraryActions";
 import { usePort } from "../port/PortContext";
 import { openReplaceFile } from "./ReplaceFileDialog";
+import { DocumentReviewCard } from "./DocumentReviewCard";
 import { OUTLINE_GATE_KIND, type AgentOutlinePage, type AgentStep, type AgentTask, type AgentSuggestion, type FileMeta } from "../../shared/uiPort";
 import { useComposerSettings } from "../composer/useComposerSettings";
 import { useShell } from "../state/ShellContext";
 import { RUN_DATA_STATUS, RUN_TITLE_KEY, isRunning, runStateOf, type RunState } from "./runState";
 import { useReconnect } from "../pages/OfflineBanner";
 import { useOnline } from "../state/useOnline";
-import { approvalNodeKind, ToolApproval, ToolAttempts, unverifiedSource } from "./ToolConversationNodes";
+import { approvalNodeKind, sourceIssueOf, ToolApproval, ToolAttempts, WebLookupAttempts } from "./ToolConversationNodes";
 
 type Translate = ReturnType<typeof useT>;
 
@@ -49,7 +50,6 @@ function summaryOf(state: RunState, task: AgentTask, artifact: FileMeta | null, 
     const text = Array.from(task.updatedRequirement);
     return t("dx.run.summary.revised", { text: text.length > 160 ? `${text.slice(0, 160).join("")}…` : task.updatedRequirement });
   }
-  if (state === "rejected" && task.networkDeclined) return t("dx.run.summary.networkDeclined");
   if (isRunning(state) && task.wordDraft?.paragraphs.length) {
     return t("dx.run.summary.drafting", { title: task.wordDraft.title, count: task.wordDraft.paragraphs.length });
   }
@@ -93,13 +93,10 @@ function summaryOf(state: RunState, task: AgentTask, artifact: FileMeta | null, 
         )
       );
     case "planning":
-      return t("dx.run.summary.planning");
     case "reading":
-      return t("dx.run.summary.reading");
     case "working":
-      return t("dx.run.summary.working");
     case "checking":
-      return t("dx.run.summary.checking");
+      return "";
   }
 }
 
@@ -121,7 +118,12 @@ const isOutlineGate = (task: AgentTask): boolean => {
  * reports: there is no percentage and no time remaining, because the runtime
  * gives neither (§05).
  */
-export function AgentRun({ task, agent }: { task: AgentTask; agent: Agent }) {
+export function AgentRun({ task, agent, hideHeader = false, onPasteSource }: {
+  task: AgentTask;
+  agent: Agent;
+  hideHeader?: boolean;
+  onPasteSource?: () => void;
+}) {
   const t = useT();
   const { files, dispatch } = useShell();
   const library = useLibraryActions();
@@ -130,10 +132,9 @@ export function AgentRun({ task, agent }: { task: AgentTask; agent: Agent }) {
   const reportedState = runStateOf(task);
   const draftGate = task.question?.options.some(option => option.id === "draft-reviewed");
   const decisions = task.wordDraft?.paragraphs.filter(p => p.proposal !== undefined) ?? [];
-  const source = reportedState === "complete" && unverifiedSource(task.toolResults?.at(-1));
-  const state = source ? "partial" : reportedState;
-  const running = isRunning(state);
+  const running = isRunning(reportedState);
   const [, tick] = useState(0);
+  const [retryingSource, setRetryingSource] = useState(false);
 
   // The clock moves once a second while the run does, and not otherwise.
   useEffect(() => {
@@ -151,9 +152,19 @@ export function AgentRun({ task, agent }: { task: AgentTask; agent: Agent }) {
   const online = useOnline();
   const onReconnect = useReconnect();
 
+  const hasResult = Boolean(artifact || task.artifact || task.suggestion || task.noChanges || task.batch);
+  const source = task.status === "done" && !hasResult && reportedState !== "stopped" && reportedState !== "offline"
+    ? sourceIssueOf(task)
+    : undefined;
+  const state = reportedState === "complete" && source
+    ? source.kind === "declined" ? "rejected" : "partial"
+    : reportedState;
   if (!state) return null;
 
   const icon = STATUS_ICON[state];
+  const activeGoal = running ? currentGoal(task, t) : "";
+  const statusLabel = t(source && state === "partial" ? "dx.run.sourcesNeeded" :
+    task.noChanges ? "shell.edit.noChangesMade" : RUN_TITLE_KEY[state]);
   const elapsed =
     task.startedAt !== undefined ? formatElapsed((task.finishedAt ?? Date.now()) - task.startedAt) : "";
 
@@ -180,7 +191,7 @@ export function AgentRun({ task, agent }: { task: AgentTask; agent: Agent }) {
               <span className="dx-pill dx-end">{t(suggestion.applied ? "dx.review.applied" : "dx.status.review")}</span>
             </div>
             <p className="dx-helper">{suggestion.summary}</p>
-            {!suggestion.applied && <SuggestionDiff id={suggestion.id} agent={agent} />}
+            <SuggestionDiff id={suggestion.id} agent={agent} />
             <div className="dx-actions">
               {suggestion.applied ? (
                 <button
@@ -278,7 +289,7 @@ export function AgentRun({ task, agent }: { task: AgentTask; agent: Agent }) {
       ),
     });
 
-  const otherTaskRunning = agent.busy && agent.task?.id !== task.id;
+  const recoveryBlocked = agent.busy || Boolean(agent.task?.question);
   // A batch with unfinished items retries from the one action row below; the
   // results list used to draw a second, identically named button (UX28-14).
   const batchUnfinished = Boolean(task.batch?.some((item) => item.status !== "completed")) && !running;
@@ -287,14 +298,14 @@ export function AgentRun({ task, agent }: { task: AgentTask; agent: Agent }) {
   const canRetry = state === "failed" || state === "partial" || state === "offline" || state === "stopped" || state === "rejected" || batchUnfinished;
   // The row is drawn only when it has something in it: an empty one still takes its gap.
   const hasActions =
-    running || state === "queued" || canRetry || task.failureKind === "model" || Boolean(task.suggestion);
+    canRetry || task.failureKind === "model" || Boolean(task.suggestion && !task.suggestion.granularReview);
 
   return (
     <article
       className="dx-task-card dx-agent-run"
       data-task={task.id}
       data-status={RUN_DATA_STATUS[state]}
-      aria-label={`${t(task.noChanges ? "shell.edit.noChangesMade" : RUN_TITLE_KEY[state])}: ${task.title}`}
+      aria-label={`${statusLabel}: ${task.title}`}
     >
       <div className="dx-agent-run-heading">
         <DexFace variant="tiny" />
@@ -305,7 +316,7 @@ export function AgentRun({ task, agent }: { task: AgentTask; agent: Agent }) {
       </div>
       <div className="dx-agent-run-status" role="status">
         {icon === "spinner" ? <span className="dx-spinner" /> : <Icon name={icon} />}
-        <span>{t(task.noChanges ? "shell.edit.noChangesMade" : RUN_TITLE_KEY[state])}</span>
+        <span>{activeGoal || statusLabel}</span>
         {(task.attempt ?? 1) > 1 ? <small>{t("dx.run.attempt", { count: task.attempt ?? 1 })}</small> : null}
       </div>
       <p className="dx-metadata dx-agent-target">{task.targetFileName ?? task.title}</p>
@@ -318,17 +329,22 @@ export function AgentRun({ task, agent }: { task: AgentTask; agent: Agent }) {
             anchor?.scrollIntoView({ block: "center" });
           });
         }}>{t("dx.run.summary.draftDecisions", { count: decisions.length })}</button>
-      : <p className="dx-agent-summary">{source
-        ? [source.host, t("dx.run.summary.sourceUnavailable")].filter(Boolean).join(" · ")
-        : summaryOf(state, task, artifact, t)}</p>}
+      : (() => {
+        const summary = source?.kind === "declined" ? t("dx.run.summary.networkDeclined")
+          : source?.kind === "empty" ? t("dx.run.summary.sourceEmpty")
+          : source?.kind === "unavailable"
+            ? [source.host, t("dx.run.summary.sourceUnavailable")].filter(Boolean).join(" · ")
+            : summaryOf(state, task, artifact, t);
+        return summary ? <p className="dx-agent-summary">{summary}</p> : null;
+      })()}
 
       <RunNodes {...{ task, agent, running, state, artifact, reviewTarget, files, library, reviewSuggestion }} />
 
       {hasActions ? (
       <div className="dx-actions dx-agent-run-actions">
-        {running || state === "queued" ? (
-          <button type="button" className="dx-btn" data-act="task-stop" data-id={task.id} onClick={() => void agent.stop(task.id)}>
-            {t(state === "queued" ? "dx.action.cancel" : "dx.run.stop")}
+        {source && onPasteSource && agent.task?.id === task.id ? (
+          <button type="button" className="dx-btn dx-primary" data-act="task-paste-source" onClick={onPasteSource}>
+            {t("dx.run.pasteSource")}
           </button>
         ) : null}
         {canRetry && task.failureKind === "input" ? (
@@ -354,13 +370,26 @@ export function AgentRun({ task, agent }: { task: AgentTask; agent: Agent }) {
         ) : canRetry ? (
           <button
             type="button"
-            className={state === "rejected" ? "dx-btn" : "dx-btn dx-primary"}
-            disabled={otherTaskRunning}
+            className={source || state === "rejected" ? "dx-btn" : "dx-btn dx-primary"}
+            disabled={recoveryBlocked || Boolean(source && (retryingSource || agent.task?.id !== task.id))}
             data-act="task-retry"
             data-id={task.id}
-            onClick={() => (task.status === "paused" ? void agent.resume() : retry())}
+            onClick={async () => {
+              if (source) {
+                setRetryingSource(true);
+                try {
+                  await agent.retrySource(task.id);
+                } finally {
+                  setRetryingSource(false);
+                }
+              } else if (task.status === "paused") {
+                void agent.resume();
+              } else {
+                retry();
+              }
+            }}
           >
-            {t(retryLabelKey(state, task, batchUnfinished))}
+            {t(source ? "dx.run.retryLookup" : retryLabelKey(state, task, batchUnfinished))}
           </button>
         ) : null}
         {state === "offline" && !online ? (
@@ -390,7 +419,7 @@ export function AgentRun({ task, agent }: { task: AgentTask; agent: Agent }) {
             {t("dx.run.reviewAction")}
           </button>
         ) : null}
-        {task.suggestion?.applied ? (
+        {task.suggestion?.applied && !task.suggestion.granularReview ? (
           <button
             type="button"
             className="dx-btn"
@@ -431,11 +460,9 @@ function CurrentToolApproval({ task, agent }: RunNodeContext) {
 
 const ConversationNodeRegistry = {
   progress: Progress,
-  pages: Pages,
   question: Question,
   outline: ({ task, agent }: RunNodeContext) => <OutlineGate question={task.question!} pages={task.outline ?? []}
-    onApprove={(optionId, outline) => void agent.answer({ optionId, outline })}
-    onStop={() => void agent.stop(task.id)} />,
+    onApprove={(optionId, outline) => void agent.answer({ optionId, outline })} />,
   scriptApproval: CurrentToolApproval,
   sandboxApproval: CurrentToolApproval,
   mcpApproval: CurrentToolApproval,
@@ -451,8 +478,7 @@ function RunNodes(props: RunNodeContext) {
   const approval = question && approvalNodeKind(question);
   const outlineGate = question && !approval && isOutlineGate(task);
   const nodes: Array<{ kind: keyof typeof ConversationNodeRegistry; id?: string }> = [];
-  if (task.steps.length) nodes.push({ kind: "progress" });
-  if (task.outline?.length && !outlineGate) nodes.push({ kind: "pages" });
+  if (task.steps.length || toolResults?.length || (task.outline?.length && !outlineGate)) nodes.push({ kind: "progress" });
   if (question && !question.options.some(option => option.id === "draft-reviewed")) nodes.push({ kind: approval || (outlineGate ? "outline" : "question"), id: question.id });
   if (task.recovery) nodes.push({ kind: "recovery" });
   if (task.queued?.length) nodes.push({ kind: "queued" });
@@ -464,9 +490,50 @@ function RunNodes(props: RunNodeContext) {
         const Node = ConversationNodeRegistry[kind];
         return <Node key={id ? `${kind}:${id}` : kind} {...props} />;
       })}
-      {toolResults?.length ? <ToolAttempts results={toolResults} /> : null}
     </>
   );
+}
+
+function formatStepDuration(ms?: number): string {
+  if (ms === undefined) return "";
+  return ms < 1000 ? `${ms}ms` : `${(ms / 1000).toFixed(1)}s`;
+}
+
+function resolveToolLabel(t: Translate, name: string): string {
+  if (name.startsWith("mcp_")) return t("dx.run.tool.mcp", { name: name.slice(4) });
+  const key = `dx.run.tool.${name}`;
+  const translated = t(key);
+  return translated === key ? name.replaceAll("_", " ") : translated;
+}
+
+function resolveStepLabel(t: Translate, step: AgentStep): string {
+  const translated = t(`shell.task.step.${step.id}`);
+  if (translated !== `shell.task.step.${step.id}`) return translated;
+  if (step.calls?.length) {
+    if (step.calls.length === 1) {
+      const [call] = step.calls;
+      const action = resolveToolLabel(t, call.name);
+      return call.target ? t("dx.run.stepActionWithTarget", { action, target: call.target }) : action;
+    }
+    const names = Array.from(new Set(step.calls.map(call => resolveToolLabel(t, call.name)))).join(", ");
+    return t("dx.run.stepMultiAction", { count: step.calls.length, names });
+  }
+  if (step.label === "Model request") return t("dx.run.stepThinking");
+  return step.label;
+}
+
+function currentGoal(task: AgentTask, t: Translate): string {
+  const step = [...task.steps].reverse().find(step => step.state === "active");
+  const lookup = step?.calls?.find(call => call.status === "running" &&
+    ["web_search", "web_fetch", "script_run_with_network"].includes(call.name));
+  if (lookup) return t("dx.run.goal.findSources");
+  const plan = task.plan?.find(step => step.status === "in_progress")?.title.trim();
+  if (plan) return plan;
+  if (task.updatedRequirement || task.wordDraft?.paragraphs.length) return "";
+  const page = task.outline?.find(page => page.state === "generating" || page.state === "repairing");
+  if (page) return t(page.state === "repairing" ? "dx.run.goal.repairPage" : "dx.run.goal.writePage", { page: page.slide, title: page.title });
+  if (step && step.label !== "Model request") return resolveStepLabel(t, step);
+  return "";
 }
 
 function Progress({ task, running, state, artifact }: RunNodeContext) {
@@ -480,13 +547,16 @@ function Progress({ task, running, state, artifact }: RunNodeContext) {
       <summary>
         <Icon name="ChevronRight" size={14} />
         <span>{t("dx.run.progress")}</span>
-        <small>{t("dx.run.stepCount", { done, total: steps.length })}</small>
+        {steps.length > 0 && <small>{t("dx.run.stepCount", { done, total: steps.length })}</small>}
       </summary>
-      <ol className="dx-agent-steps" aria-busy={running}>
+      <WebLookupAttempts calls={steps.flatMap(step => step.calls ?? [])} />
+      {steps.length > 0 && <ol className="dx-agent-steps" aria-busy={running}>
         {steps.map((step) => (
           <StepRow key={step.id} task={task} step={step} running={running} state={state} artifact={artifact} />
         ))}
-      </ol>
+      </ol>}
+      {task.outline?.length && !isOutlineGate(task) ? <Pages task={task} running={running} /> : null}
+      {task.toolResults?.length ? <ToolAttempts results={task.toolResults} /> : null}
     </details>
   );
 }
@@ -543,7 +613,7 @@ function Artifacts({ task, artifact, reviewTarget, library, reviewSuggestion }: 
           data-id={suggestion.applied ? suggestion.targetFileId : task.id}
           onClick={() => {
             if (!suggestion.applied) reviewSuggestion(suggestion);
-            else if (reviewTarget) void library.openFile(reviewTarget.id);
+            else if (suggestion.targetFileId) void library.openFile(suggestion.targetFileId, { besideChat: true });
             else if (task.artifact) void library.openArtifact(task.artifact.path);
           }}>
           <FileIcon ext={reviewTarget ? extensionOf(reviewTarget) : task.documentType ?? "docx"} size={24} />
@@ -555,7 +625,7 @@ function Artifacts({ task, artifact, reviewTarget, library, reviewSuggestion }: 
         </button>
       ) : (
         <button type="button" className="dx-agent-result" data-act="open-file" data-id={artifact?.id}
-          onClick={() => { if (artifact) void library.openFile(artifact.id); else if (task.artifact) void library.openArtifact(task.artifact.path); }}>
+          onClick={() => { if (artifact) void library.openFile(artifact.id, { besideChat: true }); else if (task.artifact) void library.openArtifact(task.artifact.path); }}>
           <FileIcon ext={artifact ? extensionOf(artifact) : task.documentType ?? "docx"} size={24} />
           <span>
             <strong>{resultName}</strong>
@@ -564,6 +634,13 @@ function Artifacts({ task, artifact, reviewTarget, library, reviewSuggestion }: 
           <Icon name="ArrowUpRight" size={16} />
         </button>
       )}
+      {suggestion?.applied && suggestion.undoable && !suggestion.granularReview && (
+        <button type="button" className="dx-btn" data-act="review-history" aria-haspopup="dialog"
+          onClick={() => reviewSuggestion(suggestion)}>
+          {t("dx.run.reviewAction")}
+        </button>
+      )}
+      {suggestion?.granularReview && <DocumentReviewCard task={task} />}
     </div>
   );
 }
@@ -643,10 +720,9 @@ function StepRow({
   // An active step of a run that is no longer running did not finish.
   const halted = active && !running;
   const stepState = isDone ? "completed" : active ? (running ? "running" : state === "stopped" ? "stopped" : "failed") : "pending";
-  const label = (() => {
-    const translated = t(`shell.task.step.${step.id}`);
-    return translated === `shell.task.step.${step.id}` ? step.label : translated;
-  })();
+  const label = resolveStepLabel(t, step);
+  const calls = step.calls?.filter(call => call.name !== "web_search" && call.name !== "web_fetch");
+  const duration = formatStepDuration(step.durationMs);
   const note = isDone
     ? t("dx.run.stepDone")
     : active
@@ -675,10 +751,28 @@ function StepRow({
       >
         <summary>
           <span>{label}</span>
+          {duration ? <small className="dx-step-duration">{duration}</small> : null}
           <Icon name="ChevronRight" size={12} />
         </summary>
         <div className="dx-agent-tool-detail">
-          <p>{note}</p>
+          {calls?.length ? (
+            <ul className="dx-step-calls">
+              {calls.map((call) => {
+                const callDuration = formatStepDuration(call.durationMs);
+                return (
+                  <li key={call.callId} className="dx-step-call" data-call-status={call.status}>
+                    <div className="dx-step-call-head">
+                      <span>{resolveToolLabel(t, call.name)}{call.target ? ` · ${call.target}` : ""}</span>
+                      {callDuration ? <small className="dx-step-duration">{callDuration}</small> : null}
+                    </div>
+                    {call.summary ? <p className="dx-step-call-summary">{call.summary}</p> : null}
+                  </li>
+                );
+              })}
+            </ul>
+          ) : (
+            <p>{note}</p>
+          )}
           {isDone && artifact && step === task.steps.at(-1) ? (
             <button type="button" className="dx-agent-scope-file" data-act="open-file" data-id={artifact.id} onClick={() => void library.openFile(artifact.id)}>
               <FileIcon ext={extensionOf(artifact)} size={16} />
@@ -873,9 +967,6 @@ function Question({ task, agent }: { task: AgentTask; agent: Agent }) {
         <button type="submit" className="dx-btn dx-primary">
           {t("dx.run.continue")}
         </button>
-        <button type="button" className="dx-btn" data-act="task-stop" data-id={task.id} onClick={() => void agent.stop(task.id)}>
-          {t("dx.run.stop")}
-        </button>
       </div>
     </form>
   );
@@ -893,12 +984,10 @@ function OutlineGate({
   question,
   pages,
   onApprove,
-  onStop,
 }: {
   question: NonNullable<AgentTask["question"]>;
   pages: readonly AgentOutlinePage[];
   onApprove: (optionId: string, outline: readonly AgentOutlinePage[]) => void;
-  onStop: () => void;
 }) {
   const t = useT();
   const [draft, setDraft] = useState<AgentOutlinePage[]>(() => pages.map((page) => ({ ...page })));
@@ -945,9 +1034,6 @@ function OutlineGate({
       <div className="dx-actions">
         <button type="submit" className="dx-btn dx-primary" disabled={emptied}>
           {option?.label ?? t("dx.run.continue")}
-        </button>
-        <button type="button" className="dx-btn" data-act="task-stop" onClick={onStop}>
-          {t("dx.run.stop")}
         </button>
       </div>
     </form>

@@ -82,7 +82,7 @@ export function createAgentFiles({ resolveFsGrant, fsToolDefinitions, createFsTo
       const approveOption = approvalId(call, folderId, grant);
       checkApproval(events, turnId, call, approveOption, false);
       const mode = turnApproval(input);
-      if (mode === "full" || mode === "ask" || (mode === "auto" && !args.overwrite)) return;
+      if (mode === "full" || (mode === "auto" && !args.overwrite)) return;
       return {
         kind: "edit_review", approveOption,
         question: {
@@ -98,7 +98,7 @@ export function createAgentFiles({ resolveFsGrant, fsToolDefinitions, createFsTo
       if (call.name === writeTool) {
         checkWriteIntent(input, call.args);
         const mode = turnApproval(input);
-        const required = !mode || (mode === "auto" && call.args?.overwrite === true);
+        const required = mode !== "full" && (mode !== "auto" || call.args?.overwrite === true);
         checkApproval(events, context.turnId, call, approvalId(call, folderId, grant), required);
       }
       const tools = await createFsTools(grant);

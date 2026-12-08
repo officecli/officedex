@@ -5,6 +5,7 @@ import { useChatEntry } from "../chrome/useChatEntry";
 import { useWorkspaceMenus } from "../chrome/useWorkspaceMenus";
 import { Icon } from "../kit/Icon";
 import { activeProject, useShell, type Chat, type Project } from "../state/ShellContext";
+import { sidebarChatName } from "../nav/conversationNav";
 
 type View = "active" | "archived" | "deleted";
 
@@ -19,7 +20,7 @@ type View = "active" | "archived" | "deleted";
  */
 export function ProjectsPage() {
   const t = useT();
-  const { projects, chats, defaultFolderId } = useShell();
+  const { projects, chats, chatMeta, defaultFolderId } = useShell();
   const menus = useWorkspaceMenus();
   const entry = useChatEntry();
   const [view, setView] = useState<View>("active");
@@ -44,8 +45,9 @@ export function ProjectsPage() {
         {inactive ? (
           <span className="dx-grow dx-ellipsis">{chat.name}</span>
         ) : (
-          <button type="button" className="dx-grow dx-project-chat" data-act="open-chat" onClick={() => void entry.openChat(chat)}>
-            {chat.name}
+          <button type="button" className="dx-grow dx-project-chat dx-ellipsis" data-act="open-chat" data-id={chat.id}
+            title={chat.name} onClick={() => void entry.openChat(chat)}>
+            {sidebarChatName(chat, chatMeta[chat.id])}
           </button>
         )}
         {locked ? (
@@ -109,7 +111,7 @@ export function ProjectsPage() {
               <Icon name="Folder" />
               <h2 className="dx-grow">{project.name}</h2>
               {live ? (
-                <button type="button" className="dx-btn" data-act="new-chat" onClick={() => menus.newChat(project.id)}>
+                <button type="button" className="dx-btn" data-act="new-chat" data-id={project.id} onClick={() => menus.newChat(project.id)}>
                   {t("dx.menu.newChat")}
                 </button>
               ) : (

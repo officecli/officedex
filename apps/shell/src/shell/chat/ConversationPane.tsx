@@ -45,6 +45,7 @@ export function ConversationPane() {
   const agent = useAgent();
   const pane = useRef<HTMLElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
+  const composer = useRef<HTMLDivElement>(null);
   const following = useRef(true);
   const [behind, setBehind] = useState(false);
   const [point, setPoint] = useState<{ x: number; y: number } | null>(null);
@@ -156,6 +157,9 @@ export function ConversationPane() {
   // Keep the same card mounted when the current run moves into history.
   const runs = new Map(task?.history?.map(run => [run.id, run]));
   if (task && !imageTask && task.status !== "idle") runs.set(task.id, task);
+  const pendingIds = new Set(agent.hostQueue ? task?.queued?.map(message => message.id) : []);
+  const messages = task?.messages.filter(message => !pendingIds.has(message.id)) ?? [];
+  let previousUser: AgentMessage | undefined;
 
   return (
     <section id="dx-conversation" data-ui-scope="officedex" ref={pane} style={floatingStyle} aria-label={title}>
@@ -211,10 +215,35 @@ export function ConversationPane() {
           <CompactAssets />
         ) : task && (imageTask || runs.size > 0 || task.messages.length > 0) ? (
           <>
-            {!imageTask && task.messages.map((message) => (
-              <Message key={message.id} message={message} />
+            {!imageTask && messages.map(message => {
+              if (message.role === "user") {
+                previousUser = message;
+                return <Message key={message.id} message={message} />;
+              }
+              const prompt = previousUser;
+              const run = [...runs.values()].find(run => message.id.startsWith(`${run.id}:`));
+              const onRegenerate = !agent.busy && !task.question && (run || prompt?.text)
+                ? () => {
+                    if (run && !run.batch && !run.recovery) {
+                      void agent.retry(run.id);
+                    } else if (prompt?.text) {
+                      void agent.send({
+                        text: prompt.text,
+                        folderId: chat.folderId,
+                        attachments: [],
+                        activeFileId: state.activeFileId,
+                        mentions: [],
+                        ...(prompt.reference ? { reference: prompt.reference } : {}),
+                      });
+                    }
+                  }
+                : undefined;
+              return <Message key={message.id} message={message} onRegenerate={onRegenerate} />;
+            })}
+            {Array.from(runs.values(), run => (
+              <AgentRun key={run.id} task={agent.hostQueue ? { ...run, queued: undefined } : run} agent={agent}
+                onPasteSource={() => composer.current?.querySelector<HTMLTextAreaElement>("textarea[data-draft]")?.focus()} />
             ))}
-            {Array.from(runs.values(), run => <AgentRun key={run.id} task={run} agent={agent} />)}
             {imageTask ? <ImageTranscript agent={agent} /> : null}
           </>
         ) : (
@@ -229,7 +258,7 @@ export function ConversationPane() {
       </div>
 
       {state.panel === "chat" ? (
-      <div className="dx-chat-composer-wrap">
+      <div className="dx-chat-composer-wrap" ref={composer}>
         {behind ? (
           <button
             type="button"
@@ -251,9 +280,12 @@ export function ConversationPane() {
           draftKey={`${chat.folderId}:${chat.conversationId ?? ""}`}
           placement="task"
           busy={agent.busy}
+          task={task}
+          queueControls={agent.hostQueue}
+          canStop={agent.busy || task?.status === "paused" || (task?.status === "awaiting-review" && Boolean(task.question))}
           imageTask={imageTask}
           onSend={(submission) => agent.send({ ...submission, folderId: chat.folderId })}
-          onStop={agent.stop}
+          onStop={() => agent.stop(task?.id)}
         />
       </div>
       ) : null}
@@ -269,8 +301,14 @@ export function ConversationPane() {
  * referred to below, as metadata. The agent's is plain reading text under its
  * name — paragraphs are not boxed.
  */
-function Message({ message }: { message: AgentMessage }) {
+function Message({ message, onRegenerate }: { message: AgentMessage; onRegenerate?: () => void }) {
   const t = useT();
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopied(false), 1800);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
   if (message.role === "user") {
     return (
       <div className="dx-message dx-user">
@@ -287,6 +325,22 @@ function Message({ message }: { message: AgentMessage }) {
         {t("settings.about.productName")}
       </div>
       {message.text}
+      {message.text ? (
+        <div className="dx-actions" role="group" aria-label={t("dx.message.actionsAria")}>
+          <button type="button" className="dx-btn" data-act="copy-message" onClick={() => {
+            void navigator.clipboard?.writeText(message.text).then(() => setCopied(true), () => setCopied(false));
+          }}>
+            <Icon name={copied ? "Check" : "Copy"} size={13} />
+            {t(copied ? "dx.message.copied" : "dx.message.copy")}
+          </button>
+          {onRegenerate ? (
+            <button type="button" className="dx-btn" data-act="regenerate-message" onClick={onRegenerate}>
+              <Icon name="RotateCcw" size={13} />
+              {t("dx.message.regenerate")}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
     </div>
   );
 }

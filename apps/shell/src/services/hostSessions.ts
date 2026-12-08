@@ -1,5 +1,6 @@
 import type { AgentEvent, AgentPort, AgentTask, AgentTaskSummary, FileMeta, SendInput } from "../shared/uiPort";
 import { hostResult, type HostRequest } from "./hostHttp";
+import type { DocumentReview, DocumentReviewDecision } from "@officedex/contracts/document-review";
 
 const activeSessions = new Map<string, WebSocket>();
 const listeners = new Set<(sessionId: string) => void>();
@@ -84,7 +85,8 @@ type OfficeGeneration =
   | (GenerationMode & { kind: "document"; documentType: "docx" | "xlsx" })
   | { kind: "image"; documentType: "img"; ratio?: "square" | "landscape" | "portrait"; size?: string; style?: string; baseFileId?: string }
   | { kind: "gif"; documentType: "gif"; fps?: number };
-type Turn = Pick<SendInput, "text" | "mentions" | "attachments" | "reference" | "approvalMode">;
+type SubmissionIdentity = Pick<SendInput, "messageId" | "inputIntent" | "approvalMode">;
+type Turn = Pick<SendInput, "text" | "mentions" | "attachments" | "reference"> & SubmissionIdentity;
 type Answer = Parameters<AgentPort["answer"]>[0];
 type ProjectionListener = (event: AgentEvent) => void;
 
@@ -111,7 +113,7 @@ export function createHostSessions(request: HostRequest, legacy: AgentPort) {
       const sessionId = task.conversationId ?? task.id;
       folders.set(sessionId, task.folderId);
       for (const run of [task, ...(task.history ?? [])]) {
-        if (run.suggestion?.undoable) reviewedEdits.set(run.suggestion.id, sessionId);
+        if (run.suggestion?.undoable && !run.suggestion.granularReview) reviewedEdits.set(run.suggestion.id, sessionId);
       }
     }
     return task;
@@ -159,9 +161,12 @@ export function createHostSessions(request: HostRequest, legacy: AgentPort) {
     let draft = creating.get(key);
     if (!draft) {
       draft = (async () => {
-        const created = await hostResult(request<AgentTask>("POST", "/v1/sessions", { title, folderId, documentType }));
+        const created = await hostResult(request<AgentTask>("POST", "/v1/sessions", {
+          ...(sessionId ? { id: sessionId } : {}), title, folderId, documentType,
+        }));
         const id = created.conversationId ?? created.id;
         sessionPath(id);
+        if (sessionId && id !== sessionId) throw new Error("Host created a different conversation");
         if (created.folderId !== folderId) throw new Error("Host created a session in another folder");
         remember(created);
         return created;
@@ -195,10 +200,18 @@ export function createHostSessions(request: HostRequest, legacy: AgentPort) {
   async function send(id: string, fileId: string | undefined, turn: Turn, isVisible: () => boolean) {
     const mentions = [...new Set([...(fileId ? [fileId] : []), ...turn.mentions.filter(item => item.kind === "file").map(item => item.id)])];
     await post(id, "turns", {
-      text: turn.text, mentions, ...(turn.approvalMode && { approvalMode: turn.approvalMode }),
+      text: turn.text, mentions, ...inputFields(turn),
       ...(turn.attachments.length ? { attachments: turn.attachments.map(({ id, name }) => ({ fileId: id, name })) } : {}),
       ...(turn.reference ? { reference: turn.reference } : {}),
     }, isVisible);
+  }
+
+  function inputFields(turn: SubmissionIdentity) {
+    return {
+      ...(turn.messageId && { messageId: turn.messageId }),
+      ...(turn.inputIntent === "queue" && { intent: turn.inputIntent }),
+      ...(turn.approvalMode && { approvalMode: turn.approvalMode }),
+    };
   }
 
   async function answer(task: AgentTask, input: Answer, isVisible: () => boolean) {
@@ -241,10 +254,9 @@ export function createHostSessions(request: HostRequest, legacy: AgentPort) {
     void refresh(id);
   }
 
-  async function intervene(task: AgentTask, text: string) {
+  async function intervene(task: AgentTask, text: string, messageId: string | undefined, isVisible: () => boolean) {
     const id = task.conversationId ?? task.id;
-    await hostResult(request("POST", `${sessionPath(id)}/turns/${routeId(task.id)}/intervene`, { text }));
-    await refresh(id);
+    await post(id, `turns/${routeId(task.id)}/intervene`, { text, ...(messageId && { messageId }) }, isVisible);
   }
 
   async function reviewParagraph(task: AgentTask, action: "edit" | "keep" | "accept", body: { id: string; revision: number; text?: string }) {
@@ -256,6 +268,19 @@ export function createHostSessions(request: HostRequest, legacy: AgentPort) {
   async function exportWordDraft(task: AgentTask) {
     const id = task.conversationId ?? task.id;
     return hostResult(request<{ id: string; name: string }>("POST", `${sessionPath(id)}/turns/${routeId(task.id)}/draft/export`));
+  }
+
+  function documentReviewPath(task: AgentTask) {
+    const id = task.conversationId ?? task.id;
+    return `${sessionPath(id)}/turns/${routeId(task.id)}/review`;
+  }
+
+  function documentReview(task: AgentTask) {
+    return hostResult(request<DocumentReview | null>("GET", documentReviewPath(task)));
+  }
+
+  function decideDocumentReview(task: AgentTask, item: string, decision: DocumentReviewDecision) {
+    return hostResult(request<DocumentReview>("POST", `${documentReviewPath(task)}/${routeId(item)}`, decision));
   }
 
   async function reviewEdit(id: string, action: "apply" | "undo" | "reject") {
@@ -306,13 +331,21 @@ export function createHostSessions(request: HostRequest, legacy: AgentPort) {
   async function queue(task: AgentTask, messageId?: string) {
     const id = task.conversationId ?? task.id;
     const base = `${sessionPath(id)}/queue`;
-    if (messageId) await request("DELETE", `${base}/messages/${routeId(messageId)}`);
-    else await request("POST", `${base}/continue`);
-    void refresh(id);
+    if (messageId) await hostResult(request("DELETE", `${base}/messages/${routeId(messageId)}`));
+    else await hostResult(request("POST", `${base}/continue`));
+    await refresh(id);
   }
-  const generate = (id: string, text: string, generation: OfficeGeneration, isVisible: () => boolean, approvalMode?: Turn["approvalMode"]) =>
-    post(id, "turns", { text, generation, ...(approvalMode && { approvalMode }) }, isVisible);
-  return { agent, prepare, send, generate, answer, cancel, control, intervene, reviewParagraph, exportWordDraft, queue, importAttachment, importWorkbookImage,
+  async function changeQueued(task: AgentTask, messageId: string,
+    command: { text: string; operationId: string } | { beforeId: string | null; operationId: string } | { send: true; turnId?: string }) {
+    const id = task.conversationId ?? task.id;
+    const base = `${sessionPath(id)}/queue/messages/${routeId(messageId)}`;
+    if ("send" in command) await hostResult(request("POST", `${base}/send`, { turnId: command.turnId }));
+    else await hostResult(request("PATCH", base, command));
+    await refresh(id);
+  }
+  const generate = (id: string, text: string, generation: OfficeGeneration, isVisible: () => boolean, identity: SubmissionIdentity = {}) =>
+    post(id, "turns", { text, generation, ...inputFields(identity) }, isVisible);
+  return { agent, prepare, send, generate, answer, cancel, control, intervene, reviewParagraph, exportWordDraft, documentReview, decideDocumentReview, queue, changeQueued, importAttachment, importWorkbookImage,
     owns: (task: AgentTask) => folders.get(task.conversationId ?? task.id) === task.folderId };
 }
 

@@ -305,3 +305,89 @@
   white-space: normal;
   max-width: 32ch;
 }
+.dx-compose-queue {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  max-height: 144px;
+  overflow: hidden auto;
+  margin: 0 0 6px;
+  padding: 0;
+  list-style: none;
+  color: var(--dx-text);
+  font: var(--dx-type-ui);
+}
+
+.dx-compose-queue > li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 30px;
+  gap: 6px;
+  padding-inline: 6px;
+  border-bottom: 1px solid var(--dx-line);
+}
+
+.dx-compose-queue > li > span {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.dx-compose-queue-actions {
+  display: flex;
+  flex: none;
+}
+
+.dx-compose-queue button {
+  display: inline-grid;
+  place-items: center;
+  min-width: 26px;
+  min-height: 26px;
+  border-radius: var(--shell-radius-control);
+  border: 0;
+  background: transparent;
+  color: var(--dx-muted);
+  font: inherit;
+}
+
+.dx-compose-queue button:hover:not(:disabled) {
+  background: var(--dx-hover);
+  color: var(--dx-text);
+}
+
+.dx-compose-queue button:disabled { color: color-mix(in srgb, var(--dx-muted) 60%, var(--dx-surface)); }
+
+.dx-compose-queue-edit {
+  min-width: 0;
+  width: 100%;
+  padding-block: 6px;
+}
+
+.dx-compose-queue-edit textarea {
+  box-sizing: border-box;
+  width: 100%;
+  resize: vertical;
+  padding: 6px;
+  border: 1px solid var(--dx-control);
+  border-radius: var(--shell-radius-control);
+  background: var(--dx-surface);
+  color: var(--dx-text);
+  font: var(--dx-type-body);
+}
+
+.dx-compose-queue-edit > div { display: flex; justify-content: flex-end; gap: 6px; }
+.dx-compose-queue-edit button { padding-inline: 8px; }
+
+.dx-compose-intent { padding: 0 8px 4px; }
+.dx-compose-intent select {
+  max-width: 100%;
+  padding: 3px 5px;
+  border: 1px solid var(--dx-line);
+  border-radius: var(--shell-radius-control);
+  background: var(--dx-surface);
+  color: var(--dx-text);
+  font: var(--dx-type-meta);
+}
+
+.dx-compose-intent select:disabled { color: var(--dx-muted); }

@@ -232,12 +232,12 @@ test.describe("S8-008: an empty state names an action this screen has", () => {
     await page.locator("[data-act=create-local][data-id=docx]").click();
 
     // The control does the thing rather than reporting that it cannot: r10 routes
-    // an unbuilt control to a line in `#dx-notice`, so a notice here would mean it
+    // an unbuilt control to an info toast, so one here would mean it
     // did not.
     await expect(page.locator("#shell")).toHaveAttribute("data-page", "editor");
     await expect(page.locator(".dx-file-tab")).toHaveCount(AUDIT_OPEN_FILE_IDS.length + 1);
     await expect(page.locator(".dx-file-tab.dx-active .dx-tab-title")).toHaveAttribute("aria-selected", "true");
-    await expect(page.locator("#dx-notice.dx-visible")).toHaveCount(0);
+    await expect(page.locator('.od-toast[data-tone="info"]')).toHaveCount(0);
   });
 });
 

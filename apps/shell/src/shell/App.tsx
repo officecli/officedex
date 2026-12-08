@@ -16,7 +16,7 @@ import { ConversationPane } from "./chat/ConversationPane";
 import { runStateOf, isRunning } from "./chat/runState";
 import { DocumentTabs } from "./chrome/DocumentTabs";
 import { GlobalControls } from "./chrome/GlobalControls";
-import { NewPopover } from "./chrome/NewPopover";
+import { useChatEntry } from "./chrome/useChatEntry";
 import { Sidebar } from "./chrome/Sidebar";
 import { SidebarResizer } from "./chrome/SidebarResizer";
 import { Splitter } from "./chrome/Splitter";
@@ -29,13 +29,15 @@ import { useCanvasSurface } from "./editor/canvasSurface";
 import { WordDraftPane } from "./editor/WordDraftPane";
 import { ImageWorkspace } from "./image/ImageWorkspace";
 import { Icon } from "./kit/Icon";
-import { Layers, closeMenu } from "./kit/layers";
+import { Layers, menuIsOpen, popoverIsOpen } from "./kit/layers";
 import { mountTooltips } from "./kit/tooltips";
 import { AssetsPage } from "./pages/AssetsPage";
 import { ChatEmpty } from "./pages/ChatEmpty";
 import { FeatureHighlights } from "./pages/FeatureHighlights";
 import { StartupDraftRecovery } from "./pages/DraftRecovery";
-import { Home, useCreateOfType } from "./pages/Home";
+import { Home } from "./pages/Home";
+import { useCreateOfType } from "./nav/useCreateOfType";
+import { useConversationSearch } from "./nav/ConversationSearch";
 import { ImageCreatePage } from "./pages/ImageCreatePage";
 import { LocalPage } from "./pages/LocalPage";
 import { ProjectsPage } from "./pages/ProjectsPage";
@@ -58,6 +60,7 @@ import "./styles/outer-typography.css";
 import "./styles/sidebar-resize.css";
 import "./styles/product.css";
 import "./styles/typography.css";
+import "./chrome/sidebar.css";
 
 /**
  * The shell — OD-UI-1.2 (r10).
@@ -65,8 +68,8 @@ import "./styles/typography.css";
  *   ┌──────────────┬───────────────────┬──────────────────────────────┐
  *   │ ● ● ●  ▯  ⌂  │ conversation   ▢ ⤢│ document tabs      save ⋯  ▯ │ 40
  *   ├──────────────┼───────────────────┼──────────────────────────────┤
- *   │ New          │                   │                              │
- *   │ Local        │  messages         │  Home · Local · Assets ·     │
+ *   │ New chat     │                   │                              │
+ *   │ Search       │  messages         │  Home · Local · Assets ·     │
  *   │              │                   │  Settings · a document       │
  *   │ Projects     │                   │                         Dex ●│
  *   │   chats      │  composer         │                              │
@@ -101,6 +104,8 @@ function Workspace({ hostConnection }: { hostConnection?: () => Promise<HostConn
   const reduceMotion = useReduceMotion();
   const account = useAccount();
   const createOfType = useCreateOfType();
+  const { startChat } = useChatEntry();
+  const openSearch = useConversationSearch();
   const surface = useCanvasSurface();
   const { selection } = useCanvasSelection();
   const shell = useRef<HTMLDivElement>(null);
@@ -111,7 +116,6 @@ function Workspace({ hostConnection }: { hostConnection?: () => Promise<HostConn
   const [sidebarResizing, setSidebarResizing] = useState(false);
   const viewportWidth = useViewportWidth();
   const [peek, setPeek] = useState(false);
-  const [newAnchor, setNewAnchor] = useState<HTMLElement | null>(null);
   const [featureFlyout, setFeatureFlyout] = useState(false);
 
   const hostSessionId = scope.kind === "conversation" ? scope.conversationId : null;
@@ -132,13 +136,10 @@ function Workspace({ hostConnection }: { hostConnection?: () => Promise<HostConn
     workspaceClosed(state) || state.demo ? null : activeFile, canvas, stageTaskId, watchedStageTaskId);
   useCanvasDirty(canvas, activeFile?.id ?? null);
   useDocumentDraft(canvas, agent.task, activeFile?.id ?? null, agent.applySuggestion);
-  useKeyboardShortcuts({ onNew: () => openNew(null), enabled: !setupVisible });
+  useKeyboardShortcuts({ onNew: () => startChat(null), onSearch: openSearch, enabled: !setupVisible });
 
   /* ---- the hidden sidebar's temporary reveal (§03) ------------------------ */
   const hideTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const newOpen = newAnchor !== null;
-  const newOpenRef = useRef(newOpen);
-  newOpenRef.current = newOpen;
   const startPeek = useCallback(() => {
     clearTimeout(hideTimer.current);
     if (state.navCollapsed) setPeek(true);
@@ -147,8 +148,7 @@ function Workspace({ hostConnection }: { hostConnection?: () => Promise<HostConn
   const endPeek = useCallback(() => {
     clearTimeout(hideTimer.current);
     hideTimer.current = setTimeout(() => {
-      // Moving onto the New picker is still "inside" the sidebar.
-      if (!newOpenRef.current) setPeek(false);
+      if (!menuIsOpen() && !popoverIsOpen()) setPeek(false);
     }, 120);
   }, []);
   useEffect(() => {
@@ -157,38 +157,13 @@ function Workspace({ hostConnection }: { hostConnection?: () => Promise<HostConn
   useEffect(() => {
     if (!peek) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
+      if (event.key !== "Escape" || event.defaultPrevented) return;
       setPeek(false);
       document.querySelector<HTMLElement>("#dx-global-controls [data-act=toggle-sidebar]")?.focus();
     };
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [peek]);
-
-  /* ---- New ---------------------------------------------------------------- */
-  function openNew(anchor: HTMLElement | null) {
-    if (newAnchor) {
-      setNewAnchor(null);
-      return;
-    }
-    closeMenu();
-    setNewAnchor(
-      anchor ??
-        document.querySelector<HTMLElement>("#dx-sidebar:not([inert]) [data-act=new-file]") ??
-        document.querySelector<HTMLElement>("#dx-global-controls [data-act=toggle-sidebar]"),
-    );
-  }
-  const closeNew = useCallback(
-    (focusAnchor: boolean) => {
-      setNewAnchor((anchor) => {
-        if (focusAnchor && anchor?.isConnected) anchor.focus();
-        return null;
-      });
-      // A sidebar that was only peeking goes back once the pointer is elsewhere.
-      if (state.navCollapsed && !document.querySelector("#dx-sidebar:hover, #dx-global-controls:hover")) endPeek();
-    },
-    [state.navCollapsed, endPeek],
-  );
 
   /* ---- one-time mounts ---------------------------------------------------- */
   useEffect(() => (shell.current ? mountTooltips(shell.current) : undefined), []);
@@ -294,8 +269,6 @@ function Workspace({ hostConnection }: { hostConnection?: () => Promise<HostConn
         <Sidebar
           account={account.account}
           peek={peek}
-          newPopoverOpen={newOpen}
-          onNew={openNew}
           onPeekHold={holdPeek}
           onPeekEnd={endPeek}
           onOpenFeatures={toggleFeatures}
@@ -376,24 +349,6 @@ function Workspace({ hostConnection }: { hostConnection?: () => Promise<HostConn
           </aside>
         ) : null}
       </div>
-
-      {newAnchor ? (
-        <NewPopover
-          anchor={newAnchor}
-          onClose={closeNew}
-          onNewChat={() => {
-            setNewAnchor(null);
-            dispatch({ type: "go", page: "home" });
-            requestAnimationFrame(() =>
-              document.querySelector<HTMLElement>(".dx-home-composer [data-draft]")?.focus(),
-            );
-          }}
-          onCreate={(type) => {
-            setNewAnchor(null);
-            createOfType(type);
-          }}
-        />
-      ) : null}
 
       <Layers />
       <ToastHost />

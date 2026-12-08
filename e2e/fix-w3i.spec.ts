@@ -376,9 +376,9 @@ test.describe("OD-UI-1.2 tokens", () => {
       (await styleOf(page, "#dx-sidebar .dx-nav-item.dx-selected", ["background-color"]))["background-color"],
     ).toBe(RGB.selected);
     // color.hover — "普通悬停", and a state only a real pointer can produce.
-    await page.locator("#dx-sidebar [data-act=new-file]").hover();
+    await page.locator("#dx-sidebar [data-act=new-conversation]").hover();
     expect(
-      (await styleOf(page, "#dx-sidebar [data-act=new-file]", ["background-color"]))["background-color"],
+      (await styleOf(page, "#dx-sidebar [data-act=new-conversation]", ["background-color"]))["background-color"],
     ).toBe(RGB.hover);
   });
 

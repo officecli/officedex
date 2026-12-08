@@ -103,8 +103,8 @@ async function interact(page, timeout) {
       return heading?.textContent && heading.textContent !== previous;
     }, before, { timeout: timeout() });
   } else if (surface === "workspace") {
-    await page.locator("#dx-sidebar [data-act=new-file]").click({ timeout: timeout() });
-    await page.locator("#dx-new-popover").waitFor({ state: "visible", timeout: timeout() });
+    await page.locator("#dx-sidebar [data-act=new-conversation]").click({ timeout: timeout() });
+    await page.locator(".dx-home-composer [data-draft]:focus").waitFor({ state: "visible", timeout: timeout() });
   } else throw new Error("Unexpected startup surface");
   return { surface, markedEpochMs, confirmedEpochMs: nowEpochMs() };
 }

@@ -5,6 +5,7 @@ import type { SessionStore } from "./session-store.ts";
 
 type UserMessage = Extract<SessionEvent, { type: "user.message" }>["payload"];
 type Gate = Extract<SessionEvent, { type: "gate.requested" }>["payload"];
+export type QueueDispatch = "live" | "continue" | { messageId: string };
 export type QueueAction =
   | { kind: "hold"; reason: "restored" | "stopped" | "busy" | "gate" | "empty" }
   | { kind: "start"; message: UserMessage };
@@ -30,6 +31,24 @@ export function projectQueue(events: readonly SessionEvent[]) {
         stopped = false;
         break;
       case "queue.removed": pending.delete(event.payload.messageId); break;
+      case "queue.edited": {
+        const message = pending.get(event.payload.messageId);
+        if (message) pending.set(message.messageId, { ...message, text: event.payload.text });
+        break;
+      }
+      case "queue.moved": {
+        const { messageId, beforeId } = event.payload;
+        const message = pending.get(messageId);
+        if (!message || beforeId === messageId || (beforeId !== null && !pending.has(beforeId))) break;
+        const order = [...pending.values()].filter(item => item.messageId !== messageId);
+        order.splice(beforeId === null ? order.length : order.findIndex(item => item.messageId === beforeId), 0, message);
+        pending.clear();
+        for (const item of order) pending.set(item.messageId, item);
+        break;
+      }
+      case "turn.intervene":
+        if (event.payload.fromQueue && event.payload.messageId) pending.delete(event.payload.messageId);
+        break;
       case "turn.end":
         active.delete(event.payload.turnId);
         gates.delete(event.payload.turnId);
@@ -46,19 +65,40 @@ export function projectQueue(events: readonly SessionEvent[]) {
   return { pending: [...pending.values()], active, gates, stopped };
 }
 
+export function canSteerQueued(message: UserMessage, active: UserMessage | undefined) {
+  return Boolean(active && active.approvalMode === message.approvalMode &&
+    !message.attachments?.length && !message.reference &&
+    (message.mentions ?? []).every(id => active.mentions?.includes(id)));
+}
+
+/** Read the final queued text that was claimed at the start of this turn. */
+export function claimedMessage(events: readonly SessionEvent[], start: Extract<SessionEvent, { type: "turn.start" }>) {
+  const original = events.find(event => event.type === "user.message" && event.payload.messageId === start.payload.messageId);
+  if (original?.type !== "user.message") return;
+  for (let index = start.seq - 2; index >= 0; index--) {
+    const event = events[index];
+    if (event.type === "queue.edited" && event.payload.messageId === start.payload.messageId) {
+      return { ...original.payload, text: event.payload.text };
+    }
+  }
+  return original.payload;
+}
+
 function chooseNext(
   events: readonly SessionEvent[],
   held: ReadonlySet<string>,
   classify: (next: UserMessage) => "document" | "image",
+  requested?: string,
 ): QueueAction {
   const queue = projectQueue(events);
-  if (!queue.pending.length) return { kind: "hold", reason: "empty" };
-  if (held.has(queue.pending[0].messageId)) return { kind: "hold", reason: queue.stopped ? "stopped" : "restored" };
+  const next = requested ? queue.pending.find(message => message.messageId === requested) : queue.pending[0];
+  if (!next) return { kind: "hold", reason: "empty" };
+  if (!requested && held.has(next.messageId)) return { kind: "hold", reason: queue.stopped ? "stopped" : "restored" };
   if (queue.gates.size) return { kind: "hold", reason: "gate" };
-  const imageSlot = classify(queue.pending[0]) === "image" && queue.active.size < 4 &&
+  const imageSlot = classify(next) === "image" && next.intent !== "queue" && queue.active.size < 4 &&
     [...queue.active.values()].every(type => type === "image");
   if (queue.active.size && !imageSlot) return { kind: "hold", reason: "busy" };
-  return { kind: "start", message: queue.pending[0] };
+  return { kind: "start", message: next };
 }
 
 /** One instance per open session. Replaying a journal never grants permission to spend. */
@@ -73,7 +113,7 @@ export class SessionQueue {
     this.sessionId = restored[0]?.sessionId;
   }
 
-  next(events: readonly SessionEvent[], action: "live" | "continue", classify: (message: UserMessage) =>
+  next(events: readonly SessionEvent[], action: QueueDispatch, classify: (message: UserMessage) =>
     "document" | "image" = () => "document"): QueueAction {
     this.sessionId ??= events[0]?.sessionId;
     if (events.length < this.processed || (events.length && events[0].sessionId !== this.sessionId)) {
@@ -85,16 +125,17 @@ export class SessionQueue {
         for (const message of projectQueue(events.slice(0, i + 1)).pending) this.held.add(message.messageId);
       }
       if (e.type === "turn.start" || e.type === "queue.removed") this.held.delete(e.payload.messageId);
+      if (e.type === "turn.intervene" && e.payload.fromQueue && e.payload.messageId) this.held.delete(e.payload.messageId);
     }
     this.processed = events.length;
     if (action === "continue") this.held.clear();
-    return chooseNext(events, this.held, classify);
+    return chooseNext(events, this.held, classify, typeof action === "object" ? action.messageId : undefined);
   }
 
   claimNext(
     store: SessionStore,
     sessionId: string,
-    action: "live" | "continue",
+    action: QueueDispatch,
     turnId: string,
     classify: (message: UserMessage) => DocumentType,
   ) {

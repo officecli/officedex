@@ -61,8 +61,7 @@ describe("the sidebar's project tree", () => {
     const startConversation = vi.spyOn(view.port.agent, "startConversation");
     await openLaunchChat(view);
     const before = view.all('#dx-sidebar [data-act="open-chat"]').map(row => row.dataset.id);
-    fireEvent.click(view.find('#dx-sidebar [data-act="new-file"]')!);
-    fireEvent.click(view.find('[data-act="start-ai-chat"]')!);
+    fireEvent.click(view.find('#dx-sidebar [data-act="new-conversation"]')!);
     await waitFor(() => expect(document.activeElement).toBe(view.find('.dx-home-composer [data-draft]')));
     expect(view.state().page).toBe("home");
     expect(view.state().chat).toBeNull();
@@ -97,6 +96,15 @@ describe("the sidebar's project tree", () => {
     fireEvent.click(toggle());
     expect(toggle().getAttribute("aria-expanded")).toBe("false");
     expect(view.all("#dx-sidebar [data-act=open-chat]")).toHaveLength(0);
+  });
+
+  it("opens the project library directly from the Projects heading", async () => {
+    const view = await shell();
+    const library = view.view.getByRole("button", { name: "Projects", exact: true });
+    fireEvent.click(library);
+    expect(view.state().page).toBe("projects");
+    expect(library.getAttribute("aria-current")).toBe("page");
+    expect(view.view.queryByRole("menu")).toBeNull();
   });
 
   // The port shows one conversation per folder, so it has to be told which
@@ -442,12 +450,27 @@ describe("the keyboard shortcuts", () => {
     expect(view.find(".dx-tabs-strip")?.textContent).toContain("From this computer 1");
   });
 
-  it("⌘N opens the New picker", async () => {
+  it("⌘N starts a new conversation", async () => {
     const view = await shell();
+    await openLaunchChat(view);
     chord("n");
+    expect(view.state().page).toBe("home");
+    expect(view.state().chat).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(view.find(".dx-home-composer [data-draft]")));
+  });
+
+  it("opens the file picker from Local and creates a blank document there", async () => {
+    const view = await shell();
+    fireEvent.click(view.find("#dx-sidebar [data-act=local]")!);
+    const create = vi.spyOn(view.port.files, "create");
+    fireEvent.click(view.find(".dx-local-page [data-act=new-file]")!);
     const picker = view.find("#dx-new-popover")!;
     expect(Array.from(picker.querySelectorAll<HTMLButtonElement>("[data-act=create-local]"), button => button.dataset.id))
       .toEqual(["docx", "xlsx", "pptx", "png"]);
+    fireEvent.click(picker.querySelector("[data-id=docx]")!);
+    await waitFor(() => expect(view.state().page).toBe("editor"));
+    expect(view.state().chat).toBeNull();
+    expect(create).toHaveBeenCalledWith("doc", PROTOTYPE_FOLDER_IDS.local);
   });
 
   it("⌘, opens Settings", async () => {

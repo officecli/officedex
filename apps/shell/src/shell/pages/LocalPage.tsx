@@ -1,10 +1,13 @@
-import { useMemo, useState, type KeyboardEvent } from "react";
+import { useCallback, useMemo, useRef, useState, type KeyboardEvent } from "react";
 
 import { useT } from "@officedex/ui-shared/i18n";
 import { useFileActions } from "../chrome/useFileActions";
+import { NewPopover } from "../chrome/NewPopover";
 import { formatDateTime, formatSize } from "../kit/format";
 import { FileIcon, Icon, extensionOf } from "../kit/Icon";
 import { useLibraryActions } from "../nav/useLibraryActions";
+import { useCreateOfType } from "../nav/useCreateOfType";
+import { closeMenu, closePopover } from "../kit/layers";
 import { logShellEvent } from "../port/shellLog";
 import type { FileMeta, Folder } from "../../shared/uiPort";
 import { useShell } from "../state/ShellContext";
@@ -25,11 +28,11 @@ type Row =
  * Local — WORKSPACE-STANDARD §04.
  *
  *   Search files and folders
- *   Local                                  [Open]
+ *   Local                         [New file] [Open]
  *   Recent        five cards, by last opened
  *   My Files      folders first, then files
  *
- * The file-first way in: no conversation beside it, no New, no All / Local
+ * The file-first way in: no conversation beside it, no All / Local
  * switch, nothing about cloud storage. Everything opens as Local. Search
  * filters My Files by name as you type and leaves Recent alone — that is an
  * access record, not a search result.
@@ -40,9 +43,16 @@ type Row =
  */
 export function LocalPage() {
   const t = useT();
-  const { files, folders } = useShell();
+  const { files, folders, loaded } = useShell();
   const library = useLibraryActions();
+  const createOfType = useCreateOfType();
   const fileActions = useFileActions();
+  const newButton = useRef<HTMLButtonElement>(null);
+  const [newOpen, setNewOpen] = useState(false);
+  const closeNew = useCallback((focusAnchor: boolean) => {
+    setNewOpen(false);
+    if (focusAnchor) newButton.current?.focus();
+  }, []);
   const [query, setQuery] = useState("");
   const [folderId, setFolderId] = useState<string | null>(null);
   const [sort, setSort] = useState<Sort>("modified");
@@ -223,11 +233,37 @@ export function LocalPage() {
       </div>
       <header className="dx-page-header">
         <h1>{t("dx.nav.local")}</h1>
-        <button type="button" className="dx-btn" data-act="open-picker" onClick={() => void library.openFromDisk()}>
-          <Icon name="FolderOpen" />
-          {t("dx.action.open")}
-        </button>
+        <div className="dx-actions dx-local-file-actions">
+          <button
+            ref={newButton}
+            type="button"
+            className="dx-btn"
+            data-act="new-file"
+            aria-haspopup="dialog"
+            aria-expanded={newOpen}
+            aria-controls={newOpen ? "dx-new-popover" : undefined}
+            disabled={!loaded}
+            onClick={() => {
+              closeMenu();
+              closePopover();
+              setNewOpen((open) => !open);
+            }}
+          >
+            <Icon name="Plus" />
+            {t("dx.sidebar.createFile")}
+          </button>
+          <button type="button" className="dx-btn" data-act="open-picker" onClick={() => void library.openFromDisk()}>
+            <Icon name="FolderOpen" />
+            {t("dx.action.open")}
+          </button>
+        </div>
       </header>
+      {newOpen && newButton.current ? (
+        <NewPopover anchor={newButton.current} onClose={closeNew} onCreate={(type) => {
+          closeNew(true);
+          createOfType(type);
+        }} />
+      ) : null}
       <OfflineBanner />
 
       <section className="dx-local-recent" aria-label={t("dx.home.recent")}>

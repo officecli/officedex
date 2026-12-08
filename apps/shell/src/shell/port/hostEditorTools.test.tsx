@@ -304,7 +304,7 @@ it.each(["opened", "open failed", "missing file", "stopped", "unwatched", "close
   },
 );
 
-it.each(["Apply", "Apply before metadata settles", "Stop", "Stop after dispatch", "Dispatch fails"])(
+it.each(["Apply", "Apply before metadata settles", "Stop", "Stop after dispatch", "Dispatch fails", "Retry lookup"])(
   "handles %s on the displayed Local Host turn", async action => {
   const folderId = "folder-launch";
   const task: AgentTask = {
@@ -322,6 +322,13 @@ it.each(["Apply", "Apply before metadata settles", "Stop", "Stop after dispatch"
     if (init?.method === "GET") return Response.json([]);
     if (url.pathname === "/v1/sessions") return Response.json(task, { status: 201 });
     if (url.pathname.endsWith("/turns")) {
+      if (action === "Retry lookup") {
+        projection = {
+          ...task, id: "run-a", status: "done", outcome: "completed", sourceLookup: "empty",
+          messages: [{ id: body.messageId, role: "user", text: body.text, createdAt: 1 }],
+        };
+        return Response.json({ kind: "accepted", seq: 2 }, { status: 202 });
+      }
       projection = {
         ...task, id: "run-a", status: "awaiting-review",
         messages: [{ id: body.messageId, role: "user", text: body.text, createdAt: 1 }],
@@ -382,10 +389,23 @@ it.each(["Apply", "Apply before metadata settles", "Stop", "Stop after dispatch"
     method: "POST", path: `/v1/sessions/${sessionId}/turns`,
     body: { messageId: expect.any(String), text: "Replace the opening sentence.", mentions: [targetFileId], approvalMode: "auto" },
   }));
+  if (action === "Retry lookup") {
+    const retry = await shell.view.findByRole("button", { name: "Retry lookup" });
+    await act(async () => { fireEvent.click(retry); });
+    await waitFor(() => expect(posts()[2]).toEqual({
+      method: "POST", path: `/v1/sessions/${sessionId}/turns`,
+      body: { messageId: expect.any(String), text: "Retry the source lookup for the previous request.", mentions: [] },
+    }));
+    expect(legacyRetry).not.toHaveBeenCalled();
+    return;
+  }
   const option = await shell.view.findByRole("button", { name: "Apply" });
   const form = option.closest("form")!;
   if (action === "Stop" || action === "Stop after dispatch") {
-    await act(async () => { fireEvent.click(form.querySelector('[data-act="task-stop"]')!); });
+    expect(form.querySelector('[data-act="task-stop"]')).toBeNull();
+    const stops = shell.view.container.querySelectorAll('.dx-dex-composer-wrap [data-act="task-stop"]');
+    expect(stops).toHaveLength(1);
+    await act(async () => { fireEvent.click(stops[0]); });
     await waitFor(() => expect(posts()[2]).toEqual({
       method: "POST", path: `/v1/sessions/${sessionId}/turns/run-a/cancel`, body: undefined,
     }));
@@ -509,6 +529,21 @@ async function renderGenerationComposer(pptxTemplates?: ReturnType<typeof create
     },
   };
 }
+
+it("creates a Host session using the existing project draft ID", async () => {
+  const { port } = await renderShell();
+  const draftId = "conv-project-draft";
+  const header = { title: "Project draft", folderId: "project", documentType: "pptx" as const };
+  const task = { id: draftId, conversationId: draftId, ...header, status: "idle" };
+  const fetchHost = vi.fn<typeof fetch>(async (input, init) => {
+    const pathname = new URL(String(input)).pathname;
+    if (pathname === `/v1/sessions/${draftId}/projection`) return Response.json(null);
+    const pending = JSON.parse(String(init?.body));
+    return Response.json({ ...task, id: pending.id ?? sessionId, conversationId: pending.id ?? sessionId }, { status: 201 });
+  });
+  const sessions = createHostSessions(createHostHttp(connection, fetchHost), port.agent);
+  await expect(sessions.prepare({ key: draftId, sessionId: draftId, ...header })).resolves.toMatchObject(task);
+});
 
 it("sends the dedicated image composer's dimensions, style, and count through Host", async () => {
   const shell = await renderGenerationComposer();

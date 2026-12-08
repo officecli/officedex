@@ -62,6 +62,8 @@ async function stage(key: string, patch: (task: AgentTask) => AgentTask = (task)
       ),
     actionsRow: () => card()!.querySelector(".dx-agent-run-actions"),
     action: (act: string) => card()!.querySelector<HTMLButtonElement>(`.dx-agent-run-actions [data-act=${act}]`),
+    composer: () => shell.view.container.querySelector<HTMLTextAreaElement>("#dx-conversation textarea[data-draft]")!,
+    stopButtons: () => shell.view.container.querySelectorAll<HTMLButtonElement>('#dx-conversation [data-act="task-stop"]'),
   };
 }
 
@@ -83,7 +85,11 @@ describe("the state in words", () => {
   for (const [key, title, dataStatus] of titles) {
     it(`says "${title}" for a ${key} run`, async () => {
       const run = await stage(key);
-      expect(run.status()).toContain(title);
+      const goals: Record<string, string> = {
+        planning: "Preparing the plan", reading: "Read the selected files",
+        working: "Prepare changes", checking: "Check the result",
+      };
+      expect(run.status()).toContain(goals[key] ?? title);
       expect(run.card().dataset.status).toBe(dataStatus);
       // The card names itself by state and title, for anyone not looking at it.
       expect(run.card().getAttribute("aria-label")).toBe(`${title}: Launch plan & copy`);
@@ -93,12 +99,12 @@ describe("the state in words", () => {
 
 describe("reviewed tools in the conversation", () => {
   const approvals = [
-    { kind: "edit_review", title: "Script approval", optionId: "run-script-once-a", label: "Script source", value: '"console.log(42)"' },
-    { kind: "sandbox_escalation", title: "Sandbox exception", optionId: "run-script-once-b", label: "Allow writing", value: "/test data/input.csv" },
-    { kind: "mcp_approval", title: "MCP tool approval", optionId: "allow-mcp-c", label: "Arguments", value: '{"name":"Quarterly report"}' },
+    { kind: "edit_review", title: "Allow helper script?", optionId: "run-script-once-a", label: "Script source", value: '"console.log(42)"', expectedDisplay: "console.log(42)" },
+    { kind: "sandbox_escalation", title: "Allow file access?", optionId: "run-script-once-b", label: "Allow writing", value: "/test data/input.csv", expectedDisplay: "/test data/input.csv" },
+    { kind: "mcp_approval", title: "Allow external tool?", optionId: "allow-mcp-c", label: "Arguments", value: '{"name":"Quarterly report"}', expectedDisplay: '{"name":"Quarterly report"}' },
   ];
 
-  it.each(approvals)("shows the scope of $title before sending an explicit choice", async ({ kind, title, optionId, label, value }) => {
+  it.each(approvals)("shows the scope of $title before sending an explicit choice", async ({ kind, title, optionId, label, value, expectedDisplay }) => {
     const run = await stage("input", task => ({
       ...task,
       question: {
@@ -112,27 +118,30 @@ describe("reviewed tools in the conversation", () => {
     run.port.agent.answer = answer;
     const form = within(run.card()).getByRole("form", { name: title });
     const allow = within(form).getByRole("button", { name: "Allow once" });
-    const reject = within(form).getByRole("button", { name: "Reject" });
-    const submit = within(form).getByRole("button", { name: "Continue" });
-    expect(form.querySelector("dt")?.textContent).toBe(label);
-    expect(form.querySelector("dd pre")?.textContent).toBe(value);
-    expect(submit).toBeDisabled();
-    expect(allow).toHaveAttribute("aria-pressed", "false");
+    const reject = within(form).getByRole("button", { name: "Don't allow" });
+    const technical = form.querySelector<HTMLDetailsElement>(".dx-approval-tech")!;
+    expect(technical.open).toBe(false);
+    expect(technical.querySelector("dt")).toHaveTextContent(label);
+    expect(technical.querySelector("dd pre")?.textContent).toBe(expectedDisplay);
+    if (kind === "sandbox_escalation") {
+      expect(within(form).getByText("input.csv")).toHaveAttribute("title", value);
+    }
     fireEvent.submit(form);
     expect(answer).not.toHaveBeenCalled();
     const choice = kind === "mcp_approval" ? reject : allow;
     fireEvent.click(choice);
-    expect(choice).toHaveAttribute("aria-pressed", "true");
-    expect(answer).not.toHaveBeenCalled();
-    fireEvent.click(submit);
+    expect(choice).toBeDisabled();
+    expect(allow).toBeDisabled();
+    expect(reject).toBeDisabled();
+    fireEvent.click(choice);
     fireEvent.submit(form);
     expect(answer).toHaveBeenCalledExactlyOnceWith({ optionId: kind === "mcp_approval" ? "reject" : optionId });
     finish();
-    await waitFor(() => expect(submit).toBeEnabled());
+    await waitFor(() => expect(allow).toBeEnabled());
   });
 
   it("does not report a verified source when the network script caught a certificate error", async () => {
-    const run = await stage("complete", task => ({ ...task, toolResults: [{
+    const run = await stage("complete", task => ({ ...task, id: "source-lookup", toolResults: [{
       callId: "lookup", kind: "script", name: "script_run_with_network",
       text: JSON.stringify({ stdout: "URL\nhttps://www.dota2.com/news/updates\nERR URLError(SSLCertVerificationError)", stderr: "", code: 0 }),
     }] }));
@@ -142,7 +151,7 @@ describe("reviewed tools in the conversation", () => {
     expect(run.card().querySelector(".dx-agent-summary")).toHaveTextContent("www.dota2.com · Could not verify");
   });
 
-  it.each(["Allow once and continue", "Reject this network request"])("submits %s directly", async label => {
+  it.each(["Allow once and continue", "Reject this network request"])("submits %s directly for network approval", async label => {
     const run = await stage("input", task => ({ ...task, question: {
       kind: "sandbox_escalation", id: "network", text: "Allow network access?", allowFreeform: false,
       details: [{ label: "Outbound network", value: "Any reachable destination for this run." }],
@@ -153,7 +162,7 @@ describe("reviewed tools in the conversation", () => {
     const form = within(run.card()).getByRole("form");
     fireEvent.click(within(form).getByRole("button", { name: label }));
     await waitFor(() => expect(answer).toHaveBeenCalledExactlyOnceWith({
-      optionId: label.startsWith("Reject") ? "reject" : "run-script-once-n",
+      optionId: label === "Reject this network request" ? "reject" : "run-script-once-n",
     }));
   });
 
@@ -169,6 +178,104 @@ describe("reviewed tools in the conversation", () => {
     expect(previous).toHaveTextContent("Certificate verification failed");
     expect(previous).not.toHaveTextContent("Update text");
     expect(previous).not.toHaveTextContent("Check release date");
+    expect(run.status()).toContain("Complete");
+  });
+
+  it("renders prior failed tool attempts above a subsequent pending sandbox approval", async () => {
+    const run = await stage("input", task => ({
+      ...task,
+      toolResults: [{
+        callId: "attempt-1",
+        kind: "script",
+        name: "script_run_with_network",
+        purpose: "Check official patch notes",
+        failed: true,
+        text: JSON.stringify({ code: 1, stdout: "", stderr: "ModuleNotFoundError: No module named 'requests'" }),
+      }],
+      question: {
+        kind: "sandbox_escalation",
+        id: "attempt-2-gate",
+        text: "Run this script with outbound network access once?",
+        allowFreeform: false,
+        details: [
+          { label: "Purpose", value: "Check official patch notes" },
+          { label: "Outbound network", value: "Any reachable destination for this run." },
+          { label: "Script source", value: '"import urllib.request"' },
+        ],
+        options: [{ id: "run-script-once-retry", label: "Allow once" }, { id: "reject", label: "Reject" }],
+      },
+    }));
+    const prior = run.card().querySelector('[data-tool-result="script"]')!;
+    const approval = run.card().querySelector('[data-approval="sandboxApproval"]')!;
+    expect(prior.compareDocumentPosition(approval) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("groups three empty searches and focuses the draft so pasted material can be sent", async () => {
+    const run = await stage("complete", task => ({
+      ...task, id: "empty-search", sourceLookup: "empty",
+      steps: [1, 2, 3].map(n => ({
+        id: `step-${n}`, label: "Model request", state: "done",
+        calls: [{ callId: `search-${n}`, name: "web_search", status: "done", sourceLookup: "empty", target: `Query ${n}` }],
+      })),
+    }));
+    expect(run.status()).toBe("Source material needed");
+    expect(run.card().querySelector(".dx-agent-summary")).toHaveTextContent("No sources found");
+    const progress = run.card().querySelector<HTMLDetailsElement>("[data-agent-progress]")!;
+    const lookups = progress.querySelector<HTMLDetailsElement>("[data-web-lookups]")!;
+    expect(progress.open).toBe(false);
+    expect(lookups.open).toBe(false);
+    expect(progress.querySelectorAll("[data-web-lookups]")).toHaveLength(1);
+    expect(lookups.querySelector("summary")).toHaveTextContent("Attempts: 3");
+    expect(within(lookups).getAllByText("No results")).toHaveLength(3);
+    expect(run.card()).not.toHaveTextContent("0 results");
+    fireEvent.change(run.composer(), { target: { value: "Source excerpt begins here" } });
+    fireEvent.click(run.action("task-paste-source")!);
+    expect(run.composer()).toHaveFocus();
+    expect(run.composer()).toHaveValue("Source excerpt begins here");
+    const send = vi.spyOn(run.port.agent, "send");
+    fireEvent.click(run.view.getByTitle("Send message"));
+    await waitFor(() => expect(send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      text: "Source excerpt begins here", conversationId: PROTOTYPE_CHAT_IDS.plan,
+    })));
+  });
+
+  it("offers an explicit retry after refusing network access", async () => {
+    const run = await stage("stopped", task => ({
+      ...task, id: "declined-lookup", outcome: "rejected", networkDeclined: true,
+    }));
+    let finish!: () => void;
+    const retry = vi.fn(() => new Promise<void>(resolve => { finish = resolve; }));
+    run.port.agent.retry = retry;
+    expect(run.card().querySelector(".dx-agent-summary")).toHaveTextContent("Network access declined");
+    expect(run.action("task-paste-source")).toBeEnabled();
+    expect(retry).not.toHaveBeenCalled();
+    const button = within(run.card()).getByRole("button", { name: "Retry lookup" });
+    fireEvent.click(button);
+    expect(button).toBeDisabled();
+    fireEvent.click(button);
+    expect(retry).toHaveBeenCalledExactlyOnceWith("declined-lookup");
+    await act(async () => finish());
+    expect(button).toBeEnabled();
+  });
+
+  it("keeps an actual result complete even when an earlier lookup failed", async () => {
+    const run = await stage("complete", task => ({
+      ...task, sourceLookup: "unavailable",
+    }));
+    expect(run.status()).toContain("Complete");
+    expect(run.card().querySelector(".dx-agent-summary")).toHaveTextContent("Your file is ready to open.");
+    expect(run.action("task-paste-source")).toBeNull();
+  });
+
+  it("uses the running lookup goal in the status row and hides tool names in progress", async () => {
+    const run = await stage("working", task => ({
+      ...task, steps: [{ id: "lookup", label: "Model request", state: "active",
+        calls: [{ callId: "search", name: "web_search", target: "Patch notes", status: "running" }],
+      }],
+    }));
+    expect(run.status()).toBe("Looking for source material");
+    expect(run.card().querySelector(".dx-agent-summary")).toBeNull();
+    expect(run.card().querySelector("[data-agent-progress] > summary")).toHaveTextContent("Progress");
   });
 
   it("renders script output and MCP previews in their own result cards", async () => {
@@ -258,20 +365,22 @@ describe("reviewed tools in the conversation", () => {
 
 describe("Stop", () => {
   for (const key of ["planning", "reading", "working", "checking"]) {
-    it(`is the only action while a run is ${key}`, async () => {
+    it(`is only in the composer while a run is ${key}`, async () => {
       const run = await stage(key);
-      expect(run.actions()).toEqual(["task-stop"]);
-      expect(run.action("task-stop")?.textContent).toBe("Stop");
+      expect(run.stopButtons()).toHaveLength(1);
+      expect(run.stopButtons()[0].closest(".dx-chat-composer-wrap")).not.toBeNull();
+      expect(run.actionsRow()).toBeNull();
+      fireEvent.change(run.composer(), { target: { value: "Keep this draft" } });
+      expect(run.stopButtons()).toHaveLength(1);
     });
   }
 
   it("asks the port to finish the run it shows, by id", async () => {
     const run = await stage("working");
     const finish = vi.spyOn(run.port.agent, "finish");
-    fireEvent.click(run.action("task-stop")!);
+    fireEvent.click(run.stopButtons()[0]);
     expect(finish).toHaveBeenCalledTimes(1);
-    // Not whatever the port considers live: the card knows which run it is.
-    expect(finish).toHaveBeenCalledWith(run.card().querySelector<HTMLElement>("[data-act=task-stop]")?.dataset.id);
+    expect(finish).toHaveBeenCalledWith(run.card().dataset.task);
   });
 
   it("shows the messages waiting behind the run as queued", async () => {
@@ -281,15 +390,14 @@ describe("Stop", () => {
     }));
     const rows = [...run.card().querySelectorAll(".dx-agent-queued li")].map((row) => row.textContent ?? "");
     expect(rows).toEqual(["Queued · And a budget spreadsheetRemove"]);
-    // Stop is still the only action: the queue is not a run yet.
-    expect(run.actions()).toEqual(["task-stop"]);
+    expect(run.stopButtons()).toHaveLength(1);
   });
 
   // A run that has ended cannot be stopped again.
-  for (const key of ["complete", "stopped", "failed", "partial", "offline", "review", "input"]) {
+  for (const key of ["complete", "stopped", "failed", "partial", "offline", "review"]) {
     it(`is not offered on a ${key} run`, async () => {
       const run = await stage(key);
-      expect(run.actions()).not.toContain("task-stop");
+      expect(run.stopButtons()).toHaveLength(0);
     });
   }
 });
@@ -378,6 +486,17 @@ describe("Undo", () => {
     expect(run.action("undo-task")?.textContent).toBe("Undo");
   });
 
+  it("opens historical text changes even after the legacy edit was applied", async () => {
+    const run = await stage("complete", applied);
+    run.port.agent.suggestionChanges = vi.fn(async () => [
+      { part: "Document", before: "Original wording", after: "Revised wording" },
+    ]);
+    fireEvent.click(run.card().querySelector<HTMLButtonElement>('[data-act="review-history"]')!);
+    const dialog = document.querySelector("dialog#dx-modal")!;
+    await waitFor(() => expect(dialog.textContent).toContain("Original wording"));
+    expect(dialog.textContent).toContain("Revised wording");
+  });
+
   // Nothing to put back: the button stays where the design drew it and says so
   // by being unavailable, rather than disappearing.
   it("is unavailable when the change cannot be reversed", async () => {
@@ -461,7 +580,7 @@ describe("Reconnect", () => {
 
 describe("the actions row itself", () => {
   // An empty row still takes its gap, so it is not drawn at all.
-  for (const key of ["complete", "input"]) {
+  for (const key of ["complete", "input", "planning"]) {
     it(`is absent on a ${key} run, which has no valid action`, async () => {
       const run = await stage(key);
       expect(run.actionsRow()).toBeNull();
@@ -469,7 +588,7 @@ describe("the actions row itself", () => {
   }
 
   it("is present wherever there is something to press", async () => {
-    for (const key of ["planning", "review", "stopped", "failed", "partial", "offline"]) {
+    for (const key of ["review", "stopped", "failed", "partial", "offline"]) {
       const run = await stage(key);
       expect(run.actionsRow(), key).not.toBeNull();
       cleanup();
@@ -522,10 +641,11 @@ describe("a run that needs input", () => {
 
   // Stopping is offered inside the question, where the choice is being made,
   // rather than in an actions row of its own.
-  it("offers Stop beside Continue", async () => {
+  it("keeps Stop in the composer while Continue is available", async () => {
     const run = await stage("input");
     const form = run.card().querySelector<HTMLFormElement>("[data-form=task-input]")!;
-    expect(form.querySelector("[data-act=task-stop]")?.textContent).toBe("Stop");
+    expect(form.querySelector("[data-act=task-stop]")).toBeNull();
+    expect(run.stopButtons()).toHaveLength(1);
   });
 });
 
@@ -742,5 +862,78 @@ describe("UX30 — 1.0.30 interaction review", () => {
     // The whole message is in the document, not a clipped line of it.
     expect(section.querySelector("pre")?.textContent).toBe(raw);
     expect(section.querySelector('[data-act="copy-error"]')?.textContent).toBe("Copy details");
+  });
+
+  it("keeps the completed step label inside collapsed progress", async () => {
+    const run = await stage("complete", (task) => ({
+      ...task,
+      steps: [{ id: "draft", label: "Draft slides", state: "done" }],
+    }));
+    const progress = run.card().querySelector<HTMLDetailsElement>("[data-agent-progress]")!;
+    expect(progress.open).toBe(false);
+    expect(progress.querySelector("summary")).toHaveTextContent("1 of 1 steps");
+    expect(progress.querySelector("[data-agent-step] > summary")).toHaveTextContent("Draft slides");
+  });
+
+  it("renders persistent copy and regenerate actions on assistant messages", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    const run = await stage("complete", (task) => ({
+      ...task,
+      messages: [
+        { id: "m1", role: "user", text: "Write an 8-slide outline" },
+        { id: "m2", role: "assistant", text: "Here is the 8-slide outline." },
+      ],
+    }));
+    const copyBtn = document.querySelector<HTMLButtonElement>('[data-act="copy-message"]');
+    const regenBtn = document.querySelector<HTMLButtonElement>('[data-act="regenerate-message"]');
+    expect(copyBtn?.textContent).toContain("Copy");
+    expect(regenBtn?.textContent).toContain("Regenerate");
+    fireEvent.click(copyBtn!);
+    expect(writeText).toHaveBeenCalledWith("Here is the 8-slide outline.");
+    await waitFor(() => expect(copyBtn?.textContent).toContain("Copied"));
+    const send = vi.spyOn(run.port.agent, "send");
+    fireEvent.click(regenBtn!);
+    await waitFor(() => expect(send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      text: "Write an 8-slide outline", conversationId: PROTOTYPE_CHAT_IDS.plan,
+    })));
+  });
+
+  it("renders semantic action labels, tool call details, and thinking fallback instead of raw Model request", async () => {
+    await stage("working", (task) => ({
+      ...task,
+      steps: [
+        {
+          id: "s1",
+          label: "Model request",
+          state: "done",
+          durationMs: 1200,
+          calls: [
+            { callId: "c1", name: "web_search", target: "DoTA2 7.42a", status: "done", summary: "5 results", durationMs: 800 },
+          ],
+        },
+        {
+          id: "s2",
+          label: "Model request",
+          state: "done",
+          durationMs: 600,
+          calls: [
+            { callId: "c2", name: "fs_read", target: "notes.md", status: "done", summary: "Read 120 lines", durationMs: 120 },
+            { callId: "c3", name: "web_fetch", target: "https://example.com", status: "done", summary: "Patch notes", durationMs: 400 },
+          ],
+        },
+        { id: "s3", label: "Model request", state: "active" },
+      ],
+    }));
+    const progress = document.querySelector<HTMLDetailsElement>("[data-agent-progress]");
+    expect(progress).not.toBeNull();
+    expect(progress!.textContent).toContain("Thinking and planning…");
+    expect(progress!.textContent).toContain("Web search: DoTA2 7.42a");
+    expect(progress!.textContent).toContain("Running 2 actions: Read file, Fetch webpage");
+    expect(progress!.textContent).toContain("5 results");
+    expect(progress!.textContent).not.toContain("Model request");
   });
 });

@@ -11,6 +11,31 @@ const fixtures = fileURLToPath(new URL("../fixtures/", import.meta.url));
 const entry = fileURLToPath(new URL("../../apps/desktop/main.mjs", import.meta.url));
 type HostRequest = <T = unknown>(method: string, route: string, body?: unknown) => Promise<T>;
 
+export function launchDesktop(userData: string) {
+  const executablePath = process.env.OFFICEDEX_ELECTRON_BINARY;
+  if (!executablePath) throw new Error("Set OFFICEDEX_ELECTRON_BINARY to the local Electron executable.");
+  const inherited = ["PATH", "LANG", "TMPDIR", "OFFICEDEX_EDITOR_DIST", "OFFICEDEX_KIT_BINARY",
+    "OFFICEDEX_DEV_OFFICECLI_BINARY", "OFFICECLI_MOP_PRESENTATION_ROOT"];
+  const env = { ...Object.fromEntries(inherited.flatMap(key => process.env[key] ? [[key, process.env[key]!]] : [])),
+    OFFICEDEX_DEV_USER_DATA_DIR: userData,
+    OFFICEDEX_DEV_OFFICECLI_HOME: path.join(path.dirname(userData), "cli") };
+  const args = process.platform === "darwin" ? ["--use-mock-keychain", entry] : [entry];
+  return _electron.launch({ executablePath, args, env });
+}
+
+export function requestDesktopHost(page: Awaited<ReturnType<ElectronApplication["firstWindow"]>>): HostRequest {
+  return async (method, route, body) => {
+    if (!route.startsWith("/v1/")) throw new Error("Expected a Host API route.");
+    const { origin, token } = await page.evaluate(() => window.documents.connection());
+    const response = await fetch(origin + route, { method, redirect: "error", signal: AbortSignal.timeout(120_000),
+      headers: { authorization: `Bearer ${token}`, ...(body !== undefined && { "content-type": "application/json" }) },
+      body: body === undefined ? undefined : JSON.stringify(body) });
+    if (!response.ok) throw new Error(`${method} ${route} returned ${response.status}`);
+    const text = await response.text();
+    return text && response.headers.get("content-type")?.includes("application/json") ? JSON.parse(text) : text;
+  };
+}
+
 export const test = base.extend<{
   app: ElectronApplication;
   userData: string;
@@ -27,15 +52,7 @@ export const test = base.extend<{
     } finally { await rm(directory, { recursive: true, force: true }); }
   },
   app: async ({ userData }, use) => {
-    const executablePath = process.env.OFFICEDEX_ELECTRON_BINARY;
-    if (!executablePath) throw new Error("Set OFFICEDEX_ELECTRON_BINARY to the local Electron executable.");
-    const inherited = ["PATH", "LANG", "TMPDIR", "OFFICEDEX_EDITOR_DIST", "OFFICEDEX_KIT_BINARY",
-      "OFFICEDEX_DEV_OFFICECLI_BINARY", "OFFICECLI_MOP_PRESENTATION_ROOT"];
-    const env = { ...Object.fromEntries(inherited.flatMap(key => process.env[key] ? [[key, process.env[key]!]] : [])),
-      OFFICEDEX_DEV_USER_DATA_DIR: userData,
-      OFFICEDEX_DEV_OFFICECLI_HOME: path.join(path.dirname(userData), "cli") };
-    const args = process.platform === "darwin" ? ["--use-mock-keychain", entry] : [entry];
-    const app = await _electron.launch({ executablePath, args, env });
+    const app = await launchDesktop(userData);
     try { await use(app); } finally { await app.close(); }
   },
   dismissUsageNotice: [true, { option: true }],
@@ -49,19 +66,7 @@ export const test = base.extend<{
     }
     await use(page);
   },
-  hostRequest: async ({ page }, use) => {
-    const request: HostRequest = async (method, route, body) => {
-      if (!route.startsWith("/v1/")) throw new Error("Expected a Host API route.");
-      const { origin, token } = await page.evaluate(() => window.documents.connection());
-      const response = await fetch(origin + route, { method, redirect: "error", signal: AbortSignal.timeout(120_000),
-        headers: { authorization: `Bearer ${token}`, ...(body !== undefined && { "content-type": "application/json" }) },
-        body: body === undefined ? undefined : JSON.stringify(body) });
-      if (!response.ok) throw new Error(`${method} ${route} returned ${response.status}`);
-      const text = await response.text();
-      return text && response.headers.get("content-type")?.includes("application/json") ? JSON.parse(text) : text;
-    };
-    await use(request);
-  },
+  hostRequest: async ({ page }, use) => { await use(requestDesktopHost(page)); },
   openFixture: async ({ app, hostRequest, userData }, use) => {
     await use(async name => {
       const source = path.resolve(fixtures, name);

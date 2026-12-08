@@ -34,6 +34,7 @@ async function withKit(
   kind: Kind,
   run: (workspace: Awaited<ReturnType<typeof prepare>>) => Promise<void>,
   entry: "assets" | "local" | "delivery" = "assets",
+  fixtureName = `original.${kind}`,
 ) {
   for (const key of ["OFFICEDEX_ELECTRON_BINARY", "OFFICEDEX_KIT_BINARY", "OFFICEDEX_EDITOR_DIST"]) {
     expect(path.isAbsolute(process.env[key] ?? ""), `Set ${key} to an absolute local artifact path`).toBe(true);
@@ -45,11 +46,12 @@ async function withKit(
     const userData = path.join(isolated, "data");
     const directory = path.join(userData, "workspace");
     const names = { target: `target.${kind}`, control: `control.${kind}` };
-    const fixture = await readFile(path.join(root, `e2e/fixtures/qa26/original.${kind}`));
+    const fixture = await readFile(path.join(root, "e2e/fixtures/qa26", fixtureName));
     const original = kind === "docx" ? unzipSync(fixture) : undefined;
     if (original) {
       const document = "word/document.xml";
-      original[document] = strToU8(strFromU8(original[document]).replace("<w:t></w:t>", `<w:t>${originalText}</w:t>`));
+      original[document] = strToU8(strFromU8(original[document]).replace("<w:t></w:t>", `<w:t>${originalText}</w:t>`)
+        .replace("</w:p>", "</w:p><w:p><w:r><w:t>Independent second paragraph.</w:t></w:r></w:p>"));
     }
     await mkdir(directory, { recursive: true });
     const input = original ? zipSync(original) : fixture;
@@ -66,7 +68,14 @@ async function withKit(
       env,
       timeout: 30_000,
     });
-    await run(await prepare(app, kind, directory, names, entry));
+    const workspace = await prepare(app, kind, directory, names, entry);
+    try { await run(workspace); }
+    catch (error) {
+      for (const name of Object.values(names)) {
+        await test.info().attach(name, { body: await readFile(path.join(directory, name)), contentType: "application/zip" });
+      }
+      throw error;
+    }
   } finally {
     try { await app?.close(); }
     finally { await rm(temp, { recursive: true, force: true }); }
@@ -147,14 +156,20 @@ async function prepare(
     return await reply.json() as { id: string; status: string };
   };
   return {
+    app,
     page,
     names,
     open,
     async openLocal(name: string) {
       await page.locator('[data-act="local"]').click();
-      await page.locator(`[data-act="open-local"][data-id="${fixtures[name]}"]`).click();
-      await owner(name).contentFrame().locator(`html[data-ready="${kinds[kind]}"]`)
-        .waitFor({ state: "attached", timeout: 30_000 });
+      await page.locator(`tr[data-act="open-local"][data-id="${fixtures[name]}"]`).click();
+      try {
+        await owner(name).contentFrame().locator(`html[data-ready="${kinds[kind]}"]`)
+          .waitFor({ state: "attached", timeout: 10_000 });
+      } catch (error) {
+        const message = await page.locator('[data-failed="open"] .dx-tab-title').first().getAttribute("title").catch(() => null);
+        throw new Error(message ?? `Could not open ${name}`, { cause: error });
+      }
     },
     async close(name: string) {
       await page.locator(`[data-act="close-file"][data-id="${fixtures[name]}"]`).click();
@@ -192,6 +207,22 @@ async function prepare(
       expect(reply.status, JSON.stringify(body)).toBe(200);
       return body.result;
     },
+    async editorCommand(name: string, operation: EditorClientTool, save = false) {
+      const url = await owner(name).getAttribute("src");
+      const session = new URL(url!).searchParams.get("session")!;
+      return page.evaluate(async ({ session, operation, save }) => {
+        const api = (window as Window & { documents?: {
+          editor: { command(id: string, command: object): Promise<unknown> };
+        } }).documents!.editor;
+        const result = await api.command(session, { id: crypto.randomUUID(), method: "agent.exec",
+          callId: crypto.randomUUID(), ...operation });
+        if (save) {
+          const receipt = await api.command(session, { id: crypto.randomUUID(), method: "saveIntent" }) as { complete: boolean };
+          return { saved: receipt.complete };
+        }
+        return result;
+      }, { session, operation, save });
+    },
   };
 }
 
@@ -222,6 +253,14 @@ test("P2-08 delivers a live slide, opens the registered deck and protects unsave
     await expect(preview).toHaveCount(0);
     await ready.waitFor({ state: "attached", timeout: 30_000 });
     await expect(page.locator(`[data-tab="${artifact.id}"] button[role="tab"]`)).toHaveAttribute("aria-selected", "true");
+    const chat = page.locator("#dx-conversation");
+    const composer = chat.locator("textarea[data-draft]");
+    await composer.fill("Unsent follow-up to the generated deck.");
+    await page.locator('[data-act="toggle-workspace"]').click();
+    await chat.locator(`.dx-agent-results [data-act="open-file"][data-id="${artifact.id}"]`).click();
+    await expect(owner).toBeVisible();
+    await expect(chat).toContainText("Create a new PowerPoint presentation about quarterly results without images.");
+    await expect(composer).toHaveValue("Unsent follow-up to the generated deck.");
     const session = await ready.evaluate(() => new URL(location.href).searchParams.get("session"));
     const editorCommand = (operation: EditorClientTool) => page.evaluate(({ session, operation }) => {
       const preload = (window as Window & { documents?: {
@@ -304,7 +343,7 @@ for (const kind of Object.keys(kinds) as Kind[]) {
       } else {
         await selectWord(page, reopened);
         expect(await tool(names.target, { tool: "word.readSelection", args: {} }))
-          .toMatchObject({ text: marker });
+          .toMatchObject({ text: expect.stringContaining(marker) });
       }
       expect((await bytes(names.control)).equals(control)).toBe(true);
     });
@@ -636,6 +675,14 @@ async function approveLocalEdit(page: Page, file: string, prompt: string, assert
   await gate.locator('button[type="submit"]').click();
 }
 
+async function openLocalReview(page: Page) {
+  const review = page.locator("[data-act=document-review-toggle]");
+  if (!await page.locator(".dx-dex-panel").isVisible()) await page.locator('button.dx-dex[data-act="dex"]').click();
+  await expect(review).toBeAttached({ timeout: 10_000 });
+  if (!await review.isVisible()) await page.locator('button.dx-dex[data-act="dex"]').click();
+  await review.click();
+}
+
 test("the Local Word composer approves and saves a normal Host turn with a deterministic model", async () => {
   await withKit("docx", async ({ page, names, openLocal, bytes }) => {
     const before = await bytes(names.target);
@@ -680,7 +727,7 @@ test("the Local PowerPoint composer approves a script and undo with a determinis
 });
 
 test("the Local PowerPoint composer inspects and updates an existing title by ID after approval", async () => {
-  await withKit("pptx", async ({ page, names, openLocal, bytes }) => {
+  await withKit("pptx", async ({ page, names, openLocal, bytes, close, editorCommand }) => {
     const before = await bytes(names.target);
     const control = await bytes(names.control);
     const originalXml = ooxml(before, "pptx");
@@ -702,6 +749,160 @@ test("the Local PowerPoint composer inspects and updates an existing title by ID
     expect(xml).not.toContain("After shortcut");
     expect(xml.match(/<p:sp>/g)).toHaveLength(originalXml.match(/<p:sp>/g)?.length ?? 0);
     await expect(page.locator(".dx-dex-log")).toContainText("Finished the test edit.", { timeout: 15_000 });
+    await openLocalReview(page);
+    const item = page.getByRole("region", { name: "Slide 4 · Title 1" });
+    await expect(item).toContainText("P207 updated existing title");
+    await item.getByRole("button", { name: "Locate in document" }).click();
+    await expect(item.getByRole("alert")).toHaveCount(0);
+    await item.getByRole("button", { name: "Revert" }).click();
+    await expect(item).toContainText("Reverted", { timeout: 8000 });
+    const restored = await bytes(names.target);
+    expect(ooxml(restored, "pptx")).toContain("After shortcut");
+    expect(ooxml(restored, "pptx")).toContain("Shortcut save body.");
+    const editedParts = unzipSync(await bytes(names.target));
+    const chartParts = Object.keys(editedParts).filter(name => /^ppt\/charts\/chart\d+\.xml$/.test(name));
+    expect(chartParts).toHaveLength(1);
+    expect(strFromU8(editedParts[chartParts[0]])).toContain("Revenue");
+    await item.getByRole("button", { name: "Undo decision" }).click();
+    await expect(item.getByRole("button", { name: "Accept" })).toBeEnabled();
+    expect(ooxml(await bytes(names.target), "pptx")).toContain("P207 updated existing title");
+    await item.getByRole("button", { name: "Revert" }).click();
+    await expect(item).toContainText("Reverted", { timeout: 8000 });
+    await close(names.target);
+    await openLocal(names.target);
+    const reopened = await editorCommand(names.target, { tool: "presentation.inspect", args: {} }) as {
+      slides: Array<{ shapes: Array<{ text: string; type: string }> }>;
+    };
+    expect(reopened.slides[3].shapes).toEqual(expect.arrayContaining([
+      expect.objectContaining({ text: "After shortcut" }),
+      expect.objectContaining({ type: expect.stringMatching(/chart/i) }),
+    ]));
     expect((await bytes(names.control)).equals(control)).toBe(true);
+  }, "local", "review-chart.pptx");
+});
+
+test("Word review restores one paragraph and preserves a separately saved paragraph", async () => {
+  await withKit("docx", async ({ page, names, openLocal, bytes, editorCommand, close }) => {
+    await openLocal(names.target);
+    await page.locator('button.dx-dex[data-act="dex"]').click();
+    await approveLocalEdit(page, names.target, "Replace the opening sentence.", async () => {});
+    const panel = page.locator(".dx-dex-panel");
+    await expect(panel.locator(".dx-dex-log")).toContainText("Finished the test edit.");
+    const review = panel.locator("[data-act=document-review-toggle]");
+    await expect(review).toBeVisible();
+    await review.click();
+    const item = panel.getByRole("region", { name: "Paragraph 1" });
+    await expect(item).toContainText(marker);
+    await item.getByRole("button", { name: "Locate in document" }).click();
+    await expect.poll(() => editorCommand(names.target, { tool: "word.readSelection", args: {} }))
+      .toMatchObject({ text: marker });
+    await item.getByRole("button", { name: "Comment", exact: true }).click();
+    await item.getByRole("textbox", { name: "Comment" }).fill("Keep the author's wording.");
+    await item.getByRole("button", { name: "Post comment" }).click();
+    await expect(item).toContainText("Keep the author's wording.");
+
+    await expect(editorCommand(names.target, { tool: "word.replaceExact", args: {
+      find: "Independent second paragraph.", text: "Manually saved second paragraph.",
+    } }, true)).resolves.toMatchObject({ saved: true });
+    await item.getByRole("button", { name: "Revert" }).click();
+    await expect(item).toContainText("Reverted");
+    const xml = ooxml(await bytes(names.target), "docx");
+    expect(xml).toContain(originalText);
+    expect(xml).toContain("Manually saved second paragraph.");
+    await expect.poll(() => editorCommand(names.target, { tool: "word.readSelection", args: {} }).catch(() => null))
+      .toMatchObject({ text: expect.any(String) });
+    await close(names.target);
+    await openLocal(names.target);
+    const reopened = page.frameLocator('iframe[title="target.docx"]');
+    await reopened.locator("#canvas").click({ position: { x: 240, y: 260 } });
+    await page.keyboard.press("ControlOrMeta+a");
+    await expect.poll(() => editorCommand(names.target, { tool: "word.readSelection", args: {} }))
+      .toMatchObject({ text: expect.stringContaining("Manually saved second paragraph.") });
+  }, "local");
+});
+
+test("a saved document opens in a read-only preview window without moving the conversation", async () => {
+  await withKit("docx", async ({ app, page, names, open }) => {
+    const source = await open(names.target);
+    const assets = page.locator('[data-act="toggle-assets"]');
+    if (await assets.getAttribute("aria-pressed") === "true") await assets.click();
+    const composer = page.locator("#dx-conversation textarea[data-draft]");
+    await composer.fill("Unsent follow-up while I preview this document.");
+    const previewPromise = app.waitForEvent("window");
+    await page.getByRole("button", { name: "Open saved preview in new window" }).click();
+    const preview = await previewPromise;
+    await preview.waitForURL(`${shellOrigin}/document-preview`);
+    await expect(preview.getByRole("tab", { name: names.target })).toHaveCount(1);
+    await expect(preview.frameLocator(`iframe[title="${names.target}"]`).locator('html[data-ready="document"]')).toBeAttached();
+    expect(await preview.evaluate(() => {
+      const api = (window as Window & { documents?: { connection?: unknown; editor?: unknown } }).documents;
+      return [typeof api?.connection, typeof api?.editor];
+    })).toEqual(["undefined", "undefined"]);
+    await preview.close();
+    await expect(source.frame.owner()).toBeVisible();
+    await expect(page.locator("#dx-conversation")).toBeVisible();
+    await expect(composer).toHaveValue("Unsent follow-up while I preview this document.");
+  });
+});
+
+test("Excel review reverts one formula, preserves adjacent cells, and resolves a conflicting edit", async () => {
+  await withKit("xlsx", async ({ app, page, names, openLocal, bytes, editorCommand, close }) => {
+    await openLocal(names.target);
+    await editorCommand(names.target, { tool: "sheet.setData", args: {
+      row: 1, column: 0, data: [[{ value: 6 }, { formula: "=A2*2" }, { formula: "=B2+1" }, { value: "Keep me" }]],
+    } }, true);
+    expect(ooxml(await bytes(names.target), "xlsx")).toContain("A2*2");
+    await approveLocalEdit(page, names.target, "Update the formulas in B2 and C2.", async () => {});
+    await expect.poll(async () => ooxml(await bytes(names.target), "xlsx"), { timeout: 15_000 }).toContain("A2*3");
+    await expect(page.locator(".dx-dex-log")).toContainText("Finished the test edit.");
+    await page.locator("#dx-sidebar").getByRole("button", { name: /^target\.xlsx(?:\s|$)/ }).click();
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(800, 680));
+    await expect.poll(() => page.evaluate(() => innerWidth)).toBeLessThanOrEqual(800);
+    const conversation = page.locator("#dx-conversation");
+    const workspaceToggle = page.locator('[data-act="toggle-workspace"]');
+    if (await workspaceToggle.getAttribute("aria-pressed") === "true") await workspaceToggle.click();
+    await expect(conversation).toBeVisible();
+    const review = conversation.locator("[data-act=document-review-toggle]");
+    await review.focus();
+    await expect(review).toBeFocused({ timeout: 5000 });
+    await page.keyboard.press("Enter");
+    const b2 = conversation.getByRole("region", { name: /!B2$/ });
+    const c2 = conversation.getByRole("region", { name: /!C2$/ });
+    await expect(b2).toContainText("=A2*3");
+    expect(await b2.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1060, 760));
+    await b2.getByRole("button", { name: "Locate in document" }).click();
+    await expect(b2.getByRole("alert")).toHaveCount(0);
+    await b2.getByRole("button", { name: "Revert" }).click();
+    await expect(b2).toContainText("Reverted", { timeout: 8000 });
+    let xml = ooxml(await bytes(names.target), "xlsx");
+    expect(xml).toContain("A2*2");
+    expect(xml).toContain("B2+5");
+    expect(xml).toContain("Keep me");
+    await editorCommand(names.target, { tool: "sheet.setData", args: {
+      row: 1, column: 2, data: [[{ formula: "=B2+99" }]],
+    } }, true);
+    await c2.getByRole("button", { name: "Revert" }).click();
+    await expect(c2.getByRole("alert")).toContainText("This location has changed");
+    await expect(c2).toContainText("=B2+99");
+    await c2.getByRole("button", { name: "Apply suggestion" }).click();
+    await expect(c2).toContainText("Accepted", { timeout: 8000 });
+    expect(ooxml(await bytes(names.target), "xlsx")).toContain("B2+5");
+    await c2.getByRole("button", { name: "Undo decision" }).click();
+    await expect(c2.getByRole("button", { name: "Accept", exact: true })).toBeEnabled();
+    expect(ooxml(await bytes(names.target), "xlsx")).toContain("B2+99");
+    await c2.getByRole("button", { name: "Revert" }).click();
+    await expect(c2.getByRole("alert")).toContainText("This location has changed");
+    await c2.getByRole("button", { name: "Keep current version" }).click();
+    await expect(c2).toContainText("Current version kept");
+    await close(names.target);
+    await openLocal(names.target);
+    const reopened = await editorCommand(names.target, { tool: "sheet.snapshot", args: { range: {
+      row: 1, column: 1, rowCount: 1, columnCount: 3,
+    } } });
+    expect(JSON.stringify(reopened)).toContain("Keep me");
+    xml = ooxml(await bytes(names.target), "xlsx");
+    expect(xml).toContain("A2*2");
+    expect(xml).toContain("B2+99");
   }, "local");
 });

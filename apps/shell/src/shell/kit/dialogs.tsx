@@ -6,10 +6,10 @@
  * typed and says why next to the field, and a submit in flight cannot be
  * started twice.
  */
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useId, useState, type FormEvent, type ReactNode } from "react";
 
 import { useT } from "@officedex/ui-shared/i18n";
-import { closeModal, openModal } from "./layers";
+import { beginModalSubmission, closeModal, openModal } from "./layers";
 
 interface NameDialogOptions {
   title: string;
@@ -17,12 +17,9 @@ interface NameDialogOptions {
   initial?: string;
   /** The primary button: "Create", "Rename", "Save". */
   action: string;
+  pendingLabel?: string;
   helper?: ReactNode;
-  /**
-   * `data-form` on the form, for the few dialogs the design styles by name —
-   * the project name field is a filled field with no border or focus ring
-   * (1.0.12 UI-08), and only for "new-project" and "rename-project".
-   */
+  /** Identifies the form for styles and desktop integration tests. */
   form?: string;
   /**
    * Resolve to finish; throw (or return a string) to keep the dialog open with
@@ -31,11 +28,12 @@ interface NameDialogOptions {
   onSubmit: (name: string) => Promise<string | void> | string | void;
 }
 
-function NameForm({ label, initial = "", action, helper, form, onSubmit }: Omit<NameDialogOptions, "title">) {
+function NameForm({ label, initial = "", action, pendingLabel, helper, form, onSubmit }: Omit<NameDialogOptions, "title">) {
   const t = useT();
   const [value, setValue] = useState(initial);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const errorId = useId();
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -45,18 +43,22 @@ function NameForm({ label, initial = "", action, helper, form, onSubmit }: Omit<
       setError(t("dx.form.nameRequired"));
       return;
     }
+    const finish = beginModalSubmission();
+    if (!finish) return;
     setBusy(true);
+    let success = false;
     try {
       const refusal = await onSubmit(name);
       if (typeof refusal === "string" && refusal) {
         setError(refusal);
         return;
       }
-      closeModal();
+      success = true;
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
     } finally {
       setBusy(false);
+      finish(success);
     }
   };
 
@@ -70,6 +72,9 @@ function NameForm({ label, initial = "", action, helper, form, onSubmit }: Omit<
           value={value}
           required
           autoFocus
+          readOnly={busy}
+          onFocus={(event) => { if (initial && value === initial) event.target.select(); }}
+          aria-describedby={error ? errorId : undefined}
           aria-invalid={error ? true : undefined}
           onChange={(event) => {
             setValue(event.target.value);
@@ -77,18 +82,16 @@ function NameForm({ label, initial = "", action, helper, form, onSubmit }: Omit<
           }}
         />
       </label>
+      {error ? <p id={errorId} className="dx-error" role="alert">{error}</p> : null}
       {helper ? <p className="dx-helper">{helper}</p> : null}
       <div className="dx-form-actions">
-        <button type="button" className="dx-btn" data-act="modal-close" onClick={closeModal}>
+        <button type="button" className="dx-btn" data-act="modal-close" disabled={busy} onClick={closeModal}>
           {t("dx.action.cancel")}
         </button>
         <button type="submit" className="dx-btn dx-primary" disabled={busy}>
-          {action}
+          {busy ? (pendingLabel ?? t("dx.form.saving")) : action}
         </button>
       </div>
-      <p className="dx-error" role="alert">
-        {error}
-      </p>
     </form>
   );
 }
@@ -102,24 +105,29 @@ interface ConfirmDialogOptions {
   /** What will happen, to what, and what is kept. */
   body: ReactNode;
   action: string;
+  danger?: boolean;
   onConfirm: () => Promise<void> | void;
 }
 
-function ConfirmBody({ body, action, onConfirm }: Omit<ConfirmDialogOptions, "title">) {
+function ConfirmBody({ body, action, danger = false, onConfirm }: Omit<ConfirmDialogOptions, "title">) {
   const t = useT();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
   const confirm = async () => {
     if (busy) return;
+    const finish = beginModalSubmission();
+    if (!finish) return;
     setBusy(true);
+    let success = false;
     try {
       await onConfirm();
-      closeModal();
+      success = true;
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
     } finally {
       setBusy(false);
+      finish(success);
     }
   };
 
@@ -127,11 +135,11 @@ function ConfirmBody({ body, action, onConfirm }: Omit<ConfirmDialogOptions, "ti
     <>
       {body}
       <div className="dx-form-actions">
-        <button type="button" className="dx-btn" data-act="modal-close" onClick={closeModal}>
+        <button type="button" className="dx-btn" data-initial-focus={danger || undefined} disabled={busy} data-act="modal-close" onClick={closeModal}>
           {t("dx.action.cancel")}
         </button>
-        <button type="button" className="dx-btn dx-primary" disabled={busy} onClick={() => void confirm()}>
-          {action}
+        <button type="button" className={`dx-btn dx-primary${danger ? " dx-destructive" : ""}`} disabled={busy} onClick={() => void confirm()}>
+          {busy ? t("dx.form.working") : action}
         </button>
       </div>
       {error ? (

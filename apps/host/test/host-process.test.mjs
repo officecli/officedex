@@ -200,7 +200,8 @@ test("the normal Host entry delivers specialist artifacts through the authentica
   await run("img", { kind: "image", ratio: "portrait", baseFileId: base.id });
   assert.deepEqual(await readFile(source), bytes);
   await run("gif", { kind: "gif", fps: 12 });
-  await run("docx", { kind: "document" });
+  // This fixture exercises the specialist bridge. Interactive Word drafts use a model-backed turn.
+  await run("docx", { kind: "document", generationMode: "plan" });
   await run("xlsx", { kind: "document" });
   const invocations = (await readCalls()).filter(frame => frame.method === "task/invoke");
   assert.deepEqual(invocations.map(frame => frame.params.args.document_type), ["pptx", "img", "gif", "docx", "xlsx"]);

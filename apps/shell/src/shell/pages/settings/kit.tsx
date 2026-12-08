@@ -9,7 +9,7 @@ import { Icon } from "../../kit/Icon";
  * the row and the sentence is its paragraph, which is how the stylesheet finds
  * them; neither is a heading, because a section already has one.
  */
-export function Row({ title, desc, children }: { title: string; desc: ReactNode; children?: ReactNode }) {
+export function Row({ title, desc, children }: { title: string; desc?: ReactNode; children?: ReactNode }) {
   return (
     <div className="dx-setting-row">
       <div className="dx-grow">

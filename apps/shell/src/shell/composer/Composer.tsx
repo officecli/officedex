@@ -7,7 +7,7 @@ import { referenceRequests } from "../chrome/useFileActions";
 import { useCanvas } from "../canvas/CanvasContext";
 import { useCanvasSelection, selectionForFile } from "../canvas/SelectionContext";
 import type { PptxTemplateAssetSummary } from "../../shared/pptxTemplates";
-import type { Attachment, FileType, Mention, SendInput } from "../../shared/uiPort";
+import type { AgentTask, Attachment, FileType, Mention, SendInput } from "../../shared/uiPort";
 import { canUseImageBase, hostEditorSessions, hostMediaTextOnly, isWorkbookImageName } from "../../services/hostSessions";
 import { FileIcon, Icon, extensionOf } from "../kit/Icon";
 import { openConfirmDialog } from "../kit/dialogs";
@@ -30,6 +30,7 @@ import {
 } from "./templateReference";
 import { openTaskContext } from "./TaskContextDialog";
 import { useComposerSettings } from "./useComposerSettings";
+import { ComposerQueue, type QueueControls } from "./ComposerQueue";
 import { imageEditKey, readImageEdit, writeImageEdit } from "./imageEditRecovery";
 import { ImageComposerHeader, ImageSummary, ImageTools } from "../image/composer/ImageTools";
 import { ReferenceList, ReferenceStrip } from "../image/composer/ReferenceList";
@@ -190,7 +191,7 @@ const sameMessage = (left: Draft, right: Draft) =>
 /** Everything the composer gathers; the caller adds model and permission. */
 export type ComposerSubmission = Pick<
   SendInput,
-  "text" | "folderId" | "mentions" | "attachments" | "activeFileId" | "reference" | "documentType" | "imageGeneration" | "pptxTemplate" | "generationMode" | "approvalMode"
+  "text" | "folderId" | "mentions" | "attachments" | "activeFileId" | "reference" | "documentType" | "imageGeneration" | "pptxTemplate" | "generationMode" | "approvalMode" | "messageId" | "inputIntent" | "steerTurnId"
 >;
 
 export interface ComposerProps {
@@ -208,7 +209,10 @@ export interface ComposerProps {
   imageOnly?: boolean;
   /** True while a task is running, which turns an empty Send into Stop. */
   busy?: boolean;
-  onSend: (submission: ComposerSubmission) => void | Promise<void>;
+  canStop?: boolean;
+  task?: AgentTask | null;
+  queueControls?: QueueControls;
+  onSend: (submission: ComposerSubmission) => void | boolean | Promise<void | boolean>;
   /**
    * Stops the run. Resolving to `false` says it did not stop, and the message
    * that started it stays out of the input.
@@ -276,7 +280,7 @@ export function Composer(props: ComposerProps) {
   return <ComposerInput key={recoveryKey ?? "ordinary"} {...props} recoveryKey={recoveryKey} suggestedTarget={suggestedTarget} />;
 }
 
-function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = false, onSend, onStop, onRegisterFill, onRegisterImageMode, onImageModeChange, imageTask = false, recoveryKey, suggestedTarget }: ComposerProps & {
+function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = false, canStop = busy, task, queueControls, onSend, onStop, onRegisterFill, onRegisterImageMode, onImageModeChange, imageTask = false, recoveryKey, suggestedTarget }: ComposerProps & {
   recoveryKey?: string;
   suggestedTarget: ReturnType<typeof useImageEditTarget>;
 }) {
@@ -491,8 +495,37 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
 
   const scope = folders.find((folder) => folder.id === scopeFolderId) ?? folders[0];
   /** What the message asks for, without the `/Name` token: a template alone is not a task. */
+  const reference = placement === "home" ? null : selectionForFile(selection, state.activeFileId);
   const body = promptWithoutTemplate(text, template);
   const canSend = template ? body.length > 0 : text.trim().length > 0;
+  const [chosenIntent, setChosenIntent] = useState<"steer" | "queue">();
+  const lastUserInput = useRef("");
+  const requestIdentity = useRef<{ key: string; id: string } | undefined>(undefined);
+  const sending = useRef(false);
+  const [submitting, setSubmitting] = useState(false);
+  const running = placement !== "home" && Boolean(busy || task?.status === "paused" || task?.question);
+  const canSteer = Boolean(task?.acceptsSteering && mode !== "image" && output === "auto" &&
+    !template && !reference && !attachments.length && !mentions.length);
+  const intent = running ? canSteer ? chosenIntent ?? settings.value.runningInputDefault ?? "steer" : "queue" : undefined;
+  const steeringApproval = intent === "steer"
+    ? approvalOptions.find(option => option.value === task?.activeApprovalMode)
+    : undefined;
+  const queue = task && queueControls ? <ComposerQueue key={task.conversationId ?? task.id} task={task} controls={queueControls} running={running} /> : null;
+  const intentControl = running && queueControls ? (
+    <div className="dx-compose-intent">
+      <select
+        data-act="running-input-intent"
+        aria-label={t("shell.cx.runningDefault")}
+        value={intent}
+        disabled={!canSteer || submitting}
+        title={t(canSteer ? "shell.cx.runningDefault" : "shell.cx.queueOnly")}
+        onChange={event => setChosenIntent(event.target.value === "queue" ? "queue" : "steer")}
+      >
+        <option value="steer" disabled={!canSteer}>{t("shell.cx.steer")}</option>
+        <option value="queue">{t(canSteer ? "shell.cx.queue" : "shell.cx.queueOnly")}</option>
+      </select>
+    </div>
+  ) : null;
   /**
    * The send button doubles as Stop — but never on Home.
    *
@@ -507,7 +540,7 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
    * one that got missed. Stopping a run stays available where the run is: the
    * task panel, and Home's own task list.
    */
-  const stopping = placement !== "home" && busy && !canSend;
+  const stopping = placement !== "home" && canStop && Boolean(onStop) && !canSend;
 
   /*
    * A run that ends on its own took its message with it — see `lastSent`.
@@ -557,7 +590,6 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
    * Home never carries one: there is no document being looked at, so "this
    * paragraph" means nothing there.
    */
-  const reference = placement === "home" ? null : selectionForFile(selection, state.activeFileId);
 
   /**
    * The document this message is about — and on Home, nothing is.
@@ -828,8 +860,19 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
   }
 
   function onInputKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
-    if (event.key !== "Enter" || event.shiftKey) return;
     if (isImeKeyEvent(event.nativeEvent) || composingRef.current) return;
+    if (event.key === "ArrowUp" && !text && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey &&
+      mentionQuery === null && slash === null) {
+      const previous = lastUserInput.current || task?.messages.slice().reverse().find(message =>
+        message.role === "user" && !task.queued?.some(queued => queued.id === message.id))?.text;
+      if (previous) {
+        event.preventDefault();
+        setText(previous);
+        queueMicrotask(() => inputRef.current?.setSelectionRange(previous.length, previous.length));
+      }
+      return;
+    }
+    if (event.key !== "Enter" || event.shiftKey) return;
     if (!settings.value.enterToSend && !event.metaKey && !event.ctrlKey) return;
     event.preventDefault();
     // A template with nothing to make from it: say what is missing.
@@ -837,7 +880,7 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
       notice(t("dx.composer.templateNeedsTask"));
       return;
     }
-    void submit();
+    if (!stopping) void submit();
   }
 
   async function submit() {
@@ -845,7 +888,18 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
       await stop();
       return;
     }
-    if (!canSend || draft.missing?.length) return;
+    if (!canSend || draft.missing?.length || sending.current || composingRef.current) return;
+    if (!recoveryKey && !hostEditorSessions(port.agent)) {
+      await sendDraft();
+      return;
+    }
+    sending.current = true;
+    setSubmitting(true);
+    try { await sendDraft(); }
+    finally { sending.current = false; setSubmitting(false); }
+  }
+
+  async function sendDraft() {
     if (mode === "image" && hostEditorSessions(port.agent) &&
         (image.references.length || mentions.length || attachments.length || reference ||
           (placement !== "home" && editTarget && !canUseImageBase(files.find(file => file.id === editTarget.fileId)?.name)))) {
@@ -881,6 +935,8 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
 
     const submission: ComposerSubmission = {
       ...(hostEditorSessions(port.agent) && mode !== "image" && { approvalMode }),
+      ...(queueControls && intent && { inputIntent: intent }),
+      ...(queueControls && intent === "steer" && task && { steerTurnId: task.id }),
       text: template ? body : text.trim(),
       folderId: scope?.id ?? "",
       mentions,
@@ -904,23 +960,31 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
         : {}),
     };
 
-    const sendKey = recoveryKey || (placement !== "home" && hostEditorSessions(port.agent) ? `host:${memoryKey}` : undefined);
+    const nativeHost = hostEditorSessions(port.agent);
+    if (nativeHost) {
+      const key = JSON.stringify(submission);
+      if (requestIdentity.current?.key !== key) requestIdentity.current = { key, id: crypto.randomUUID() };
+      submission.messageId = requestIdentity.current.id;
+    }
+    const sendKey = recoveryKey || (nativeHost ? `host:${memoryKey}` : undefined);
     if (sendKey) {
       if (pendingImageSends.has(sendKey)) return;
       const submitted = drafts.get(memoryKey);
       pendingImageSends.add(sendKey);
       try {
-        await onSend(submission);
+        if (await onSend(submission) === false) return;
       } catch (error) {
         notice(error instanceof Error ? error.message : String(error));
         return;
       } finally {
         pendingImageSends.delete(sendKey);
       }
+      requestIdentity.current = undefined;
       if (drafts.get(memoryKey) !== submitted) return;
     }
     // Kept whole, before any of it is cleared, so Stop can put it back.
-    lastSent = draft;
+    lastUserInput.current = submission.text;
+    if (!submission.inputIntent) lastSent = draft;
     lastSentImageKey = recoveryKey;
     restoredByStop = null;
     setText("");
@@ -1173,9 +1237,9 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
       type="button"
       className={imageMode ? "shell-cx-send" : "dx-send"}
       data-act={stopping ? "task-stop" : "send"}
-      disabled={(!canSend || Boolean(draft.missing?.length)) && !stopping}
-      aria-label={stopping ? t("shell.cx.stop") : t("shell.cx.send")}
-      title={stopping ? t("shell.cx.stop") : t("shell.cx.send")}
+      disabled={submitting || ((!canSend || Boolean(draft.missing?.length)) && !stopping)}
+      aria-label={t(stopping ? "shell.cx.stop" : intent && queueControls ? `shell.cx.${intent}` : "shell.cx.send")}
+      title={t(stopping ? "shell.cx.stop" : intent && queueControls ? `shell.cx.${intent}` : "shell.cx.send")}
       onClick={() => void submit()}
     >
       {imageMode ? (
@@ -1192,6 +1256,8 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
 
   if (imageMode) {
     return (
+      <>
+      {queue}
       <div
         className={`shell-cx shell-cx--${placement}${dragging ? " is-dragging" : ""} is-image`}
         {...dropZone}
@@ -1261,6 +1327,7 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
 
         <ImageSummary draft={image} onChange={setImage} disabled={busy && placement !== "home"} />
 
+        {intentControl}
         <div className="shell-cx-toolbar">
           <div className="shell-cx-left">
             <ImageTools
@@ -1273,7 +1340,10 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
               compact={compactImage}
             />
           </div>
-          <div className="shell-cx-right">{sendButton}</div>
+          <div className="shell-cx-right">{canStop && canSend && onStop ? (
+            <button type="button" className="dx-ib dx-stop-inline" data-act="task-stop"
+              aria-label={t("shell.cx.stop")} title={t("shell.cx.stop")} onClick={() => void stop()}><Square size={12} /></button>
+          ) : null}{sendButton}</div>
         </div>
 
         {dragging ? <div className="shell-cx-drop">{t("shell.cx.drop")}</div> : null}
@@ -1289,6 +1359,7 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
         />
         {hiddenInputs}
       </div>
+      </>
     );
   }
 
@@ -1358,6 +1429,7 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
 
   return (
     <>
+      {queue}
       {kind === "dex" ? quote : null}
       <div className="dx-composer" data-composer={kind} data-dragging={dragging ? "true" : undefined} {...dropZone}>
         {/* The panel is a picture's conversation; the message is about the document. */}
@@ -1450,6 +1522,7 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
           input
         )}
 
+        {intentControl}
         <div className="dx-composer-tools">
           <div className="dx-composer-tools-start">
             <button
@@ -1465,12 +1538,22 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
           </div>
           <div className="dx-composer-tools-end">
             {hostEditorSessions(port.agent) && (
-              <button type="button" className="dx-model-button" aria-haspopup="menu" title={approval.detail}
-                aria-label={approval.label} onClick={event => openMenu(event.currentTarget, approvalOptions.map(option => ({
+              <button
+                type="button"
+                className="dx-model-button dx-approval-button"
+                data-act="approval-picker"
+                aria-haspopup="menu"
+                disabled={intent === "steer"}
+                title={intent === "steer" ? t("shell.cx.steerPermission") : approval.detail}
+                aria-label={intent === "steer" ? steeringApproval?.label ?? t("shell.cx.steerPermission") : approval.label}
+                onClick={event => openMenu(event.currentTarget, approvalOptions.map(option => ({
                   label: option.label, description: option.detail, leading: <option.icon size={16} />,
                   checked: approvalMode === option.value, onSelect: () => setApprovalMode(option.value),
-                })))}>
-                <approval.icon size={16} /><span className="dx-ellipsis">{approval.label}</span>
+                })), { side: "above" })}
+              >
+                {intent === "steer" ? (
+                  <><ShieldCheck size={15} /><span className="dx-ellipsis">{steeringApproval?.label ?? t("shell.cx.steerPermission")}</span></>
+                ) : <><approval.icon size={15} /><span className="dx-ellipsis">{approval.label}</span></>}
               </button>
             )}
             <button
@@ -1496,6 +1579,18 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
             >
               <Icon name="Mic" />
             </button>
+            {placement !== "home" && canStop && canSend && onStop ? (
+              <button
+                type="button"
+                className="dx-ib dx-stop-inline"
+                data-act="task-stop"
+                aria-label={t("shell.cx.stop")}
+                title={t("shell.cx.stop")}
+                onClick={() => void stop()}
+              >
+                <Icon name="Square" size={12} />
+              </button>
+            ) : null}
             {sendButton}
           </div>
         </div>

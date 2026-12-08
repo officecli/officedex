@@ -1,5 +1,5 @@
 import { useT } from "../../i18n";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { overlayHost } from "../overlayHost";
@@ -48,7 +48,9 @@ export const dialog = {
 export function DialogHost() {
   const t = useT();
   const [active, setActive] = useState<DialogRequest | null>(() => request);
-  const [submitting, setSubmitting] = useState(false);
+  const [pending, setPending] = useState<DialogRequest | null>(null);
+  const submitting = active !== null && active === pending;
+  const titleId = useId();
 
   useEffect(() => {
     listeners.add(setActive);
@@ -58,51 +60,38 @@ export function DialogHost() {
     };
   }, []);
 
-  useEffect(() => {
-    if (!active) return;
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || submitting) return;
-      active.onCancel?.();
-      emit(null);
-    };
-    document.addEventListener("keydown", closeOnEscape);
-    return () => document.removeEventListener("keydown", closeOnEscape);
-  }, [active, submitting]);
-
   const cancel = () => {
-    if (!active) return;
+    if (!active || submitting || request !== active) return;
     active.onCancel?.();
     emit(null);
   };
 
-  // The same contract `Modal` gets: Escape above, plus mask click, focus trap
-  // and focus return. Escape stays in its own effect because this host also has
-  // to honour it while a confirm is submitting.
   const { panelRef, onMaskClick } = useModalBehaviour({
     open: active !== null,
     onDismiss: submitting ? undefined : cancel,
-    keyboard: false,
+    keyboard: true,
   });
 
   if (!active) return null;
 
   const confirm = async () => {
-    setSubmitting(true);
+    if (submitting || request !== active) return;
+    setPending(active);
     try {
       await active.onOk?.();
-      emit(null);
+      if (request === active) emit(null);
     } finally {
-      setSubmitting(false);
+      setPending(current => current === active ? null : current);
     }
   };
 
   return createPortal(
     <div className="od-dialog-mask" role="presentation" onClick={onMaskClick}>
-      <section ref={panelRef} aria-modal="true" className="od-dialog" role="dialog" tabIndex={-1}>
-        <header className="od-dialog__header"><h2>{active.title}</h2></header>
+      <section ref={panelRef} aria-modal="true" aria-busy={submitting} aria-labelledby={titleId} className="od-dialog" role="dialog" tabIndex={-1}>
+        <header className="od-dialog__header"><h2 id={titleId}>{active.title}</h2></header>
         {active.content ? <div className="od-dialog__content">{active.content}</div> : null}
         <footer className="od-dialog__footer">
-          {active.kind !== "info" ? <Button onClick={cancel}>{active.cancelText ?? t("ui.text.Cancel")}</Button> : null}
+          {active.kind !== "info" ? <Button disabled={submitting} onClick={cancel}>{active.cancelText ?? t("ui.text.Cancel")}</Button> : null}
           <Button variant={active.tone === "danger" ? "danger" : "primary"} loading={submitting} onClick={() => void confirm()}>
             {active.okText ?? t("ui.text.OK")}
           </Button>

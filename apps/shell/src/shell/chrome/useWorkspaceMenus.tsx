@@ -40,6 +40,7 @@ export function useWorkspaceMenus() {
       title: t("dx.project.new"),
       label: t("dx.project.nameLabel"),
       action: t("dx.action.create"),
+      pendingLabel: t("dx.form.creating"),
       form: "new-project",
       onSubmit: async (name) => {
         if (projects.some((project) => project.name === name && !project.deleted)) {
@@ -115,14 +116,15 @@ export function useWorkspaceMenus() {
       const affected = chats.filter((chat) => chat.folderId === project.id && !chat.deleted);
       const running = affected.filter((chat) => STOPPABLE.has(chat.summary.status)).length;
       openConfirmDialog({
-        title: t("dx.project.deleteTitle"),
+        title: t("dx.project.deleteTitle", { name: project.name }),
+        danger: true,
         body: (
           <>
             <p>{t("dx.project.deleteBody", { name: project.name, count: affected.length })}</p>
             <p>{t(running ? "dx.delete.stopsTasks" : "dx.delete.keepsFiles", { count: running })}</p>
           </>
         ),
-        action: t("dx.menu.delete"),
+        action: t("dx.project.deleteAction"),
         onConfirm: async () => {
           await stopRuns(affected);
           setProjectMeta(project.id, { deleted: true, deletedAt: Date.now() });
@@ -154,7 +156,11 @@ export function useWorkspaceMenus() {
                 onSelect: () => {
                   setProjectMeta(project.id, { archived: true });
                   leaveChatIfOpen((chat) => chat.folderId === project.id);
-                  notice(t("dx.project.archived"));
+                  notice(t("dx.project.archived"), {
+                    key: `archive-project:${project.id}`,
+                    label: t("dx.action.undo"),
+                    onClick: () => setProjectMeta(project.id, { archived: false }),
+                  });
                 },
               },
             ]),
@@ -197,14 +203,15 @@ export function useWorkspaceMenus() {
         onSelect: () => {
           const running = STOPPABLE.has(chat.summary.status) ? 1 : 0;
           openConfirmDialog({
-            title: t("dx.chat.deleteTitle"),
+            title: t("dx.chat.deleteTitle", { name: chat.name }),
+            danger: true,
             body: (
               <>
                 <p>{t("dx.chat.deleteBody", { name: chat.name })}</p>
                 <p>{t(running ? "dx.delete.stopsTasks" : "dx.delete.keepsFiles", { count: running })}</p>
               </>
             ),
-            action: t("dx.menu.delete"),
+            action: t("dx.chat.deleteAction"),
             onConfirm: async () => {
               await stopRuns([chat]);
               setChatMeta(chat.id, { deleted: true, deletedAt: Date.now() });
@@ -246,7 +253,11 @@ export function useWorkspaceMenus() {
           onSelect: () => {
             setChatMeta(chat.id, { archived: true });
             leaveChatIfOpen(isOpen);
-            notice(t("dx.chat.archived"));
+            notice(t("dx.chat.archived"), {
+              key: `archive-chat:${chat.id}`,
+              label: t("dx.action.undo"),
+              onClick: () => setChatMeta(chat.id, { archived: false }),
+            });
           },
         },
         remove,

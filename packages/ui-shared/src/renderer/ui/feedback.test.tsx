@@ -33,6 +33,22 @@ describe("UI feedback services", () => {
     expect(screen.getByRole("status")).toHaveTextContent("File is missing");
   });
 
+  it("locks a pending confirmation and ignores its completion after replacement", async () => {
+    let done!: () => void;
+    const pending = new Promise<void>(resolve => { done = resolve; });
+    act(() => dialog.confirm({ title: "Delete project?", okText: "Delete", tone: "danger", onOk: () => pending }));
+    expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.getByRole("dialog", { name: "Delete project?" })).toBeInTheDocument();
+    act(() => dialog.info({ title: "Another action" }));
+    await act(async () => done());
+    expect(screen.getByRole("dialog", { name: "Another action" })).toBeInTheDocument();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: "Another action" })).toBeNull();
+  });
+
   it("keeps toast actions and close controls compact", () => {
     const action = vi.fn();
     render(<ToastHost />);

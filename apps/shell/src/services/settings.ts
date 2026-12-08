@@ -35,6 +35,7 @@ const SUPPORTED_PERMISSIONS: readonly PermissionMode[] = ["full"];
 const DEFAULTS: ShellSettings = {
   permission: "full",
   enterToSend: true,
+  runningInputDefault: "steer",
   customInstructions: "",
   reduceMotion: false,
   selectedModelId: "",
@@ -56,6 +57,9 @@ function readLocal(): Partial<ShellSettings> {
       out.permission = parsed.permission;
     }
     if (typeof parsed.enterToSend === "boolean") out.enterToSend = parsed.enterToSend;
+    if (parsed.runningInputDefault === "steer" || parsed.runningInputDefault === "queue") {
+      out.runningInputDefault = parsed.runningInputDefault;
+    }
     if (typeof parsed.customInstructions === "string") out.customInstructions = parsed.customInstructions;
     if (typeof parsed.reduceMotion === "boolean") out.reduceMotion = parsed.reduceMotion;
     return out;
@@ -72,6 +76,7 @@ function writeLocal(settings: ShellSettings): void {
     localStorage.setItem(SHELL_SETTINGS_KEY, JSON.stringify({
       permission: settings.permission,
       enterToSend: settings.enterToSend,
+      runningInputDefault: settings.runningInputDefault,
       customInstructions: settings.customInstructions,
       reduceMotion: settings.reduceMotion,
     }));
