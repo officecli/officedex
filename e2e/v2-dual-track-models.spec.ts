@@ -141,12 +141,13 @@ test("Electron keeps one conversation across Hosted and native BYOK model routes
       await expect(modelPicker()).toHaveText(name);
     }
     async function selectHosted() {
+      await dismissNotice(desktop.page);
       await modelPicker().click();
       await desktop.page.getByRole("menuitemradio", { name: "OfficeDex · OfficeDex", exact: true }).click();
-      await expect(modelPicker()).toHaveText("OfficeDex");
+      await expect(modelPicker()).toHaveText("Auto · OfficeDex");
     }
     const requests = (route: string) => providers.requests.filter(item => item.path === route);
-    const hostedChat = "/hosted/api/llm/v1/chat/completions";
+    const hostedChat = "/hosted/api/llm/v1/responses";
     const limitCheck = "/hosted/api/license/check";
 
     await test.step("The Home composer starts a BYOK chat without an active document", async () => {
@@ -169,7 +170,8 @@ test("Electron keeps one conversation across Hosted and native BYOK model routes
       await expect(assistantReply(page, "OpenAI Chat reply.")).toBeVisible({ timeout: 12_000 });
       await expect.poll(async () => (await journal()).findLast(event => event.type === "turn.end")?.payload.outcome)
         .toBe("completed");
-      const [chat] = requests("/openai/v1/chat/completions");
+      // The first turn can also request a short, nonstreaming title.
+      const chat = requests("/openai/v1/chat/completions").find(item => item.body?.stream === true);
       expect(chat).toMatchObject({ bearer: digest(keys.openai), body: { model: "openai-fixture", stream: true,
         messages: expect.arrayContaining([{ role: "user", content: "OpenAI Chat route fixture one." }]) } });
     });
@@ -179,7 +181,7 @@ test("Electron keeps one conversation across Hosted and native BYOK model routes
       await send("Hosted route fixture two.", "Hosted anonymous reply.");
       expect(requests(hostedChat)).toHaveLength(1);
       expect(requests(hostedChat)[0]).toMatchObject({ bearer: undefined, fingerprint, body: { model: "hosted/text", stream: true } });
-      expect(requests(hostedChat)[0].body.messages).toEqual(expect.arrayContaining([{ role: "assistant", content: "OpenAI Chat reply." }]));
+      expect(requests(hostedChat)[0].body.input).toEqual(expect.arrayContaining([{ role: "assistant", content: "OpenAI Chat reply." }]));
       expect(requests(limitCheck)[0]).toMatchObject({ bearer: undefined, body: { fingerprint_hash: fingerprint } });
       expect(requests("/hosted/api/cli/session")).toHaveLength(0);
     });
