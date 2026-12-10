@@ -725,6 +725,8 @@ export const en: Record<string, string> = {
   "shell.liveStage.announceBlocks": "{count} blocks ready to preview",
   "shell.liveStage.resumeFollow": "Return to live position",
   "shell.liveStage.canceled": "Generation stopped",
+  "dx.turn.error.generationProvider": "OfficeCLI generation requires Hosted or an OpenAI-compatible provider.",
+  "dx.turn.error.hostedCredits": "Hosted credits are exhausted.",
   "shell.liveStage.openingFinal": "Opening final file",
   "shell.liveStage.stillOpeningFinal": "Still opening the final file…",
   "shell.liveStage.omitted": "{count} items will appear in the final file",

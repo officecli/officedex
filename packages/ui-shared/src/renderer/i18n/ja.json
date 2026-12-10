@@ -696,6 +696,8 @@
   "shell.liveStage.announceBlocks": "{count} 個のブロックをプレビューできます",
   "shell.liveStage.resumeFollow": "ライブ位置に戻る",
   "shell.liveStage.canceled": "生成を停止しました",
+  "dx.turn.error.generationProvider": "OfficeCLI で生成するには、ホスト型モデルまたは OpenAI 互換のプロバイダーが必要です。",
+  "dx.turn.error.hostedCredits": "ホスト型モデルのクレジットを使い切りました。",
   "shell.liveStage.openingFinal": "完成ファイルを開いています",
   "shell.liveStage.stillOpeningFinal": "完成ファイルを引き続き開いています…",
   "shell.liveStage.omitted": "{count} 件の内容は完成ファイルに表示されます",

@@ -715,6 +715,8 @@ export const zh: Record<string, string> = {
   "shell.liveStage.announceBlocks": "{count} 个内容块可预览",
   "shell.liveStage.resumeFollow": "回到实时位置",
   "shell.liveStage.canceled": "已停止生成",
+  "dx.turn.error.generationProvider": "OfficeCLI 生成需要使用托管模型或兼容 OpenAI 的服务商。",
+  "dx.turn.error.hostedCredits": "托管模型积分已用完。",
   "shell.liveStage.openingFinal": "正在打开最终文件",
   "shell.liveStage.stillOpeningFinal": "仍在打开最终文件…",
   "shell.liveStage.omitted": "{count} 处内容稍后在最终文件中呈现",

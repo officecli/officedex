@@ -19,3 +19,10 @@ it("uses a projected lookup host or a localized failure category without leaking
     expect(humanizeRunError({ failureKind, error: "Exit code 126: /private/local/path" } as AgentTask, t)).toBe(key);
   }
 });
+
+it("gives actionable guidance for known OfficeCLI provider and quota errors", () => {
+  const t = (key: string) => key;
+  expect(humanizeRunError({ error: "OfficeCLI generation requires Hosted or an OpenAI-compatible provider. Your Anthropic selection is available for chat and editing." } as AgentTask, t))
+    .toBe("dx.turn.error.generationProvider");
+  expect(humanizeRunError({ errorDetail: "Hosted credits are exhausted." } as AgentTask, t)).toBe("dx.turn.error.hostedCredits");
+});

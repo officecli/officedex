@@ -696,6 +696,8 @@
   "shell.liveStage.announceBlocks": "{count} Blöcke in der Vorschau",
   "shell.liveStage.resumeFollow": "Zur Live-Position",
   "shell.liveStage.canceled": "Erstellung gestoppt",
+  "dx.turn.error.generationProvider": "Für die Erstellung mit OfficeCLI ist ein gehostetes Modell oder ein OpenAI-kompatibler Anbieter erforderlich.",
+  "dx.turn.error.hostedCredits": "Das Guthaben für gehostete Modelle ist aufgebraucht.",
   "shell.liveStage.openingFinal": "Fertige Datei wird geöffnet",
   "shell.liveStage.stillOpeningFinal": "Die fertige Datei wird noch geöffnet…",
   "shell.liveStage.omitted": "{count} Inhalte erscheinen in der fertigen Datei",
