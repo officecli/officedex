@@ -1,6 +1,6 @@
 import { chooseWorkspaceValue } from "../support/workspace-choice";
 import { expect, test, type Page } from "@playwright/test";
-import { open, expectNoClip } from "../ui-audit-helpers";
+import { acknowledgeUsageNotice, open, expectNoClip } from "../ui-audit-helpers";
 
 const session = { session: "S7" };
 const sections = ["general", "files", "models", "permissions", "notifications", "account", "license", "about"];
@@ -85,6 +85,7 @@ test("reducing motion updates the live workspace and its Dex animation", async (
   await expect(page.locator("#shell")).toHaveClass(/dx-reduced/);
   await page.locator('[data-act="home"]').click();
   await page.locator('[data-act="open-local"]:visible').first().click();
+  await acknowledgeUsageNotice(page);
   const dex = page.locator("button.dx-dex");
   await dex.click();
   const panel = page.locator(".dx-dex-panel");
