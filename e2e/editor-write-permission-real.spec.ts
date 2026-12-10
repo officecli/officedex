@@ -68,6 +68,14 @@ test.describe("frame editor write permission", () => {
     expect(editor?.height).toBeGreaterThan(canvas!.height * 0.9);
     const id = await frame.locator("html").evaluate(() => new URL(location.href).searchParams.get("session"));
     expect(id).toBeTruthy();
+    await expect(editorTool(page, id!, { tool: "presentation.addTextBox", args: { slide: 0, text: "Disallowed" } }))
+      .rejects.toThrow("Invalid recording command");
+    await expect(editorTool(page, id!, { tool: "presentation.snapshot", args: {} }))
+      .rejects.toThrow("Invalid recording command");
+    await expect(page.evaluate(id => window.documents.editor.command(id, { method: "saveIntent" }), id!))
+      .rejects.toThrow("Invalid recording command");
+    await expect(editorTool(page, id!, { tool: "presentation.inspect", args: { slideOffset: -1 } }))
+      .rejects.toThrow("Invalid editor tool or arguments");
     const inspect = () => editorTool<Deck>(page, id!, { tool: "presentation.inspect", args: {} });
     const before = await inspect();
     await expect.poll(async () => {

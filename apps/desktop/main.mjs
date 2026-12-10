@@ -968,8 +968,13 @@ async function start() {
       }
     }
     if (doc.demo) {
-      if (command?.method !== "demo.step") throw new Error("Invalid recording command");
-      return editorCommand(ports.get(id), command);
+      if (command?.method === "demo.step") return editorCommand(ports.get(id), command);
+      // Recording inspection uses the same argument and access validation as
+      // regular documents; no other editor tool can run in this session.
+      if (doc.opened.suite === "presentation" && command?.method === "agent.exec" && command.tool === "presentation.inspect") {
+        return editorCommand(ports.get(id), command);
+      }
+      throw new Error("Invalid recording command");
     }
     if (command?.method === "view.restoreCamera" && !doc.preview) {
       const value = command.position;
