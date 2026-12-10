@@ -15,7 +15,7 @@ test.describe("new shell · real generation", () => {
       const frame = await editorReady(page, artifact.file, "xlsx");
       await expect(frame.locator("canvas:visible").first()).toBeVisible();
       await expect(page.locator(".shell-canvas .shell-skeleton-paper")).toHaveCount(0);
-      await expect(page.locator('[data-act="save"] span')).toHaveText("Saved");
+      await expect(page.locator('[data-act="save"]')).toHaveAttribute("data-status", "saved");
       await attachArtifact(info, artifact);
     });
   }
