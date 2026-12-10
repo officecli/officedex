@@ -95,6 +95,7 @@ export function createSheetLiveStage() {
   let totalRowsWritten = 0;
   let totalChartsAdded = 0;
   let activeSheetName = "";
+  let sheetSwitches = 0;
 
   function resetState() {
     theme = { ...DEFAULT_THEME };
@@ -104,6 +105,7 @@ export function createSheetLiveStage() {
     totalRowsWritten = 0;
     totalChartsAdded = 0;
     activeSheetName = "";
+    sheetSwitches = 0;
   }
 
   function getStats() {
@@ -112,6 +114,7 @@ export function createSheetLiveStage() {
       rows: totalRowsWritten,
       charts: totalChartsAdded,
       activeSheet: activeSheetName,
+      sheetSwitches,
     };
   }
 
@@ -169,13 +172,15 @@ export function createSheetLiveStage() {
     if (!sheet) return;
     if (workbook.getActiveWorksheet()?.id !== sheet.id) {
       workbook.setActiveWorksheet(sheet.id);
+      sheetSwitches += 1;
     }
     activeSheetName = sheet.name;
   }
 
-  async function applyRegion(sheetApi, region) {
+  async function applyRegion(sheetApi, region, camera) {
     const workbook = sheetApi?.workbook;
     if (!workbook) throw new Error("Kit Sheet workbook API is unavailable");
+    const follow = camera === undefined || camera.follow === true;
 
     if (region.kind === "reset") {
       resetState();
@@ -207,14 +212,14 @@ export function createSheetLiveStage() {
       }
       const firstId = sheetIdByIndex.get(0);
       const firstWs = firstId ? workbook.getWorksheets().find(ws => ws.id === firstId) : workbook.getWorksheets()[0];
-      if (firstWs) activateSheet(workbook, firstWs);
+      if (firstWs && follow) activateSheet(workbook, firstWs);
       publishStats();
       return { ok: true, kind: "workbook_meta", ...getStats() };
     }
 
     const sheet = await ensureWorksheet(workbook, region.index, region.sheet);
     if (!sheet) throw new Error(`Could not resolve worksheet ${region.sheet}`);
-    activateSheet(workbook, sheet);
+    if (follow) activateSheet(workbook, sheet);
 
     let state = sheetStateByIndex.get(region.index);
     if (!state) {
@@ -329,7 +334,7 @@ export function createSheetLiveStage() {
       }
 
       try {
-        sheet.setActiveCell?.({ row: cursorRow, column: 0 });
+        if (follow) sheet.setActiveCell?.({ row: cursorRow, column: 0 });
       } catch {
         // Ignore selection error during mount settle.
       }
@@ -386,7 +391,7 @@ export function createSheetLiveStage() {
       totalRowsWritten += matrix.length;
 
       try {
-        sheet.setActiveCell?.({ row: targetRow + matrix.length - 1, column: 0 });
+        if (follow) sheet.setActiveCell?.({ row: targetRow + matrix.length - 1, column: 0 });
       } catch {
         // Ignore selection errors.
       }
@@ -415,7 +420,7 @@ export function createSheetLiveStage() {
       }).setData(matrix);
       state.maxRow = Math.max(state.maxRow, targetRow + matrix.length - 1);
       try {
-        sheet.setActiveCell?.({ row: targetRow, column: 0 });
+        if (follow) sheet.setActiveCell?.({ row: targetRow, column: 0 });
       } catch {
         // Ignore selection errors.
       }
@@ -459,5 +464,16 @@ export function createSheetLiveStage() {
     return { ok: true, ...getStats() };
   }
 
-  return { applyRegion, reset: resetState, getStats };
+  function focusSheet(sheetApi, index) {
+    const workbook = sheetApi?.workbook;
+    const id = sheetIdByIndex.get(index);
+    const sheet = workbook?.getWorksheets().find(item => item.id === id);
+    if (!sheet) return false;
+    activateSheet(workbook, sheet);
+    const lastRow = sheetStateByIndex.get(index)?.maxRow;
+    if (lastRow !== undefined) sheet.setActiveCell?.({ row: lastRow, column: 0 });
+    publishStats();
+    return true;
+  }
+  return { applyRegion, focusSheet, reset: resetState, getStats };
 }

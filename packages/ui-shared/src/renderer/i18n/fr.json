@@ -679,6 +679,7 @@
   "shell.canvas.live.failed": "Défaillance de la génération — le contenu partiel est conservé ci-dessous",
   "shell.canvas.live.retry": "Réessayer",
   "shell.liveStage.draftBadge": "Brouillon",
+  "shell.liveStage.resumeFollow": "Revenir à la position en direct",
   "shell.canvas.live.close": "Fermer",
   "shell.canvas.gen.research": "Sources de recherche",
   "shell.canvas.gen.outline": "Ébauche du plan général",

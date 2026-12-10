@@ -16,6 +16,7 @@ import { liveStageTraceFor } from "./liveStageTrace";
 import { initialLiveStage, liveStageLifecycle, type LiveStageEvent, type LiveStageLifecycle } from "./liveStageLifecycle";
 import { draftModelFromTask, type DraftModel } from "./draftStage/draftModel";
 import { DraftStage } from "./draftStage/DraftStage";
+import { initialLiveStageCamera, liveStageCamera, type LiveStageCamera, type LiveStageCameraEvent } from "./liveStageCamera";
 import { PresentationStage } from "../../canvas/PresentationStage";
 import type { HostSlide } from "../../services/hostEditorTools";
 
@@ -279,6 +280,25 @@ export function EditorCanvasHost({
     stageTask && (stageTask.status === "working" || stageTask.status === "reading" || stageTask.status === "writing")
     ? stageTask.id : undefined;
   const prewarmType = prewarmTaskId ? stageTask?.documentType : undefined;
+  const [cameraState, setCameraState] = useState<{ taskId?: string; camera: LiveStageCamera }>();
+  const emptyCamera = useMemo(initialLiveStageCamera, []);
+  const camera = cameraState?.taskId === stageTaskId && cameraState ? cameraState.camera : emptyCamera;
+  const sendCamera = useCallback((event: LiveStageCameraEvent) => {
+    setCameraState(previous => {
+      const previousCamera = previous?.taskId === stageTaskId ? previous?.camera ?? emptyCamera : emptyCamera;
+      const next = liveStageCamera(previousCamera, event);
+      return next === previousCamera ? previous : { taskId: stageTaskId, camera: next };
+    });
+  }, [emptyCamera, stageTaskId]);
+  const seenCameraRows = useRef<{ key?: string | null; sequence: number }>({ sequence: 0 });
+  useLayoutEffect(() => {
+    if (seenCameraRows.current.key !== workbookStageKey) seenCameraRows.current = { key: workbookStageKey, sequence: 0 };
+    for (const { region, sequence } of hostWorkbookStage?.regions ?? []) {
+      if (sequence <= seenCameraRows.current.sequence) continue;
+      seenCameraRows.current.sequence = sequence;
+      if (region.kind === "rows") sendCamera({ kind: "rows", sheet: region.index, at: performance.now() });
+    }
+  }, [hostWorkbookStage, sendCamera, workbookStageKey]);
   const receivedDraft = useMemo(() => draftModelFromTask({
     documentType: stageTask?.documentType ?? (hostStage ? "pptx" : hostWorkbookStage ? "xlsx" : hostDocumentStage ? "docx" : undefined),
     outline: stageTask?.outline,
@@ -969,6 +989,7 @@ export function EditorCanvasHost({
         ...(hostStage.epoch !== undefined && { epoch: hostStage.epoch }),
         ...(hostStage.attemptId !== undefined && { attemptId: hostStage.attemptId }),
         slides: drawableHostSlides,
+        camera,
         statusText: beingDrawnLabel,
         ...(liveStageWarning && { warningText: liveStageWarning }),
         onFirstFrame: () => observeStage(hostStage.taskId, "nativeFrame"),
@@ -1175,7 +1196,7 @@ export function EditorCanvasHost({
     } else {
       active.showLiveStage(null);
     }
-  }, [adapter, allHostSlides, beingDrawnLabel, drawableHostSlides, hostStage?.attemptId, hostStage?.epoch, hostStage?.taskId, hostStageKey, liveStageWarning, observeStage, prewarmTaskId, prewarmType, t, useNativeLiveStage]);
+  }, [adapter, allHostSlides, beingDrawnLabel, camera, drawableHostSlides, hostStage?.attemptId, hostStage?.epoch, hostStage?.taskId, hostStageKey, liveStageWarning, observeStage, prewarmTaskId, prewarmType, t, useNativeLiveStage]);
 
   useEffect(() => {
     if (failedOfficeStageKey && failedOfficeStageKey !== workbookStageKey && failedOfficeStageKey !== documentStageKey) {
@@ -1198,6 +1219,7 @@ export function EditorCanvasHost({
         taskId: hostWorkbookStage.taskId,
         ...(hostWorkbookStage.attemptId ? { attemptId: hostWorkbookStage.attemptId } : {}),
         regions: hostWorkbookStage.regions,
+        camera,
         statusText: hostWorkbookStage.statusText,
         openingFinalText: openingFinalLabel,
         ...(hostWorkbookStage.failureText ? { failureText: hostWorkbookStage.failureText } : {}),
@@ -1216,7 +1238,7 @@ export function EditorCanvasHost({
     } else {
       active.showLiveWorkbookStage(null);
     }
-  }, [adapter, closeLabel, hostWorkbookStage, liveWorkbookLabel, observeStage, openingFinalLabel, prewarmTaskId, prewarmType, retryLabel, useNativeWorkbookLiveStage, workbookStageKey]);
+  }, [adapter, camera, closeLabel, hostWorkbookStage, liveWorkbookLabel, observeStage, openingFinalLabel, prewarmTaskId, prewarmType, retryLabel, useNativeWorkbookLiveStage, workbookStageKey]);
 
   useEffect(() => {
     const active = mountedAdapter.current;
@@ -1227,6 +1249,7 @@ export function EditorCanvasHost({
         taskId: hostDocumentStage.taskId,
         ...(hostDocumentStage.attemptId ? { attemptId: hostDocumentStage.attemptId } : {}),
         blocks: hostDocumentStage.blocks,
+        camera,
         statusText: hostDocumentStage.statusText,
         openingFinalText: openingFinalLabel,
         ...(hostDocumentStage.failureText ? { failureText: hostDocumentStage.failureText } : {}),
@@ -1245,12 +1268,16 @@ export function EditorCanvasHost({
     } else {
       active.showLiveDocumentStage(null);
     }
-  }, [adapter, closeLabel, documentStageKey, hostDocumentStage, liveDocumentLabel, observeStage, openingFinalLabel, prewarmTaskId, prewarmType, retryLabel, useNativeDocumentLiveStage]);
+  }, [adapter, camera, closeLabel, documentStageKey, hostDocumentStage, liveDocumentLabel, observeStage, openingFinalLabel, prewarmTaskId, prewarmType, retryLabel, useNativeDocumentLiveStage]);
 
   // Keep established PPT covers above the retained snapshot.
   const renderDraft = draftActive && draft;
   const concealDraft = observedLifecycle?.phase === "native" ||
     (draft?.suite === "slides" && (coverLayers.some(layer => layer.visible) || (!useNativeLiveStage && hasHostSlides)));
+  const canInspect = Boolean(renderDraft && !stageTask?.outcome);
+  const inspect = () => {
+    if (canInspect && camera.mode === "following") sendCamera({ kind: "inspect" });
+  };
 
   return (
     <div
@@ -1260,8 +1287,28 @@ export function EditorCanvasHost({
       data-file-type={file?.type ?? "doc"}
       role="document"
       aria-label={file ? file.name : t("shell.canvas.documentAria")}
+      onWheelCapture={inspect}
+      onPointerDownCapture={event => {
+        if (!(event.target as HTMLElement).closest(".dx-live-stage-camera")) inspect();
+      }}
+      onKeyDownCapture={event => {
+        if (["PageUp", "PageDown", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) inspect();
+      }}
     >
-      {renderDraft && <DraftStage key={stageTaskId} model={draft} concealed={concealDraft} />}
+      {renderDraft && <DraftStage key={stageTaskId} model={draft} concealed={concealDraft}
+        camera={camera} onInspectSheet={sheet => sendCamera({ kind: "inspect", sheet })} />}
+      {canInspect && <div className="dx-live-stage-camera">
+        {concealDraft && draft?.suite === "sheet" && draft.sheets.length > 1 &&
+          <div className="dx-draft-tabs">
+            {draft.sheets.map((sheet, index) => (
+              <button key={sheet.name} className="dx-btn dx-draft-tab" type="button" data-act="live-sheet-focus"
+                aria-pressed={(camera.inspectingSheet ?? camera.sheet ?? 0) === index}
+                onClick={() => sendCamera({ kind: "inspect", sheet: index })}>{sheet.name}</button>
+            ))}
+          </div>}
+        {camera.mode === "paused" && <button type="button" className="dx-btn" data-act="live-stage-follow"
+          onClick={() => sendCamera({ kind: "resume" })}>{t("shell.liveStage.resumeFollow")}</button>}
+      </div>}
       {visible && stage && !file && hostStage && !useNativeLiveStage && allHostSlides.length > 0 ?
         <PresentationStage
           key={hostStageKey ?? hostStage.taskId}

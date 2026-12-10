@@ -679,6 +679,7 @@
   "shell.canvas.live.failed": "La generación fallida: el contenido parcial se conserva abajo",
   "shell.canvas.live.retry": "Retrocedimiento",
   "shell.liveStage.draftBadge": "Borrador",
+  "shell.liveStage.resumeFollow": "Volver a la posición en directo",
   "shell.canvas.live.close": "Cerrar",
   "shell.canvas.gen.research": "Fuentes de investigación",
   "shell.canvas.gen.outline": "Redacción del esbozo",

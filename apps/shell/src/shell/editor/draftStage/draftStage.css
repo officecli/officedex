@@ -85,6 +85,9 @@
 .dx-draft-tab[aria-pressed="true"] { background: var(--dx-selected); }
 .dx-draft-tab[data-state="writing"] > span { color: var(--dx-blue); }
 .dx-draft-tab[data-state="done"] > span { color: var(--dx-success); }
+.dx-live-stage-camera { position: absolute; inset-inline: 8px; inset-block-end: 8px; display: flex; gap: 6px; align-items: center; justify-content: end; pointer-events: none; }
+.dx-live-stage-camera > * { pointer-events: auto; }
+.dx-live-stage-camera > .dx-btn { flex: none; }
 .dx-draft-doc { width: min(100%, 690px); min-height: 560px; aspect-ratio: 210 / 297; margin: auto; padding: clamp(16px, 8%, 62px); background: var(--dx-surface); border: 1px solid var(--dx-line); overflow-wrap: anywhere; }
 .dx-draft-doc h1 { margin: 0 0 12px; font: var(--dx-type-hero); }
 .dx-draft-doc h2, .dx-draft-doc h3, .dx-draft-doc h4 { margin: 16px 0 6px; font: var(--dx-type-section); }

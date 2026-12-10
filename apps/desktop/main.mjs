@@ -846,13 +846,31 @@ async function start() {
         command?.method === "stage.cancel" ||
         command?.method === "stage.clearSlide" ||
         command?.method === "stage.applySheetRegion" ||
-        command?.method === "stage.applyDocBlock"
+        command?.method === "stage.applyDocBlock" ||
+        command?.method === "stage.camera"
       ) {
         return { ok: false, error: { code: liveStageErrorCodes.sessionClosed, message: "Live stage session is closed" } };
       }
       throw new Error("Invalid document command");
     }
     if (doc.liveStage) {
+      if (command?.method === "stage.camera") {
+        const suite = doc.opened.suite;
+        const sheet = command.sheet;
+        const slide = command.slide;
+        const validIndex = (index, min) => Number.isSafeInteger(index) && index >= min && index <= 200;
+        if (!(suite === "sheet" && validIndex(sheet, 0)) &&
+            !(suite === "presentation" && validIndex(slide, 1)) && suite !== "document") {
+          return { ok: false, error: { code: liveStageErrorCodes.slideError, message: "Invalid camera position" } };
+        }
+        try {
+          const result = await editorCommand(ports.get(id), {
+            method: "stage.camera", ...(suite === "sheet" && { sheet }),
+            ...(suite === "presentation" && { slide }),
+          }, 2_000);
+          return { ok: true, result: { positioned: result === true } };
+        } catch (error) { return serializeLiveStageError(error); }
+      }
       const ackCoverCmd = parseLiveStageAckCoverCommand(command);
       if (ackCoverCmd) {
         const entry = pendingLiveStageCoverAcks.get(ackCoverCmd.drawId);

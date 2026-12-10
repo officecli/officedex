@@ -321,6 +321,7 @@ export function isLiveStageErrorCode(value: unknown): value is LiveStageErrorCod
 }
 
 export type LiveStagePace = "full" | "compressed" | "instant";
+export type LiveStageFollow = { follow: boolean };
 
 export type LiveStageDrawCommand = {
   method: "stage.drawSlide";
@@ -330,6 +331,7 @@ export type LiveStageDrawCommand = {
   assets?: Record<string, PreviewImageAsset>;
   pace?: LiveStagePace;
   cover?: boolean;
+  camera?: LiveStageFollow;
   generation?: number;
 };
 
@@ -353,16 +355,22 @@ export type LiveStageAckCoverCommand = {
 export type LiveStageSheetApplyCommand = {
   method: "stage.applySheetRegion";
   region: SheetRegionV2;
+  camera?: LiveStageFollow;
   generation?: number;
 };
 
 export type LiveStageDocApplyCommand = {
   method: "stage.applyDocBlock";
   op: DocStreamBlock;
+  camera?: LiveStageFollow;
   generation?: number;
 };
 
 const utf8ByteLength = (value: string) => new TextEncoder().encode(value).byteLength;
+function parseLiveStageFollow(value: unknown): LiveStageFollow | undefined {
+  if (!value || typeof value !== "object" || !("follow" in value) || typeof value.follow !== "boolean") return undefined;
+  return { follow: value.follow };
+}
 
 /** Validate and rebuild a `stage.drawSlide` command DTO at the Main IPC boundary. */
 export function parseLiveStageDrawCommand(raw: unknown): LiveStageDrawCommand | undefined {
@@ -397,6 +405,8 @@ export function parseLiveStageDrawCommand(raw: unknown): LiveStageDrawCommand | 
     return undefined;
   }
   const { pace, cover } = record;
+  const camera = parseLiveStageFollow(record.camera);
+  if (record.camera !== undefined && !camera) return undefined;
   if (pace !== undefined && pace !== "full" && pace !== "compressed" && pace !== "instant") return undefined;
   if (cover !== undefined && typeof cover !== "boolean") return undefined;
   return {
@@ -406,6 +416,7 @@ export function parseLiveStageDrawCommand(raw: unknown): LiveStageDrawCommand | 
     svg: normalizedSvg,
     ...(pace !== undefined && { pace }),
     ...(cover !== undefined && { cover }),
+    ...(camera && { camera }),
     ...(parsedAssets.assets ? { assets: parsedAssets.assets } : {}),
     ...(generation !== undefined ? { generation } : {}),
   };
@@ -474,6 +485,8 @@ export function parseLiveStageSheetApplyCommand(raw: unknown): LiveStageSheetApp
   if (record.method !== "stage.applySheetRegion") return undefined;
   const region = parseSheetRegionV2(record.region);
   if (!region) return undefined;
+  const camera = parseLiveStageFollow(record.camera);
+  if (record.camera !== undefined && !camera) return undefined;
   const generation = record.generation;
   if (generation !== undefined && (typeof generation !== "number" || !Number.isSafeInteger(generation) || generation < 0)) {
     return undefined;
@@ -481,6 +494,7 @@ export function parseLiveStageSheetApplyCommand(raw: unknown): LiveStageSheetApp
   return {
     method: "stage.applySheetRegion",
     region,
+    ...(camera && { camera }),
     ...(generation !== undefined ? { generation } : {}),
   };
 }
@@ -492,6 +506,8 @@ export function parseLiveStageDocApplyCommand(raw: unknown): LiveStageDocApplyCo
   if (record.method !== "stage.applyDocBlock") return undefined;
   const op = parseDocStreamBlock(record.op);
   if (!op) return undefined;
+  const camera = parseLiveStageFollow(record.camera);
+  if (record.camera !== undefined && !camera) return undefined;
   const generation = record.generation;
   if (generation !== undefined && (typeof generation !== "number" || !Number.isSafeInteger(generation) || generation < 0)) {
     return undefined;
@@ -499,6 +515,7 @@ export function parseLiveStageDocApplyCommand(raw: unknown): LiveStageDocApplyCo
   return {
     method: "stage.applyDocBlock",
     op,
+    ...(camera && { camera }),
     ...(generation !== undefined ? { generation } : {}),
   };
 }
@@ -512,6 +529,7 @@ export type HostToEditorCommand =
   | ({ id: string } & LiveStageAckCoverCommand)
   | ({ id: string } & LiveStageSheetApplyCommand)
   | ({ id: string } & LiveStageDocApplyCommand)
+  | { id: string; method: "stage.camera"; sheet?: number; slide?: number }
   | { id: string; method: "exportCopy"; copyToken: string }
   | { id: string; method: "reload"; content: string; nextChangeSetRevision?: number }
   | { id: string; method: "setToolbar"; mode: ToolbarMode }

@@ -17,6 +17,7 @@ import type { EditorClientTool } from "@officedex/contracts/editor-bridge";
 import type { DocumentReviewLocation } from "@officedex/contracts/document-review";
 import type { PreviewImageAsset } from "@officedex/contracts/stream-protocol";
 import type { FileMeta } from "../../shared/uiPort";
+import type { LiveStageCamera } from "./liveStageCamera";
 
 /** A span the user selected inside the document, offered to the agent as a reference. */
 export interface CanvasSelection {
@@ -280,6 +281,7 @@ export interface CanvasLiveSlideFailureMeta {
 
 export interface CanvasLivePresentationStage {
   prewarm?: boolean;
+  camera?: LiveStageCamera;
   taskId: string;
   epoch?: number;
   attemptId?: string;
@@ -301,6 +303,7 @@ export interface CanvasLivePresentationStage {
 
 export interface CanvasLiveWorkbookStage {
   prewarm?: boolean;
+  camera?: LiveStageCamera;
   taskId: string;
   attemptId?: string;
   regions: ReadonlyArray<{
@@ -320,6 +323,7 @@ export interface CanvasLiveWorkbookStage {
 
 export interface CanvasLiveDocumentStage {
   prewarm?: boolean;
+  camera?: LiveStageCamera;
   taskId: string;
   attemptId?: string;
   blocks: ReadonlyArray<{

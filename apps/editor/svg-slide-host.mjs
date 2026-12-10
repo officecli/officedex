@@ -684,7 +684,7 @@ export function installPresentationSvgSlideHost({
  */
 export async function drawLivePresentationSlide(
   presentationApi,
-  { slide: number, svg, assets, pace = "full", cover = true },
+  { slide: number, svg, assets, pace = "full", cover = true, camera },
   {
     host = globalThis[EMBEDDED_SVG_SLIDE_HOST_KEY],
     sleep = abortableSleep,
@@ -789,15 +789,15 @@ export async function drawLivePresentationSlide(
       if (cover && !compiled.ir.background) {
         resetSlideBackground(targetSlide);
       }
-      if (typeof presentation.setSelectedSlides === "function") {
+      if (camera?.follow !== false && typeof presentation.setSelectedSlides === "function") {
         presentation.setSelectedSlides([targetSlide.id]);
       }
       await context.sync();
-      slideSelected = true;
-      onSlideSelected?.(number);
+      slideSelected = camera?.follow !== false;
+      if (slideSelected) onSlideSelected?.(number);
       if (signal?.aborted) throw abortError();
 
-      let attentionSupported = progressive && typeof presentation.focusAttention === "function";
+      let attentionSupported = progressive && slideSelected && typeof presentation.focusAttention === "function";
       const focusRegion = async rect => {
         if (!attentionSupported || !rect) return;
         try {
@@ -900,8 +900,7 @@ export async function drawLivePresentationSlide(
 
   return {
     slide: number,
-    selectedSlide: number,
-    selectedSlideBlank: false,
+    ...(slideSelected && { selectedSlide: number, selectedSlideBlank: false }),
     objects: stats.renderable,
     ...(typeof verifiedShapeCount === "number" ? { nativeShapes: verifiedShapeCount } : {}),
     ...(typeof verifiedImageCount === "number" && verifiedImageCount > 0 ? { nativeImages: verifiedImageCount } : {}),

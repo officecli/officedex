@@ -88,6 +88,8 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
     attemptId?: string;
     stageKey: string;
     prewarmPending?: boolean;
+    camera?: CanvasLivePresentationStage["camera"];
+    resumeCamera?: boolean;
     stage: HTMLElement;
     note: HTMLElement;
     warning: HTMLElement;
@@ -372,7 +374,7 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
     return { kind: "session", message };
   }
 
-  function isLiveStageEnvelope(value: unknown): value is LiveStageCommandEnvelope<LiveStageDrawResult> {
+  function isLiveStageEnvelope<Result = LiveStageDrawResult>(value: unknown): value is LiveStageCommandEnvelope<Result> {
     if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
     return typeof (value as { ok?: unknown }).ok === "boolean";
   }
@@ -487,6 +489,8 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
       updateWarningBanner(liveStage.warning, next.warningText);
       liveStage.onSessionFallback = next.onSessionFallback;
       liveStage.onFirstFrame = next.onFirstFrame;
+      if (liveStage.camera?.mode === "paused" && next.camera?.mode === "following") liveStage.resumeCamera = true;
+      liveStage.camera = next.camera;
       liveStage.onSessionRecovered = next.onSessionRecovered;
       liveStage.onDisplayChange = next.onDisplayChange;
       liveStage.onCoverAckSettled = next.onCoverAckSettled;
@@ -550,6 +554,7 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
       attemptId: next.attemptId,
       stageKey,
       prewarmPending: next.prewarm,
+      camera: next.camera,
       stage,
       note,
       warning,
@@ -860,6 +865,21 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
                 continue;
               }
               const indices = [...state.desired.keys()].sort((a, b) => a - b);
+              if (state.resumeCamera && !indices.length) {
+                state.resumeCamera = false;
+                const latest = Math.max(-1, ...state.drawn.keys());
+                if (latest >= 0) {
+                  const receipt = await editor.command(session.sessionId, {
+                    id: crypto.randomUUID(), method: "stage.camera", slide: latest + 1,
+                  });
+                  if (!signal.aborted && isLiveStageEnvelope<{ positioned: boolean }>(receipt) &&
+                      receipt.ok && receipt.result?.positioned === true) {
+                    state.lastSelectedSlideIndex = latest;
+                    state.lastSelectedSlideBlank = false;
+                    state.onDisplayChange?.({ selectedSlideIndex: latest, blank: false });
+                  }
+                }
+              }
               if (!indices.length) {
                 await new Promise<void>(resolve => {
                   state.wake = resolve;
@@ -971,6 +991,7 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
                 const handleSuccessDrawResult = (result: LiveStageDrawResult | undefined) => {
                   if (isValidCompletedDrawReceipt(result)) {
                     recordPhysicalKitDraw(result);
+                    if (!cameraFollow && state.lastSelectedSlideIndex !== slideIndex) return;
                     if (!syncKitDisplay(result)) {
                       state.lastSelectedSlideIndex = slideIndex;
                       state.lastSelectedSlideBlank = !isKitSlideCurrent(slideIndex);
@@ -1009,6 +1030,7 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
                   [...state.desired].some(([index, queued]) => index !== slideIndex &&
                     state.attempted.get(index) !== queued.fingerprint) ? "compressed" : "full";
                 state.inFlightSlide = { slideIndex, receiptKey, drawId, frameId: item.frameId, needsStaticCover };
+                const cameraFollow = state.camera?.mode !== "paused";
                 state.dirtySlides.add(slideIndex);
                 try {
                   const raw = await editor.command(session.sessionId, {
@@ -1019,6 +1041,7 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
                     svg: item.svg,
                     pace,
                     cover: needsStaticCover,
+                    ...(state.camera && { camera: { follow: cameraFollow } }),
                     ...(item.assets ? { assets: item.assets } : {}),
                   });
                   if (isLiveStageEnvelope(raw)) {
@@ -1211,6 +1234,7 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
               return;
             }
             state.kitRenderedReceiptBySlide.set(inFlight.slideIndex, inFlight.receiptKey);
+            if (state.camera?.mode === "paused" && state.lastSelectedSlideIndex !== inFlight.slideIndex) return;
             state.lastSelectedSlideIndex = inFlight.slideIndex;
             state.lastSelectedSlideBlank = false;
             state.onDisplayChange?.({ selectedSlideIndex: inFlight.slideIndex, blank: false, drawId: event.drawId });
@@ -1364,6 +1388,7 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
     suite: "sheet" | "document";
     stageKey: string;
     prewarmPending?: boolean;
+    camera?: CanvasLiveWorkbookStage["camera"];
     stage: HTMLDivElement;
     note: HTMLDivElement;
     noteText: HTMLSpanElement;
@@ -1590,6 +1615,7 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
     bannerOpts: {
       taskId: string;
       prewarm?: boolean;
+      camera?: CanvasLiveWorkbookStage["camera"];
       statusText: string;
       openingFinalText?: string;
       failureText?: string;
@@ -1648,6 +1674,7 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
       suite,
       stageKey,
       prewarmPending: bannerOpts.prewarm,
+      camera: bannerOpts.camera,
       stage,
       note,
       noteText,
@@ -1708,7 +1735,18 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
               state.onFirstFrame?.();
             };
             const drain = async () => {
+              let cameraPosition: string | undefined;
               while (!stop.signal.aborted && !writeStop.signal.aborted) {
+                const camera = state.camera;
+                const target = camera?.mode === "paused" ? camera.inspectingSheet : camera?.sheet;
+                const nextPosition = `${camera?.mode ?? ""}:${target ?? ""}`;
+                if (nextPosition !== cameraPosition && state.firstFrameWritten && (target !== undefined ||
+                    (kind === "doc" && cameraPosition?.startsWith("paused:") && camera?.mode === "following"))) {
+                  cameraPosition = nextPosition;
+                  await editor.command(session.sessionId, { id: crypto.randomUUID(), method: "stage.camera",
+                    ...(target !== undefined && { sheet: target }) });
+                  if (stop.signal.aborted || writeStop.signal.aborted) break;
+                } else if (state.firstFrameWritten) cameraPosition = nextPosition;
                 if (kind === "sheet") {
                   const next = nextSheetItem(state);
                   if (!next) {
@@ -1721,6 +1759,8 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
                     id: crypto.randomUUID(),
                     method: "stage.applySheetRegion",
                     region: next.item.region,
+                    ...(state.camera && { camera: { follow: state.camera.mode === "following" &&
+                      ("index" in next.item.region ? next.item.region.index === (state.camera.sheet ?? 0) : state.camera.sheet === undefined) } }),
                   });
                   if (stop.signal.aborted || writeStop.signal.aborted) break;
                   if (isLiveStageEnvelope(envelope) && envelope.ok && next.item.region.kind !== "reset") {
@@ -1748,6 +1788,7 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
                     id: crypto.randomUUID(),
                     method: "stage.applyDocBlock",
                     op: next.op,
+                    ...(state.camera && { camera: { follow: state.camera.mode === "following" } }),
                   });
                   if (stop.signal.aborted || writeStop.signal.aborted) break;
                   if (isLiveStageEnvelope(envelope) && envelope.ok && next.op.kind !== "reset") {
@@ -1806,6 +1847,10 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
       officeLiveStage.stageKey = stageKey;
       officeLiveStage.stage.dataset.liveStageTask = stageKey;
       officeLiveStage.onFirstFrame = next.onFirstFrame;
+      if (officeLiveStage.camera !== next.camera) {
+        officeLiveStage.camera = next.camera;
+        officeLiveStage.wake?.();
+      }
       updateOfficeBanner(officeLiveStage, next);
       enqueueSheetRegions(officeLiveStage, next.regions);
       return;
@@ -1827,6 +1872,10 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
       officeLiveStage.stageKey = stageKey;
       officeLiveStage.stage.dataset.liveStageTask = stageKey;
       officeLiveStage.onFirstFrame = next.onFirstFrame;
+      if (officeLiveStage.camera !== next.camera) {
+        officeLiveStage.camera = next.camera;
+        officeLiveStage.wake?.();
+      }
       updateOfficeBanner(officeLiveStage, next);
       enqueueDocBlocks(officeLiveStage, next.blocks);
       return;

@@ -121,3 +121,53 @@ for (const reducedMotion of ["no-preference", "reduce"] as const) {
     } finally { await app.close(); }
   });
 }
+
+test("live-stage workbook does not pull the camera off a manually selected sheet", async ({ userData }) => {
+  const sheets = ["Alpha", "Beta", "Gamma", "Delta"];
+  const rows = sheets.map((sheet, index) => ({ kind: "sheet_region" as const, payload: {
+    kind: "rows", sheet, index, start: 1, rows: [[`${sheet} row`]],
+  } }));
+  const scenario = await createLiveStageScenario(userData, { steps: [
+    { kind: "sheet_region", payload: { kind: "workbook_meta", title: "Camera test", sheetNames: sheets } },
+    ...sheets.map((sheet, index) => ({ kind: "sheet_region" as const, payload: {
+      kind: "header", sheet, index, start: 0, rows: [["Label"]],
+    } })),
+    ...rows,
+    { kind: "checkpoint", payload: { name: "choose-tab" } },
+    { ...rows[1], delayMs: 2100, payload: { ...rows[1].payload, start: 2 } },
+    { ...rows[2], payload: { ...rows[2].payload, start: 2 } },
+    { kind: "checkpoint", payload: { name: "while-paused" } },
+    { kind: "output" }, { kind: "completed" },
+  ] });
+  const app = await launchDesktop(userData, {
+    OFFICEDEX_DEV_OFFICECLI_BINARY: fileURLToPath(new URL("./fixtures/live-stage-officecli.mjs", import.meta.url)),
+  });
+  try {
+    const page = await app.firstWindow();
+    await page.waitForURL("https://workspace.officedex.local/");
+    await page.getByRole("button", { name: "Got it", exact: true }).click({ timeout: 10_000 });
+    const host = requestDesktopHost(page);
+    await host("PUT", "/v1/models", { type: "openai", protocol: "chat", baseUrl: "https://offline-smoke.invalid/v1",
+      model: "fixture", apiKey: "fixture" });
+    await host("PUT", "/v1/models/selection", { id: "custom" });
+    const session = await submitOffice(page, "xlsx", `Create a new Excel workbook ${scenario.promptFlag}`, { explicit: true });
+    const frame = page.getByTestId("shell-live-sheet").locator("iframe").contentFrame();
+    const stats = async () => JSON.parse(await frame.locator("html").getAttribute("data-live-stage-sheet-stats") || "{}");
+    let switchesAfterClick = -1;
+    await scenario.atCheckpoint("choose-tab", async () => {
+      await expect.poll(stats).toMatchObject({ rows: 4, activeSheet: "Alpha" });
+      expect((await stats()).sheetSwitches).toBeLessThanOrEqual(sheets.length - 1);
+      await page.getByRole("button", { name: "Delta", exact: true }).and(page.locator('[data-act="live-sheet-focus"]')).click();
+      await expect(page.locator('[data-act="live-stage-follow"]')).toBeVisible();
+      await expect.poll(stats).toMatchObject({ activeSheet: "Delta" });
+      switchesAfterClick = (await stats()).sheetSwitches;
+    });
+    await scenario.atCheckpoint("while-paused", async () => {
+      await expect.poll(stats).toMatchObject({ rows: 6, activeSheet: "Delta", sheetSwitches: switchesAfterClick });
+      await page.locator('[data-act="live-stage-follow"]').click();
+      await expect(page.locator('[data-act="live-stage-follow"]')).toHaveCount(0);
+      await expect.poll(stats).toMatchObject({ activeSheet: "Beta" });
+    });
+    await generatedFile(page, host, session, "xlsx");
+  } finally { await app.close(); }
+});

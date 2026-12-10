@@ -129,6 +129,17 @@ test("sheet-live-stage applies workbook_meta, rich header with KPI summary, form
   assert.equal(stage.getStats().rows, 2);
 });
 
+test("sheet writes to the target without changing the current sheet or selected cell when camera is paused", async () => {
+  const api = makeFakeSheetApi();
+  const stage = createSheetLiveStage();
+  await stage.applyRegion(api, { kind: "workbook_meta", title: "Plan", sheetNames: ["A", "B"] });
+  await stage.applyRegion(api, { kind: "rows", sheet: "B", index: 1, start: 1, rows: [["New row"]] },
+    { follow: false });
+  assert.equal(api.workbook.getActiveWorksheet().name, "A");
+  assert.equal(api.sheets[1].activeCell, null);
+  assert.equal(api.sheets[1].writes.at(-1).matrix[0][0].value, "New row");
+});
+
 test("word-live-stage renders rich blocks natively via Word.run, stays idempotent, and prevents XSS", async () => {
   const paragraphs = [];
   const tableCalls = [];

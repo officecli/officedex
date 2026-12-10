@@ -708,6 +708,7 @@ export const en: Record<string, string> = {
   "shell.canvas.live.failed": "Generation failed — partial content is preserved below",
   "shell.canvas.live.retry": "Retry",
   "shell.liveStage.draftBadge": "Draft",
+  "shell.liveStage.resumeFollow": "Return to live position",
   "shell.canvas.live.close": "Close",
   "shell.canvas.gen.research": "Researching sources",
   "shell.canvas.gen.outline": "Drafting the outline",

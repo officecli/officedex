@@ -3,6 +3,7 @@ import { useT } from "@officedex/ui-shared/i18n";
 import type { DocBlockPayload } from "@officedex/contracts/stream-protocol";
 import { PresentationStage } from "../../../canvas/PresentationStage";
 import type { DraftModel } from "./draftModel";
+import type { LiveStageCamera } from "../liveStageCamera";
 import "./draftStage.css";
 
 const railItemHeight = 84;
@@ -56,18 +57,21 @@ function Grid({ columns, rows }: { columns: readonly string[]; rows: readonly (r
   </table>;
 }
 
-function SheetDraft({ model }: { model: Extract<DraftModel, { suite: "sheet" }> }) {
-  const [selected, setSelected] = useState<string>();
-  const sheet = model.sheets.find(item => item.name === selected) ?? model.sheets[model.activeSheet];
+function SheetDraft({ model, camera, onInspectSheet }: {
+  model: Extract<DraftModel, { suite: "sheet" }>;
+  camera: LiveStageCamera;
+  onInspectSheet: (sheet: number) => void;
+}) {
+  const sheet = model.sheets[camera.inspectingSheet ?? camera.sheet ?? model.activeSheet];
   return <>
     <div className="dx-draft-sheet-area">
       {model.title && <h2>{model.title}</h2>}
       {sheet && <Grid columns={sheet.columns} rows={sheet.rows} />}
     </div>
     <div className="dx-draft-tabs">
-      {model.sheets.map(item => (
+      {model.sheets.map((item, index) => (
         <button key={item.name} type="button" className="dx-btn dx-draft-tab" data-act="draft-sheet" data-state={item.state}
-          aria-pressed={item.name === sheet?.name} onClick={() => setSelected(item.name)}>
+          aria-pressed={item.name === sheet?.name} onClick={() => onInspectSheet(index)}>
           {item.state !== "planned" && <span aria-hidden="true">{item.state === "done" ? "\u2713" : "\u2022"}</span>}
           {item.name}
         </button>
@@ -88,10 +92,13 @@ function DocumentBlock({ block }: { block: DocBlockPayload }) {
   return <List>{block.items.map((item, index) => <li key={index}>{item}</li>)}</List>;
 }
 
-export function DraftStage({ model, concealed }: { model: DraftModel; concealed: boolean }) {
+export function DraftStage({ model, concealed, camera, onInspectSheet }: {
+  model: DraftModel; concealed: boolean; camera: LiveStageCamera; onInspectSheet: (sheet: number) => void;
+}) {
   return <section className="dx-live-draft" data-ui-scope="officedex" data-live-stage-draft={model.suite}
     data-draft-concealed={concealed ? "true" : undefined} aria-hidden={concealed || undefined} inert={concealed}>
-    {model.suite === "slides" ? <SlideDraft model={model} /> : model.suite === "sheet" ? <SheetDraft model={model} /> :
+    {model.suite === "slides" ? <SlideDraft model={model} /> :
+      model.suite === "sheet" ? <SheetDraft model={model} camera={camera} onInspectSheet={onInspectSheet} /> :
       <div className="dx-draft-doc-area">
         <article className="dx-draft-doc">
           {model.title && <h1>{model.title}</h1>}

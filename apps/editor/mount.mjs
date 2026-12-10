@@ -859,6 +859,20 @@ globalThis.window?.addEventListener("message", async function connect(e) {
   const liveStageSlideStats = Object.create(null);
   const sheetLiveStage = createSheetLiveStage();
   const wordLiveStage = createWordLiveStage();
+  let liveStageScrollFrame;
+  function scrollLiveDocument() {
+    if (liveStageScrollFrame !== undefined) return;
+    liveStageScrollFrame = requestAnimationFrame(() => {
+      liveStageScrollFrame = undefined;
+      const root = document.getElementById("canvas");
+      if (!root) return;
+      const viewport = [root, ...root.querySelectorAll("div")].filter(node =>
+        node.clientHeight > 100 && node.scrollHeight > node.clientHeight &&
+        /^(auto|scroll)$/.test(getComputedStyle(node).overflowY))
+        .sort((a, b) => b.clientHeight * b.clientWidth - a.clientHeight * a.clientWidth)[0];
+      viewport?.scrollTo({ top: viewport.scrollHeight, behavior: "instant" });
+    });
+  }
   function stopLiveStageAttentionKeepAlive() {
     if (liveStageAttentionKeepAliveTimer !== undefined) {
       clearTimeout(liveStageAttentionKeepAliveTimer);
@@ -944,7 +958,7 @@ globalThis.window?.addEventListener("message", async function connect(e) {
       if (typeof data.generation === "number" && data.generation < liveStageGeneration) {
         return { ok: true, canceled: true };
       }
-      return sheetLiveStage.applyRegion(activeEditor.api.sheet, data.region);
+      return sheetLiveStage.applyRegion(activeEditor.api.sheet, data.region, data.camera);
     }
     if (data.method === "stage.applyDocBlock") {
       if (!liveStage || mode !== "edit" || activeEditor.suite !== "document") {
@@ -955,7 +969,28 @@ globalThis.window?.addEventListener("message", async function connect(e) {
       if (typeof data.generation === "number" && data.generation < liveStageGeneration) {
         return { ok: true, canceled: true };
       }
-      return wordLiveStage.applyBlock(activeEditor.api.writer, data.op);
+      return wordLiveStage.applyBlock(activeEditor.api.writer, data.op, {
+        follow: data.camera?.follow ?? true, scroll: scrollLiveDocument,
+      });
+    }
+    if (data.method === "stage.camera") {
+      if (!liveStage || mode !== "edit") throw new Error("No live stage session");
+      if (activeEditor.suite === "sheet") return sheetLiveStage.focusSheet(activeEditor.api.sheet, data.sheet);
+      if (activeEditor.suite === "document") { scrollLiveDocument(); return true; }
+      if (activeEditor.suite === "presentation") {
+        if (!liveStageSlideStats[String(data.slide)]) return false;
+        await activeEditor.api.presentation.getJsApi().PowerPoint.run(async context => {
+          const target = context.presentation.slides.getItemAt(data.slide - 1);
+          target.load("id");
+          await context.sync();
+          context.presentation.setSelectedSlides([target.id]);
+          await context.sync();
+        });
+        liveStageSelectedSlide = data.slide;
+        liveStageSelectedSlideBlank = false;
+        return true;
+      }
+      return false;
     }
     if (data.method === "stage.clearSlide") {
       if (!liveStage || mode !== "edit" || activeEditor.suite !== "presentation") {
@@ -1093,8 +1128,8 @@ globalThis.window?.addEventListener("message", async function connect(e) {
       liveStageDrawPromise = drawRun;
       try {
         const drawn = await drawRun;
-        if (typeof drawn?.slide === "number") {
-          liveStageSelectedSlide = drawn.slide;
+        if (typeof drawn?.selectedSlide === "number") {
+          liveStageSelectedSlide = drawn.selectedSlide;
           liveStageSelectedSlideBlank = false;
         }
         if (typeof drawn?.nativeShapes === "number") {

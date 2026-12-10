@@ -137,7 +137,7 @@ export function createWordLiveStage() {
     }
   }
 
-  async function applyBlock(writerApi, op) {
+  async function applyBlock(writerApi, op, camera) {
     const word = writerApi?.Word;
     if (!word?.run) throw new Error("Kit Writer Word JS-API is unavailable");
 
@@ -183,10 +183,10 @@ export function createWordLiveStage() {
             });
             lastNode ??= titleP;
           }
-          lastNode?.getRange?.("End")?.select?.("End");
           await context.sync();
         });
         metaApplied = true;
+        if (camera?.follow) camera.scroll?.();
       }
       publishStats();
       return { ok: true, kind: "meta", ...getStats() };
@@ -284,9 +284,9 @@ export function createWordLiveStage() {
             break;
           }
         }
-        lastNode?.getRange?.("End")?.select?.("End");
         await context.sync();
       });
+      if (camera?.follow) camera.scroll?.();
 
       appliedBlocks.set(op.blockId, fingerprint);
       if (isNew) {

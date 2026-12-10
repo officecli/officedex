@@ -679,6 +679,7 @@
   "shell.canvas.live.failed": "Generierung fehlgeschlagen - Teilinhalte bleiben unten erhalten",
   "shell.canvas.live.retry": "Wiederholen",
   "shell.liveStage.draftBadge": "Entwurf",
+  "shell.liveStage.resumeFollow": "Zur Live-Position",
   "shell.canvas.live.close": "Schließen",
   "shell.canvas.gen.research": "Forschungsquellen",
   "shell.canvas.gen.outline": "Erstellung des Entwurfs",
