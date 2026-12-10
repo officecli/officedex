@@ -182,8 +182,9 @@ test("word-live-stage renders rich blocks natively via Word.run, stays idempoten
     themePreset: "executive",
   });
   assert.equal(paragraphs.length, 2);
-  assert.equal(paragraphs[1].text, "Launch Plan");
-  assert.equal(paragraphs[1].font.bold, true);
+  assert.equal(paragraphs[0].text, "Launch Plan");
+  assert.equal(paragraphs[0].font.bold, true);
+  assert.equal(paragraphs[1].text, "Q4 Rollout");
 
   await stage.applyBlock(writerApi, {
     kind: "block",

@@ -328,6 +328,7 @@ export interface CanvasLiveDocumentStage {
   attemptId?: string;
   blocks: ReadonlyArray<{
     sequence: number;
+    key?: string;
     op: import("@officedex/contracts/stream-protocol").DocStreamBlock;
   }>;
   statusText: string;

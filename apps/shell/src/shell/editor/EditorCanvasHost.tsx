@@ -53,7 +53,7 @@ export interface EditorCanvasHostProps {
   hostDocumentStage?: {
     taskId: string;
     attemptId?: string;
-    blocks: ReadonlyArray<{ sequence: number; op: DocStreamBlock }>;
+    blocks: ReadonlyArray<{ sequence: number; key?: string; op: DocStreamBlock }>;
     statusText: string;
     failureText?: string;
     onRetry?: () => void;

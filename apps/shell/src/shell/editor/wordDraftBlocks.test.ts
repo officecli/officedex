@@ -2,6 +2,14 @@ import { describe, expect, it } from "vitest";
 import { wordDraftToDocBlocks } from "./wordDraftBlocks";
 
 describe("wordDraftToDocBlocks", () => {
+  it("keeps content keys stable when the title arrives or another paragraph changes", () => {
+    const p = { id: "p1", section: "", text: "One", revision: 1, edited: false };
+    const [before] = wordDraftToDocBlocks({ paragraphs: [p] });
+    const [title, unchanged] = wordDraftToDocBlocks({ title: "Late", paragraphs: [p] });
+    expect(unchanged.key).toBe(before.key);
+    expect(wordDraftToDocBlocks({ title: "New", paragraphs: [p] })[0].key).toBe(title.key);
+    expect(wordDraftToDocBlocks({ paragraphs: [{ ...p, text: "Changed" }] })[0].key).not.toBe(before.key);
+  });
   it("converts WordDraft title, section headings, and paragraphs into ordered DocStreamBlock frames", () => {
     const frames = wordDraftToDocBlocks({
       title: "Launch Review",

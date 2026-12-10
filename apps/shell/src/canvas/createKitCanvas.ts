@@ -1413,6 +1413,7 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
     activeSheetBucket?: number;
     // Document-specific ordered queue.
     docQueue: Array<{ sequence: number; op: DocStreamBlock }>;
+    docFingerprints: Map<string, string>;
   }
 
   let officeLiveStage: OfficeLiveStageState | undefined;
@@ -1596,12 +1597,24 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
 
   function enqueueDocBlocks(
     state: OfficeLiveStageState,
-    blocks: ReadonlyArray<{ sequence: number; op: DocStreamBlock }>,
+    blocks: ReadonlyArray<{ sequence: number; key?: string; op: DocStreamBlock }>,
   ) {
     let added = false;
     for (const entry of blocks) {
-      if (entry.sequence <= state.enqueuedSeq) continue;
-      state.enqueuedSeq = entry.sequence;
+      if (entry.key === undefined && entry.sequence <= state.enqueuedSeq) continue;
+      if (entry.key === undefined) state.enqueuedSeq = entry.sequence;
+      if (entry.op.kind === "reset") {
+        state.docFingerprints.clear();
+        state.docQueue.length = 0;
+      } else {
+        const id = entry.op.kind === "meta" ? "meta" : `block:${entry.op.blockId}`;
+        const fingerprint = JSON.stringify(entry.op);
+        if (state.docFingerprints.get(id) === fingerprint) continue;
+        state.docFingerprints.set(id, fingerprint);
+        const pending = state.docQueue.findIndex(({ op }) => op.kind === "meta" ? id === "meta" :
+          op.kind === "block" && id === `block:${op.blockId}`);
+        if (pending !== -1) state.docQueue.splice(pending, 1);
+      }
       state.docQueue.push(entry);
       added = true;
     }
@@ -1688,6 +1701,7 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
       sheetPriority: [],
       sheetBuckets: new Map(),
       docQueue: [],
+      docFingerprints: new Map(),
     };
     updateOfficeBanner(state, bannerOpts);
     seed(state);

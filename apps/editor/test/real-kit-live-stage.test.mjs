@@ -32,3 +32,29 @@ test("real Kit Sheet applies live-stage content that can be read back", { timeou
     await sheet.close();
   });
 });
+
+test("real Kit Writer replaces blocks in order and anchors a late title", { timeout: 60_000 }, async t => {
+  await runIfAvailable(t, async open => {
+    const doc = await open("docx");
+    const paragraph = (blockId, index, text) => ({ kind: "block", blockId, index, block: { type: "paragraph", text } });
+    await doc.apply(paragraph("third", 20, "Third anchored paragraph"));
+    await doc.apply(paragraph("editable", 10, "First version to replace"));
+    await doc.apply(paragraph("first", 0, "First anchored paragraph"));
+    await doc.apply(paragraph("editable", 10, "Second version to replace"));
+    await doc.apply(paragraph("editable", 10, "Final edited paragraph"));
+    await doc.apply({ kind: "meta", title: "Late title" });
+    await doc.apply({ kind: "meta", title: "Updated late title", subtitle: "Subtitle" });
+    const text = await doc.read();
+    assert.doesNotMatch(text, /version to replace|Late title/);
+    assert.equal(text.match(/Final edited paragraph/g)?.length, 1);
+    assert.match(text, /Updated late title\s+Subtitle\s+First anchored paragraph\s+Final edited paragraph\s+Third anchored paragraph/);
+    const table = (title, row) => ({ kind: "block", blockId: "table", index: 15,
+      block: { type: "table", title, columns: ["Name", "Value"], rows: [[row, "12"]] } });
+    await doc.apply(table("First table caption", "Obsolete table row"));
+    await doc.apply(table("Current table caption", "Updated table row"));
+    const withTable = await doc.read();
+    assert.doesNotMatch(withTable, /First table caption|Obsolete table row/);
+    assert.match(withTable, /Final edited paragraph[\s\S]*Current table caption[\s\S]*Updated table row[\s\S]*Third anchored paragraph/);
+    await doc.close();
+  });
+});
