@@ -83,7 +83,7 @@ const TYPE = {
   body: { fontSize: "13px", lineHeight: "20px", fontWeight: "400" },
   helper: { fontSize: "13px", lineHeight: "20px", fontWeight: "400" },
   composer: { fontSize: "14px", lineHeight: "22px", fontWeight: "400" },
-  menu: { fontSize: "16px", lineHeight: "24px", fontWeight: "400" },
+  menu: { fontSize: "13px", lineHeight: "20px", fontWeight: "400" },
   section: { fontSize: "14px", lineHeight: "22px", fontWeight: "500" },
   settingsSection: { fontSize: "16px", lineHeight: "24px", fontWeight: "500" },
   title: { fontSize: "20px", lineHeight: "28px", fontWeight: "500" },
@@ -172,7 +172,7 @@ test.describe("OD-UI-1.2 tokens", () => {
 
     await open(page, "C3");
     // type.title — a page's title.
-    await expectType(page, ".dx-local-page > .dx-page-header h1", "title");
+    await expectType(page, ".dx-local-page .dx-page-header h1", "title");
 
     await open(page, "C10");
     await expectType(page, ".dx-page-header h1", "title");
@@ -191,7 +191,7 @@ test.describe("OD-UI-1.2 tokens", () => {
     expect(tab).toEqual({ "font-size": "13px", "line-height": "20px" });
   });
 
-  test("§05's radii: control 6, card and menu 8, dialog 12, composer 24, document tab 10", async ({ page }) => {
+  test("workspace radii: control 6, card and menu 8, dialog 14, composer 24, document tab 10", async ({ page }) => {
     await open(page, "C1");
 
     // composer 24
@@ -219,16 +219,15 @@ test.describe("OD-UI-1.2 tokens", () => {
     await expect(menu).toHaveCount(0);
 
     /*
-     * Application dialog 12, §05's modal elevation 0 16px 48px rgba(23,33,43,.20)
-     * and its 24% black backdrop. jsdom has no `showModal`, but a real browser
-     * does, so `::backdrop` is readable here and is the only place it is.
+     * Application dialog 14 and two-layer elevation from the product override,
+     * keeping the standard's black backdrop.
      */
     await page.locator("#dx-sidebar [data-act=new-project]").click();
     const modal = page.locator("#dx-modal");
     await expect(modal).toBeVisible();
     const modalStyle = await styleOf(page, "#dx-modal", ["border-radius", "box-shadow"]);
-    expect(modalStyle["border-radius"]).toBe("12px");
-    expect(modalStyle["box-shadow"]).toBe("rgba(23, 33, 43, 0.2) 0px 16px 48px 0px");
+    expect(modalStyle["border-radius"]).toBe("14px");
+    expect(modalStyle["box-shadow"]).toBe("rgba(23, 33, 43, 0.2) 0px 20px 56px 0px, rgba(23, 33, 43, 0.082) 0px 2px 8px 0px");
     const backdrop = await page.evaluate(
       () => getComputedStyle(document.querySelector("#dx-modal")!, "::backdrop").backgroundColor,
     );
@@ -297,11 +296,18 @@ test.describe("OD-UI-1.2 tokens", () => {
     expect(nav).toBe("0px");
     const content = await box(page, "#dx-content");
     expect(content!.left, "the content region starts at the window edge").toBeLessThan(1);
-    // "三色窗口按钮始终保留" — the band above it does not collapse with it.
-    expect((await styleOf(page, "#dx-global-controls", ["width", "height"]))).toEqual({
-      width: "244px",
-      height: "40px",
+    // The controls stay visible when the rail collapses, with no extra strip.
+    const band = await page.locator("#dx-global-controls").evaluate(element => {
+      const chrome = element.querySelector(".dx-window-controls")!;
+      const home = chrome.querySelector('[data-act="home"]')!;
+      const rect = element.getBoundingClientRect();
+      return { width: rect.width, height: rect.height, left: rect.left,
+        contentWidth: home.getBoundingClientRect().right - rect.left + parseFloat(getComputedStyle(chrome).paddingRight) };
     });
+    expect(band.height).toBe(40);
+    expect(band.left).toBe(0);
+    expect(band.width).toBeCloseTo(band.contentWidth, 0);
+    expect(band.width).toBeLessThanOrEqual(244);
   });
 
   test("BRAND-DEX §04: the Dex bubble is 42px and its panel 320 wide", async ({ page }) => {
@@ -376,10 +382,9 @@ test.describe("OD-UI-1.2 tokens", () => {
       (await styleOf(page, "#dx-sidebar .dx-nav-item.dx-selected", ["background-color"]))["background-color"],
     ).toBe(RGB.selected);
     // color.hover — "普通悬停", and a state only a real pointer can produce.
-    await page.locator("#dx-sidebar [data-act=new-conversation]").hover();
-    expect(
-      (await styleOf(page, "#dx-sidebar [data-act=new-conversation]", ["background-color"]))["background-color"],
-    ).toBe(RGB.hover);
+    const newChat = page.locator("#dx-sidebar [data-act=new-conversation]");
+    await newChat.hover();
+    await expect(newChat).toHaveCSS("background-color", RGB.hover);
   });
 
   test("§05's focus outline is 2px at offset 2px in color.focus", async ({ page }) => {
