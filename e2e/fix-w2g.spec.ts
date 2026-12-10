@@ -171,29 +171,34 @@ test.describe("W2-G one settings store", () => {
   /* ------------------------------------------------------------- S7-003 */
 
   test("S7-003 Reduced motion reaches the shell in the same mount", async ({ page }) => {
-    // The carousel this used to be measured on is gone. What replaced it is a
-    // rule on the root — `#shell.dx-reduced [data-ui-scope=officedex] *` — which
-    // makes `#shell` itself the consumer, and `#shell` is the one node that can
-    // never be remounted while the application is running. So the stamp is worth
-    // more here than it was on the carousel, not less.
+    // Exercise the root preference without remounting the shell. The current
+    // rule collapses decorative timing to 1ms but retains a slow activity cue.
     await open(page, "C10");
     await stamp(page, "#shell", "shell");
 
-    /** Every scoped element on screen that is still declaring motion. */
-    const animating = () =>
-      page.evaluate(() =>
-        [...document.querySelectorAll<HTMLElement>('#dx-workspace [data-ui-scope="officedex"], #dx-workspace [data-ui-scope="officedex"] *')]
-          .filter((node) => {
-            const style = getComputedStyle(node);
-            const transitions = style.transitionDuration.split(",").some((value) => parseFloat(value) > 0);
-            const animations = style.animationName !== "none" && parseFloat(style.animationDuration) > 0;
-            return transitions || animations;
-          })
-          .map((node) => node.className || node.tagName.toLowerCase())
-          .slice(0, 12),
-      );
+    const motion = () =>
+      page.evaluate(() => {
+        const active = (value: string) => value.trim() !== "none";
+        const nontrivial = (values: string) => values.split(",").some(value =>
+          parseFloat(value) > (value.trim().endsWith("ms") ? 1 : 0.001));
+        return [...document.querySelectorAll<HTMLElement>('#dx-workspace [data-ui-scope="officedex"], #dx-workspace [data-ui-scope="officedex"] *')]
+          .flatMap(node => [undefined, "::before", "::after"].flatMap(pseudo => {
+            const style = getComputedStyle(node, pseudo);
+            if (pseudo && ["none", "normal"].includes(style.content)) return [];
+            const transition = nontrivial(style.transitionDuration);
+            const animation = style.animationName.split(",").some(active) && nontrivial(style.animationDuration);
+            if (!animation && !transition) return [];
+            return [{
+              name: `${node.getAttribute("class") || node.tagName.toLowerCase()}${pseudo ?? ""}`,
+              transition,
+              activity: !pseudo && node.classList.contains("dx-spinner"),
+              duration: style.animationDuration,
+              iterations: style.animationIterationCount,
+            }];
+          }));
+      });
 
-    const before = await animating();
+    const before = await motion();
     // eslint-disable-next-line no-console
     console.log(`W2G motion before ${JSON.stringify(before)}`);
     expect(
@@ -209,15 +214,21 @@ test.describe("W2-G one settings store", () => {
     await expectSameNode(page, "#shell", "shell");
     await expect(page.locator("#shell")).toHaveClass(/dx-reduced/);
 
-    const after = await animating();
+    const after = await motion();
     // eslint-disable-next-line no-console
     console.log(`W2G motion after ${JSON.stringify(after)}`);
-    expect(after, "Reduced motion is on and these are still declaring motion").toEqual([]);
+    expect(after.filter(item => !item.activity || item.transition),
+      "Reduced motion still permits a decorative animation or transition").toEqual([]);
+    expect(after.length, "Reduced motion removed the activity indicator").toBeGreaterThan(0);
+    for (const indicator of after) {
+      expect(indicator.duration).toBe("2.4s");
+      expect(indicator.iterations).toBe("infinite");
+    }
 
     // And it is a preference, not a one-way door.
     await page.getByRole("switch", { name: "Reduce motion", exact: true }).click();
     await expect(page.locator("#shell")).not.toHaveClass(/dx-reduced/);
-    expect((await animating()).length).toBeGreaterThan(0);
+    expect((await motion()).filter(item => !item.activity).length).toBeGreaterThan(0);
     await expectSameNode(page, "#shell", "shell");
   });
 
