@@ -697,6 +697,13 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
           state.openRequestId = undefined;
           state.activeSessionId = session.sessionId;
           if (state.recovering) await assertScratchSnapshot(session.sessionId, "presentation");
+          const revealFirstNativeFrame = () => {
+            if (state.firstFrameWritten || state.recovering) return;
+            state.firstFrameWritten = true;
+            trace.mark(next.taskId, "first_native_frame");
+            revealPrewarm(state.stage);
+            state.onFirstFrame?.();
+          };
           const drawLoop = async () => {
             const retriedDraws = new Map<number, string>();
             const isKitSlideCurrent = (targetIndex: number) => {
@@ -1092,7 +1099,7 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
                   state.kitDrawnSlides.has(slideIndex) || state.dirtySlides.has(slideIndex) ||
                   state.lastSelectedSlideBlank === true;
                 const pace = isMotionReduced(stage) ? "instant" :
-                  [...state.desired].some(([index, queued]) => index !== slideIndex &&
+                  !state.firstFrameWritten || [...state.desired].some(([index, queued]) => index !== slideIndex &&
                     state.attempted.get(index) !== queued.fingerprint) ? "compressed" : "full";
                 state.inFlightSlide = { slideIndex, receiptKey, drawId, frameId: item.frameId, needsStaticCover };
                 const cameraFollow = state.camera?.mode !== "paused";
@@ -1225,12 +1232,7 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
 
                 state.drawn.set(slideIndex, fingerprint);
                 stage.dataset.drawnSlides = String(state.drawn.size);
-                trace.mark(next.taskId, "first_native_frame");
-                if (!state.firstFrameWritten && !state.recovering) {
-                  state.firstFrameWritten = true;
-                  revealPrewarm(state.stage);
-                  state.onFirstFrame?.();
-                }
+                revealFirstNativeFrame();
                 if (drawResult.partial && drawResult.missingAssets?.length) {
                   state.onSlideWarning?.(slideIndex, drawResult.missingAssets, item.revision);
                 } else {
@@ -1320,6 +1322,7 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
             state.lastSelectedSlideIndex = inFlight.slideIndex;
             state.lastSelectedSlideBlank = false;
             state.onDisplayChange?.({ selectedSlideIndex: inFlight.slideIndex, blank: false, drawId: event.drawId });
+            revealFirstNativeFrame();
           });
           let finish!: () => void;
           const stopped = new Promise<void>(resolve => { finish = resolve; });

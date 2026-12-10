@@ -111,7 +111,7 @@
 }
 .shell-live-deck[data-live-stage-handoff] {
   z-index: 2;
-  background: var(--shell-sunken);
+  background: var(--dx-canvas);
   transition: opacity 200ms ease;
 }
 .shell-live-deck[data-live-stage-handoff="leaving"],
