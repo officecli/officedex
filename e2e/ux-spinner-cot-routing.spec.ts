@@ -150,7 +150,12 @@ test.describe("spinner reduced-motion, Responses CoT UX, and natural-language do
       await composer.fill("2 总结一下俄乌战争最新进展的 word 文档，2页左右。");
       await composer.press("Enter");
 
-      await expect(page.locator('.shell-gen[data-stage-kind="doc"], .shell-live-deck[data-stage-kind="doc"]')).toBeVisible({ timeout: 20_000 });
+      const skeleton = page.getByTestId("shell-generating-stage");
+      await expect(skeleton).toBeVisible({ timeout: 20_000 });
+      await expect(skeleton).toHaveAttribute("data-stage-kind", "doc");
+      const prewarm = page.getByTestId("shell-live-doc");
+      await expect(prewarm).toHaveAttribute("aria-hidden", "true");
+      await expect(prewarm).toHaveAttribute("inert", "");
 
       // While split chat pane is narrow beside the live generating stage, verify:
       // 1) Every visible spinner, icon, and avatar stays 1:1 (no oval distortion).
