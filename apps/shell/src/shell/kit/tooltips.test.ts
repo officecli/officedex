@@ -13,7 +13,7 @@
 import { fireEvent } from "@testing-library/dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { mountTooltips } from "./tooltips";
+import { mountTooltips, shortcutKeycap } from "./tooltips";
 
 let host: HTMLElement;
 let dispose: () => void;
@@ -100,6 +100,22 @@ describe("the pointer", () => {
 });
 
 describe("the keyboard", () => {
+  it("uses the platform's bound chord and omits a keycap for a disabled control", () => {
+    expect(shortcutKeycap("Meta+K Control+K", true)).toBe("⌘K");
+    expect(shortcutKeycap("Meta+K Control+K", false)).toBe("Ctrl+K");
+    const { withTip } = controls();
+    withTip.setAttribute("aria-keyshortcuts", "Enter");
+    fireEvent.focusIn(withTip);
+    expect(tip()?.querySelector("kbd")?.textContent).toBe("Enter");
+    fireEvent.focusOut(withTip);
+    withTip.disabled = true;
+    hovering(withTip);
+    vi.useFakeTimers();
+    fireEvent.pointerOver(withTip);
+    vi.advanceTimersByTime(500);
+    expect(tip()?.textContent).toBe(TIP);
+    expect(tip()?.querySelector("kbd")).toBeNull();
+  });
   it("names a control the moment it takes focus", () => {
     const { withTip } = controls();
     fireEvent.focusIn(withTip);

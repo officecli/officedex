@@ -1,3 +1,4 @@
+import { chooseWorkspaceValue } from "./support/workspace-choice";
 import { expect, test } from "@playwright/test";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
@@ -62,7 +63,7 @@ test("configured Stdio and HTTP tools require separate desktop approvals", async
     await servers.getByRole("button", { name: "Add server" }).click();
     const dialog = page.getByRole("dialog", { name: "Add server" });
     await dialog.getByRole("textbox", { name: "Name", exact: true }).fill("HTTP");
-    await dialog.getByRole("combobox", { name: "Transport" }).selectOption("http");
+    await chooseWorkspaceValue(dialog.getByRole("combobox", { name: "Transport" }), "http");
     await dialog.getByRole("textbox", { name: "Server URL" }).fill(endpoint + "/mcp");
     await dialog.getByRole("button", { name: "Save" }).click();
     const enabled = servers.getByRole("switch", { name: "HTTP: Enabled" });

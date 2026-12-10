@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { CircleAlert, Copy, ExternalLink, Loader2, LogOut, UserRound } from "lucide-react";
 
 import type { Account, VerificationEvent } from "@officedex/contracts/services";
@@ -63,6 +63,18 @@ export function AccountPage({
 }) {
   const { account: api } = usePort();
   const t = useT();
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current!;
+    const opener = document.activeElement;
+    if (typeof dialog.showModal === "function") dialog.showModal();
+    else dialog.setAttribute("open", "");
+    dialog.focus();
+    return () => {
+      dialog.close?.();
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
+    };
+  }, []);
   const [phase, setPhase] = useState<AccountPhase>("loading");
   const [whoami, setWhoami] = useState<Account | null>(null);
   const [loginUrl, setLoginUrl] = useState<string | null>(null);
@@ -230,7 +242,26 @@ export function AccountPage({
   const identifier = whoami?.email ?? whoami?.userId ?? null;
 
   return (
-    <div className="shell-account" role="dialog" aria-modal="true" aria-label={t("shell.account.openHint")}>
+    <dialog ref={dialogRef} className="shell-account" tabIndex={-1} aria-modal="true" aria-label={t("shell.account.openHint")}
+      onCancel={event => { event.preventDefault(); onClose(); }}
+      onKeyDown={event => {
+        if (event.key === "Escape") {
+          event.preventDefault();
+          event.stopPropagation();
+          onClose();
+        } else if (event.key === "Tab") {
+          const buttons = event.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)");
+          const first = buttons[0];
+          const last = buttons[buttons.length - 1];
+          if (event.shiftKey && (event.target === first || event.target === event.currentTarget)) {
+            event.preventDefault();
+            last?.focus();
+          } else if (!event.shiftKey && event.target === last) {
+            event.preventDefault();
+            first?.focus();
+          }
+        }
+      }}>
       <div className="shell-account-card">
         <span className="shell-account-mark" aria-hidden="true">
           <UserRound size={20} strokeWidth={1.6} />
@@ -328,6 +359,6 @@ export function AccountPage({
         </button>
         <span className="shell-account-copyright">{t("login.copyright")}</span>
       </div>
-    </div>
+    </dialog>
   );
 }

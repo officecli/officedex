@@ -67,6 +67,7 @@ import { NO_CANVAS_INSETS, publishEditorChrome, type EditorChrome } from "../she
 export const STAGE_CHROME: EditorChrome = {
   insets: NO_CANVAS_INSETS,
   ownsStatusBar: false,
+  frameStageEdge: true,
 };
 
 /** The workbook's footer: sheet tabs, status bar and zoom, in one strip. */

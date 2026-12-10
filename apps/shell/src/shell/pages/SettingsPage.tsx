@@ -45,6 +45,7 @@ import { McpSettings } from "./settings/McpSettings";
 import { OfficeCliUpdates } from "./settings/OfficeCliUpdates";
 
 const LICENSE_URL = "https://github.com/officecli/officedex/blob/main/LICENSE";
+const SUPPORT_EMAIL_URL = "mailto:support@officedex.ai";
 
 /**
  * Settings — OD-UI-1.2 §12.
@@ -249,7 +250,7 @@ function General({ settings, save }: { settings: UserSettings; save: (patch: Par
           aria-label={t("dx.settings.appearance")}
           data-pref="theme"
           value={state.theme}
-          onChange={(event) => dispatch({ type: "set-theme", theme: event.target.value === "dark" ? "dark" : "light" })}
+          onValueChange={value => dispatch({ type: "set-theme", theme: value === "dark" ? "dark" : "light" })}
         >
           <option value="light">{t("dx.settings.theme.light")}</option>
           <option value="dark">{t("dx.settings.theme.dark")}</option>
@@ -260,7 +261,7 @@ function General({ settings, save }: { settings: UserSettings; save: (patch: Par
           aria-label={t("dx.settings.language")}
           data-pref="language"
           value={locale}
-          onChange={({ target }) => { if (isLocale(target.value)) setLocale(target.value); }}
+          onValueChange={value => { if (isLocale(value)) setLocale(value); }}
         >
           {Object.entries(localeNames).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
         </Select>
@@ -285,7 +286,7 @@ function General({ settings, save }: { settings: UserSettings; save: (patch: Par
         <Select
           aria-label={t("shell.cx.runningDefault")}
           value={composer.value.runningInputDefault ?? "steer"}
-          onChange={(event) => void composer.patch({ runningInputDefault: event.target.value === "queue" ? "queue" : "steer" })}
+          onValueChange={value => void composer.patch({ runningInputDefault: value === "queue" ? "queue" : "steer" })}
         >
           <option value="steer">{t("shell.cx.steer")}</option>
           <option value="queue">{t("shell.cx.queue")}</option>
@@ -296,7 +297,7 @@ function General({ settings, save }: { settings: UserSettings; save: (patch: Par
           aria-label={t("dx.settings.defaultType")}
           data-pref="defaultType"
           value={defaults.documentType}
-          onChange={(event) => setDefaults({ documentType: event.target.value as DocumentType })}
+          onValueChange={value => setDefaults({ documentType: value as DocumentType })}
         >
           {types.map((type) => (
             <option key={type} value={type}>
@@ -634,7 +635,10 @@ function Notifications() {
       await system.notify({ title: t("notification.title"), body: t("settings.notifications.testBody") });
       notice(t("settings.notifications.testSuccess"));
     } catch (reason) {
-      notice(t("settings.notifications.testError", { error: errorMessage(reason) }));
+      const error = errorMessage(reason);
+      notice(error.includes("Notification delivery unconfirmed")
+        ? t("settings.notifications.deliveryUnconfirmed")
+        : t("settings.notifications.testError", { error }));
     }
   };
 
@@ -929,7 +933,7 @@ function AboutBody({
           data-act="update-channel"
           value={settings.updateChannel ?? status.updateChannel ?? "stable"}
           disabled={switchingChannel || ["checking", "downloading", "installing"].includes(phase) || status.downloading}
-          onChange={(event) => void changeChannel(event.target.value as "stable" | "beta")}
+          onValueChange={value => void changeChannel(value as "stable" | "beta")}
         >
           <option value="stable">{t("dx.settings.updateChannelStable")}</option>
           <option value="beta">{t("dx.settings.updateChannelBeta")}</option>
@@ -1002,6 +1006,9 @@ function AboutBody({
         </button>
         <button type="button" className="dx-btn" onClick={() => open(LICENSE_URL)}>
           {t("dx.settings.linkLicense")}
+        </button>
+        <button type="button" className="dx-btn" onClick={() => open(SUPPORT_EMAIL_URL)}>
+          {t("dx.settings.linkSupport")}
         </button>
       </div>
     </>

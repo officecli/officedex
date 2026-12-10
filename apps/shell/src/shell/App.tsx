@@ -1,5 +1,5 @@
 import { SetupHost } from "./onboarding/SetupHost";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { ToastHost } from "@officedex/ui-shared/ui";
 import { AccountPage } from "./account/AccountPage";
@@ -16,6 +16,8 @@ import { ConversationPane } from "./chat/ConversationPane";
 import { DexLauncher, useUnseenOutput } from "./chat/DexLauncher";
 import { runStateOf, isRunning } from "./chat/runState";
 import { DocumentTabs } from "./chrome/DocumentTabs";
+import { UpdateBanner } from "./chrome/UpdateBanner";
+import { useShellAppUpdate } from "./chrome/UpdateGate";
 import { GlobalControls } from "./chrome/GlobalControls";
 import { useChatEntry } from "./chrome/useChatEntry";
 import { Sidebar } from "./chrome/Sidebar";
@@ -29,8 +31,7 @@ import { EditorCanvasHost } from "./editor/EditorCanvasHost";
 import { useCanvasSurface } from "./editor/canvasSurface";
 import { wordDraftToDocBlocks } from "./editor/wordDraftBlocks";
 import { ImageWorkspace } from "./image/ImageWorkspace";
-import { Icon } from "./kit/Icon";
-import { Layers, menuIsOpen, popoverIsOpen } from "./kit/layers";
+import { Layers } from "./kit/layers";
 import { mountTooltips } from "./kit/tooltips";
 import { AssetsPage } from "./pages/AssetsPage";
 import { ChatEmpty } from "./pages/ChatEmpty";
@@ -99,6 +100,7 @@ export function App({ hostConnection }: { hostConnection?: () => Promise<HostCon
 }
 
 function Workspace({ hostConnection }: { hostConnection?: () => Promise<HostConnection> }) {
+  const installingUpdate = useShellAppUpdate()?.phase === "installing";
   const t = useT();
   const port = usePort();
   const { state, dispatch, activeFile, loaded, scope, failedPreviewImport } = useShell();
@@ -118,7 +120,6 @@ function Workspace({ hostConnection }: { hostConnection?: () => Promise<HostConn
   const [resizing, setResizing] = useState(false);
   const [sidebarResizing, setSidebarResizing] = useState(false);
   const viewportWidth = useViewportWidth();
-  const [peek, setPeek] = useState(false);
   const [featureFlyout, setFeatureFlyout] = useState(false);
   const focus = showsFocusLauncher(state);
   const docked = hasChat(state);
@@ -173,34 +174,7 @@ function Workspace({ hostConnection }: { hostConnection?: () => Promise<HostConn
     workspaceClosed(state) || state.demo ? null : activeFile, canvas, stageTaskId, watchedStageTaskId);
   useCanvasDirty(canvas, activeFile?.id ?? null);
   useDocumentDraft(canvas, agent.task, activeFile?.id ?? null, agent.applySuggestion);
-  useKeyboardShortcuts({ onNew: () => startChat(null), onSearch: openSearch, enabled: !setupVisible });
-
-  /* ---- the hidden sidebar's temporary reveal (§03) ------------------------ */
-  const hideTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const startPeek = useCallback(() => {
-    clearTimeout(hideTimer.current);
-    if (state.navCollapsed) setPeek(true);
-  }, [state.navCollapsed]);
-  const holdPeek = useCallback(() => clearTimeout(hideTimer.current), []);
-  const endPeek = useCallback(() => {
-    clearTimeout(hideTimer.current);
-    hideTimer.current = setTimeout(() => {
-      if (!menuIsOpen() && !popoverIsOpen()) setPeek(false);
-    }, 120);
-  }, []);
-  useEffect(() => {
-    if (!state.navCollapsed) setPeek(false);
-  }, [state.navCollapsed]);
-  useEffect(() => {
-    if (!peek) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented) return;
-      setPeek(false);
-      document.querySelector<HTMLElement>("#dx-global-controls [data-act=toggle-sidebar]")?.focus();
-    };
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
-  }, [peek]);
+  useKeyboardShortcuts({ onNew: () => startChat(null), onSearch: openSearch, enabled: !setupVisible && !accountOpen });
 
   /* ---- one-time mounts ---------------------------------------------------- */
   useEffect(() => (shell.current ? mountTooltips(shell.current) : undefined), []);
@@ -322,13 +296,6 @@ function Workspace({ hostConnection }: { hostConnection?: () => Promise<HostConn
   }, [book, onEditor, taskRunState, agent.task?.id, agent.task?.artifact?.fileId, activeFile, canvas]);
   // A conversation resumed with no file it can show (1.0.12 §四).
   const chatEmpty = onEditor && state.chat !== null && state.activeFileId === null && !state.stage && !state.demo;
-  /*
-   * The switch appears once there is work beside the conversation — a message
-   * sent, a run, a file opened — and then stays in the window's top-right
-   * corner whether the content region is open or not (§03).
-   */
-  const spokenIn = agent.task !== null && (agent.task.messages.length > 0 || agent.task.status !== "idle");
-  const hasWorkspaceToggle = docked && state.chat !== null && (spokenIn || (onEditor && (activeFile !== null || state.stage)));
   const closed = workspaceClosed(state);
   const editorKind = activeFile?.type === "sheet" || hostWorkbookStage ? "sheet" : "other";
   /*
@@ -338,7 +305,7 @@ function Workspace({ hostConnection }: { hostConnection?: () => Promise<HostConn
    */
   const attentionActive = !focus && running && onEditor && (activeFile !== null || surface.chrome !== null);
 
-  const classes = workspaceClasses(state, { peek, hasWorkspaceToggle }).join(" ");
+  const classes = workspaceClasses(state).join(" ");
 
   return (
     <div
@@ -360,22 +327,19 @@ function Workspace({ hostConnection }: { hostConnection?: () => Promise<HostConn
       <div
         id="dx-workspace"
         className={classes}
-        inert={setupVisible}
+        inert={setupVisible || installingUpdate}
         // The expanded sidebar's width (UI-03), clamped to what this window can spare.
         style={{ "--dx-sidebar-width": `${Math.min(state.navWidth, navMaxWidth(viewportWidth))}px` } as React.CSSProperties}
       >
         <Sidebar
           account={account.account}
-          peek={peek}
-          onPeekHold={holdPeek}
-          onPeekEnd={endPeek}
           onOpenFeatures={toggleFeatures}
           featuresExpanded={featuresExpanded}
         />
 
-        {state.chatMode !== "focus" && <SidebarResizer onResizing={setSidebarResizing} />}
+        <SidebarResizer onResizing={setSidebarResizing} />
 
-        {docked && <ConversationPane />}
+        {docked && <ConversationPane updateBanner={closed ? <UpdateBanner /> : undefined} />}
         {docked && <Splitter onResizing={setResizing} />}
 
         <main id="dx-content" inert={closed ? true : undefined} onPointerDownCapture={event => {
@@ -384,6 +348,7 @@ function Workspace({ hostConnection }: { hostConnection?: () => Promise<HostConn
           }
         }}>
           <DocumentTabs workingFileIds={touched.working} />
+          {!closed && <UpdateBanner />}
 
           {state.page === "home" ? <Home onQuickStart={createOfType} /> : null}
           {state.page === "local" ? <LocalPage /> : null}
@@ -442,31 +407,9 @@ function Workspace({ hostConnection }: { hostConnection?: () => Promise<HostConn
           Rendered after `#dx-conversation` and `#dx-content` so Chromium's
           DOM-ordered draggable-region calculation lets `#dx-global-controls`'s
           `no-drag` buttons punch through the full-width top drag bars when the
-          sidebar is collapsed or peeking.
+          sidebar is collapsed.
         */}
-        <GlobalControls onPeek={startPeek} onPeekEnd={endPeek} focusSidebarOpen={peek}
-          onToggleFocusSidebar={() => { holdPeek(); setPeek(open => !open); }} />
-
-        {hasWorkspaceToggle ? (
-          <button
-            type="button"
-            id="dx-workspace-toggle"
-            className={!state.workspaceOpen && state.openFileIds.length > 0 ? "dx-ib dx-ib-has-badge" : "dx-ib"}
-            data-ui-scope="officedex"
-            data-act="toggle-workspace"
-            aria-pressed={state.workspaceOpen}
-            aria-label={t(state.workspaceOpen ? "dx.workspace.close" : "dx.workspace.open")}
-            title={t(state.workspaceOpen ? "dx.workspace.close" : "dx.workspace.open")}
-            onClick={() => dispatch({ type: "toggle-workspace" })}
-          >
-            <Icon name="PanelRight" size={18} />
-            {!state.workspaceOpen && state.openFileIds.length > 0 ? (
-              <span className="dx-ib-badge" aria-hidden="true">
-                {state.openFileIds.length > 99 ? "99+" : state.openFileIds.length}
-              </span>
-            ) : null}
-          </button>
-        ) : null}
+        <GlobalControls />
 
         {!atHome && featureFlyout ? (
           <aside id="dx-feature-flyout" data-ui-scope="officedex" aria-label={t("dx.features.title")}>

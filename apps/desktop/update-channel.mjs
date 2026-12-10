@@ -257,7 +257,7 @@ export function createUpdateChannel({ loadUpdater, nativeUpdater, platform = pro
         transfer = job;
         job.timer = setTimeout(() => {
           cancel();
-          failure = { key: grant.key, message: downloadError };
+          failure = { key: grant.key, message: "Update download timed out" };
         }, downloadTimeout);
         job.timer.unref();
         void runTransfers();

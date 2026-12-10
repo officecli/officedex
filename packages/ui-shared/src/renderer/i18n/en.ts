@@ -1,5 +1,6 @@
 export const en: Record<string, string> = {
-  "dx.focus.edit": "Focus editing",
+  "dx.focus.maximizePane": "Maximize document pane",
+  "dx.focus.restorePane": "Restore document pane",
   "dx.focus.chat": "AI chat",
   "dx.focus.expand": "Expand",
   "dx.focus.moveLeft": "Move to bottom left",
@@ -984,6 +985,7 @@ export const en: Record<string, string> = {
   "settings.notifications.testBody":
     "This is a test desktop notification from OfficeDex.",
   "settings.notifications.testSuccess": "Test notification sent",
+  "settings.notifications.deliveryUnconfirmed": "Could not confirm delivery. Check that OfficeDex is allowed in your system notification settings, then retry.",
   "settings.notifications.testError": "Test notification failed: {error}",
   "settings.row.outputDir.placeholder": "(default app workspace)",
   "settings.group.connection": "Connection",
@@ -1361,6 +1363,11 @@ export const en: Record<string, string> = {
   "update.banner.restartToInstall": "Restart to install",
   "update.banner.dismissAria": "Dismiss update banner",
   "update.banner.later": "Later",
+  "update.banner.tomorrow": "Remind me tomorrow",
+  "update.banner.timeout": "Update download timed out",
+  "update.banner.failed": "Update failed",
+  "update.banner.retryDownload": "Retry download",
+  "update.banner.saveRestart": "Save and restart to update",
   "update.row.retry": "Update failed · Retry",
 
   // Force update overlay
@@ -1416,6 +1423,7 @@ export const en: Record<string, string> = {
     "Event data (including prompt content) will be excluded",
   "report.dialog.submit": "Submit",
   "report.dialog.cancel": "Cancel",
+  "report.dialog.supportHint": "Or email us directly at",
   "report.toast.submitted": "Report submitted{ticketId}",
   "report.toast.copyRequestId": "Copy Request ID",
   "report.toast.copiedRequestId": "Request ID copied",

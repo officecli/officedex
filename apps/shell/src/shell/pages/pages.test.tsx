@@ -1,3 +1,4 @@
+import { chooseWorkspaceValue } from "../test/chooseWorkspaceValue";
 /**
  * The five pages the content region shows — OD-UI-1.2 §09, §18, WORKSPACE-STANDARD §04.
  *
@@ -154,13 +155,13 @@ describe("Local", () => {
     const view = await openLocal();
     expect(localRows(view)[2]).toBe("MO launch plan.docx");
 
-    fireEvent.change(view.find("[data-local-sort]")!, { target: { value: "name" } });
+    chooseWorkspaceValue(view.find("[data-local-sort]")!, "name");
     const byName = localRows(view).slice(2);
     expect(byName).toEqual([...byName].sort((a, b) => a.localeCompare(b)));
     // Folders stay above the files whatever the sort is.
     expect(localRows(view).slice(0, 2)).toEqual(["MO product launch", "Quarterly review"]);
 
-    fireEvent.change(view.find("[data-local-sort]")!, { target: { value: "modified" } });
+    chooseWorkspaceValue(view.find("[data-local-sort]")!, "modified");
     expect(localRows(view)[2]).toBe("MO launch plan.docx");
   });
 
@@ -372,27 +373,28 @@ describe("a project's Assets", () => {
   it("filters by type", async () => {
     const view = await openAssets();
 
-    expect(view.all("[data-filter=format] option").map(option => option.getAttribute("value")))
+    fireEvent.click(view.find("[data-filter=format]")!);
+    expect(view.all('[role=listbox] [role=option]').map(option => option.getAttribute("data-value")))
       .toEqual(["all", "office", "images"]);
-    fireEvent.change(view.find("[data-filter=format]")!, { target: { value: "office" } });
+    fireEvent.click(view.find('[role=listbox] [data-value=office]')!);
     expect(assetRows(view).sort()).toEqual(["Launch budget.xlsx", "MO launch deck.pptx", "MO launch plan.docx", "MO sales forecast.xlsx"]);
 
-    fireEvent.change(view.find("[data-filter=format]")!, { target: { value: "images" } });
+    chooseWorkspaceValue(view.find("[data-filter=format]")!, "images");
     expect(assetRows(view)).toEqual([]);
 
-    fireEvent.change(view.find("[data-filter=format]")!, { target: { value: "all" } });
+    chooseWorkspaceValue(view.find("[data-filter=format]")!, "all");
     expect(assetRows(view)).toHaveLength(7);
   });
 
   it("filters by status, and offers a way back when nothing matches", async () => {
     const view = await openAssets();
 
-    fireEvent.change(view.find("[data-filter=taskFilter]")!, { target: { value: "saved" } });
+    chooseWorkspaceValue(view.find("[data-filter=taskFilter]")!, "saved");
     expect(assetRows(view)).toHaveLength(7);
 
     // Nothing is being worked on, so "Needs review" is empty — with the filters
     // named as the reason, and a button to drop them.
-    fireEvent.change(view.find("[data-filter=taskFilter]")!, { target: { value: "review" } });
+    chooseWorkspaceValue(view.find("[data-filter=taskFilter]")!, "review");
     expect(assetRows(view)).toHaveLength(0);
     expect(view.find("#dx-file-results")?.textContent).toContain("No matching files");
 
@@ -404,11 +406,11 @@ describe("a project's Assets", () => {
     const view = await openAssets();
     expect(assetRows(view)[0]).toBe("MO launch plan.docx");
 
-    fireEvent.change(view.find("[data-filter=sort]")!, { target: { value: "name" } });
+    chooseWorkspaceValue(view.find("[data-filter=sort]")!, "name");
     const byName = assetRows(view);
     expect(byName).toEqual([...byName].sort((a, b) => a.localeCompare(b)));
 
-    fireEvent.change(view.find("[data-filter=sort]")!, { target: { value: "updated" } });
+    chooseWorkspaceValue(view.find("[data-filter=sort]")!, "updated");
     expect(assetRows(view)[0]).toBe("MO launch plan.docx");
   });
 

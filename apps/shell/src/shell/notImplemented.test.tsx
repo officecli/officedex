@@ -53,7 +53,7 @@ describe("Share a copy and notBuiltYet notice behavior", () => {
     const shell = await renderShell();
     await shell.dispatch({ type: "open-file", fileId: SEED_ACTIVE_FILE_ID });
 
-    const share = shell.view.container.querySelector<HTMLElement>(".dx-source-share");
+    const share = shell.view.container.querySelector<HTMLElement>("[data-act=share]");
     expect(share, "the Share button is still in the UI").not.toBeNull();
     fireEvent.click(share!);
 

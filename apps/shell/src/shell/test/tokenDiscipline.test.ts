@@ -450,7 +450,7 @@ describe("colour and size come from the token table", () => {
     expect(propOf(typeCss, "#shell .dx-menu .dx-menu-description", "font")).toBe("var(--dx-type-meta)");
     expect(propOf(typeCss, "#shell .dx-source-saved", "font")).toBe("var(--dx-type-ui)");
     expect(propOf(typeCss, "#shell .dx-source-share", "font")).toBe("var(--dx-type-ui)");
-    expect(propOf(typeCss, "#shell .dx-toolbar select", "font")).toBe("var(--dx-type-ui)");
+    expect(propOf(typeCss, "#shell .dx-toolbar .dx-select-trigger", "font")).toBe("var(--dx-type-ui)");
     expect(propOf(productCss, ".dx-project-card h2", "font")).toBe("var(--dx-type-section)");
     expect(propOf(productCss, "#dx-workspace .dx-source-retry", "font-size")).toBe("var(--dx-fs-13)");
     expect(propOf(composerCss, ".shell-cx--home .shell-cx-input", "font-size")).toBe("var(--shell-text-lg)");

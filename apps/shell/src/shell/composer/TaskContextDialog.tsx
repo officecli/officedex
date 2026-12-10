@@ -1,3 +1,4 @@
+import { WorkspaceSelect } from "../kit/WorkspaceSelect";
 import { useEffect, useState } from "react";
 
 import { translate, useT } from "@officedex/ui-shared/i18n";
@@ -161,12 +162,12 @@ function TaskContextBody({ request, close }: { request: TaskContextRequest; clos
         </button>
         <label className="dx-context-output">
           <span>{t("dx.context.createAs")}</span>
-          <select value={output} onChange={(event) => setOutput(event.target.value as OutputChoice)}>
+          <WorkspaceSelect value={output} onValueChange={value => setOutput(value as OutputChoice)}>
             <option value="auto">{t(currentFile ? "dx.context.outputEdit" : "dx.context.outputAuto")}</option>
             <option value="doc">{t("dx.type.docx")}</option>
             <option value="sheet">{t("dx.type.xlsx")}</option>
             <option value="slides">{t("dx.type.pptx")}</option>
-          </select>
+          </WorkspaceSelect>
         </label>
       </div>
       <p className="dx-helper dx-context-recipient">

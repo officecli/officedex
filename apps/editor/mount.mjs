@@ -1174,6 +1174,17 @@ globalThis.window?.addEventListener("message", async function connect(e) {
       if (mode === "edit") await activeBridge.prepare();
       return { complete: await changes.save(data.copyToken) };
     }
+    if (data.method === "prepareUpdate") {
+      if (mode === "readonly") return { complete: true };
+      if (mode !== "edit") throw new Error("Editor is not ready");
+      await activeBridge.prepare();
+      const snapshot = await changes.bootstrap();
+      if (!snapshot.unsaved && !activeBridge.dirty) return { complete: true };
+      let complete = await changes.save();
+      if (!complete && activeEditor.suite === "sheet") complete = await changes.save();
+      activeBridge.reportState(!complete);
+      return { complete };
+    }
     if (data.method === "saveIntent" || workbookSave) {
       await activeBridge.prepare();
       const complete = await changes.save();

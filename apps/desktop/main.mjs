@@ -152,6 +152,7 @@ async function start() {
     ? createOfficeCliUpdater({ userData: dataDir, resourcesPath: process.resourcesPath }) : undefined;
   const hostLauncher = {
     launchHost(entry, bootstrap) {
+      if (app.isPackaged) bootstrap.skillsRoot = path.join(process.resourcesPath, "skills");
       const epochMs = startupTiming ? startupClock() : undefined;
       const launched = supervisor.launchHost(entry, bootstrap, process.execPath, {
         inheritStderr: !app.isPackaged,
@@ -362,6 +363,20 @@ async function start() {
   const trusted = e => !win.isDestroyed() && e.sender === win.webContents &&
     e.senderFrame === win.webContents.mainFrame && shellPage(e.senderFrame.url);
   attachImageEditDrafts(ipcMain, trusted, createImageEditDraftStore(dataDir));
+  ipcMain.handle("desktop:prepare-update", async event => {
+    if (!trusted(event)) throw new Error("Untrusted update request");
+    await Promise.all([...pendingDocumentOpens]);
+    for (const [id, doc] of docs) {
+      if (doc.demo || doc.preview || doc.liveStage) continue;
+      try {
+        const port = ports.get(id);
+        const result = await editorCommand(port, { method: "prepareUpdate" }, commandTimeout("saveIntent"));
+        if (result?.complete !== true) throw new Error("Save incomplete");
+      } catch (error) {
+        throw new Error(`${path.basename(doc.file)}: ${error.message}`);
+      }
+    }
+  });
   ipcMain.handle("desktop:notify", async (event, input) => {
     if (!trusted(event)) throw new Error("Untrusted notification request");
     if (typeof input?.title !== "string" || typeof input.body !== "string" ||

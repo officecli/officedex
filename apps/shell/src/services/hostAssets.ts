@@ -23,10 +23,12 @@ function imageBlob({ bytes, type }: Awaited<ReturnType<DesktopAssets["readImage"
 
 export function createHostAssets(request: HostRequest, desktop: DesktopAssets): {
   pptxTemplates: PptxTemplatePort;
+  listSkills: NonNullable<UiPort["listSkills"]>;
   images: ImagePort;
   pickAttachmentPaths: NonNullable<UiPort["pickAttachmentPaths"]>;
 } {
   return {
+    listSkills: () => hostResult(request<Array<{ name: string; description: string }>>("GET", "/v1/skills")),
     pickAttachmentPaths: () => desktop.pickAssets("attachments"),
     pptxTemplates: {
       list: () => hostResult(request<PptxTemplateAssetSummary[]>("GET", templatesRoute)),

@@ -84,13 +84,18 @@ test("the header keeps its close control reachable while composing", async ({ de
 test("entering and expanding focus editing restores the content column", async ({ desktop: { page } }) => {
   await page.locator('[data-act="open-chat"][data-id="review-session"]').click();
   const chat = page.locator("#dx-conversation");
-  const button = chat.locator('[data-act="toggle-focus"]');
+  const button = page.locator('.dx-tabs-strip [data-act="toggle-focus"]');
+  const sidebar = page.locator('[data-act="toggle-sidebar"]');
+  const expanded = (await sidebar.getAttribute("aria-expanded"))!;
   const before = await bounds(chat);
   await button.click();
   await expect(page.locator("#dx-workspace")).toHaveClass(/dx-focus/);
   await expect(chat).toHaveCount(0);
+  await expect(sidebar).toHaveAttribute("aria-expanded", expanded);
   await page.locator('[data-act="toggle-focus-peek"]').click();
-  await page.locator('[data-act="expand-focus"]').click();
+  await expect(page.locator("#dx-focus-panel")).toBeVisible();
+  await button.click();
+  await expect(page.locator("#dx-focus-panel")).toHaveCount(0);
   await expect(button).toBeVisible();
   await expect.poll(async () => (await bounds(chat)).x).toBeCloseTo(before.x, 0);
 });
@@ -99,6 +104,29 @@ test("a working presentation shows the attention treatment without intercepting 
   await page.locator('[data-act="open-chat"][data-id="slide-session"]').click();
   await expect(page.locator("img.shell-streamed-slide")).toBeVisible();
   await expect(page.locator(".shell-attention")).toHaveCSS("pointer-events", "none");
+});
+
+test("document pane controls share a centerline and right inset", async ({ desktop: { page } }, info) => {
+  await page.keyboard.press("ControlOrMeta+Backslash");
+  const actions = page.locator(".dx-source-action-icons");
+  const buttons = actions.getByRole("button");
+  await expect(actions.locator('[data-id="fullscreen"]')).toHaveCount(0);
+  await expect(buttons).toHaveCount(5);
+  await expect(buttons.nth(0)).toHaveAttribute("data-tooltip", "Saved");
+  await expect(buttons.nth(1)).toHaveAccessibleName("Share");
+  await expect(buttons.last()).toHaveAttribute("data-act", "toggle-focus");
+  const boxes = await Promise.all((await buttons.all()).map(bounds));
+  const last = boxes[boxes.length - 1];
+  const gap = boxes[1].x - boxes[0].x - boxes[0].width;
+  for (const [index, box] of boxes.entries()) {
+    expect([box.width, box.height, box.y]).toEqual([last.width, last.height, last.y]);
+    if (index) expect(box.x - boxes[index - 1].x - boxes[index - 1].width).toBe(gap);
+  }
+  const strip = await bounds(page.locator(".dx-tabs-strip"));
+  expect(strip.x + strip.width - last.x - last.width).toBe(8);
+  await info.attach("document-toolbar", { body: await page.screenshot({ clip: {
+    x: boxes[0].x - 4, y: strip.y, width: strip.x + strip.width - boxes[0].x + 4, height: strip.height,
+  } }), contentType: "image/png" });
 });
 
 test("the document menu remains clickable with Dex expanded", async ({ desktop: { page } }) => {

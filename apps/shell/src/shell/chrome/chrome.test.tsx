@@ -283,17 +283,18 @@ describe("the sidebar's footer", () => {
 });
 
 describe("the top-left band", () => {
-  it("hides and shows the sidebar, and says which it is doing", async () => {
+  it("toggles the sidebar on click and keeps it collapsed on hover", async () => {
     const view = await shell();
     const toggle = () => view.find("#dx-global-controls [data-act=toggle-sidebar]")!;
 
     expect(toggle().getAttribute("aria-expanded")).toBe("true");
-    expect(toggle().getAttribute("aria-label")).toBe("Hide sidebar");
+    expect(toggle().getAttribute("aria-label")).toBe("Toggle sidebar");
 
     fireEvent.click(toggle());
     expect(view.state().navCollapsed).toBe(true);
     expect(toggle().getAttribute("aria-expanded")).toBe("false");
-    expect(toggle().getAttribute("aria-label")).toBe("Show sidebar");
+    fireEvent.pointerOver(toggle());
+    expect(toggle().getAttribute("aria-label")).toBe("Toggle sidebar");
     expect(view.find("#dx-workspace")?.className).toContain("dx-compact");
     // Hidden means out of the tab order as well as out of sight.
     expect(view.find("#dx-sidebar")?.hasAttribute("inert")).toBe(true);
@@ -469,10 +470,10 @@ describe("the document tabs", () => {
     const view = await shell(dirty);
 
     await view.dispatch({ type: "open-local-file", fileId: "brief" });
-    expect(view.find(".dx-source-saved")?.textContent).toBe("Saved");
+    expect(view.find("[data-act=save]")?.getAttribute("data-tooltip")).toBe("Saved");
 
     await view.dispatch({ type: "open-local-file", fileId: "sheet" });
-    expect(view.find(".dx-source-saved")?.textContent).toBe("Unsaved");
+    expect(view.find("[data-act=save]")?.getAttribute("data-tooltip")).toBe("Unsaved, click to save");
     // The tab itself carries the same news, for a file that is not on screen.
     expect(tab(view, "sheet")?.querySelector(".dx-dirty-mark")).not.toBeNull();
   });
@@ -556,7 +557,6 @@ describe("the divider between the columns", () => {
 });
 
 describe("the workspace switch", () => {
-  // It appears once there is work beside the conversation, and only then.
   it("is absent with no conversation, and with a conversation that has nothing beside it", async () => {
     const view = await shell();
     expect(view.find("#dx-workspace-toggle")).toBeNull();
@@ -565,21 +565,14 @@ describe("the workspace switch", () => {
     expect(view.find("#dx-workspace-toggle")).toBeNull();
   });
 
-  it("appears once a document is open beside the conversation, and closes the content region", async () => {
+  it("leaves the document title bar without a workspace switch or its reserved space", async () => {
     const view = await shell();
     await openLaunchChat(view);
     await view.dispatch({ type: "open-file", fileId: "doc" });
 
-    const toggle = () => view.find("#dx-workspace-toggle")!;
-    expect(toggle().getAttribute("aria-pressed")).toBe("true");
-    expect(toggle().getAttribute("aria-label")).toBe("Close workspace");
-
-    fireEvent.click(toggle());
-    expect(view.state().workspaceOpen).toBe(false);
-    expect(view.find("#dx-workspace")?.className).toContain("dx-workspace-closed");
-    expect(view.find("#dx-content")?.hasAttribute("inert")).toBe(true);
-
-    fireEvent.click(toggle());
+    expect(view.find("#dx-workspace-toggle")).toBeNull();
+    expect(view.find("#dx-workspace")?.className).not.toContain("dx-has-workspace-toggle");
+    expect(view.find("[data-act=toggle-focus]")).not.toBeNull();
     expect(view.state().workspaceOpen).toBe(true);
     expect(view.find("#dx-content")?.hasAttribute("inert")).toBe(false);
   });

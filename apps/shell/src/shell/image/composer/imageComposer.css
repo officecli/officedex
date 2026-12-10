@@ -959,7 +959,7 @@
   min-width: 0;
 }
 
-.shell-ig-camera-select select {
+.shell-ig-camera-select .dx-select-trigger {
   width: 100%;
   appearance: none;
   padding: 6px 20px 6px 6px;
@@ -984,7 +984,7 @@
 .shell-ig-mode-close:focus-visible,
 .shell-ig-head-exit:focus-visible,
 .shell-ig-popover button:focus-visible,
-.shell-ig-popover select:focus-visible,
+.shell-ig-popover .dx-select-trigger:focus-visible,
 .shell-ig-summary button:focus-visible,
 .shell-ig-reference-add:focus-visible,
 .shell-ig-reference > button:focus-visible {

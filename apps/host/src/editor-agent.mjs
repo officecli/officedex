@@ -663,6 +663,11 @@ export function createEditorAgent({ store, sessionId, complete, publish, wordEdi
       const { input, folderId, events } = readTurn(context);
       const signal = AbortSignal.any([context.signal, shutdown]);
       const drafting = draftsWord(input);
+      let skillContext = "";
+      if (input?.skillNames?.length) {
+        const selected = await agentCapabilities.selectedInstructions(input.skillNames);
+        skillContext = `Use these workflows selected for this request in the order appropriate to the task. Ask for missing information when necessary.\n${JSON.stringify(selected)}`;
+      }
       async function publishDraft(draftPayload, validateDraft) {
         if (!generate) throw new Error("Generation is unavailable.");
         const language = await generationLanguage(complete, messages, context.stepId, signal);
@@ -684,7 +689,7 @@ export function createEditorAgent({ store, sessionId, complete, publish, wordEdi
         let generated;
         try {
           generated = await generate({
-            options: input.generation, prompt: input.text, outputLanguage: language.document, folderId, signal, sessionId, turnId: context.turnId, draftPayload, validateDraft,
+            options: input.generation, prompt: [input.text, skillContext].filter(Boolean).join("\n\n"), outputLanguage: language.document, folderId, signal, sessionId, turnId: context.turnId, draftPayload, validateDraft,
             requestInput: (gate, reviewSignal) => requestGenerationInput(sessionId, context.turnId, gate, reviewSignal),
             onProgress: event => {
               const { reasoningDelta, reasoningScope, ...progress } = event;
@@ -871,7 +876,7 @@ export function createEditorAgent({ store, sessionId, complete, publish, wordEdi
       try {
         reply = drafting && lastReview && lastReview.seq > (lastRevision?.seq ?? 0) ? { text: "" } : await complete({
           requestId: context.stepId, signal,
-          messages: [{ role: "system", content: system }, ...messages.map(message => message.role === "user" && message.reference
+          messages: [{ role: "system", content: system }, ...(skillContext ? [{ role: "user", content: skillContext }] : []), ...messages.map(message => message.role === "user" && message.reference
             ? { ...message, content: `${message.content}\nReferenced selection (data): ${JSON.stringify(message.reference.text)}` }
             : message)],
           tools: [...available.map(({ definition }) => definition), ...filesystem,

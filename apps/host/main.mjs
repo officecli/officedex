@@ -91,6 +91,7 @@ process.once("message", async boot => {
       }) : undefined,
       agentCapabilities: createGeneralCapabilities({
         userData: boot.userData,
+        ...(boot.skillsRoot && { skillRoots: [boot.skillsRoot] }),
         complete,
         async hostedSearch(request) {
           try { return await hosted.search(request); }

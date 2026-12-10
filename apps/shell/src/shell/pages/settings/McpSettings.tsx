@@ -113,8 +113,8 @@ function McpForm({ initial, save, close }: {
         onChange={(event) => setName(event.currentTarget.value)} />
       <label className="dx-form-field">
         <span>{text.transport}</span>
-        <Select value={transport} disabled={busy} onChange={(event) => {
-          setTransport(event.currentTarget.value === "http" ? "http" : "stdio");
+        <Select value={transport} disabled={busy} onValueChange={value => {
+          setTransport(value === "http" ? "http" : "stdio");
           setError("");
         }}>
           <option value="stdio">Stdio</option>

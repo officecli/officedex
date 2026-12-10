@@ -1,3 +1,4 @@
+import { chooseWorkspaceValue } from "./support/workspace-choice";
 import { expect, test } from "./support/v2-desktop";
 
 const TRANSPARENT = "rgba(0, 0, 0, 0)";
@@ -95,7 +96,7 @@ test("redesigned approval, model, and project menus render clean single-line opt
 
   // Switch to Chinese and verify single-line Chinese descriptions & headings.
   await page.locator("#dx-sidebar [data-act=settings]").click();
-  await page.locator('[data-pref="language"]').selectOption("zh");
+  await chooseWorkspaceValue(page.locator('[data-pref="language"]'), "zh");
   await page.locator(`#dx-recent-conversations [data-act=open-recent-chat][data-id="${session.id}"]`).click();
   await page.locator("#dx-conversation [data-act=approval-picker]").click();
   await expect(approvalMenu.locator(".dx-menu-heading")).toHaveText("权限模式");

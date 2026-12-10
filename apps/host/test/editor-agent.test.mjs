@@ -167,7 +167,7 @@ test("editing after cross-format generation still targets the current turn's exp
   const lookups = [];
   let calls = 0;
   const host = await start(t, async ({ tools }) => {
-    assert.deepEqual(tools.map(tool => tool.name), ["word_readSelection", "word_replaceSelection", "word_replaceExact"]);
+    assert.deepEqual(tools.map(tool => tool.name), ["word_readSelection", "word_readContext", "word_replaceSelection", "word_replaceExact"]);
     return ++calls === 1 ? { text: "Proposed replacement", calls: [replacement] } : { text: "Completed" };
   }, {
     async generate({ options }) {
@@ -224,7 +224,7 @@ for (const [label, outcome, projected] of [
       reference: { fileId: "file", label: "Selection", text: "Original" } };
     await host.request(`/${id}/turns`, input);
     const { payload: gate } = await editor.event("gate.requested");
-    assert.deepEqual(requests[0].tools.map(tool => tool.name), ["word_readSelection", "word_replaceSelection", "word_replaceExact"]);
+    assert.deepEqual(requests[0].tools.map(tool => tool.name), ["word_readSelection", "word_readContext", "word_replaceSelection", "word_replaceExact"]);
     assert.ok(requests[0].messages.at(-1).content.includes("Original"));
     assert.equal(gate.kind, "edit_review");
     assert.deepEqual(gate.question.changes, [{ before: "Original", after: "Updated" }]);
@@ -322,7 +322,7 @@ test("Stop closes a parked approval and refuses a late Apply", { timeout: 5_000 
 for (const text of ["Inspect this document read-only", "Save a modified copy and preserve the original"]) {
   test(`source write calls are refused for: ${text}`, { timeout: 5_000 }, async t => {
     const host = await start(t, async request => {
-      assert.deepEqual(request.tools.map(tool => tool.name), ["word_readSelection"]);
+      assert.deepEqual(request.tools.map(tool => tool.name), ["word_readSelection", "word_readContext"]);
       return { text: "", calls: [replacement] };
     });
     const { id } = await host.request("", { title: "Notes", folderId: "local", documentType: "docx" });

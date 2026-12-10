@@ -35,7 +35,7 @@ test("project menus can be reached from home, editor and assets", async ({ page 
 });
 test("settings opens in the main column from a narrow sidebar", async ({ page }) => {
   await open(page, "C2", session);
-  await page.locator('[data-act="toggle-sidebar"]').hover();
+  await page.locator('[data-act="toggle-sidebar"]').click();
   await page.locator('#dx-sidebar [data-act="settings"]').click();
   await expect(page.locator("#shell")).toHaveAttribute("data-page", "settings");
   await expect(page.locator("#dx-content .dx-settings-layout")).toBeVisible();

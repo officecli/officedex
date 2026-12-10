@@ -98,6 +98,8 @@ test("stages a relocatable app that boots the Host with TypeScript stripping dis
     "e71d4384c481aeb8fc7ff63cd81ba30fc31f0757dc50aed741ccf3763ff1b8a1");
   for (const browserModule of [
     "apps/editor/mount.mjs",
+    "apps/editor/sheet-live-stage.mjs",
+    "apps/editor/word-live-stage.mjs",
     "apps/editor/svg-slide-host.mjs",
     "apps/editor/sheet-workbook-executor.mjs",
     "apps/editor/print-pages.mjs",

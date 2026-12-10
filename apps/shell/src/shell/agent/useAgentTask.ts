@@ -299,6 +299,10 @@ export function useAgentTask() {
 
   const send = useCallback(
     async (submission: ComposerSubmission & { newConversation?: boolean; conversationId?: string }) => {
+      const taskText = submission.text;
+      if (!taskText && submission.skillNames?.length) {
+        submission = { ...submission, text: submission.skillNames.map(name => `/${name}`).join(" ") };
+      }
       if (submission.inputIntent === "steer") {
         if (!task || !hostEditor?.owns(task) || task.id !== submission.steerTurnId ||
             submission.newConversation || submission.attachments.length || submission.mentions.length ||
@@ -336,12 +340,12 @@ export function useAgentTask() {
       const target = !explicitTargets && submission.activeFileId
         ? (files.find((file) => file.id === submission.activeFileId) ?? null)
         : null;
-      const route = inferHomeTaskRoute({ prompt: submission.text, documentType: submission.documentType });
+      const route = inferHomeTaskRoute({ prompt: taskText, documentType: submission.documentType });
       const appendFile = target?.type === "sheet" && !submission.documentType && !explicitTargets &&
         /(?:新增|添加|加|插入|新建).{0,24}(?:工作表|子表|[一张个](?:.{0,10})表|sheet)|\b(?:add|insert|create)\b.{0,40}\b(?:worksheet|sheet|tab)\b/iu.test(submission.text) ? target : undefined;
       const newFile = Boolean(submission.documentType || appendFile) ||
-        requestsNewFile(submission.text) ||
-        (!target && !explicitTargets && requestsDeliverableWithoutOpenFile(submission.text)) ||
+        requestsNewFile(taskText) ||
+        (!target && !explicitTargets && requestsDeliverableWithoutOpenFile(taskText)) ||
         route.kind === "unsupported_format";
       const outputType = appendFile ? "xlsx" : submission.documentType ?? (route.kind === "generate" ? route.documentType : undefined);
       const media = hostEditor && route.kind !== "unsupported_format" && mediaOutput(submission);
@@ -387,7 +391,7 @@ export function useAgentTask() {
           }
           const { messageId, inputIntent } = submission;
           if (media === "gif") {
-            await hostEditor.generate(id, submission.text, { kind: "gif", documentType: "gif", ...(fps !== undefined && { fps }) }, isVisible, { messageId, inputIntent });
+            await hostEditor.generate(id, submission.text, { kind: "gif", documentType: "gif", ...(fps !== undefined && { fps }) }, isVisible, { messageId, inputIntent, skillNames: submission.skillNames });
             return;
           }
           const longStyle = [...style].length > 64;
@@ -399,7 +403,7 @@ export function useAgentTask() {
               ...(image?.baseFileId && { baseFileId: image.baseFileId }),
               ...(dimension && { ratio: ratioBucket(...dimension), size: dimension.join("x") }),
               ...(style && !longStyle && { style }),
-            }, isVisible, { inputIntent, messageId: messageId && (index === 0 ? messageId : `${messageId}-${index}`) });
+            }, isVisible, { inputIntent, skillNames: submission.skillNames, messageId: messageId && (index === 0 ? messageId : `${messageId}-${index}`) });
           }
         });
       }

@@ -67,8 +67,7 @@ test("native workspace overlays and three independently saved editor tabs", asyn
     const toggle = page.locator('[data-act="toggle-sidebar"]');
     if (await toggle.getAttribute("aria-expanded") === "true") await toggle.click();
     await page.mouse.move(400, 180);
-    await toggle.hover();
-    await expect(page.locator("#dx-workspace")).toHaveClass(/dx-sidebar-peek/);
+    await toggle.click();
     const sidebar = page.locator("#dx-sidebar");
     await visibleSurface(sidebar);
     await sidebar.locator('[data-act="search-conversations"]').click();

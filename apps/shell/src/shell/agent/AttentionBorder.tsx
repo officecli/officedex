@@ -126,8 +126,9 @@ export function AttentionBorder({
    * missing is silence.
    */
   const { box: canvasBox, chrome } = useCanvasSurface();
-  const insets = canvasBox ? chrome?.insets : undefined;
-  const effectiveInset = inset ?? (canvasBox ? chrome?.attentionInset : undefined) ?? INSET;
+  const frameStageEdge = Boolean(canvasBox && chrome?.frameStageEdge);
+  const insets = canvasBox && !frameStageEdge ? chrome?.insets : undefined;
+  const effectiveInset = inset ?? (frameStageEdge ? 0 : INSET);
 
   useEffect(() => {
     const host = hostRef.current;
@@ -194,5 +195,5 @@ export function AttentionBorder({
     insets?.top,
   ]);
 
-  return <div ref={hostRef} className="shell-attention" aria-hidden="true" />;
+  return <div ref={hostRef} className="shell-attention" style={frameStageEdge ? { overflow: "hidden" } : undefined} aria-hidden="true" />;
 }

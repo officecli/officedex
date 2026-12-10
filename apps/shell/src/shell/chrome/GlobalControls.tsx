@@ -17,31 +17,16 @@ import { useShell } from "../state/ShellContext";
  * permanent rather than a sidebar item. The Logo tab is transparent at rest,
  * on Home included; only hover shows it is a button (UI-05). The Home tab is not a document tab — it is never
  * closed, never dragged and does not count among the open files.
- *
- * `onPeek` / `onPeekEnd` carry the hidden sidebar's temporary reveal: resting
- * the pointer on the switch shows it, leaving hides it again, and only a click
- * pins it (§03).
  */
-export function GlobalControls({
-  onPeek,
-  onPeekEnd,
-  focusSidebarOpen,
-  onToggleFocusSidebar,
-}: {
-  onPeek: () => void;
-  onPeekEnd: () => void;
-  focusSidebarOpen: boolean;
-  onToggleFocusSidebar: () => void;
-}) {
+export function GlobalControls() {
   const t = useT();
   const { state, dispatch } = useShell();
   const atHome = state.page === "home";
-  const focus = state.chatMode === "focus";
-  const expanded = !state.navCollapsed || (focus && focusSidebarOpen);
-  const switchLabel = t(expanded ? "dx.sidebar.hide" : "dx.sidebar.show");
+  const expanded = !state.navCollapsed;
+  const switchLabel = t("dx.sidebar.toggle");
 
   return (
-    <div id="dx-global-controls" data-ui-scope="officedex" onPointerLeave={onPeekEnd}>
+    <div id="dx-global-controls" data-ui-scope="officedex">
       <div className="dx-window-controls">
         <TrafficLights />
         <button
@@ -52,8 +37,7 @@ export function GlobalControls({
           aria-expanded={expanded}
           aria-controls="dx-sidebar"
           data-act="toggle-sidebar"
-          onPointerOver={focus ? undefined : onPeek}
-          onClick={focus ? onToggleFocusSidebar : () => dispatch({ type: "toggle-nav" })}
+          onClick={() => dispatch({ type: "toggle-nav" })}
         >
           <Icon name="PanelLeft" />
         </button>

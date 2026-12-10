@@ -440,6 +440,7 @@ Browse all topics or start a new thread in **[GitHub Discussions](https://github
 
 - 🐛 Bugs / suggestions: click "Report Issue" in-app — diagnostics are bundled automatically
 - 💬 Discussions: [GitHub Discussions](https://github.com/officecli/officedex/discussions) — PRs, guides, and issues welcome
+- 📧 Email support: [support@officedex.ai](mailto:support@officedex.ai)
 - ⭐ Like it? A star is the best encouragement for the team
 
 <div align="center">

@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { strFromU8, unzipSync } from "fflate";
 import { expect, test } from "./support/v2-desktop";
+import { expectStageEdge } from "./support/stage-edge";
 
 type Output = { id: string; path: string; artifactTaskId?: string };
 
@@ -63,6 +64,8 @@ test.describe("E2E-T2-W: unified native Kit Writer live stage", () => {
       // Phase 1 pre-stream branded GeneratingStage appears immediately (workspace is NOT collapsed).
       await expect(page.locator("[data-generating-stage='true'][data-stage-kind='doc']")).toBeVisible({ timeout: 20_000 });
       await expect(page.locator("[data-word-draft]")).toHaveCount(0);
+      await expectStageEdge(page);
+      await page.screenshot({ path: test.info().outputPath("document-stage-edge.png") });
 
       // Stream first paragraph -> real native Kit Writer live stage mounts.
       first.resolve();
@@ -70,6 +73,7 @@ test.describe("E2E-T2-W: unified native Kit Writer live stage", () => {
       await expect(liveDoc).toBeVisible({ timeout: 30_000 });
       await expect(liveDoc).toHaveAttribute("data-stage-kind", "doc");
       await expect(liveDoc.getByTestId("shell-live-stage-lock")).toBeVisible();
+      await expectStageEdge(page);
 
       const writerFrame = liveDoc.locator("iframe").first();
       await expect(writerFrame).toBeVisible({ timeout: 30_000 });

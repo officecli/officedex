@@ -1,3 +1,4 @@
+import { chooseWorkspaceValue } from "../support/workspace-choice";
 import { expect, test, type Page } from "@playwright/test";
 import { open, expectNoClip } from "../ui-audit-helpers";
 
@@ -37,7 +38,7 @@ test("all settings sections identify the selected page and render their controls
 test("expanded and compact Home lead to a readable settings layout", async ({ page }) => {
   for (const combination of ["C1", "C2"] as const) {
     await open(page, combination, session);
-    if (combination === "C2") await page.locator('[data-act="toggle-sidebar"]').hover();
+    if (combination === "C2") await page.locator('[data-act="toggle-sidebar"]').click();
     await page.locator('#dx-sidebar [data-act="settings"]').click();
     await expect(page.locator("#shell")).toHaveAttribute("data-page", "settings");
     await expectNoClip(page, ".dx-settings-nav button");
@@ -120,7 +121,7 @@ test("a model dialog fits the minimum desktop viewport in both themes", async ({
     await modelDialog(page);
     await page.keyboard.press("Escape");
     await nav(page, "general").click();
-    await page.locator('[data-pref="theme"]').selectOption(theme);
+    await chooseWorkspaceValue(page.locator('[data-pref="theme"]'), theme);
     await nav(page, "models").click();
     await page.locator('[data-act="add-model"]').click();
     await expectNoClip(page, '[role="dialog"], dialog[open]');

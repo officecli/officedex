@@ -256,7 +256,7 @@ test("P2-08 delivers a live slide, opens the registered deck and protects unsave
     const chat = page.locator("#dx-conversation");
     const composer = chat.locator("textarea[data-draft]");
     await composer.fill("Unsent follow-up to the generated deck.");
-    await page.locator('[data-act="toggle-workspace"]').click();
+    await page.locator(`[data-tab="${artifact.id}"] [data-act="close-file"]`).click();
     await chat.locator(`.dx-agent-results [data-act="open-file"][data-id="${artifact.id}"]`).click();
     await expect(owner).toBeVisible();
     await expect(chat).toContainText("Create a new PowerPoint presentation about quarterly results without images.");
@@ -934,8 +934,11 @@ test("Excel review reverts one formula, preserves adjacent cells, and resolves a
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(800, 680));
     await expect.poll(() => page.evaluate(() => innerWidth)).toBeLessThanOrEqual(800);
     const conversation = page.locator("#dx-conversation");
-    const workspaceToggle = page.locator('[data-act="toggle-workspace"]');
-    if (await workspaceToggle.getAttribute("aria-pressed") === "true") await workspaceToggle.click();
+    if (!(await page.locator("#dx-workspace").evaluate(el => el.classList.contains("dx-workspace-closed")))) {
+      const focusButton = page.locator('[data-act="toggle-focus"]').first();
+      await focusButton.click();
+      await focusButton.click();
+    }
     await expect(conversation).toBeVisible();
     const review = conversation.locator("[data-act=document-review-toggle]");
     await review.focus();

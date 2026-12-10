@@ -9,6 +9,7 @@ import { deflateSync } from "node:zlib";
 import { validateEncodedImage } from "../packages/contracts/src/preview-image-validator.mjs";
 import { expect, launchDesktop, requestDesktopHost, test } from "./support/v2-desktop";
 import { editorReady, submitOffice, type HostFile } from "./support/v2-generation";
+import { expectStageEdge } from "./support/stage-edge";
 
 const execFileAsync = promisify(execFile);
 const fixtureBinary = fileURLToPath(new URL("./fixtures/live-stage-officecli.mjs", import.meta.url));
@@ -646,6 +647,7 @@ test.describe("native live presentation stage offline smoke", () => {
       const liveDeck = page.locator('[data-testid="shell-live-deck"]');
       await expect(liveDeck).toBeVisible({ timeout: 30_000 });
       await expect(liveDeck).toHaveAttribute("data-drawn-slides", "2", { timeout: 30_000 });
+      await expectStageEdge(page);
 
       // MUST NOT fall back to static <img class="shell-streamed-slide">.
       await expect(page.locator("img.shell-streamed-slide")).toHaveCount(0);

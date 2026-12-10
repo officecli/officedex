@@ -7,8 +7,7 @@ import { FileIcon, Icon } from "../kit/Icon";
 import { isImeKeyEvent } from "./MentionMenu";
 
 /**
- * The `/` list — 1.0.12 §五: Ready PPT templates whose name contains what was
- * typed after `/`, and a way to Skills to add or manage them.
+ * The grouped `/` list shares one keyboard cursor across templates and skills.
  *
  * Keeps focus in the textarea while ArrowUp/ArrowDown highlight candidates,
  * Enter/Tab confirms the active template, and Escape closes the list.
@@ -17,6 +16,9 @@ export function SlashTemplateMenu({
   open,
   query,
   templates,
+  skills,
+  selectedSkills,
+  onSkill,
   selectedId,
   inputId,
   onPick,
@@ -26,6 +28,9 @@ export function SlashTemplateMenu({
   open: boolean;
   query: string;
   templates: readonly PptxTemplateAssetSummary[];
+  skills: readonly { name: string; description: string }[];
+  selectedSkills: readonly string[];
+  onSkill: (name: string) => void;
   selectedId: string | null;
   inputId: string;
   onPick: (template: PptxTemplateAssetSummary) => void;
@@ -36,8 +41,11 @@ export function SlashTemplateMenu({
   const panel = useRef<HTMLDivElement>(null);
   const needle = query.trim().toLocaleLowerCase();
   const options = useMemo(
-    () => templates.filter((template) => template.name.toLocaleLowerCase().includes(needle)),
-    [templates, needle],
+    () => [
+      ...templates.map(template => ({ name: template.name, template, skill: undefined })),
+      ...skills.map(skill => ({ name: skill.name, skill, template: undefined })),
+    ].filter(entry => entry.name.toLocaleLowerCase().includes(needle)),
+    [templates, skills, needle],
   );
   const [activeIndex, setActiveIndex] = useState(0);
 
@@ -89,7 +97,8 @@ export function SlashTemplateMenu({
         event.preventDefault();
         event.stopImmediatePropagation();
         const picked = options[Math.min(activeIndex, options.length - 1)];
-        if (picked) onPick(picked);
+        if (picked?.template) onPick(picked.template);
+        else if (picked?.skill) onSkill(picked.name);
       }
     };
     const onPointerDown = (event: PointerEvent) => {
@@ -104,7 +113,7 @@ export function SlashTemplateMenu({
       document.removeEventListener("keydown", onKeyDown, true);
       document.removeEventListener("pointerdown", onPointerDown, true);
     };
-  }, [open, inputId, onClose, onPick, options, activeIndex]);
+  }, [open, inputId, onClose, onPick, onSkill, options, activeIndex]);
 
   if (!open || typeof document === "undefined") return null;
   const host = document.getElementById("dx-layers");
@@ -112,11 +121,21 @@ export function SlashTemplateMenu({
 
   return createPortal(
     <div ref={panel} className="dx-menu dx-skill-command-menu" role="listbox" aria-label={t("dx.composer.slashAria")}>
-      <div className="dx-skill-command-heading">
-        {t("dx.composer.skillsHeading")} <span>{t("dx.composer.skillsTemplates")}</span>
-      </div>
+      {options.some(item => item.template) &&
+        <div className="dx-skill-command-heading">{t("dx.composer.skillsTemplates")}</div>}
       {options.length > 0 ? (
-        options.map((template, index) => (
+        options.map(({ template, skill, name }, index) => skill ? (
+          <div key={`skill:${name}`}>
+            {(!index || options[index - 1].template) && <div className="dx-skill-command-heading">{t("dx.composer.skillsHeading")}</div>}
+            <button type="button" role="option" data-act="agent-skill-select" data-id={name}
+              className={index === activeIndex ? "dx-option-active" : undefined}
+              aria-selected={selectedSkills.includes(name)} onMouseEnter={() => setActiveIndex(index)}
+              onMouseDown={event => event.preventDefault()} onClick={() => onSkill(name)}>
+              <span><strong>{name}</strong><small>{skill.description}</small></span>
+              {selectedSkills.includes(name) && <Icon name="Check" size={14} />}
+            </button>
+          </div>
+        ) : (
           <button
             key={template.id}
             type="button"
@@ -138,7 +157,7 @@ export function SlashTemplateMenu({
           </button>
         ))
       ) : (
-        <p>{t(templates.length ? "dx.composer.slashNoMatch" : "dx.composer.slashEmpty")}</p>
+        <p>{t(templates.length || skills.length ? "dx.composer.slashNoMatch" : "dx.composer.slashEmpty")}</p>
       )}
       <button type="button" className="dx-skill-manage" data-act="skill-manage" onClick={onManage}>
         <Icon name="Plus" size={16} />

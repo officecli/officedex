@@ -82,8 +82,11 @@ test("hosted search reports rejected charges and skips hosted requests for anony
   const { search } = await setup(t, { license: { api_key: session }, searchResponse: () => new Response(null, { status: 402 }) });
   const caps = createGeneralCapabilities({ hostedSearch: search });
   const output = await caps.execute({ name: "web_search", args: { query: "topic" } }, {}, {});
-  assert.equal(output.failed, true);
-  assert.match(output.text, /credits are exhausted/);
+  const receipt = JSON.parse(output.text);
+  assert.equal(receipt.unavailable, true);
+  assert.equal(receipt.reason, "quota_exceeded");
+  assert.equal(receipt.status, 402);
+  assert.deepEqual(receipt.results, []);
   const anonymous = await setup(t, { license: {} });
   assert.equal(await anonymous.search({ query: "topic", maxResults: 1, requestId: "test" }), undefined);
   assert.equal(anonymous.calls.length, 0);

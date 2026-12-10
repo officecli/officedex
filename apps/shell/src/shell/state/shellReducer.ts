@@ -36,7 +36,7 @@ export type SkillsSection = "library" | "ppt-templates";
 export type ChatPanel = "chat" | "assets";
 export type ChatPosition = "left" | "right";
 export type ChatMode = "docked" | "focus";
-export type FocusRestore = { navCollapsed: boolean; chatWidth: number };
+export type FocusRestore = { chatWidth: number };
 
 /** The sidebar's default and minimum expanded width (1.0.12 UI-03). */
 export const NAV_WIDTH = 244;
@@ -465,8 +465,7 @@ export function shellReducer(state: ShellState, action: ShellAction): ShellState
         ...state,
         chatMode: "focus",
         focusPeek: false,
-        focusRestore: { navCollapsed: state.navCollapsed, chatWidth: state.chatWidth },
-        navCollapsed: true,
+        focusRestore: { chatWidth: state.chatWidth },
         workspaceOpen: state.chat !== null,
         dexOpen: false,
         localChatOpen: false,
@@ -489,10 +488,10 @@ export function shellReducer(state: ShellState, action: ShellAction): ShellState
       return { ...state, chatWidth: clamp(Math.round(action.width), CHAT_MIN_WIDTH, CHAT_MAX_WIDTH) };
 
     case "toggle-nav":
-      return state.chatMode === "focus" ? state : { ...state, navCollapsed: !state.navCollapsed };
+      return { ...state, navCollapsed: !state.navCollapsed };
 
     case "resize-nav": {
-      if (state.chatMode === "focus" || !Number.isFinite(action.width)) return state;
+      if (!Number.isFinite(action.width)) return state;
       if (action.width < NAV_COLLAPSE_BELOW) return state.navCollapsed ? state : { ...state, navCollapsed: true };
       const max = clamp(finite(action.max, NAV_MAX_WIDTH), NAV_WIDTH, NAV_MAX_WIDTH);
       const navWidth = clamp(Math.round(action.width), NAV_WIDTH, max);
@@ -739,7 +738,6 @@ export function hydrateShellState(persisted: Partial<PersistedShellState>): Shel
   const chatWidth = clamp(finite(persisted.chatWidth, CHAT_DEFAULT_WIDTH), CHAT_MIN_WIDTH, CHAT_MAX_WIDTH);
   const focus = persisted.chatMode === "focus" || (persisted.chatMode === undefined && persisted.chatFloating === true);
   const focusRestore = focus ? {
-    navCollapsed: (persisted.focusRestore?.navCollapsed ?? persisted.navCollapsed) === true,
     chatWidth: clamp(finite(persisted.focusRestore?.chatWidth, chatWidth), CHAT_MIN_WIDTH, CHAT_MAX_WIDTH),
   } : null;
   return {
@@ -756,7 +754,8 @@ export function hydrateShellState(persisted: Partial<PersistedShellState>): Shel
     focusAnchor: persisted.focusAnchor === "left" ? "left" : "right",
     chatPosition: persisted.chatPosition === "right" ? "right" : "left",
     chatWidth,
-    navCollapsed: focus || persisted.navCollapsed === true,
+    // Older focus sessions stored the user's sidebar choice inside focusRestore.
+    navCollapsed: (focus ? persisted.focusRestore?.navCollapsed ?? persisted.navCollapsed : persisted.navCollapsed) === true,
     navWidth: clamp(finite(persisted.navWidth, NAV_WIDTH), NAV_WIDTH, NAV_MAX_WIDTH),
     expandedFolderIds: Array.isArray(persisted.expandedFolderIds) ? persisted.expandedFolderIds : [],
     openFileIds,

@@ -275,11 +275,12 @@ describe("the conversation column (§03)", () => {
     expect(workspaceClosed(run(closed, { type: "toggle-workspace" }))).toBe(false);
   });
 
-  it("collapses both columns, and restores the sidebar and chat width on exit", () => {
+  it("keeps the sidebar independent and restores the chat width on exit", () => {
     for (const navCollapsed of [true, false]) {
       const focused = run({ ...chat, navCollapsed, chatWidth: 420 }, { type: "toggle-focus" });
-      expect(focused).toMatchObject({ chatMode: "focus", focusPeek: false, navCollapsed: true,
-        focusRestore: { navCollapsed, chatWidth: 420 } });
+      expect(focused).toMatchObject({ chatMode: "focus", focusPeek: false, navCollapsed,
+        focusRestore: { chatWidth: 420 } });
+      expect(run(focused, { type: "toggle-nav" }, { type: "toggle-focus" }).navCollapsed).toBe(!navCollapsed);
       const restored = run(focused, { type: "set-chat-width", width: 500 }, { type: "toggle-focus-peek" }, { type: "toggle-focus" });
       expect(restored).toMatchObject({ chatMode: "docked", focusPeek: false, focusRestore: null, navCollapsed, chatWidth: 420 });
     }
@@ -521,8 +522,8 @@ describe("hydration", () => {
     expect(hydrateShellState({ chatFloating: true, panel: "assets", workspaceOpen: true })).toMatchObject({
       chatMode: "focus",
       focusPeek: false,
-      navCollapsed: true,
-      focusRestore: { navCollapsed: false, chatWidth: CHAT_DEFAULT_WIDTH },
+      navCollapsed: false,
+      focusRestore: { chatWidth: CHAT_DEFAULT_WIDTH },
       panel: "chat",
       workspaceOpen: false,
     });

@@ -73,7 +73,8 @@ export function UpdateButton() {
   return (
     <button
       type="button"
-      className="shell-icon-button shell-update-button"
+      className="dx-ib shell-update-button"
+      data-act="update-app"
       aria-label={label}
       title={label}
       aria-busy={busy || undefined}

@@ -20,6 +20,7 @@ export const assetFiles = [
   "apps/desktop/preload.cjs", "apps/desktop/tabs.html", "apps/desktop/tabs.mjs",
   "apps/editor/index.html", "apps/editor/mount.mjs", "apps/editor/frame-clock.mjs",
   ...["document", "presentation"].flatMap(suite => ["de", "es", "fr", "ja"].map(lang => `apps/editor/locales/${suite}-${lang}.json`)),
+  "apps/editor/sheet-live-stage.mjs", "apps/editor/word-live-stage.mjs",
   "apps/editor/sheet-workbook-executor.mjs", "apps/editor/svg-slide-host.mjs", "apps/editor/print-pages.mjs", "apps/editor/print.css",
   "packages/contracts/src/preview-image-validator.mjs",
   "scripts/embedded-frame-clock.mjs", "apps/host/assets/blank.pptx",

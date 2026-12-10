@@ -26,7 +26,10 @@ test("status and completion use the same authorized platform across profile chan
   const runtime = createHostedRuntime({ binary, configPath, licenseStatePath, env: {}, fetch(url, options) {
     calls++;
     assert.equal(options.headers.get("Authorization"), `Bearer ${new URL(url).hostname}`);
-    return Response.json({ choices: [{ message: { content: "ok" }, finish_reason: "stop" }] });
+    assert.equal(new URL(url).pathname, "/api/llm/v1/responses");
+    return Response.json({ id: "resp_profile", status: "completed", output: [
+      { type: "message", role: "assistant", content: [{ type: "output_text", text: "ok" }] },
+    ] });
   } });
   const request = { requestId: "fixture", messages: [{ role: "user", content: "Hello" }], stream: false };
   for (const host of ["officecli.shimodev.com", "platform.officecli.io", "invalid.example"]) {

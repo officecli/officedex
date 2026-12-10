@@ -730,7 +730,7 @@ it("sends a template's explicit fast mode even when the plan fallback is enabled
     input.focus();
     fireEvent.change(input, { target: { value: text, selectionStart: text.length, selectionEnd: text.length } });
   });
-  const menu = await shell.view.findByRole("listbox", { name: "Template Skills" });
+  const menu = await shell.view.findByRole("listbox", { name: "Skills and PPT templates" });
   await act(async () => { fireEvent.click(within(menu).getByRole("option", { name: /Quarterly review/ })); });
   await act(async () => { fireEvent.click(shell.view.getByTitle("Send message")); });
   await shell.subscribe();

@@ -90,7 +90,9 @@ process.once("message", async ({ userData, HOST_AUTH_TOKEN }) => {
   const fixtures = {};
   const sessionId = "e2e-editing";
   const { body: [folder] } = await library.route({ method: "GET", pathname: "/v1/folders" });
-  store.append(sessionId, { type: "session.created", payload: { title: "Kit editing", folderId: folder.id } });
+  if (!store.read(sessionId).length) {
+    store.append(sessionId, { type: "session.created", payload: { title: "Kit editing", folderId: folder.id } });
+  }
   for (const name of fs.readdirSync(path.join(userData, "workspace"))) {
     const { body: file } = await library.route({
       method: "POST", pathname: "/v1/files", body: { path: path.join(userData, "workspace", name) },

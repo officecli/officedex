@@ -143,12 +143,14 @@ function PendingApproval({ agent, panel, question, kind, description, escapeReje
         </div>
         <div className="dx-approval-actions">
           {reject ? <button type="button" className="dx-btn" data-act="agent-answer" data-option-id={reject.id}
+            data-tooltip={escapeRejects ? t("dx.approval.reject") : undefined}
             disabled={pending} aria-keyshortcuts={escapeRejects ? "Escape" : undefined} onClick={() => void submit(reject.id)}>
             {t("dx.approval.reject")}
             {escapeRejects && <kbd className="dx-approval-shortcut" aria-hidden="true">Esc</kbd>}
           </button> : null}
           <div className="dx-approval-primary" data-split={Boolean(approve && turn)}>
             {approve ? <button type="button" className="dx-btn dx-primary dx-approval-allow" data-act="agent-answer" data-option-id={approve.id}
+              data-tooltip={verb}
               disabled={pending} aria-keyshortcuts={mac ? "Meta+Enter" : "Control+Enter"} onClick={() => void submit(approve.id)}>
               {pending ? <span className="dx-approval-spinner" aria-hidden="true" /> : null}
               <span data-loading={pending}>

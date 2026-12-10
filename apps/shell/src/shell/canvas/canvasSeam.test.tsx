@@ -26,7 +26,7 @@ afterEach(() => {
  * pressing it would have marked unsaved work as saved.
  */
 const saveButton = (container: HTMLElement) =>
-  container.querySelector<HTMLButtonElement>(".dx-source-saved")!;
+  container.querySelector<HTMLButtonElement>("[data-act=save]")!;
 
 const dirtyMark = (container: HTMLElement) =>
   container.querySelector<HTMLElement>(`.dx-file-tab[data-tab="${SEED_ACTIVE_FILE_ID}"] .dx-dirty-mark`);
@@ -44,7 +44,7 @@ describe("canvas ⇄ shell", () => {
     await act(async () => { report(true); });
     save.mockRejectedValue(new Error("source file changed outside OfficeDex"));
     fireEvent.click(saveButton(shell.view.container));
-    await waitFor(() => expect(saveButton(shell.view.container).textContent).toContain("Failed"));
+    await waitFor(() => expect(saveButton(shell.view.container).textContent).toMatch(/failed/i));
     save.mockClear();
     fireEvent.click(fileMenuButton(shell.view.container));
     fireEvent.click(menuItem("Save copy"));
@@ -52,7 +52,7 @@ describe("canvas ⇄ shell", () => {
     expect(saveCopy).toHaveBeenCalledWith(SEED_ACTIVE_FILE_ID);
     expect(save).not.toHaveBeenCalled();
     expect(duplicate).not.toHaveBeenCalled();
-    expect(saveButton(shell.view.container).textContent).toContain("Failed");
+    expect(saveButton(shell.view.container).textContent).toMatch(/failed/i);
   });
 
   it("shows the editor's unsaved state on the tab and in the tab row", async () => {
@@ -60,7 +60,7 @@ describe("canvas ⇄ shell", () => {
     const shell = await renderShell({ canvas: adapter });
     await shell.dispatch({ type: "open-file", fileId: SEED_ACTIVE_FILE_ID });
 
-    expect(saveButton(shell.view.container).textContent).toContain("Saved");
+    expect(saveButton(shell.view.container).dataset.tooltip).toContain("Saved");
     expect(dirtyMark(shell.view.container)).toBeNull();
 
     await act(async () => {
@@ -68,7 +68,7 @@ describe("canvas ⇄ shell", () => {
     });
 
     await waitFor(() => {
-      expect(saveButton(shell.view.container).textContent).toContain("Unsaved");
+      expect(saveButton(shell.view.container).dataset.tooltip).toContain("Unsaved");
     });
     // The dot on the tab is the same fact, and the only one visible once the
     // document is not the tab being looked at.
@@ -85,7 +85,7 @@ describe("canvas ⇄ shell", () => {
       report(true);
     });
     await waitFor(() => {
-      expect(saveButton(shell.view.container).textContent).toContain("Unsaved");
+      expect(saveButton(shell.view.container).dataset.tooltip).toContain("Unsaved");
     });
 
     await act(async () => {
@@ -95,7 +95,7 @@ describe("canvas ⇄ shell", () => {
     expect(save).toHaveBeenCalledOnce();
     expect(save.mock.invocationCallOrder[0]).toBeLessThan(clearFlag.mock.invocationCallOrder[0]);
     await waitFor(() => {
-      expect(saveButton(shell.view.container).textContent).toContain("Saved");
+      expect(saveButton(shell.view.container).dataset.tooltip).toContain("Saved");
     });
   });
 
@@ -109,7 +109,7 @@ describe("canvas ⇄ shell", () => {
       report(true);
     });
     await waitFor(() => {
-      expect(saveButton(shell.view.container).textContent).toContain("Unsaved");
+      expect(saveButton(shell.view.container).dataset.tooltip).toContain("Unsaved");
     });
 
     await act(async () => {
@@ -121,7 +121,7 @@ describe("canvas ⇄ shell", () => {
     });
     expect(save.mock.invocationCallOrder[0]).toBeLessThan(clearFlag.mock.invocationCallOrder[0]);
     await waitFor(() => {
-      expect(saveButton(shell.view.container).textContent).toContain("Saved");
+      expect(saveButton(shell.view.container).dataset.tooltip).toContain("Saved");
     });
   });
 
@@ -147,7 +147,7 @@ describe("canvas ⇄ shell", () => {
       report(true);
     });
     await waitFor(() => {
-      expect(saveButton(shell.view.container).textContent).toContain("Unsaved");
+      expect(saveButton(shell.view.container).dataset.tooltip).toContain("Unsaved");
     });
 
     await act(async () => {
@@ -174,7 +174,7 @@ describe("canvas ⇄ shell", () => {
       report(true);
     });
     await waitFor(() => {
-      expect(saveButton(shell.view.container).textContent).toContain("Unsaved");
+      expect(saveButton(shell.view.container).dataset.tooltip).toContain("Unsaved");
     });
 
     await act(async () => {
@@ -189,7 +189,7 @@ describe("canvas ⇄ shell", () => {
     });
     expect(duplicate).not.toHaveBeenCalled();
     // A refused write is a failure now (fix/file-status-failed), not merely unsaved.
-    expect(saveButton(shell.view.container).textContent).toContain("Failed");
+    expect(saveButton(shell.view.container).textContent).toMatch(/failed/i);
   });
 
   // A clean document copies straight from disk; nothing to write first.
@@ -222,7 +222,7 @@ describe("canvas ⇄ shell", () => {
       fireEvent.click(saveButton(shell.view.container));
     });
 
-    expect(saveButton(shell.view.container).textContent).toContain("Saved");
+    expect(saveButton(shell.view.container).dataset.tooltip).toContain("Saved");
   });
 });
 

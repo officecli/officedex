@@ -164,7 +164,7 @@ describe("a template referenced with /", () => {
     const input = homeInput(view);
 
     await typeAt(input, "Make a deck /quar");
-    const menu = await screen.findByRole("listbox", { name: "Template Skills" });
+    const menu = await screen.findByRole("listbox", { name: "Skills and PPT templates" });
     await press(within(menu).getByRole("option", { name: /Quarterly review/ }));
     expect(input.value).toBe("Make a deck /Quarterly review ");
     expect(view.find(".dx-skill-inline-mirror mark")!.textContent).toBe("/Quarterly review");
@@ -186,7 +186,7 @@ describe("a template referenced with /", () => {
     const view = await shell(createFakePptxTemplates([quarterly]));
     const input = homeInput(view);
     await typeAt(input, "/");
-    await press(within(await screen.findByRole("listbox", { name: "Template Skills" })).getByRole("option"));
+    await press(within(await screen.findByRole("listbox", { name: "Skills and PPT templates" })).getByRole("option"));
     expect(view.find<HTMLButtonElement>(".dx-home-composer [data-act=send]")!.disabled).toBe(true);
   });
 
@@ -194,7 +194,7 @@ describe("a template referenced with /", () => {
     const view = await shell(createFakePptxTemplates([quarterly]));
     const input = homeInput(view);
     await typeAt(input, "/");
-    await press(within(await screen.findByRole("listbox", { name: "Template Skills" })).getByRole("option"));
+    await press(within(await screen.findByRole("listbox", { name: "Skills and PPT templates" })).getByRole("option"));
     await typeAt(input, "/Quarterly revie and more");
     expect(view.find(".dx-skill-inline-mirror mark")).toBeNull();
     expect(input.value).toBe("/Quarterly revie and more");
@@ -203,7 +203,7 @@ describe("a template referenced with /", () => {
   it("offers only Ready templates, and a way to Skills", async () => {
     const view = await shell(createFakePptxTemplates([{ ...quarterly, id: "tpl-busy", name: "Half learned", status: "analyzing" }]));
     await typeAt(homeInput(view), "/");
-    const menu = await screen.findByRole("listbox", { name: "Template Skills" });
+    const menu = await screen.findByRole("listbox", { name: "Skills and PPT templates" });
     expect(within(menu).queryByRole("option")).toBeNull();
     await press(within(menu).getByRole("button", { name: /Add template/ }));
     expect(view.state()).toMatchObject({ page: "skills", skillsSection: "ppt-templates" });

@@ -1,3 +1,4 @@
+import { WorkspaceSelect } from "../kit/WorkspaceSelect";
 import { useEffect, useMemo, useState, type KeyboardEvent } from "react";
 
 import { useT } from "@officedex/ui-shared/i18n";
@@ -155,7 +156,7 @@ export function AssetsPage({ scope = "project" }: { scope?: "project" | "local" 
         <Icon name="Folder" />
         <h2>{t(filtered ? "dx.local.noMatch" : scope === "local" ? "dx.local.empty" : "dx.assets.empty")}</h2>
         {!filtered && scope === "project" ? <p>{t("dx.assets.emptyHint")}</p> : null}
-        {scope === "local" && !filtered && <button type="button" className="dx-btn" onClick={() => void library.openFromDisk()}>{t("dx.local.openFile")}</button>}
+        {scope === "local" && !filtered && <button type="button" className="dx-btn" aria-keyshortcuts="Meta+O Control+O" onClick={() => void library.openFromDisk()}>{t("dx.local.openFile")}</button>}
         {filtered ? (
           <div className="dx-actions">
             <button
@@ -293,29 +294,29 @@ export function AssetsPage({ scope = "project" }: { scope?: "project" | "local" 
           <h1>{t("dx.assets.title")}</h1>
           <p>{heading}</p>
         </div>
-        {scope === "local" && <button type="button" className="dx-btn" onClick={() => void library.openFromDisk()}><Icon name="FolderOpen" />{t("dx.action.open")}</button>}
+        {scope === "local" && <button type="button" className="dx-btn" aria-keyshortcuts="Meta+O Control+O" onClick={() => void library.openFromDisk()}><Icon name="FolderOpen" />{t("dx.action.open")}</button>}
       </header>
       <OfflineBanner />
       <div className="dx-toolbar">
-        <select aria-label={t("dx.assets.typeAria")} data-filter="format" value={format} onChange={(event) => setFormat(event.target.value as Format)}>
+        <WorkspaceSelect aria-label={t("dx.assets.typeAria")} data-filter="format" value={format} onValueChange={value => setFormat(value as Format)}>
           <option value="all">{t("dx.assets.allTypes")}</option>
           <option value="office">{t("dx.assets.typeOffice")}</option>
           <option value="images">{t("dx.assets.typeImages")}</option>
-        </select>
-        <select aria-label={t("dx.assets.statusAria")} data-filter="taskFilter" value={status} onChange={(event) => setStatus(event.target.value as StatusFilter)}>
+        </WorkspaceSelect>
+        <WorkspaceSelect aria-label={t("dx.assets.statusAria")} data-filter="taskFilter" value={status} onValueChange={value => setStatus(value as StatusFilter)}>
           <option value="all">{t("dx.assets.allStatuses")}</option>
           <option value="review">{t("dx.status.review")}</option>
           <option value="working">{t("dx.assets.statusWorking")}</option>
           <option value="saved">{t("dx.status.saved")}</option>
           <option value="attention">{t("dx.status.attention")}</option>
-        </select>
+        </WorkspaceSelect>
         <label className="dx-local-sort">
           <span>{t("dx.local.sortBy")}</span>
-          <select aria-label={t(scope === "local" ? "dx.local.sortAria" : "dx.assets.sortAria")} data-filter="sort" value={sort} onChange={(event) => setSort(event.target.value as Sort)}>
+          <WorkspaceSelect aria-label={t(scope === "local" ? "dx.local.sortAria" : "dx.assets.sortAria")} data-filter="sort" value={sort} onValueChange={value => setSort(value as Sort)}>
             <option value="updated">{t("dx.column.modified")}</option>
             <option value="opened">{t("dx.column.lastOpened")}</option>
             <option value="name">{t("dx.column.name")}</option>
-          </select><Icon name="ChevronDown" size={14} />
+          </WorkspaceSelect><Icon name="ChevronDown" size={14} />
         </label>
         <div className="dx-actions dx-end">
           {(["list", "grid"] as const).map((value) => (

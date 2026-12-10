@@ -1,3 +1,4 @@
+import { WorkspaceSelect } from "../../kit/WorkspaceSelect";
 import { useCallback, useRef, useState, type ReactNode } from "react";
 import {
   Aperture,
@@ -270,16 +271,16 @@ export function ImageTools({ draft, onChange, onExit, onMention, onQuoteText, di
                 <span className="shell-ig-camera-label">{t(`shell.imageTool.cameraField.${field.key}`)}</span>
                 <div className="shell-ig-camera-symbol">{CAMERA_ICONS[field.key]}</div>
                 <label className="shell-ig-camera-select">
-                  <select
+                  <WorkspaceSelect
                     aria-label={t(`shell.imageTool.cameraField.${field.key}`)}
                     value={draft.camera[field.key]}
                     disabled={!draft.camera.enabled}
-                    onChange={(event) => onChange({ camera: { ...draft.camera, [field.key]: event.target.value } })}
+                    onValueChange={value => onChange({ camera: { ...draft.camera, [field.key]: value } })}
                   >
                     {field.values.map((value) => (
                       <option key={value}>{value}</option>
                     ))}
-                  </select>
+                  </WorkspaceSelect>
                   <ChevronDown className="shell-ig-chevron" size={11} strokeWidth={1.8} aria-hidden="true" />
                 </label>
               </div>

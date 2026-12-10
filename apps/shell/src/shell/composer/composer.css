@@ -414,12 +414,12 @@
   color: var(--dx-text);
 }
 
-.dx-compose-intent:has(select:focus-visible) {
+.dx-compose-intent:has(.dx-select-trigger:focus-visible) {
   outline: 2px solid var(--dx-focus);
   outline-offset: 1px;
 }
 
-.dx-compose-intent select {
+.dx-compose-intent .dx-select-trigger {
   appearance: none;
   -webkit-appearance: none;
   width: auto;
@@ -439,11 +439,11 @@
   white-space: nowrap;
 }
 
-.dx-compose-intent select:focus {
+.dx-compose-intent .dx-select-trigger:focus {
   outline: none;
 }
 
-.dx-compose-intent select:disabled {
+.dx-compose-intent .dx-select-trigger:disabled {
   color: var(--dx-muted);
   cursor: default;
 }

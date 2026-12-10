@@ -69,6 +69,8 @@ export function createGeneralCapabilities({
 
   return {
     names: Array.from(allToolNames),
+    listSkills: skills.list,
+    selectedInstructions: skills.selectedInstructions,
     owns(name) {
       return allToolNames.has(name);
     },

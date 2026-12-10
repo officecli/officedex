@@ -5,7 +5,7 @@ import { projectUpdateStatus } from "./update";
 
 type DownloadStatus = UpdateStatus & { bytesDone?: number; bytesTotal?: number };
 
-export function createHostUpdate(request: HostRequest): UpdatePort {
+export function createHostUpdate(request: HostRequest, prepareInstall?: () => Promise<void>): UpdatePort {
   const listeners = new Set<(event: AppUpdateEvent) => void>();
   const statusListeners = new Set<(value: UpdateStatus) => void>();
   const emit = (event: AppUpdateEvent) => { for (const listener of listeners) listener(event); };
@@ -70,7 +70,10 @@ export function createHostUpdate(request: HostRequest): UpdatePort {
       await request("POST", "/v1/update/download");
       if (epoch === revision) watchDownload();
     },
-    async install() { await request("POST", "/v1/update/install"); },
+    async install() {
+      await prepareInstall?.();
+      await request("POST", "/v1/update/install");
+    },
     async cancel() {
       await request("POST", "/v1/update/cancel");
       stopWatching();

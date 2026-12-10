@@ -1,3 +1,4 @@
+import { chooseWorkspaceValue } from "../test/chooseWorkspaceValue";
 /**
  * Settings — OD-UI-1.2 §12, WORKSPACE-STANDARD §04.
  *
@@ -46,6 +47,27 @@ async function settings(section?: SettingsSectionId) {
 }
 
 const announced = () => document.body.textContent ?? "";
+
+it("notifies once when a running task needs review", async () => {
+  const notify = vi.fn().mockResolvedValue(undefined);
+  const { port } = await renderShell({ fastAgent: true, system: { openExternal: vi.fn(), notify } });
+  const folderId = (await port.folders.list()).find(folder => folder.isDefault)!.id;
+  await act(async () => {
+    await port.agent.send({ folderId, text: "Review the launch plan.", mentions: [], attachments: [],
+      modelId: "gpt-6-astra", permission: "review", activeFileId: "file-plan" });
+  });
+  await waitFor(() => expect(notify).toHaveBeenCalledWith({ title: "OfficeDex", body: "Agent waiting for review" }));
+  expect(notify).toHaveBeenCalledOnce();
+});
+
+it("guides the user to system permissions when notification delivery is unconfirmed", async () => {
+  const notify = vi.fn().mockRejectedValue(new Error("Notification delivery unconfirmed"));
+  const harness = await renderShell({ system: { openExternal: vi.fn(), notify } });
+  await harness.dispatch({ type: "go", page: "settings", section: "notifications" });
+  fireEvent.click(await harness.view.findByRole("button", { name: "Show preview" }));
+  await untilAnnounced("Check that OfficeDex is allowed in your system notification settings");
+  expect(notify).toHaveBeenCalledOnce();
+});
 
 it("offers file access and proxy settings without querying a deferred connector", async () => {
   const read = vi.spyOn(officecli, "getJiraConnection");
@@ -243,22 +265,22 @@ describe("a preference that has a backend", () => {
     const view = await settings("general");
     expect(view.find("#shell")?.dataset.theme).toBe("light");
 
-    fireEvent.change(view.find("[data-pref=theme]")!, { target: { value: "dark" } });
+    chooseWorkspaceValue(view.find("[data-pref=theme]")!, "dark");
 
     expect(view.state().theme).toBe("dark");
     expect(view.find("#shell")?.dataset.theme).toBe("dark");
 
-    fireEvent.change(view.find("[data-pref=theme]")!, { target: { value: "light" } });
+    chooseWorkspaceValue(view.find("[data-pref=theme]")!, "light");
     expect(view.find("#shell")?.dataset.theme).toBe("light");
   });
 
   // UX30-09: each General select sits in the styled box (36px, shared chevron)
-  // rather than drawing as the system pop-up button, and is still a <select>.
+  // rather than drawing as the system pop-up button, and opens the workspace list.
   it("draws the General selects in the styled control", async () => {
     const view = await settings("general");
     for (const pref of ["theme", "language", "defaultType"]) {
-      const select = view.find<HTMLSelectElement>(`[data-pref=${pref}]`)!;
-      expect(select.tagName).toBe("SELECT");
+      const select = view.find<HTMLButtonElement>(`[data-pref=${pref}]`)!;
+      expect(select.tagName).toBe("BUTTON");
       expect(select.parentElement?.className).toBe("dx-setting-select");
       expect(select.parentElement?.querySelector(".dx-icon")).not.toBeNull();
     }
@@ -370,9 +392,9 @@ it("persists a channel selection and checks the selected feed", async () => {
   const check = vi.spyOn(officecli, "checkAppUpdate");
   try {
     const view = await settings("about");
-    const select = view.find<HTMLSelectElement>("[data-act=update-channel]")!;
+    const select = view.find<HTMLButtonElement>("[data-act=update-channel]")!;
     expect(select.value).toBe("stable");
-    fireEvent.change(select, {target: {value: "beta"}});
+    chooseWorkspaceValue(select, "beta");
     await waitFor(() => expect(update).toHaveBeenCalledWith({updateChannel: "beta"}));
     await waitFor(() => expect(select.value).toBe("beta"));
     expect(check).toHaveBeenCalled();

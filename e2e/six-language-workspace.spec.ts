@@ -1,3 +1,4 @@
+import { chooseWorkspaceValue } from "./support/workspace-choice";
 import { expect, test } from "./support/v2-desktop";
 import { configureLiveGeneration, editorReady, generatedFile, openNativeFile, partText, submitOffice } from "./support/v2-generation";
 import { editorTool, fixture, realEditor, sendEditorPrompt, journal } from "./support/v2-editing";
@@ -18,7 +19,7 @@ for (const [locale, tag, prompt, expected] of cases) {
   test(`creates and opens a workbook in ${locale}`, async ({ page, hostRequest }) => {
     await configureLiveGeneration(hostRequest);
     await page.locator("#dx-sidebar [data-act=settings]").click();
-    await page.locator("[data-pref=language]").selectOption(locale);
+    await chooseWorkspaceValue(page.locator("[data-pref=language]"), locale);
     await page.locator("#dx-global-controls [data-act=home]").click();
     const id = await submitOffice(page, "xlsx", `${prompt} (.xlsx)`);
     const artifact = await generatedFile(page, hostRequest, id, "xlsx");
@@ -62,7 +63,7 @@ test("switches an open document and its preview without restarting", async ({ ap
   const previewEditor = preview.frameLocator("iframe").locator('html[data-ready="document"]');
   await expect(previewEditor).toHaveAttribute("lang", "en-US");
   await page.locator("#dx-sidebar [data-act=settings]").click();
-  await page.locator("[data-pref=language]").selectOption("fr");
+  await chooseWorkspaceValue(page.locator("[data-pref=language]"), "fr");
   await expect(previewEditor).toHaveAttribute("lang", "fr-FR");
   await expect(preview.frameLocator("iframe").locator("body")).toContainText("Mots");
   expect(await app.evaluate(({ Menu }) => Menu.getApplicationMenu()?.items.map(item => item.label))).toContain("Fichier");

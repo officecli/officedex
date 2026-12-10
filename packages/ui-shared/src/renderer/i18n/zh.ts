@@ -1,5 +1,6 @@
 export const zh: Record<string, string> = {
-  "dx.focus.edit": "专注编辑",
+  "dx.focus.maximizePane": "最大化文档区域",
+  "dx.focus.restorePane": "还原文档区域",
   "dx.focus.chat": "AI 对话",
   "dx.focus.expand": "展开",
   "dx.focus.moveLeft": "移到左下角",
@@ -960,6 +961,7 @@ export const zh: Record<string, string> = {
   "settings.notifications.testButton": "测试桌面通知",
   "settings.notifications.testBody": "这是一条来自 OfficeDex 的测试桌面通知。",
   "settings.notifications.testSuccess": "测试通知已发送",
+  "settings.notifications.deliveryUnconfirmed": "未能确认通知送达。请在系统设置的「通知」中检查是否允许 OfficeDex 发送通知，然后重试。",
   "settings.notifications.testError": "测试通知失败：{error}",
   "settings.row.outputDir.placeholder": "（默认应用工作区）",
   "settings.group.connection": "连接设置",
@@ -1324,6 +1326,11 @@ export const zh: Record<string, string> = {
   "update.banner.restartToInstall": "重启以安装",
   "update.banner.dismissAria": "关闭更新提示",
   "update.banner.later": "稍后",
+  "update.banner.tomorrow": "明天提醒我",
+  "update.banner.timeout": "更新下载超时",
+  "update.banner.failed": "更新失败",
+  "update.banner.retryDownload": "重试下载",
+  "update.banner.saveRestart": "保存并重启更新",
   "update.row.retry": "更新失败 · 重试",
 
   // Force update overlay
@@ -1373,6 +1380,7 @@ export const zh: Record<string, string> = {
   "report.dialog.removePrompt.notice": "已排除事件数据（含 prompt 内容）",
   "report.dialog.submit": "提交",
   "report.dialog.cancel": "取消",
+  "report.dialog.supportHint": "也可以直接发邮件联系",
   "report.toast.submitted": "问题已上报{ticketId}",
   "report.toast.copyRequestId": "复制 Request ID",
   "report.toast.copiedRequestId": "Request ID 已复制",
