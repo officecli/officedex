@@ -149,7 +149,9 @@ export function attachStream(server, { authorizeRequest, validToken, readEvents,
     }
     if (!isValidPreviewSlideIndex(slideIndex)) return undefined;
     if (phase !== "draft" && phase !== "ready" && phase !== "repairing") return undefined;
-    const base = { type: "pptx.vibe_ops", sessionId, taskId, ...(attemptId && { attemptId }), slideIndex, phase };
+    const { totalSlides } = message;
+    const base = { type: "pptx.vibe_ops", sessionId, taskId, ...(attemptId && { attemptId }), slideIndex, phase,
+      ...(typeof totalSlides === "number" && isValidPreviewSlideIndex(totalSlides - 1) && { totalSlides }) };
     if (
       message.reason === "svg-too-large" ||
       message.reason === "preview-budget-exceeded" ||

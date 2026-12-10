@@ -1,4 +1,4 @@
-import { access, writeFile } from "node:fs/promises";
+import { access, stat, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { expect, type Page } from "@playwright/test";
@@ -20,12 +20,12 @@ export async function createLiveStageScenario(userData: string, scenario: Scenar
   await writeFile(file, JSON.stringify(scenario));
   return {
     promptFlag: `[live-stage-scenario:${file}]`,
-    async atCheckpoint(name: string, action?: () => Promise<void>) {
+    async atCheckpoint(name: string, action?: (sentAt: number) => Promise<void>) {
       if (!/^[a-z0-9-]{1,40}$/.test(name)) throw new Error("Invalid checkpoint name");
       const marker = `${file}.${name}`;
       await expect.poll(() => access(`${marker}.ready`).then(() => true, () => false),
         { timeout: 30_000, message: `Scenario did not reach checkpoint ${name}` }).toBe(true);
-      await action?.();
+      await action?.((await stat(`${marker}.ready`)).mtimeMs);
       await writeFile(`${marker}.continue`, "");
     },
   };

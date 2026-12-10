@@ -118,6 +118,8 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
     activeSessionId?: string;
     wake?: () => void;
     onSessionFallback?: (info?: { recoverable?: boolean }) => void;
+    onFirstFrame?: () => void;
+    firstFrameWritten?: boolean;
     onSessionRecovered?: () => void;
     onDisplayChange?: (display: CanvasLiveDisplayState) => void;
     onCoverAckSettled?: (ackId: string) => void;
@@ -455,6 +457,7 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
       liveStage.note.textContent = next.statusText;
       updateWarningBanner(liveStage.warning, next.warningText);
       liveStage.onSessionFallback = next.onSessionFallback;
+      liveStage.onFirstFrame = next.onFirstFrame;
       liveStage.onSessionRecovered = next.onSessionRecovered;
       liveStage.onDisplayChange = next.onDisplayChange;
       liveStage.onCoverAckSettled = next.onCoverAckSettled;
@@ -530,6 +533,7 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
       pendingClears: new Set(),
       clearRetries: new Map(),
       onSessionFallback: next.onSessionFallback,
+      onFirstFrame: next.onFirstFrame,
       onSessionRecovered: next.onSessionRecovered,
       onDisplayChange: next.onDisplayChange,
       onCoverAckSettled: next.onCoverAckSettled,
@@ -1075,6 +1079,10 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
                 state.drawn.set(slideIndex, fingerprint);
                 stage.dataset.drawnSlides = String(state.drawn.size);
                 trace.mark(next.taskId, "first_native_frame");
+                if (!state.firstFrameWritten) {
+                  state.firstFrameWritten = true;
+                  state.onFirstFrame?.();
+                }
                 if (drawResult.partial && drawResult.missingAssets?.length) {
                   state.onSlideWarning?.(slideIndex, drawResult.missingAssets, item.revision);
                 } else {
@@ -1326,6 +1334,8 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
     onRetry?: () => void;
     onClose?: () => void;
     onSessionFallback?: (info?: { recoverable?: boolean }) => void;
+    onFirstFrame?: () => void;
+    firstFrameWritten?: boolean;
     wake?: () => void;
     enqueuedSeq: number;
     // Sheet-specific bucketed queue (prevents multi-sheet tab thrashing).
@@ -1543,6 +1553,7 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
       onRetry?: () => void;
       onClose?: () => void;
       onSessionFallback?: (info?: { recoverable?: boolean }) => void;
+      onFirstFrame?: () => void;
     },
     seed: (state: OfficeLiveStageState) => void,
   ) {
@@ -1598,6 +1609,7 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
       writeStop,
       failed: false,
       onSessionFallback: bannerOpts.onSessionFallback,
+      onFirstFrame: bannerOpts.onFirstFrame,
       enqueuedSeq: 0,
       sheetPriority: [],
       sheetBuckets: new Map(),
@@ -1637,6 +1649,12 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
             trace.mark(state.taskId, "prewarm.ready");
             state.openRequestId = undefined;
             state.activeSessionId = session.sessionId;
+            const recordFirstFrame = () => {
+              if (state.firstFrameWritten) return;
+              state.firstFrameWritten = true;
+              trace.mark(state.taskId, "first_native_frame");
+              state.onFirstFrame?.();
+            };
             const drain = async () => {
               while (!stop.signal.aborted && !writeStop.signal.aborted) {
                 if (kind === "sheet") {
@@ -1654,7 +1672,7 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
                   });
                   if (stop.signal.aborted || writeStop.signal.aborted) break;
                   if (isLiveStageEnvelope(envelope) && envelope.ok && next.item.region.kind !== "reset") {
-                    trace.mark(state.taskId, "first_native_frame");
+                    recordFirstFrame();
                   }
                   if (isLiveStageEnvelope(envelope) && !envelope.ok) {
                     const code = envelope.error.code;
@@ -1681,7 +1699,7 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
                   });
                   if (stop.signal.aborted || writeStop.signal.aborted) break;
                   if (isLiveStageEnvelope(envelope) && envelope.ok && next.op.kind !== "reset") {
-                    trace.mark(state.taskId, "first_native_frame");
+                    recordFirstFrame();
                   }
                   if (isLiveStageEnvelope(envelope) && !envelope.ok) {
                     const code = envelope.error.code;
@@ -1729,6 +1747,7 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
     }
     const stageKey = `sheet|${next.taskId}|${next.attemptId ?? ""}`;
     if (officeLiveStage && officeLiveStage.kind === "sheet" && officeLiveStage.stageKey === stageKey) {
+      officeLiveStage.onFirstFrame = next.onFirstFrame;
       updateOfficeBanner(officeLiveStage, next);
       enqueueSheetRegions(officeLiveStage, next.regions);
       return;
@@ -1743,6 +1762,7 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
     }
     const stageKey = `doc|${next.taskId}|${next.attemptId ?? ""}`;
     if (officeLiveStage && officeLiveStage.kind === "doc" && officeLiveStage.stageKey === stageKey) {
+      officeLiveStage.onFirstFrame = next.onFirstFrame;
       updateOfficeBanner(officeLiveStage, next);
       enqueueDocBlocks(officeLiveStage, next.blocks);
       return;

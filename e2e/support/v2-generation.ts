@@ -6,6 +6,7 @@ import { strFromU8, unzipSync } from "fflate";
 import type { ElectronApplication } from "playwright";
 import type { AgentTask, FileMeta } from "../../packages/contracts/src/uiPort";
 import { answerPendingQuestion, expectLeftHome, homeComposer } from "./real-e2e";
+import { chooseWorkspaceValue } from "./workspace-choice";
 
 export type HostRequest = <T = unknown>(method: string, route: string, body?: unknown) => Promise<T>;
 export type HostFile = FileMeta & { path: string };
@@ -116,8 +117,8 @@ export async function submitOffice(page: Page, format: OfficeFormat, prompt: str
   if (options.explicit) {
     const kind = { docx: "doc", xlsx: "sheet", pptx: "slides" }[format];
     await page.locator(".dx-home-composer [data-act=context]").click();
-    const dialog = page.locator("dialog#dx-modal");
-    await dialog.locator(".dx-context-output select").selectOption(kind);
+    const dialog = page.getByRole("dialog").filter({ has: page.locator(".dx-context-output") });
+    await chooseWorkspaceValue(dialog.locator(".dx-context-output").getByRole("combobox"), kind);
     await dialog.locator("[data-act=context-apply]").click();
     await expect(dialog).toBeHidden();
     await expect(page.locator(`.dx-home-composer .dx-reference-chip[data-output="${kind}"]`)).toBeVisible();

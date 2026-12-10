@@ -678,6 +678,7 @@
   "shell.canvas.live.openingFinal": "最終文書の開通...",
   "shell.canvas.live.failed": "生成失敗 — 部分的なコンテンツは以下に保存されます。",
   "shell.canvas.live.retry": "リトリート",
+  "shell.liveStage.draftBadge": "下書き",
   "shell.canvas.live.close": "閉じる",
   "shell.canvas.gen.research": "リサーチ・ソース",
   "shell.canvas.gen.outline": "概要の書き方",

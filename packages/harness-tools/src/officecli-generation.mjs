@@ -759,6 +759,7 @@ async function openBridge(
   }
 
   let assetsDir = "";
+  let totalSlides;
   let slideDelivery = Promise.resolve();
   let slideDeliveryPending = 0;
   let taskAssetBytes = 0;
@@ -880,7 +881,7 @@ async function openBridge(
     if (settled || signal?.aborted) return;
     // Live slide previews are advisory; synchronous throws AND async rejections must never abort PPTX generation.
     try {
-      const maybePromise = onSlide(frame);
+      const maybePromise = onSlide(totalSlides ? { ...frame, totalSlides } : frame);
       if (maybePromise && typeof maybePromise.then === "function") {
         void Promise.resolve(maybePromise).catch(() => {});
       }
@@ -894,6 +895,8 @@ async function openBridge(
       if (!op || typeof op !== "object") continue;
       if (op.op === "deck.begin") {
         assetsDir = absolutePath(op.assetsDir) ? op.assetsDir : "";
+        totalSlides = Number.isSafeInteger(op.slides) && op.slides > 0 && op.slides <= maxPresentationPreviewSlides
+          ? op.slides : undefined;
         continue;
       }
       if (op.op !== "slide.svg") continue;

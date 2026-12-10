@@ -300,6 +300,11 @@ export function subscribeHostEditorTools({ connection, sessionId: conversationId
                 typeof page.slide === "number" && Number.isSafeInteger(page.slide) && page.slide >= 1 &&
                 typeof page.title === "string" && page.title.trim().length > 0 && page.title.length <= 256 &&
                 (page.state === null || ["queued", "generating", "repairing", "ready", "failed", "canceled"].includes(page.state)))
+                .map(({ slide, title, state, bullets }) => ({
+                  slide, title, state,
+                  ...(Array.isArray(bullets) && { bullets: bullets.slice(0, 7)
+                    .filter((item): item is string => typeof item === "string" && item.length <= 600) }),
+                }))
               : undefined;
             if (validStatus || validOutline?.length) {
               retryMs = reconnectMinMs;
@@ -350,6 +355,7 @@ export function subscribeHostEditorTools({ connection, sessionId: conversationId
                 taskId,
                 ...(typeof attemptId === "string" && { attemptId }),
                 slideIndex,
+                ...(typeof msg.totalSlides === "number" && isValidPreviewSlideIndex(msg.totalSlides - 1) && { totalSlides: msg.totalSlides }),
                 phase,
                 ...(typeof epoch === "number" && { epoch }),
                 ...(typeof revision === "number" && { revision }),

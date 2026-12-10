@@ -148,7 +148,7 @@ export function createGeneration({ library, templates, openRunner, publish }) {
             ...(template && { templateAssetDir: template.localAssetDir }),
           }, {
             ...officeOptions,
-            onSlide({ slideIndex, svg, assets, reason, phase }) {
+            onSlide({ slideIndex, svg, assets, reason, phase, totalSlides }) {
               if (!signal.aborted) {
                 publish({
                   type: "pptx.vibe_ops",
@@ -156,6 +156,7 @@ export function createGeneration({ library, templates, openRunner, publish }) {
                   taskId: turnId,
                   attemptId,
                   slideIndex,
+                  ...(totalSlides && { totalSlides }),
                   ...(reason ? { reason } : { svg, ...(assets && { assets }) }),
                   phase,
                 });

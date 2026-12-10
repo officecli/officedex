@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import { strFromU8, unzipSync } from "fflate";
 import { expect, test } from "./support/v2-desktop";
 import { expectStageEdge } from "./support/stage-edge";
+import { readLiveStageTrace } from "./support/live-stage-trace";
 
 type Output = { id: string; path: string; artifactTaskId?: string };
 
@@ -15,6 +16,7 @@ test.describe("E2E-T2-W: unified native Kit Writer live stage", () => {
     const finish = Promise.withResolvers<void>();
     const reachedFinal = Promise.withResolvers<void>();
     let step = 0;
+    let firstParagraphSentAt = 0;
 
     const server = createServer(async (req, res) => {
       const chunks: Buffer[] = [];
@@ -46,6 +48,7 @@ test.describe("E2E-T2-W: unified native Kit Writer live stage", () => {
         }],
       };
       res.writeHead(200, { "Content-Type": "text/event-stream" });
+      if (n === 1) firstParagraphSentAt = Date.now();
       res.end(`data: ${JSON.stringify({ choices: [{ index: 0, delta, finish_reason: n > 2 ? "stop" : "tool_calls" }] })}\n\ndata: [DONE]\n\n`);
     });
 
@@ -69,6 +72,12 @@ test.describe("E2E-T2-W: unified native Kit Writer live stage", () => {
 
       // Stream first paragraph -> real native Kit Writer live stage mounts.
       first.resolve();
+      await expect(page.locator('[data-live-stage-draft="doc"]')).toContainText("Launch on");
+      const trace = (await readLiveStageTrace(page)).at(-1)!;
+      const firstContent = trace.marks.find(mark => mark.name === "first_real_content")!;
+      expect(firstParagraphSentAt).toBeGreaterThan(0);
+      expect(trace.startedAt + firstContent.ms - firstParagraphSentAt).toBeLessThanOrEqual(500);
+      await expect(page.locator("[data-generating-stage]")).toHaveCount(0);
       const liveDoc = page.getByTestId("shell-live-doc");
       await expect(liveDoc).toBeVisible({ timeout: 30_000 });
       await expect(liveDoc).toHaveAttribute("data-stage-kind", "doc");
@@ -107,6 +116,7 @@ test.describe("E2E-T2-W: unified native Kit Writer live stage", () => {
       expect(xml).toContain("Monitor latency across all regions.");
       await expect(page.locator("[data-file-editor]")).toHaveAttribute("data-file-editor", file.id, { timeout: 20_000 });
       await expect(liveDoc).toHaveCount(0, { timeout: 15_000 });
+      await expect(page.locator("[data-generating-stage]")).toHaveCount(0);
     } finally {
       first.resolve(); second.resolve(); finish.resolve();
       server.closeAllConnections();

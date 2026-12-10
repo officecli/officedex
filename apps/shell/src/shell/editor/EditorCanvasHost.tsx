@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { useLocale, useT } from "@officedex/ui-shared/i18n";
 import type { AgentTask, FileMeta } from "../../shared/uiPort";
@@ -13,6 +13,9 @@ import { agentTaskToGeneratingTask, generatingStageKindForDocumentType } from ".
 import { fixtureGenerationTask } from "./slidesGenerating/generationTaskFixtures";
 import { generatingStagePreview } from "./slidesGenerating/slidesGeneratingPreview";
 import { liveStageTraceFor } from "./liveStageTrace";
+import { initialLiveStage, liveStageLifecycle, type LiveStageEvent, type LiveStageLifecycle } from "./liveStageLifecycle";
+import { draftModelFromTask, type DraftModel } from "./draftStage/draftModel";
+import { DraftStage } from "./draftStage/DraftStage";
 import { PresentationStage } from "../../canvas/PresentationStage";
 import type { HostSlide } from "../../services/hostEditorTools";
 
@@ -268,13 +271,39 @@ export function EditorCanvasHost({
     adapter?.supportsLiveStage && adapter.showLiveDocumentStage && failedOfficeStageKey !== documentStageKey,
   );
   const anyNativeLiveStage = useNativeLiveStage || useNativeWorkbookLiveStage || useNativeDocumentLiveStage;
+  const [lifecycle, setLifecycle] = useState<LiveStageLifecycle>();
+  const lastDraft = useRef<{ taskId: string; model: DraftModel } | undefined>(undefined);
+  const draftActive = visible && stage && !file && !fileless;
+  const stageTaskId = stageTask?.id ?? hostStage?.taskId ?? hostWorkbookStage?.taskId ?? hostDocumentStage?.taskId;
+  const receivedDraft = useMemo(() => draftModelFromTask({
+    documentType: stageTask?.documentType ?? (hostStage ? "pptx" : hostWorkbookStage ? "xlsx" : hostDocumentStage ? "docx" : undefined),
+    outline: stageTask?.outline,
+  }, {
+    slides: allHostSlides,
+    regions: hostWorkbookStage?.regions.map(item => item.region),
+    blocks: hostDocumentStage?.blocks.map(item => item.op),
+  }), [allHostSlides, hostDocumentStage, hostStage, hostWorkbookStage, stageTask?.documentType, stageTask?.outline]);
+  const retainedDraft = lastDraft.current?.taskId === stageTaskId ? lastDraft.current?.model : undefined;
+  const draft = receivedDraft ?? (retainedDraft?.suite === "slides" && !allHostSlides.length ? undefined : retainedDraft);
+  const currentLifecycle = stageTaskId ? lifecycle?.taskId === stageTaskId ? lifecycle : initialLiveStage(stageTaskId) : undefined;
+  const observedLifecycle = currentLifecycle && receivedDraft
+    ? liveStageLifecycle(currentLifecycle, { kind: "content", taskId: currentLifecycle.taskId })
+    : currentLifecycle;
+  const observeStage = useCallback((taskId: string, kind: LiveStageEvent["kind"]) => {
+    setLifecycle(previous => previous?.taskId === taskId ? liveStageLifecycle(previous, { taskId, kind }) : previous);
+  }, []);
+  useLayoutEffect(() => {
+    if (observedLifecycle && observedLifecycle !== lifecycle) setLifecycle(observedLifecycle);
+    if (receivedDraft && stageTaskId) lastDraft.current = { taskId: stageTaskId, model: receivedDraft };
+  }, [lifecycle, observedLifecycle, receivedDraft, stageTaskId]);
+
   const preSlideGeneratingTask = useMemo(
     () => (
-      visible && stage && !file && !fileless && !anyNativeLiveStage && !allHostSlides.length
+      draftActive && observedLifecycle?.phase === "research" && !anyNativeLiveStage && !allHostSlides.length
         ? agentTaskToGeneratingTask(stageTask)
         : null
     ),
-    [allHostSlides.length, anyNativeLiveStage, file, fileless, stage, stageTask, visible],
+    [allHostSlides.length, anyNativeLiveStage, draftActive, observedLifecycle?.phase, stageTask],
   );
   const preStreamStageKind = generatingStageKindForDocumentType(preSlideGeneratingTask?.documentType) ?? "slides";
   const lastSkeletonTask = useRef<string | undefined>(undefined);
@@ -289,19 +318,14 @@ export function EditorCanvasHost({
         trace.mark(taskId, "task.completed");
       } else {
         trace.start(taskId);
-        // Before DraftStage lands, this measures real data availability, not draft paint.
-        const hasContent = officeTask?.outline?.length ||
-          (hostStage?.taskId === taskId && drawableHostSlides.length > 0) ||
-          (hostWorkbookStage?.taskId === taskId && hostWorkbookStage.regions.some(item => item.region.kind !== "reset")) ||
-          (hostDocumentStage?.taskId === taskId && hostDocumentStage.blocks.some(item => item.op.kind !== "reset"));
-        if (hasContent) trace.mark(taskId, "first_real_content");
+        if (draftActive && observedLifecycle?.hasContent) trace.mark(taskId, "first_real_content");
       }
     }
     if (lastSkeletonTask.current && lastSkeletonTask.current !== preSlideGeneratingTask?.id) {
       trace.mark(lastSkeletonTask.current, "skeleton.hidden");
     }
     lastSkeletonTask.current = preSlideGeneratingTask?.id;
-  }, [drawableHostSlides, hostDocumentStage, hostStage, hostWorkbookStage, preSlideGeneratingTask, stageTask]);
+  }, [draftActive, hostDocumentStage, hostStage, hostWorkbookStage, observedLifecycle?.hasContent, preSlideGeneratingTask, stageTask]);
   const [liveStageHeaderHeight, setLiveStageHeaderHeight] = useState(31);
   useEffect(() => {
     if (!anyNativeLiveStage) return;
@@ -943,7 +967,11 @@ export function EditorCanvasHost({
         slides: drawableHostSlides,
         statusText: beingDrawnLabel,
         ...(liveStageWarning && { warningText: liveStageWarning }),
-        onSessionFallback: info => setFailedLiveStage({ key, recoverable: Boolean(info?.recoverable) }),
+        onFirstFrame: () => observeStage(hostStage.taskId, "nativeFrame"),
+        onSessionFallback: info => {
+          observeStage(hostStage.taskId, "sessionLost");
+          setFailedLiveStage({ key, recoverable: Boolean(info?.recoverable) });
+        },
         onSessionRecovered: () => setFailedLiveStage(prev => (prev?.key === key && prev.recoverable ? null : prev)),
         deferCoverAck: true,
         onDisplayChange: display => {
@@ -1141,7 +1169,7 @@ export function EditorCanvasHost({
     } else {
       active.showLiveStage(null);
     }
-  }, [adapter, allHostSlides, beingDrawnLabel, drawableHostSlides, hostStage?.attemptId, hostStage?.epoch, hostStage?.taskId, hostStageKey, liveStageWarning, t, useNativeLiveStage]);
+  }, [adapter, allHostSlides, beingDrawnLabel, drawableHostSlides, hostStage?.attemptId, hostStage?.epoch, hostStage?.taskId, hostStageKey, liveStageWarning, observeStage, t, useNativeLiveStage]);
 
   useEffect(() => {
     if (failedOfficeStageKey && failedOfficeStageKey !== workbookStageKey && failedOfficeStageKey !== documentStageKey) {
@@ -1169,12 +1197,16 @@ export function EditorCanvasHost({
         closeLabel,
         onRetry: hostWorkbookStage.onRetry,
         onClose: hostWorkbookStage.onClose,
-        onSessionFallback: () => setFailedOfficeStageKey(key),
+        onFirstFrame: () => observeStage(hostWorkbookStage.taskId, "nativeFrame"),
+        onSessionFallback: () => {
+          observeStage(hostWorkbookStage.taskId, "sessionLost");
+          setFailedOfficeStageKey(key);
+        },
       });
     } else {
       active.showLiveWorkbookStage(null);
     }
-  }, [adapter, closeLabel, hostWorkbookStage, openingFinalLabel, retryLabel, useNativeWorkbookLiveStage, workbookStageKey]);
+  }, [adapter, closeLabel, hostWorkbookStage, observeStage, openingFinalLabel, retryLabel, useNativeWorkbookLiveStage, workbookStageKey]);
 
   useEffect(() => {
     const active = mountedAdapter.current;
@@ -1192,12 +1224,21 @@ export function EditorCanvasHost({
         closeLabel,
         onRetry: hostDocumentStage.onRetry,
         onClose: hostDocumentStage.onClose,
-        onSessionFallback: () => setFailedOfficeStageKey(key),
+        onFirstFrame: () => observeStage(hostDocumentStage.taskId, "nativeFrame"),
+        onSessionFallback: () => {
+          observeStage(hostDocumentStage.taskId, "sessionLost");
+          setFailedOfficeStageKey(key);
+        },
       });
     } else {
       active.showLiveDocumentStage(null);
     }
-  }, [adapter, closeLabel, documentStageKey, hostDocumentStage, openingFinalLabel, retryLabel, useNativeDocumentLiveStage]);
+  }, [adapter, closeLabel, documentStageKey, hostDocumentStage, observeStage, openingFinalLabel, retryLabel, useNativeDocumentLiveStage]);
+
+  // Keep established PPT covers above the retained snapshot.
+  const renderDraft = draftActive && draft;
+  const concealDraft = observedLifecycle?.phase === "native" ||
+    (draft?.suite === "slides" && (coverLayers.some(layer => layer.visible) || (!useNativeLiveStage && hasHostSlides)));
 
   return (
     <div
@@ -1208,6 +1249,7 @@ export function EditorCanvasHost({
       role="document"
       aria-label={file ? file.name : t("shell.canvas.documentAria")}
     >
+      {renderDraft && <DraftStage key={stageTaskId} model={draft} concealed={concealDraft} />}
       {visible && stage && !file && hostStage && !useNativeLiveStage && allHostSlides.length > 0 ?
         <PresentationStage
           key={hostStageKey ?? hostStage.taskId}

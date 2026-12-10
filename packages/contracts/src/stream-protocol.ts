@@ -134,6 +134,7 @@ export type PresentationPreviewFrame = {
   taskId: string;
   attemptId?: string;
   slideIndex: number;
+  totalSlides?: number;
   phase: "draft" | "ready" | "repairing";
   epoch?: number;
   revision?: number;

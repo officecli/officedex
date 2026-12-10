@@ -268,7 +268,8 @@ export function createGenerationProgressTracker({
         const title = cleanText(page?.headline || page?.title, 200);
         if (!Number.isSafeInteger(slide) || slide < 1 || !title) return null;
         const prev = existingBySlide.get(slide);
-        return { slide, title, state: prev?.state ?? "queued" };
+        const bullets = Array.isArray(page.bullets) ? page.bullets.slice(0, 7).map(text => cleanText(text, 600)).filter(Boolean) : [];
+        return { slide, title, state: prev?.state ?? "queued", ...(bullets.length && { bullets }) };
       })
       .filter(Boolean);
     if (!pages.length) return false;

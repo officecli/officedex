@@ -284,6 +284,7 @@ export interface CanvasLivePresentationStage {
   attemptId?: string;
   slides: readonly CanvasLivePresentationSlide[];
   statusText: string;
+  onFirstFrame?: () => void;
   warningText?: string;
   onSessionFallback?: (info?: { recoverable?: boolean }) => void;
   onSessionRecovered?: () => void;
@@ -305,6 +306,7 @@ export interface CanvasLiveWorkbookStage {
     region: import("@officedex/contracts/stream-protocol").SheetRegionV2;
   }>;
   statusText: string;
+  onFirstFrame?: () => void;
   openingFinalText?: string;
   failureText?: string;
   retryLabel?: string;
@@ -322,6 +324,7 @@ export interface CanvasLiveDocumentStage {
     op: import("@officedex/contracts/stream-protocol").DocStreamBlock;
   }>;
   statusText: string;
+  onFirstFrame?: () => void;
   openingFinalText?: string;
   failureText?: string;
   retryLabel?: string;

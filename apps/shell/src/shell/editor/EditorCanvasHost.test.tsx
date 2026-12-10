@@ -4008,7 +4008,7 @@ describe("EditorCanvasHost live stage slide warnings", () => {
     }
   });
 
-  it("shows SlidesGenerating before Slide 1 arrives, publishes SLIDES_CHROME for AttentionBorder, and never flashes a static cover over brand-new slides", async () => {
+  it("replaces research with the real outline and never flashes a static cover over brand-new slides", async () => {
     const { createKitCanvas } = await import("../../canvas/createKitCanvas");
     type TestEvent =
       | { sessionId: string; type: "state"; dirty: boolean }
@@ -4085,21 +4085,28 @@ describe("EditorCanvasHost live stage slide warnings", () => {
           adapter={adapter}
           fileless={false}
           stage
-          stageTask={stageTask}
+          stageTask={{ ...stageTask, outline: undefined }}
           demoStartedAt={null}
         />
       </LocaleProvider>,
     );
 
-    // Before Slide 1 arrives, the animated SlidesGenerating stage renders immediately!
+    // Before real data, the working indicator can mount. The real outline replaces it.
     const generatingStage = document.querySelector('[data-testid="shell-slides-generating"]');
     expect(generatingStage).not.toBeNull();
-    expect(generatingStage?.getAttribute("data-phase")).toBe("outline");
-    expect(document.querySelectorAll(".shell-gen-thumb").length).toBeGreaterThanOrEqual(5);
+    rerender(
+      <LocaleProvider initialLocale="en">
+        <EditorCanvasHost file={null} visible adapter={adapter} stage stageTask={stageTask} />
+      </LocaleProvider>,
+    );
+    const draft = document.querySelector('[data-live-stage-draft="slides"]');
+    expect(draft?.querySelectorAll("[data-draft-slide]")).toHaveLength(2);
+    expect(draft?.textContent).toContain("Dota2 最新版本更新解读");
+    expect(document.querySelector("[data-generating-stage]")).toBeNull();
     const traceMarks = () => (JSON.parse(document.documentElement.dataset.liveStageTrace ?? "[]") as Array<{
       taskId: string; marks: Array<{ name: string }>;
     }>).find(item => item.taskId === "task-dota")?.marks.map(mark => mark.name);
-    expect(traceMarks()).toEqual(["task.start", "first_real_content"]);
+    expect(traceMarks()).toEqual(["task.start", "first_real_content", "skeleton.hidden"]);
 
     // Now Slide 1 arrives -> native Kit live stage mounts and publishes SLIDES_CHROME.
     const s1 = {
