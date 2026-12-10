@@ -11,10 +11,10 @@ import { shellSettingsPageEn, shellSettingsPageZh } from "./shellSettingsPage";
 import { shellSidebarEn, shellSidebarZh } from "./shellSidebar";
 import { zh } from "./zh";
 
-import de from "./de.json";
-import es from "./es.json";
-import fr from "./fr.json";
-import ja from "./ja.json";
+import de from "./de.json" with { type: "json" };
+import es from "./es.json" with { type: "json" };
+import fr from "./fr.json" with { type: "json" };
+import ja from "./ja.json" with { type: "json" };
 
 export const localeNames = { zh: "简体中文", en: "English", ja: "日本語", de: "Deutsch", es: "Español", fr: "Français" } as const;
 export type Locale = keyof typeof localeNames;
