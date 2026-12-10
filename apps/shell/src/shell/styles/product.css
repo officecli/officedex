@@ -865,6 +865,13 @@
   max-width: 1024px;
 }
 
+/* Local now has Name, Modified, and actions. The generated prototype's
+   narrow four-column layout used to hide its second (Size) column. */
+#dx-content .dx-local-page th:first-child { width: 76%; }
+#dx-content .dx-local-page th:nth-child(2) { width: 18%; }
+#dx-content .dx-local-page th:last-child { width: 6%; }
+#dx-content .dx-local-page :is(th, td):nth-child(2) { display: table-cell; }
+
 /* Home: single 840px centered axis (904px border-box with 32px side gutters). */
 #dx-content .dx-home {
   width: 100%;
@@ -1013,12 +1020,7 @@
     width: 60%;
   }
 
-  #dx-content .dx-local-page th:nth-child(2),
-  #dx-content .dx-local-page td:nth-child(2) {
-    display: none;
-  }
-
-  #dx-content .dx-local-page th:nth-child(3) {
+  #dx-content .dx-local-page th:nth-child(2) {
     width: 30%;
   }
 
