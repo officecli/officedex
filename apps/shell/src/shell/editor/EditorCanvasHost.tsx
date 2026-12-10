@@ -12,6 +12,7 @@ import type { DocStreamBlock, SheetRegionV2 } from "@officedex/contracts/stream-
 import { agentTaskToGeneratingTask, generatingStageKindForDocumentType } from "./slidesGenerating/agentTaskAdapter";
 import { fixtureGenerationTask } from "./slidesGenerating/generationTaskFixtures";
 import { generatingStagePreview } from "./slidesGenerating/slidesGeneratingPreview";
+import { liveStageTraceFor } from "./liveStageTrace";
 import { PresentationStage } from "../../canvas/PresentationStage";
 import type { HostSlide } from "../../services/hostEditorTools";
 
@@ -276,6 +277,31 @@ export function EditorCanvasHost({
     [allHostSlides.length, anyNativeLiveStage, file, fileless, stage, stageTask, visible],
   );
   const preStreamStageKind = generatingStageKindForDocumentType(preSlideGeneratingTask?.documentType) ?? "slides";
+  const lastSkeletonTask = useRef<string | undefined>(undefined);
+  useLayoutEffect(() => {
+    const host = hostRef.current;
+    if (!host) return;
+    const trace = liveStageTraceFor(host.ownerDocument);
+    const officeTask = generatingStageKindForDocumentType(stageTask?.documentType) ? stageTask : null;
+    const taskId = officeTask?.id ?? hostStage?.taskId ?? hostWorkbookStage?.taskId ?? hostDocumentStage?.taskId;
+    if (taskId) {
+      if (officeTask?.finishedAt !== undefined || officeTask?.status === "done") {
+        trace.mark(taskId, "task.completed");
+      } else {
+        trace.start(taskId);
+        // Before DraftStage lands, this measures real data availability, not draft paint.
+        const hasContent = officeTask?.outline?.length ||
+          (hostStage?.taskId === taskId && drawableHostSlides.length > 0) ||
+          (hostWorkbookStage?.taskId === taskId && hostWorkbookStage.regions.some(item => item.region.kind !== "reset")) ||
+          (hostDocumentStage?.taskId === taskId && hostDocumentStage.blocks.some(item => item.op.kind !== "reset"));
+        if (hasContent) trace.mark(taskId, "first_real_content");
+      }
+    }
+    if (lastSkeletonTask.current && lastSkeletonTask.current !== preSlideGeneratingTask?.id) {
+      trace.mark(lastSkeletonTask.current, "skeleton.hidden");
+    }
+    lastSkeletonTask.current = preSlideGeneratingTask?.id;
+  }, [drawableHostSlides, hostDocumentStage, hostStage, hostWorkbookStage, preSlideGeneratingTask, stageTask]);
   const [liveStageHeaderHeight, setLiveStageHeaderHeight] = useState(31);
   useEffect(() => {
     if (!anyNativeLiveStage) return;

@@ -11,7 +11,10 @@ import { createTestCanvasAdapter } from "./testCanvasAdapter";
 
 // `globals: false` in vite.config means Testing Library never registers its own
 // afterEach, so every suite in this repo unmounts explicitly.
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  delete document.documentElement.dataset.liveStageTrace;
+});
 
 /**
  * The guard for decision 4.
@@ -4093,6 +4096,10 @@ describe("EditorCanvasHost live stage slide warnings", () => {
     expect(generatingStage).not.toBeNull();
     expect(generatingStage?.getAttribute("data-phase")).toBe("outline");
     expect(document.querySelectorAll(".shell-gen-thumb").length).toBeGreaterThanOrEqual(5);
+    const traceMarks = () => (JSON.parse(document.documentElement.dataset.liveStageTrace ?? "[]") as Array<{
+      taskId: string; marks: Array<{ name: string }>;
+    }>).find(item => item.taskId === "task-dota")?.marks.map(mark => mark.name);
+    expect(traceMarks()).toEqual(["task.start", "first_real_content"]);
 
     // Now Slide 1 arrives -> native Kit live stage mounts and publishes SLIDES_CHROME.
     const s1 = {
@@ -4136,6 +4143,9 @@ describe("EditorCanvasHost live stage slide warnings", () => {
       emit({ sessionId: "live-v1-parity", type: "state", dirty: false });
     });
     await waitFor(() => expect(drawIds[1]).toBeTruthy());
+    expect(traceMarks()).toEqual([
+      "task.start", "first_real_content", "skeleton.hidden", "prewarm.requested", "prewarm.ready",
+    ]);
 
     // Brand-new Slide 1: preparing ACKs immediately WITHOUT flashing a full-screen static cover!
     await act(async () => {
@@ -4179,6 +4189,7 @@ describe("EditorCanvasHost live stage slide warnings", () => {
       slide2Gate.resolve({ ok: true, result: { slide: 2, selectedSlide: 2, selectedSlideBlank: false, objects: 4 } });
     });
     await waitFor(() => expect(document.querySelector('[data-live-stage-task="task-dota"]')?.getAttribute("data-drawn-slides")).toBe("2"));
+    expect(traceMarks()?.filter(name => name === "first_native_frame")).toEqual(["first_native_frame"]);
     unmount();
   });
 });

@@ -28,6 +28,7 @@ import type {
   CanvasZoom,
 } from "../shell/editor/canvasContract";
 import { canvasLocaleTag, readCanvasLocale, subscribeCanvasLocale } from "../shell/editor/canvasLocale";
+import { liveStageTraceFor } from "../shell/editor/liveStageTrace";
 import { KitFrames } from "./KitFrames";
 import { loadNexaEdgeOps, readNexaEdgeImage } from "../renderer/presentation/bundledPptxDemo";
 import "./canvas.css";
@@ -588,12 +589,15 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
         return;
       }
       state.openRequestId = openRequestId;
+      const trace = liveStageTraceFor(doc);
+      trace.mark(next.taskId, "prewarm.requested");
       const runStage = withScratchEditor(
         frame,
         editor.openLiveStage!(openRequestId),
         "Live Presentation",
         signal,
         async (session, sessionFailure) => {
+          trace.mark(next.taskId, "prewarm.ready");
           state.openRequestId = undefined;
           state.activeSessionId = session.sessionId;
           const drawLoop = async () => {
@@ -1070,6 +1074,7 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
 
                 state.drawn.set(slideIndex, fingerprint);
                 stage.dataset.drawnSlides = String(state.drawn.size);
+                trace.mark(next.taskId, "first_native_frame");
                 if (drawResult.partial && drawResult.missingAssets?.length) {
                   state.onSlideWarning?.(slideIndex, drawResult.missingAssets, item.revision);
                 } else {
@@ -1251,7 +1256,7 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
     if (!failureListeners.size) options.onError(failure.detail);
   }
   function ready(view: View) {
-    if (active === view) finishHandoffLiveStage();
+    if (active === view) finishHandoffLiveStage(true);
     if (view.ready) return;
     view.ready = true;
     for (const listener of failureListeners) listener(view.file.id, null);
@@ -1303,6 +1308,7 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
   }
   // ── Unified Kit Sheet & Kit Writer Live Stages ──────────────────────────────
   interface OfficeLiveStageState {
+    taskId: string;
     kind: "sheet" | "doc";
     suite: "sheet" | "document";
     stageKey: string;
@@ -1412,12 +1418,13 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
     teardownOfficeLiveStage(current);
   }
 
-  function finishHandoffLiveStage() {
+  function finishHandoffLiveStage(ready = false) {
     if (!handoffLiveStage) return;
     const current = handoffLiveStage;
     handoffLiveStage = undefined;
     clearTimeout(current.timer);
     teardownOfficeLiveStage(current.state);
+    if (ready) liveStageTraceFor(current.state.stage.ownerDocument).mark(current.state.taskId, "handoff.done");
   }
 
   function beginHandoffLiveStage(fileType: FileMeta["type"]) {
@@ -1447,6 +1454,7 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
     state.stage.style.inset = "0";
     state.stage.style.zIndex = "2";
     state.stage.dataset.liveStageHandoff = "true";
+    liveStageTraceFor(state.stage.ownerDocument).mark(state.taskId, "handoff.start");
     const timer = setTimeout(() => finishHandoffLiveStage(), 4_000);
     handoffLiveStage = { state, timer };
   }
@@ -1526,6 +1534,7 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
     stageKey: string,
     title: string,
     bannerOpts: {
+      taskId: string;
       statusText: string;
       openingFinalText?: string;
       failureText?: string;
@@ -1575,7 +1584,9 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
     const stop = new AbortController();
     const writeStop = new AbortController();
     const openRequestId = crypto.randomUUID();
+    const trace = liveStageTraceFor(doc);
     const state: OfficeLiveStageState = {
+      taskId: bannerOpts.taskId,
       kind,
       suite,
       stageKey,
@@ -1616,12 +1627,14 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
         ]);
         if (stop.signal.aborted) return;
         state.openRequestId = openRequestId;
+        trace.mark(state.taskId, "prewarm.requested");
         await withScratchEditor(
           frame,
           editor.openLiveStage!({ requestId: openRequestId, suite }),
           title,
           stop.signal,
           async (session, sessionFailure) => {
+            trace.mark(state.taskId, "prewarm.ready");
             state.openRequestId = undefined;
             state.activeSessionId = session.sessionId;
             const drain = async () => {
@@ -1640,6 +1653,9 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
                     region: next.item.region,
                   });
                   if (stop.signal.aborted || writeStop.signal.aborted) break;
+                  if (isLiveStageEnvelope(envelope) && envelope.ok && next.item.region.kind !== "reset") {
+                    trace.mark(state.taskId, "first_native_frame");
+                  }
                   if (isLiveStageEnvelope(envelope) && !envelope.ok) {
                     const code = envelope.error.code;
                     if (code === liveStageErrorCodes.sessionClosed || code === liveStageErrorCodes.timeout) {
@@ -1664,6 +1680,9 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
                     op: next.op,
                   });
                   if (stop.signal.aborted || writeStop.signal.aborted) break;
+                  if (isLiveStageEnvelope(envelope) && envelope.ok && next.op.kind !== "reset") {
+                    trace.mark(state.taskId, "first_native_frame");
+                  }
                   if (isLiveStageEnvelope(envelope) && !envelope.ok) {
                     const code = envelope.error.code;
                     if (code === liveStageErrorCodes.sessionClosed || code === liveStageErrorCodes.timeout) {
@@ -1855,7 +1874,7 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
         void syncToolbar(view);
       }
       if (active !== view) display(view);
-      if (view.ready) finishHandoffLiveStage();
+      if (view.ready) finishHandoffLiveStage(true);
       return;
     }
     view = { file, ready: false, dirty: file.dirty, selection: null, revision: -1, toolbar: config?.toolbarProfile ?? "full" };
