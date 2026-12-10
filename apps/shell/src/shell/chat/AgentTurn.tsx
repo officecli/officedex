@@ -51,6 +51,7 @@ export function AgentTurn({ turn, agent, highlighted, onPasteSource }: {
         {attempts.map((task, index) => {
           const priorAttempt = index < attempts.length - 1;
           return <AgentRun key={task.id} {...{ task, agent, isLatest, priorAttempt, onPasteSource }}
+            approvalReplies={turn.approvalReplies}
             attemptNumber={task.attempt && task.attempt > 1 ? task.attempt : index + 1}
             earlierAttempts={priorAttempt ? undefined : attempts.slice(0, index)}
             copyText={copyText}

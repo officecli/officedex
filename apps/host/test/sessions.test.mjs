@@ -381,6 +381,64 @@ test("resolves the requested outline gate without creating a turn or republishin
   assert.equal(reopened.readEvents("s").at(-1).type, "gate.resolved");
 });
 
+test("the Host sends a typed network refusal as a tool result and replays its record after reopening", { timeout: 5000 }, async t => {
+  const { userData } = fixture(t);
+  const waiting = Promise.withResolvers();
+  const ended = Promise.withResolvers();
+  const requests = [];
+  const reason = "不用联网，用我粘贴的内容";
+  let reviews = 0;
+  const sessions = createSessions(userData, {
+    onEvent(event) {
+      if (event.type === "gate.requested") waiting.resolve(event.payload);
+      if (event.type === "turn.end") ended.resolve(event.payload);
+    },
+    agentScripts: {
+      names: ["script_run_with_network"],
+      available: () => ({ definitions: [], files: [] }),
+      review() {
+        assert.equal(++reviews, 1);
+        return { kind: "sandbox_escalation", approveOption: "run-script-once-test", question: {
+          id: "", text: "Allow?", allowFreeform: false, approvalScope: { network: true },
+          details: [{ label: "Purpose", value: "Check the update" }],
+          options: [{ id: "run-script-once-test", label: "Allow" }, { id: "reject", label: "Reject" }],
+        } };
+      },
+      execute() { assert.fail("A refused request must not execute"); },
+    },
+    async complete({ messages }) {
+      requests.push(messages);
+      return requests.length === 1
+        ? { text: "", calls: [{ callId: "network", name: "script_run_with_network", args: {} }] }
+        : { text: "Proceeding with the supplied text." };
+    },
+  });
+  t.after(() => sessions.close());
+  const { body: { id } } = await request(sessions, "POST", "", { title: "Check update", folderId: "project" });
+  await request(sessions, "POST", `/${id}/turns`, { messageId: "first", text: "Check the update" });
+  const { gateId, turnId } = await waiting.promise;
+  const route = `/${id}/gates/${encodeURIComponent(gateId)}/resolve`;
+  const reply = { messageId: "decline", optionId: "reject", text: reason };
+  const accepted = await request(sessions, "POST", route, reply);
+  assert.equal(accepted.status, 202);
+  assert.deepEqual(await request(sessions, "POST", route, reply), accepted);
+  await assert.rejects(request(sessions, "POST", route, { ...reply, text: "Different" }), { status: 409 });
+  assert.deepEqual(await ended.promise, { turnId, outcome: "completed" });
+  assert.equal(requests.length, 2);
+  assert.deepEqual(requests[1].filter(message => message.role === "tool"), [{
+    role: "tool", callId: "network", content: `User declined this request and said: ${JSON.stringify(reason)}`,
+  }]);
+  assert.equal(sessions.readEvents(id).filter(event => event.type === "turn.start").length, 1);
+  const reopened = createSessions(userData);
+  t.after(() => reopened.close());
+  const { body: task } = await request(reopened, "GET", `/${id}/projection`);
+  assert.equal(task.question, null);
+  assert.equal(task.networkDeclined, true);
+  assert.equal(task.resolvedApprovals[0].gateId, gateId);
+  assert.equal(task.resolvedApprovals[0].reason, reason);
+  assert.equal(task.messages.filter(message => message.id === "decline" && message.role === "user" && message.text === reason).length, 1);
+});
+
 test("presentation plan journals reviews and sends edited outlines in original slide IDs", { timeout: 5000 }, async t => {
   const { userData, store } = fixture(t);
   createInStore(store, "plan", "local", { documentType: "pptx" });

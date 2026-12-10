@@ -1,3 +1,4 @@
+import { canDeclineWithText } from "@officedex/contracts/approval";
 import { isInternalProposal } from "../shared/artifactPaths";
 import { requestsReadOnlyAnswer } from "../canvas/documentReadOnly";
 import { createDocxEditRunner } from "../canvas/docxEditRun";
@@ -1334,6 +1335,10 @@ export function createAgentService(api: DesktopAPI): AgentPort {
     const pending = forcedConversationId || (input.newConversation && !input.conversationId) ? null : pendingQuestion();
     const pendingTask = pending ? state.tasks[pending.taskId] : undefined;
     if (pending && pendingTask && addressed && conversationOf(pendingTask) === addressed) {
+      if (canDeclineWithText(pending.question)) {
+        await service.answer({ optionId: "reject", text });
+        return;
+      }
       if (!pending.question.allowFreeform && pending.question.options.length > 0) {
         emit({
           kind: "notice",

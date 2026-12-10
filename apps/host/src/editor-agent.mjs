@@ -739,6 +739,7 @@ export function createEditorAgent({ store, sessionId, complete, publish, wordEdi
         ] : []),
         "Only call an editor write tool for an explicit request to modify the open document. Never use it for read-only or copy-only requests.",
         "Write tools require user approval. Only report a write as saved when the tool receipt confirms it.",
+        "If a tool result says the user declined the request and includes their message, treat that message as the user's latest direction. Continue the same task without repeating the declined action unless the user explicitly asks to reconsider it.",
         ...(file?.type === "doc" ? ["If no selection is supplied, inspect the target with word_readContext. To append a summary, use word_replaceExact on a short unique suffix, retaining it and appending the requested summary in the document language."] : []),
         ...(file?.type === "slides" ? ["Inspect the slides before planning an edit. Update existing titles and text shapes by ID instead of adding new boxes. Use the full original text for expectedText."] : []),
         ...(file?.type === "sheet" ? ["Use workbook_snapshot to confirm worksheet IDs before workbook edits. An explicit worksheet/cell address takes precedence over the current selection. Use the selection for references such as 'this cell'. Ask if explicit targets conflict.",

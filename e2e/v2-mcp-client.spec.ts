@@ -85,10 +85,10 @@ test("configured Stdio and HTTP tools require separate desktop approvals", async
       await expect(chat.or(toggle).first()).toBeVisible({ timeout: 10_000 });
       if (!await chat.isVisible() && await toggle.isVisible()) await toggle.click();
       await chat.click();
-      const form = page.locator('form[data-form="task-input"]:visible').filter({ hasText: "Allow this MCP tool call once?" }).first();
+      const form = page.locator('[data-approval="mcpApproval"]:visible');
+      await form.getByRole("button", { name: "Details", exact: true }).click();
       await expect(form).toContainText(JSON.stringify({ title: name }));
-      await form.getByRole("button", { name: accept ? "Allow once" : "Reject", exact: true }).click();
-      await form.locator('button[type="submit"]').click();
+      await form.getByRole("button", { name: accept ? "Allow" : "Don't allow", exact: true }).click();
       await expect.poll(async () => (await events()).find(e => e.type === "turn.end")?.payload.outcome,
         { timeout: 15_000 }).toBe(accept ? "completed" : "rejected");
     }

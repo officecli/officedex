@@ -97,7 +97,9 @@ function validDetails(input: SessionInput, seq: number): boolean {
     case "tool.call":
     case "client_tool.requested": return call(input.payload);
     case "client_tool.resolved": return Object.hasOwn(input.payload, "result");
-    case "gate.resolved": return [input.payload.replyId, input.payload.optionId].every(id => id === undefined || typeof id === "string");
+    case "gate.resolved": return [input.payload.replyId, input.payload.optionId].every(id => id === undefined || typeof id === "string") &&
+      (input.payload.reason === undefined || (input.payload.optionId === "reject" && typeof input.payload.reason === "string" &&
+        Boolean(input.payload.reason.trim()) && input.payload.answer === ""));
     case "queue.moved": return input.payload.beforeId === null || typeof input.payload.beforeId === "string";
     case "turn.intervene": return (input.payload.messageId === undefined || typeof input.payload.messageId === "string") &&
       (input.payload.fromQueue === undefined || (input.payload.fromQueue === true && typeof input.payload.messageId === "string"));

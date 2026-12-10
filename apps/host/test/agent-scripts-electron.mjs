@@ -122,7 +122,8 @@ try {
         await project.locator('[data-act="toggle-project"]').first().click({ timeout: 5_000 });
       }
       await chat.click({ timeout: 10_000 });
-      const form = page.locator('form[data-form="task-input"]:visible').filter({ hasText: gate.question.text }).first();
+      const form = page.locator('#dx-conversation [data-approval]:visible');
+      if (visibleDetails.length) await form.getByRole("button", { name: "Details", exact: true }).click();
       for (const label of visibleDetails) {
         const detail = gate.question.details.find(item => item.label === label);
         assert.ok(detail, `Expected the "${label}" review detail`);
@@ -131,13 +132,13 @@ try {
         });
         const value = row.locator("dd");
         await value.waitFor({ state: "visible", timeout: 5_000 });
-        assert.equal(await value.textContent(), detail.value);
+        const expected = label === "Script source" ? JSON.parse(detail.value) : detail.value;
+        assert.equal(await value.textContent(), expected);
       }
-      await form.getByRole("button", { name: option.label, exact: true }).click({ timeout: 10_000 });
       const [resolved] = await Promise.all([
         page.waitForResponse(response => response.url() === origin + decision && response.request().method() === "POST",
           { timeout: 10_000 }),
-        form.locator('button[type="submit"]').click({ timeout: 5_000 }),
+        form.locator(`[data-option-id="${optionId}"]`).click({ timeout: 10_000 }),
       ]);
       assert.equal(resolved.status(), 202);
       assert.equal(resolved.request().postDataJSON().optionId, optionId);

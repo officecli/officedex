@@ -16,6 +16,11 @@
   line-height: 1.6;
 }
 
+/* Approval takes priority over this notice without acknowledging it. */
+#shell:has(#dx-workspace:is(.dx-with-chat, .dx-chat-floating) #dx-conversation .dx-approval-dock, .dx-dex-panel:not([hidden]) .dx-approval-dock) > .shell-usage-notice {
+  display: none;
+}
+
 .shell-usage-notice h2 {
   margin: 0 0 6px;
   color: var(--shell-ink-title);

@@ -10,7 +10,7 @@ import { useLibraryActions } from "../nav/useLibraryActions";
 import { usePort } from "../port/PortContext";
 import { openReplaceFile } from "./ReplaceFileDialog";
 import { DocumentReviewCard } from "./DocumentReviewCard";
-import { OUTLINE_GATE_KIND, type AgentOutlinePage, type AgentStep, type AgentTask, type AgentSuggestion, type FileMeta } from "../../shared/uiPort";
+import { OUTLINE_GATE_KIND, type AgentMessage, type AgentOutlinePage, type AgentStep, type AgentTask, type AgentSuggestion, type FileMeta } from "../../shared/uiPort";
 import { useComposerSettings } from "../composer/useComposerSettings";
 import { useShell } from "../state/ShellContext";
 import { RUN_DATA_STATUS, RUN_TITLE_KEY, isRunning, runStateOf, type RunState } from "./runState";
@@ -19,15 +19,15 @@ import { useOnline } from "../state/useOnline";
 import { humanizeRunError } from "./humanizeRunError";
 import { isModelRequestStep } from "./buildTurns";
 import {
-  approvalNodeKind,
   sourceIssueOf,
-  ToolApproval,
   toolResultCopy,
   ToolResultDetail,
   unverifiedSource,
   WebLookupAttempts,
   type ToolResult,
 } from "./ToolConversationNodes";
+import { approvalNodeKind } from "./describeApproval";
+import { ApprovalRecord } from "./ApprovalRecord";
 
 type Translate = ReturnType<typeof useT>;
 
@@ -119,7 +119,7 @@ const isOutlineGate = (task: AgentTask): boolean => {
  * One attempt inside the turn. Only the current attempt has recovery controls.
  */
 export function AgentRun({ task, agent, isLatest = true, priorAttempt = false, attemptNumber, earlierAttempts,
-  reply, copyText, onPasteSource }: {
+  reply, copyText, onPasteSource, approvalReplies }: {
   task: AgentTask;
   agent: Agent;
   isLatest?: boolean;
@@ -127,6 +127,7 @@ export function AgentRun({ task, agent, isLatest = true, priorAttempt = false, a
   attemptNumber?: number;
   earlierAttempts?: readonly AgentTask[];
   reply?: ReactNode;
+  approvalReplies?: ReadonlyMap<string, AgentMessage>;
   copyText?: string;
   onPasteSource?: () => void;
 }) {
@@ -393,6 +394,13 @@ export function AgentRun({ task, agent, isLatest = true, priorAttempt = false, a
           : source?.kind === "empty" ? t("dx.run.summary.sourceEmpty")
           : humanizeRunError(task, t, source?.host)}
       </p> : null}
+      {task.resolvedApprovals?.map(record => {
+        const message = record.replyMessageId ? approvalReplies?.get(record.replyMessageId) : undefined;
+        return <Fragment key={record.gateId}>
+          <ApprovalRecord record={record} />
+          {message ? <div className="dx-message dx-user">{message.text}</div> : null}
+        </Fragment>;
+      })}
       {reply}
       {!priorAttempt && earlierAttempts?.map(previous => {
         const previousFile = files.find(file => file.artifactTaskId === previous.id);
@@ -516,20 +524,10 @@ type RunNodeContext = {
   reviewSuggestion: (suggestion: AgentSuggestion, target?: FileMeta | null) => void;
 };
 
-function CurrentToolApproval({ task, agent }: RunNodeContext) {
-  const question = task.question;
-  const kind = question && approvalNodeKind(question);
-  return question && kind ? <ToolApproval kind={kind} task={task} question={question} agent={agent} /> : null;
-}
-
 const ConversationNodeRegistry = {
   question: Question,
   outline: ({ task, agent }: RunNodeContext) => <OutlineGate question={task.question!} pages={task.outline ?? []}
     onApprove={(optionId, outline) => void agent.answer({ optionId, outline })} />,
-  editApproval: CurrentToolApproval,
-  scriptApproval: CurrentToolApproval,
-  sandboxApproval: CurrentToolApproval,
-  mcpApproval: CurrentToolApproval,
   recovery: Recovery,
   queued: Queued,
   batch: Batch,
@@ -543,7 +541,7 @@ function RunNodes(props: RunNodeContext & { blocking: boolean }) {
   const outlineGate = question && !approval && isOutlineGate(task);
   const nodes: Array<{ kind: keyof typeof ConversationNodeRegistry; id?: string }> = [];
   if (props.blocking) {
-    if (question && !question.options.some(option => option.id === "draft-reviewed")) nodes.push({ kind: approval || (outlineGate ? "outline" : "question"), id: question.id });
+    if (question && !approval && !question.options.some(option => option.id === "draft-reviewed")) nodes.push({ kind: outlineGate ? "outline" : "question", id: question.id });
   } else {
     if (task.recovery) nodes.push({ kind: "recovery" });
     if (task.queued?.length) nodes.push({ kind: "queued" });

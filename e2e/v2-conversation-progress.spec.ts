@@ -153,27 +153,37 @@ test("the desktop composer changes direction on the active turn", async ({ page,
   }
 });
 
-for (const allowed of [true, false]) test(`desktop lookup ${allowed ? "reports a caught certificate error" : "hands control back on rejection"}`, async ({ page, hostRequest }) => {
+const lookupWithUsageNotice = test.extend({ dismissUsageNotice: false });
+
+for (const choice of ["allow", "reject", "typed"]) (choice === "allow" ? lookupWithUsageNotice : test)(`desktop lookup approval: ${choice}`, async ({ page, hostRequest }) => {
+  const allowed = choice === "allow";
+  const typed = choice === "typed";
   let requests = 0;
   const supplied = "Pasted announcement: ranked matches now start at noon.";
+  const reason = "不用联网，用我粘贴的内容";
+  let seenDecline = "";
   let offlineTools: string[] = [];
   const server = createServer(async (request, response) => {
     requests++;
     const chunks: Buffer[] = [];
     for await (const chunk of request) chunks.push(Buffer.from(chunk));
     const { messages, tools } = JSON.parse(Buffer.concat(chunks).toString());
+    seenDecline ||= messages.find((message: { role: string; content?: string }) =>
+      message.role === "tool" && message.content?.includes(reason))?.content ?? "";
     const pasted = messages.some((m: { content?: string }) => m.content === supplied);
     if (pasted) offlineTools = tools.map((tool: { function: { name: string } }) => tool.function.name);
     const finished = messages.some((message: { role: string }) => message.role === "tool");
-    const delta = finished ? { content: pasted ? "Draft ready." : "The source could not be verified." } : pasted ? {
+    const delta = finished ? { content: typed ? "Continuing with your instructions." : pasted ? "Draft ready." : "The source could not be verified." } : pasted ? {
       tool_calls: [{ index: 0, id: "pasted", type: "function", function: {
         name: "write_draft_paragraph", arguments: JSON.stringify({ id: "time", title: "Patch notes",
           section: "Ranked play", text: "Ranked matches now start at noon.", source: "Pasted announcement" }),
       } }],
     } : {
+      ...(typed && { content: Array.from({ length: 48 }, (_, i) => `Background information ${i + 1}.`).join("\n\n") }),
       tool_calls: [{ index: 0, id: "lookup", type: "function", function: {
         name: "script_run_with_network", arguments: JSON.stringify({ runtime: "shell", purpose: "Check the official update",
-          script: "printf '%s\\n' 'URL' 'https://www.dota2.com/news/updates' 'ERR URLError(SSLCertVerificationError)'",
+          script: typed ? `${"# Read-only source lookup\n".repeat(160)}printf 'source\\n'`
+            : "printf '%s\\n' 'URL' 'https://www.dota2.com/news/updates' 'ERR URLError(SSLCertVerificationError)'",
         }),
       } }],
     };
@@ -181,23 +191,79 @@ for (const allowed of [true, false]) test(`desktop lookup ${allowed ? "reports a
     response.end(`data: ${JSON.stringify({ choices: [{ index: 0, delta, finish_reason: finished ? "stop" : "tool_calls" }] })}\n\ndata: [DONE]\n\n`);
   });
   try {
+    const usageNotice = page.locator(".shell-usage-notice");
+    if (allowed) await expect(usageNotice).toBeVisible();
     await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
     const { port } = server.address() as { port: number };
     await hostRequest("PUT", "/v1/models", { type: "openai", protocol: "chat", model: "fixture",
       baseUrl: `http://127.0.0.1:${port}/v1`, apiKey: randomUUID() });
     const { id } = await hostRequest<{ id: string }>("POST", "/v1/sessions", { title: "Check update", folderId: "folder:default" });
     await hostRequest("POST", `/v1/sessions/${id}/turns`, { text: "Check the official update", messageId: randomUUID(),
-      ...(!allowed && { generation: { kind: "document", documentType: "docx" } }) });
+      ...(!allowed && !typed && { generation: { kind: "document", documentType: "docx" } }) });
     await page.reload();
     const chat = page.locator(`[data-act="open-chat"][data-id="${id}"]`);
     await chat.click();
     const approval = page.locator('[data-approval="sandboxApproval"]');
-    await expect(approval).toContainText("Check the official update");
-    await expect(approval).toContainText("Any reachable destination");
-    if (allowed) await expect(page.locator("#dx-content")).toBeHidden();
-    else await expect(page.locator(".dx-word-caret")).toBeVisible();
-    await approval.getByRole("button", { name: allowed ? "Allow once and continue" : "Reject this network request" }).click();
+    await expect(approval).toContainText("Purpose: Check the official update");
+    await expect(approval).toContainText("This time only. The script can reach any website.");
+    await expect(page.locator(".dx-chat-scroll [data-approval]")).toHaveCount(0);
+    const allow = approval.getByRole("button", { name: "Allow", exact: true });
+    const reject = approval.getByRole("button", { name: "Don't allow", exact: true });
     if (allowed) {
+      await expect(usageNotice).toBeAttached();
+      await expect(usageNotice).toBeHidden();
+      for (const button of [allow, reject]) {
+        await expect.poll(() => button.evaluate(element => {
+          const { x, y, width, height } = element.getBoundingClientRect();
+          return element.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+        })).toBe(true);
+      }
+    }
+    expect(Math.abs((await allow.boundingBox())!.y - (await reject.boundingBox())!.y)).toBeLessThan(1);
+    await approval.getByRole("button", { name: "Details", exact: true }).click();
+    await expect(approval.getByText(/Any reachable destination/)).toBeVisible();
+    if (typed) {
+      const pane = page.locator("#dx-conversation");
+      const transcript = pane.locator(".dx-chat-scroll");
+      await expect.poll(() => transcript.evaluate(el => el.scrollHeight - el.clientHeight)).toBeGreaterThan(0);
+      const before = await approval.boundingBox();
+      expect(before!.height).toBeLessThanOrEqual(Math.min(420, (await pane.boundingBox())!.height / 2) + 1);
+      await transcript.evaluate(el => { el.scrollTop = 0; });
+      expect((await approval.boundingBox())!.y).toBeCloseTo(before!.y);
+      const body = approval.locator(".dx-approval-content");
+      expect(await body.evaluate(el => el.scrollHeight - el.clientHeight)).toBeGreaterThan(0);
+      await body.evaluate(el => { el.scrollTop = el.scrollHeight; });
+      await expect(allow).toBeInViewport();
+      await expect(reject).toBeInViewport();
+    }
+    await approval.getByRole("button", { name: "Hide details", exact: true }).click();
+    if (typed) {
+      const composer = page.locator("#dx-conversation textarea[data-draft]");
+      await composer.fill(reason);
+      await composer.press("Enter");
+    } else {
+      if (allowed) await expect(page.locator("#dx-content")).toBeHidden();
+      else await expect(page.locator(".dx-word-caret")).toBeVisible();
+      await (allowed ? allow : reject).click();
+    }
+    await expect(approval).toHaveCount(0);
+    const record = page.locator("#dx-conversation [data-approval-record]");
+    await expect(record).toContainText(allowed ? "Allowed internet access · Check the official update"
+      : typed ? `Declined · “${reason}”` : "Declined internet access");
+    if (typed) {
+      await expect(page.locator("#dx-conversation .dx-message.dx-user").getByText(reason, { exact: true })).toBeVisible();
+      await expect(page.locator("#dx-conversation")).toContainText("Continuing with your instructions.");
+      expect(requests).toBe(2);
+      expect(seenDecline).toContain(`User declined this request and said: ${JSON.stringify(reason)}`);
+      await page.reload();
+      if (!await record.isVisible()) await chat.click();
+      await expect(record).toBeVisible();
+      await record.locator("summary").click();
+      await expect(record.getByText(/Any reachable destination/)).toBeVisible();
+      return;
+    }
+    if (allowed) {
+      await expect(usageNotice).toBeVisible();
       await expect(page.locator(".dx-agent-error-summary")).toContainText("Couldn't verify the source at www.dota2.com.");
       await expect(page.locator('[data-tool-result="script"] pre').first()).toBeHidden();
     } else {

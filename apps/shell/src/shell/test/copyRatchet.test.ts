@@ -34,7 +34,7 @@
  *   `deadControls.test.ts` learned the same lesson the same way.
  *
  *   Counted, after that:
- *     1. JSX text runs — the text between `>` and `<`, when it contains no
+ *     1. Actual JSX text nodes, when the text contains no
  *        `;=(){}[]|&` (those mean it is code, not prose) and at least two
  *        letters.
  *     2. String literals in a copy-bearing JSX attribute: `label`,
@@ -69,6 +69,7 @@
  */
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
+import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
 /**
@@ -146,11 +147,16 @@ export function visibleCopy(path: string, source: string): Occurrence[] {
     found.push({ path, line: lineOf(index), text: value, rule });
   };
 
-  // 1. JSX text. The `(?<!=)` matters: without it `() => Promise<void>` reads
-  //    as the text " Promise" between a `>` and a `<`.
-  for (const match of text.matchAll(/(?<!=)>([^<>{}();=[\]|&]*[A-Za-z][^<>{}();=[\]|&]*)</g)) {
-    add(match.index!, match[1], "jsx-text");
-  }
+  // 1. Parse JSX so an SVG path string's `>` and `<` cannot turn the next
+  //    icon's object key into apparent visible copy.
+  const parsed = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true);
+  const visit = (node: ts.Node) => {
+    if (ts.isJsxText(node) && !/[<>{}();=[\]|&]/.test(node.text)) {
+      add(node.getFullStart(), node.text, "jsx-text");
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(parsed);
 
   // 2. Copy-bearing attributes.
   for (const attribute of COPY_ATTRIBUTES) {

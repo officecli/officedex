@@ -31,9 +31,14 @@ export function submitSessionInput(store: SessionStore, sessionId: string, input
     return { kind: "accepted" as const, seq: duplicate.seq };
   }
   if (duplicate?.type === "gate.resolved") {
+    const request = events.find(event => event.type === "gate.requested" &&
+      event.payload.turnId === duplicate.payload.turnId && event.payload.gateId === duplicate.payload.gateId);
+    const question = request?.type === "gate.requested" ? request.payload : undefined;
+    const reply = question && routeGateAnswer({ ...question.question, kind: question.kind }, input);
+    const reason = reply?.kind === "answer" ? reply.reason : undefined;
     const answer = input.outline ? outlineAnswer(input.outline) : input.optionId ? "" : input.text.trim();
     if (input.intent || (input.gateId && input.gateId !== duplicate.payload.gateId) || input.optionId !== duplicate.payload.optionId ||
-        answer !== duplicate.payload.answer) throw new Error("Message ID already used for a different gate reply");
+        answer !== duplicate.payload.answer || reason !== duplicate.payload.reason) throw new Error("Message ID already used for a different gate reply");
     return { kind: "accepted" as const, seq: duplicate.seq };
   }
   const { gates } = projectQueue(events);
@@ -42,7 +47,7 @@ export function submitSessionInput(store: SessionStore, sessionId: string, input
   if (!gate && (input.gateId || input.optionId || input.outline)) throw new Error("No matching open gate");
   if (pending.length > 1 && !gate) return { kind: "choose-gate" as const };
   if (gate) {
-    const reply = routeGateAnswer(gate.question, input);
+    const reply = routeGateAnswer({ ...gate.question, kind: gate.kind }, input);
     if (reply.kind === "choose-option") return { ...reply, gateId: gate.gateId };
     let answer = reply.text ?? "";
     if (input.outline) {
@@ -51,6 +56,7 @@ export function submitSessionInput(store: SessionStore, sessionId: string, input
     }
     const resolved = store.append(sessionId, { type: "gate.resolved", payload: {
       turnId: gate.turnId, gateId: gate.gateId, replyId: input.messageId, optionId: reply.optionId, answer,
+      ...(reply.reason !== undefined && { reason: reply.reason }),
     } }, events.length);
     return { kind: "accepted" as const, seq: resolved.seq };
   }

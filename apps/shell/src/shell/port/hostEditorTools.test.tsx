@@ -367,7 +367,7 @@ it.each(["opened", "open failed", "missing file", "stopped", "unwatched", "close
   },
 );
 
-it.each(["Apply", "Apply before metadata settles", "Stop", "Stop after dispatch", "Dispatch fails", "Retry lookup"])(
+it.each(["Apply", "Apply before metadata settles", "Stop", "Stop after dispatch", "Dispatch fails", "Retry lookup", "Typed decline"])(
   "handles %s on the displayed Local Host turn", async action => {
   const folderId = "folder-launch";
   const task: AgentTask = {
@@ -463,7 +463,7 @@ it.each(["Apply", "Apply before metadata settles", "Stop", "Stop after dispatch"
     return;
   }
   const option = await shell.view.findByRole("button", { name: "Apply" });
-  const form = option.closest("form")!;
+  const form = option.closest("[data-approval]")!;
   if (action === "Stop" || action === "Stop after dispatch") {
     expect(form.querySelector('[data-act="task-stop"]')).toBeNull();
     const stops = shell.view.container.querySelectorAll('.dx-dex-composer-wrap [data-act="task-stop"]');
@@ -476,6 +476,17 @@ it.each(["Apply", "Apply before metadata settles", "Stop", "Stop after dispatch"
       await shell.view.findByText(/The edit was already sent to the editor/);
       expect(form).toBeInTheDocument();
     }
+  } else if (action === "Typed decline") {
+    const reason = "不用联网，用我粘贴的内容";
+    await act(async () => {
+      fireEvent.change(input, { target: { value: reason } });
+    });
+    await act(async () => { fireEvent.keyDown(input, { key: "Enter" }); });
+    await waitFor(() => expect(posts()[2]).toEqual({
+      method: "POST", path: `/v1/sessions/${sessionId}/gates/gate-a/resolve`,
+      body: { messageId: expect.any(String), optionId: "reject", text: reason },
+    }));
+    expect(posts()).toHaveLength(3);
   } else {
     expect(form.querySelector('button[type="submit"]')).toBeNull();
     await act(async () => { fireEvent.click(option); });

@@ -68,6 +68,35 @@ test("reviewed external tools project one bounded result per dispatched call", (
   ]);
 });
 
+test("replays approval decisions and one typed network decline without queuing a turn", () => {
+  const reason = "不用联网，用我粘贴的内容";
+  const details = [{ label: "Purpose", value: "Read the update" }];
+  const approvalScope = { network: true };
+  const gate = gateId => ["gate.requested", { turnId: "t1", gateId, kind: "sandbox_escalation", question: {
+    id: gateId, text: "Allow?", allowFreeform: false, details, approvalScope,
+    options: [{ id: "run-script-once-a", label: "Allow" }, { id: "reject", label: "Reject" }],
+  } }];
+  const resolve = ["gate.resolved", { turnId: "t1", gateId: "g2", optionId: "reject", answer: "", reason, replyId: "reply" }];
+  const events = toLog(user, start,
+    gate("g1"), ["gate.resolved", { turnId: "t1", gateId: "g1", optionId: "run-script-once-a", answer: "" }],
+    gate("g2"), resolve, resolve,
+    ["turn.end", { turnId: "t1", outcome: "completed" }],
+    second, ["turn.start", { turnId: "t2", messageId: "u2" }]);
+  const task = projectUiTask(JSON.parse(JSON.stringify(events)));
+  expectApprovals(task);
+  function expectApprovals(projected) {
+    const [first] = projected.history;
+    assert.equal(first.question, null);
+    assert.equal(first.networkDeclined, true);
+    assert.deepEqual(first.resolvedApprovals.map(({ gateId, optionId, reason }) => [gateId, optionId, reason]),
+      [["g1", "run-script-once-a", undefined], ["g2", "reject", reason]]);
+    assert.deepEqual(first.resolvedApprovals[1].details, details);
+    assert.equal(first.resolvedApprovals[1].resolvedAt, new Date(events[6].at).toISOString());
+    assert.equal(projected.messages.filter(message => message.id === "reply" && message.role === "user" && message.text === reason).length, 1);
+    assert.deepEqual(projected.queued, []);
+  }
+});
+
 test("compaction preserves system instructions and uses the newest summary", () => {
   const events = toLog(["system.message", { text: "workspace instructions" }], user, start,
     ["compaction.applied", { throughSeq: 3, summary: "obsolete" }],

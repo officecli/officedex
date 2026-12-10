@@ -35,7 +35,7 @@ test.describe("an instruction about an open deck", () => {
         await sendEditorPrompt(page, prompt, review ? { approvalMode: "Ask for approval" } : undefined);
         if (review) {
           await applyReview(page, file.name, async () => {
-            const gate = page.locator('form[data-form="task-input"]:visible');
+            const gate = page.locator('[data-approval="editApproval"]:visible');
             await expect(gate).toContainText("After shortcut");
             await expect(gate).toContainText("Hello World");
             expect(await inspect()).toEqual(beforeState);

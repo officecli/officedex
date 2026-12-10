@@ -14,6 +14,7 @@ import { useT } from "@officedex/ui-shared/i18n";
 import { useAgent } from "../agent/AgentContext";
 import { selectionForFile, useCanvasSelection } from "../canvas/SelectionContext";
 import { AgentTurn } from "../chat/AgentTurn";
+import { ApprovalDock } from "../chat/ApprovalDock";
 import { buildTaskTurns } from "../chat/buildTurns";
 import { dexStateFor, runStateOf } from "../chat/runState";
 import { Composer } from "../composer/Composer";
@@ -394,6 +395,9 @@ export function Dex({ host, editorKind }: { host: RefObject<HTMLElement | null>;
     if (!open) return;
     const onEscape = (event: globalThis.KeyboardEvent) => {
       if (event.key !== "Escape" || drag.current || event.defaultPrevented) return;
+      const focused = document.activeElement;
+      if (panel.current?.querySelector(".dx-approval-dock") && focused && panel.current.contains(focused) &&
+          focused.closest('textarea, input, [contenteditable]:not([contenteditable="false"])')) return;
       setOpen(false);
       bubble.current?.focus({ preventScroll: true });
     };
@@ -471,6 +475,7 @@ export function Dex({ host, editorKind }: { host: RefObject<HTMLElement | null>;
           </div>
           {/* Built once and kept: opening and closing must not rebuild the draft (§16). */}
           <div className="dx-dex-composer-wrap" ref={composer}>
+            {open ? <ApprovalDock task={task} agent={agent} panel={panel} /> : null}
             <Composer
               key={activeFile.id}
               draftKey={activeFile.id}

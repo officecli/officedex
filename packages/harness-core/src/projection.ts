@@ -3,6 +3,7 @@ import type { AgentImageRun, AgentMessage, AgentPlanStep, AgentQuestion, AgentRe
 import { approvedPages, settleOutline } from "./outline.ts";
 import { recoveryForTurn } from "./document-state.ts";
 import { projectQueue } from "./queue.ts";
+import { approvalNodeKind } from "../../contracts/src/approval.ts";
 
 export type ModelMessage =
   | { role: "system"; content: string }
@@ -84,7 +85,8 @@ export function deriveModelMessages(events: readonly SessionEvent[]): ModelMessa
       }
       case "turn.intervene": messages.push({ role: "user", content: event.payload.text }); break;
       case "gate.resolved":
-        if (answered && (event.payload.answer || event.payload.optionId)) {
+        // A typed decline is delivered once, in the corresponding tool result.
+        if (answered && !event.payload.reason && (event.payload.answer || event.payload.optionId)) {
           messages.push({ role: "user", content: event.payload.answer || event.payload.optionId! });
         }
         break;
@@ -421,6 +423,22 @@ export function projectUiTask(events: readonly SessionEvent[], labels?: GateLabe
       }
       case "gate.resolved":
         if (task.question?.id === event.payload.gateId) {
+          const { gateId, optionId, reason, replyId } = event.payload;
+          const question = task.question;
+          const nodeKind = approvalNodeKind(question);
+          if (optionId && question.kind && nodeKind && question.options.some(option => option.id === optionId) &&
+              !task.resolvedApprovals?.some(approval => approval.gateId === gateId)) {
+            const replyMessageId = reason ? replyId ?? `${task.id}:${event.seq}` : undefined;
+            (task.resolvedApprovals ??= []).push({
+              gateId, kind: question.kind, nodeKind, optionId, resolvedAt: new Date(event.at).toISOString(),
+              text: question.text, approvalScope: question.approvalScope, details: question.details, changes: question.changes,
+              ...(reason && { reason, replyMessageId }),
+            });
+            if (reason && replyMessageId && !seen.has(replyMessageId)) {
+              messages.push({ id: replyMessageId, role: "user", text: reason, createdAt: event.at });
+              seen.add(replyMessageId);
+            }
+          }
           if (task.question.kind === "sandbox_escalation" && event.payload.optionId === "reject" &&
               (task.question.approvalScope?.network === true ||
                 task.question.details?.some(detail => detail.label === "Outbound network"))) task.networkDeclined = true;

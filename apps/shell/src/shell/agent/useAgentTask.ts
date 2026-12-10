@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { canDeclineWithText } from "@officedex/contracts/approval";
 
 import { usePort } from "../port/PortContext";
 import { instructionText, reviewRequestedBy } from "@officedex/ui-shared/requestIntent";
@@ -315,6 +316,13 @@ export function useAgentTask() {
         const next = [...queueRef.current, { id: `local-queued:${Date.now()}:${queueRef.current.length}`, input: submission }];
         queueRef.current = next; setLocalQueue(next); rememberQueue(next);
         return;
+      }
+      if (!submission.inputIntent && !submission.newConversation && task?.status === "awaiting-review" &&
+          task.question && canDeclineWithText(task.question) && hostEditor?.owns(task) &&
+          submission.folderId === task.folderId &&
+          (!submission.conversationId || submission.conversationId === conversationKey(task))) {
+        return attempt(() => hostEditor.answer(task, { optionId: "reject", text: submission.text, messageId: submission.messageId },
+          () => isVisibleHostTask(task, shellState.activeFileId)));
       }
       const explicitTargets = hasExplicitFileTargets(submission);
       const queueTarget = submission.inputIntent === "queue" && task && hostEditor?.owns(task) ? task : undefined;
@@ -677,6 +685,7 @@ export function useAgentTask() {
       hostEditor,
       chatMeta,
       shellState.pendingChatName,
+      shellState.activeFileId,
     ],
   );
 

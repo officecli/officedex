@@ -34,7 +34,8 @@ export interface SessionPayloads {
   "client_tool.requested": RecordedCall & { turnId: string; fileId: string };
   "client_tool.resolved": { turnId: string; callId: string; result: unknown };
   "gate.requested": { turnId: string; gateId: string; kind: GateKind; question: AgentQuestion; outline?: AgentOutlinePage[] };
-  "gate.resolved": { turnId: string; gateId: string; answer: string; replyId?: string; optionId?: string };
+  /** `answer` is the existing freeform/outline payload. `reason` is the original text of a typed tool rejection only. */
+  "gate.resolved": { turnId: string; gateId: string; answer: string; replyId?: string; optionId?: string; reason?: string };
   "turn.intervene": { turnId: string; text: string; messageId?: string; fromQueue?: boolean };
   "draft.paragraph": { turnId: string; title: string; id: string; paragraph: import("./word-draft").DraftParagraph | null };
   "turn.paused": { turnId: string; reason?: string };

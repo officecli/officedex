@@ -744,7 +744,7 @@ async function approveLocalEdit(page: Page, file: string, prompt: string, assert
   if (!await composer.isVisible()) await page.locator('button.dx-dex[data-act="dex"]').click();
   await composer.fill(prompt);
   await page.getByTitle("Send message").click();
-  const gate = page.locator('.dx-dex-log [data-form="task-input"]');
+  const gate = page.locator('.dx-dex-composer-wrap [data-approval="editApproval"]');
   await expect(gate).toContainText(`Apply this edit to ${file}?`, { timeout: 15_000 });
   await assertBeforeApproval();
   await gate.getByRole("button", { name: "Apply", exact: true }).click();
@@ -811,7 +811,7 @@ test("the Local PowerPoint composer inspects and updates an existing title by ID
     await openLocal(names.target);
     await page.locator('button.dx-dex[data-act="dex"]').click();
     await approveLocalEdit(page, names.target, "Update the existing slide title.", async () => {
-      const gate = page.locator('.dx-dex-log [data-form="task-input"]');
+      const gate = page.locator('.dx-dex-composer-wrap [data-approval="editApproval"]');
       await expect(gate).toContainText("After shortcut");
       await expect(gate).toContainText("P207 updated existing title");
       expect((await bytes(names.target)).equals(before)).toBe(true);

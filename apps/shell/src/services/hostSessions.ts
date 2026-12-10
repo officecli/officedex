@@ -2090,7 +2090,7 @@ export function createHostSessions(request: HostRequest, legacy: AgentPort) {
     };
   }
 
-  async function answer(task: AgentTask, input: Answer, isVisible: () => boolean) {
+  async function answer(task: AgentTask, input: Answer & { messageId?: string }, isVisible: () => boolean) {
     const id = task.conversationId ?? task.id;
     const gate = task.question?.id;
     if (!gate || gate === "." || gate === ".." || /[/\\\x00-\x1f\x7f]/.test(gate)) throw new Error("No valid Host question is pending.");

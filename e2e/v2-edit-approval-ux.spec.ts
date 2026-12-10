@@ -58,18 +58,18 @@ test.describe("in-place edit approval UX and policy", () => {
       phase = "high-risk";
       await sendEditorPrompt(page, "Delete rows 2 to 4");
       const card = page.locator(".dx-agent-run:visible").last();
-      const gate = card.locator('form[data-form="task-input"]:visible');
+      const gate = page.locator('[data-approval="editApproval"]:visible');
       await expect(gate).toBeVisible({ timeout: 15_000 });
       await expect(card.locator(".dx-agent-status-label")).toContainText("Waiting for approval");
       await expect(card.locator(".dx-agent-summary")).toHaveCount(0);
-      await expect(gate.locator(".dx-approval-risk-badge")).toHaveText("High-impact change");
+      await expect(gate.locator(".dx-approval-risk-badge")).toHaveText("High impact");
       await expect(gate.locator(".dx-approval-summary")).toContainText("Delete row 2–4 (3 rows)");
       await expect(gate.locator('button[type="submit"]')).toHaveCount(0);
-      await expect(gate.getByRole("button", { name: "Allow rest of this turn" })).toHaveCount(0);
-      await expect(gate.locator(".dx-approval-tech")).not.toHaveAttribute("open", "");
+      await expect(gate.getByRole("button", { name: "Allow for rest of this turn" })).toHaveCount(0);
+      await expect(gate.locator(".dx-approval-details")).toBeHidden();
       await page.screenshot({ path: info.outputPath("high-risk-approval-card.png") });
 
-      await gate.getByRole("button", { name: "Reject", exact: true }).click();
+      await gate.getByRole("button", { name: "Don't allow", exact: true }).click();
       await expect.poll(async () => {
         const events = await journal(userData);
         return events.filter(event => event.type === "turn.end").at(-1)?.payload.outcome;
@@ -115,7 +115,7 @@ test.describe("in-place edit approval UX and policy", () => {
     try {
       await sendEditorPrompt(page, "Format G29, write A5, then delete rows 6-7", { approvalMode: "Ask for approval" });
       const card = page.locator(".dx-agent-run:visible").last();
-      const gate = card.locator('form[data-form="task-input"]:visible');
+      const gate = page.locator('[data-approval="editApproval"]:visible');
       await expect(gate).toBeVisible({ timeout: 15_000 });
       await expect(card.locator(".dx-agent-status-label")).toContainText("Waiting for approval");
       await expect(card.locator(".dx-agent-summary")).toHaveCount(0);
@@ -123,22 +123,30 @@ test.describe("in-place edit approval UX and policy", () => {
       await expect(gate.locator(".dx-approval-summary")).toHaveText("Format Numbers!G29: number (2 decimals), right-aligned");
       await expect(gate.locator('button[type="submit"]')).toHaveCount(0);
       await expect(gate.getByRole("button", { name: "Apply", exact: true })).toBeVisible();
-      await expect(gate.getByRole("button", { name: "Allow rest of this turn", exact: true })).toBeVisible();
-      await expect(gate.getByRole("button", { name: "Reject", exact: true })).toBeVisible();
+      const split = gate.getByRole("button", { name: "Allow for rest of this turn", exact: true });
+      await expect(split).toBeVisible();
+      await expect(gate.getByRole("button", { name: "Don't allow", exact: true })).toBeVisible();
 
-      const tech = gate.locator(".dx-approval-tech");
-      await expect(tech).not.toHaveAttribute("open", "");
-      await tech.locator("summary").click();
-      await expect(tech).toHaveAttribute("open", "");
+      const tech = gate.locator(".dx-approval-details");
+      await expect(tech).toBeHidden();
+      await gate.getByRole("button", { name: "Details", exact: true }).click();
+      await expect(tech).toBeVisible();
       await expect(tech.locator("pre")).toContainText('"number_format": "number"');
       await page.screenshot({ path: info.outputPath("ask-format-approval-card.png") });
 
-      // Click "Allow rest of this turn" (1 click) -> step 1 & step 2 execute, step 3 (delete) still gates!
-      await gate.getByRole("button", { name: "Allow rest of this turn", exact: true }).click();
+      await split.press("Enter");
+      const menuItem = page.getByRole("menuitem", { name: "Allow for rest of this turn", exact: true });
+      await expect(menuItem).toBeFocused();
+      await menuItem.press("Escape");
+      await expect(split).toBeFocused();
+      await expect(split).toHaveAttribute("aria-expanded", "false");
+      await split.press("Space");
+      await menuItem.press("ArrowDown");
+      await menuItem.press("Enter");
 
-      await expect(gate.locator(".dx-approval-risk-badge")).toHaveText("High-impact change", { timeout: 20_000 });
+      await expect(gate.locator(".dx-approval-risk-badge")).toHaveText("High impact", { timeout: 20_000 });
       await expect(gate.locator(".dx-approval-summary")).toContainText("Delete row 6–7 (2 rows)");
-      await expect(gate.getByRole("button", { name: "Allow rest of this turn" })).toHaveCount(0);
+      await expect(gate.getByRole("button", { name: "Allow for rest of this turn" })).toHaveCount(0);
 
       await gate.getByRole("button", { name: "Apply", exact: true }).click();
       await expect.poll(async () => {

@@ -3,7 +3,7 @@ import type {
 } from "@officedex/contracts/services";
 import { hostResult, type HostRequest } from "./hostHttp";
 
-export function createHostDesktopServices(request: HostRequest): {
+export function createHostDesktopServices(request: HostRequest, notify?: SystemPort["notify"]): {
   setup: SetupPort;
   support: SupportPort;
   system: SystemPort;
@@ -14,7 +14,7 @@ export function createHostDesktopServices(request: HostRequest): {
       if (url.protocol !== "https:" && url.protocol !== "mailto:") throw new Error("Unsupported external link");
       await request("POST", "/v1/system/open-external", { url: value });
     },
-    async notify(input) { await request("POST", "/v1/system/notifications", input); },
+    notify,
   };
   const setup: SetupPort = {
     getSetupState: () => hostResult(request<SetupState | null>("GET", "/v1/setup")),

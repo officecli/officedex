@@ -99,9 +99,9 @@ describe("the state in words", () => {
 
 describe("reviewed tools in the conversation", () => {
   const approvals = [
-    { kind: "edit_review", title: "Allow helper script?", optionId: "run-script-once-a", label: "Script source", value: '"console.log(42)"', expectedDisplay: "console.log(42)" },
+    { kind: "edit_review", title: "Run helper script?", optionId: "run-script-once-a", label: "Script source", value: '"console.log(42)"', expectedDisplay: "console.log(42)" },
     { kind: "sandbox_escalation", title: "Allow file access?", optionId: "run-script-once-b", label: "Allow writing", value: "/test data/input.csv", expectedDisplay: "/test data/input.csv" },
-    { kind: "mcp_approval", title: "Allow external tool?", optionId: "allow-mcp-c", label: "Arguments", value: '{"name":"Quarterly report"}', expectedDisplay: '{"name":"Quarterly report"}' },
+    { kind: "mcp_approval", title: "Use MCP?", optionId: "allow-mcp-c", label: "Arguments", value: '{"name":"Quarterly report"}', expectedDisplay: '{"name":"Quarterly report"}' },
   ];
 
   it.each(approvals)("shows plain intent with collapsed technical details for $title and submits in one click", async ({ kind, title, optionId, label, value, expectedDisplay }) => {
@@ -116,16 +116,23 @@ describe("reviewed tools in the conversation", () => {
     let finish!: () => void;
     const answer = vi.fn(() => new Promise<void>(resolve => { finish = resolve; }));
     run.port.agent.answer = answer;
-    const form = within(run.card()).getByRole("form", { name: title });
-    const allow = within(form).getByRole("button", { name: "Allow once" });
+    const form = run.view.getByRole("group", { name: title });
+    expect(form.closest(".dx-chat-composer-wrap")).not.toBeNull();
+    expect(run.card()).not.toContainElement(form);
+    const allow = within(form).getByRole("button", { name: "Allow" });
     const reject = within(form).getByRole("button", { name: "Don't allow" });
-    const tech = form.querySelector<HTMLDetailsElement>(".dx-approval-tech")!;
-    expect(tech.open).toBe(false);
+    const tech = form.querySelector(".dx-approval-details")!;
+    expect(tech).not.toBeVisible();
+    fireEvent.click(within(form).getByRole("button", { name: "Details" }));
+    expect(tech).toBeVisible();
     expect(tech.querySelector("dt")?.textContent).toBe(label);
     expect(tech.querySelector("dd pre")?.textContent).toBe(expectedDisplay);
     const choice = kind === "mcp_approval" ? reject : allow;
     fireEvent.click(choice);
     fireEvent.click(choice);
+    expect(allow).toBeDisabled();
+    expect(reject).toBeDisabled();
+    expect(form.querySelector(".dx-approval-spinner")).not.toBeNull();
     expect(answer).toHaveBeenCalledExactlyOnceWith({ optionId: kind === "mcp_approval" ? "reject" : optionId });
     finish();
     await waitFor(() => expect(allow).toBeEnabled());
@@ -142,7 +149,7 @@ describe("reviewed tools in the conversation", () => {
     expect(run.card().querySelector(".dx-agent-summary")).toHaveTextContent("Couldn't verify the source at www.dota2.com.");
   });
 
-  it.each(["Allow once and continue", "Reject this network request"])("submits %s directly for network approval", async label => {
+  it.each(["Allow", "Don't allow"])("submits %s directly for network approval", async label => {
     const run = await stage("input", task => ({ ...task, question: {
       kind: "sandbox_escalation", id: "network", text: "Allow network access?", allowFreeform: false,
       approvalScope: { network: true },
@@ -151,11 +158,78 @@ describe("reviewed tools in the conversation", () => {
     } }));
     const answer = vi.fn(async () => {});
     run.port.agent.answer = answer;
-    const form = within(run.card()).getByRole("form", { name: "Allow internet access?" });
+    const form = run.view.getByRole("group", { name: "Allow internet access?" });
     fireEvent.click(within(form).getByRole("button", { name: label }));
     await waitFor(() => expect(answer).toHaveBeenCalledExactlyOnceWith({
-      optionId: label === "Reject this network request" ? "reject" : "run-script-once-n",
+      optionId: label === "Don't allow" ? "reject" : "run-script-once-n",
     }));
+  });
+
+  it.each([
+    ["MacIntel", "Enter", "run-script-once-n", "⌘↩", "Meta+Enter", { metaKey: true }],
+    ["Win32", "Enter", "run-script-once-n", "Ctrl↩", "Control+Enter", { ctrlKey: true }],
+    ["Win32", "Escape", "reject", "Ctrl↩", "Control+Enter", {}],
+  ] as const)("%s: shows shortcut labels and handles %s only outside the input", async (
+    platform, key, optionId, legend, shortcut, modifiers,
+  ) => {
+    const platformMock = vi.spyOn(navigator, "platform", "get").mockReturnValue(platform);
+    try {
+      const run = await stage("input", task => ({ ...task, question: {
+        kind: "sandbox_escalation", id: "network", text: "Allow internet access?", allowFreeform: false,
+        approvalScope: { network: true },
+        options: [{ id: "run-script-once-n", label: "Allow once" }, { id: "reject", label: "Reject" }],
+      } }));
+      const answer = vi.fn(async () => {});
+      run.port.agent.answer = answer;
+      const dock = run.view.getByRole("group", { name: "Allow internet access?" });
+      const allow = within(dock).getByRole("button", { name: "Allow", exact: true });
+      const reject = within(dock).getByRole("button", { name: "Don't allow", exact: true });
+      expect(allow).toHaveAttribute("aria-keyshortcuts", shortcut);
+      expect(reject).toHaveAttribute("aria-keyshortcuts", "Escape");
+      expect(within(allow).getByText(legend)).toHaveAttribute("aria-hidden", "true");
+      expect(within(reject).getByText("Esc")).toHaveAttribute("aria-hidden", "true");
+      expect(dock).not.toContainElement(document.activeElement as HTMLElement);
+      run.composer().focus();
+      fireEvent.keyDown(run.composer(), { key, ...modifiers });
+      expect(answer).not.toHaveBeenCalled();
+      allow.focus();
+      fireEvent.keyDown(allow, { key, ...modifiers });
+      await waitFor(() => expect(answer).toHaveBeenCalledExactlyOnceWith({ optionId }));
+    } finally {
+      platformMock.mockRestore();
+    }
+  });
+
+  it("shows restored approvals and the typed reply inside the original turn", async () => {
+    const reason = "不用联网，用我粘贴的内容";
+    const run = await stage("complete", task => ({
+      ...task,
+      networkDeclined: true,
+      messages: [
+        { id: "request", role: "user", text: "Check the news", createdAt: 1 },
+        { id: "feedback", role: "user", text: reason, createdAt: 2 },
+        { id: `${task.id}:3`, role: "agent", text: "Continuing with your instructions.", createdAt: 3 },
+      ],
+      sourceMessageId: "request",
+      resolvedApprovals: [
+        { gateId: "g1", kind: "sandbox_escalation", optionId: "run-script-once-1", resolvedAt: new Date(1).toISOString(),
+          approvalScope: { network: true }, details: [{ label: "Purpose", value: "Check the update" }] },
+        { gateId: "g2", kind: "sandbox_escalation", optionId: "reject", reason, replyMessageId: "feedback",
+          resolvedAt: new Date(2).toISOString(), approvalScope: { network: true },
+          details: [{ label: "Outbound network", value: "All websites for this run" }] },
+      ],
+    }));
+    expect(run.view.container.querySelector("[data-approval]")).toBeNull();
+    const allowed = run.card().querySelector('[data-approval-record="g1"] summary');
+    expect(allowed).toHaveTextContent("Allowed internet access · Check the update");
+    const rejection = run.card().querySelector<HTMLDetailsElement>('[data-approval-record="g2"]')!;
+    expect(rejection.querySelector("summary")).toHaveTextContent(`Declined · “${reason}”`);
+    expect(rejection.querySelector("dd")).not.toBeVisible();
+    rejection.open = true;
+    expect(rejection.querySelector("dd")).toBeVisible();
+    expect(run.card().querySelector(".dx-message.dx-user")).toHaveTextContent(reason);
+    expect(run.card()).toHaveTextContent("Continuing with your instructions.");
+    expect(run.status()).not.toContain("Rejected");
   });
 
   it("renders each script attempt chronologically in the timeline without collapsing into Earlier attempts", async () => {
@@ -206,8 +280,10 @@ describe("reviewed tools in the conversation", () => {
       },
     }));
     const prior = run.card().querySelector('[data-tool-result="script"]')!;
-    const approval = run.card().querySelector('[data-approval="sandboxApproval"]')!;
+    const approval = run.view.getByRole("group", { name: "Allow internet access?" });
     expect(prior.compareDocumentPosition(approval) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(approval).getByText("Purpose: Check official patch notes")).toBeVisible();
+    expect(within(approval).getByText("This time only. The script can reach any website.")).toBeVisible();
   });
 
   it("groups three empty searches and focuses the draft so pasted material can be sent", async () => {
@@ -789,15 +865,26 @@ describe("a run that needs input", () => {
     expect(run.status()).toContain("Waiting for approval");
     expect(run.card().querySelector(".dx-agent-summary")).toBeNull();
 
-    const form = within(run.card()).getByRole("form", { name: "Apply this edit to Sales_Demo.xlsx?" });
+    const form = run.view.getByRole("group", { name: "Apply this edit to Sales_Demo.xlsx?" });
     expect(form.querySelector('button[type="submit"]')).toBeNull();
     expect(form.querySelector(".dx-approval-summary")?.textContent).toBe("Format G29: number (2 decimals), right-aligned");
 
-    const tech = form.querySelector<HTMLDetailsElement>(".dx-approval-tech")!;
-    expect(tech.open).toBe(false);
+    const tech = form.querySelector(".dx-approval-details")!;
+    expect(tech).not.toBeVisible();
+    fireEvent.click(within(form).getByRole("button", { name: "Details" }));
     expect(tech.querySelector("dd pre")?.textContent).toContain('\n  "sheet_id": "AXNiC"');
 
-    fireEvent.click(within(form).getByRole("button", { name: "Allow rest of this turn" }));
+    const split = within(form).getByRole("button", { name: "Allow for rest of this turn" });
+    fireEvent.click(split);
+    const menuItem = run.view.getByRole("menuitem", { name: "Allow for rest of this turn" });
+    expect(menuItem).toHaveFocus();
+    fireEvent.keyDown(menuItem, { key: "ArrowDown" });
+    fireEvent.keyDown(menuItem, { key: "Escape" });
+    expect(split).toHaveFocus();
+    expect(split).toHaveAttribute("aria-expanded", "false");
+    expect(answer).not.toHaveBeenCalled();
+    fireEvent.click(split);
+    fireEvent.click(run.view.getByRole("menuitem", { name: "Allow for rest of this turn" }));
     await waitFor(() => expect(answer).toHaveBeenCalledExactlyOnceWith({ optionId: "approve-turn" }));
   });
 
@@ -831,12 +918,12 @@ describe("a run that needs input", () => {
     const answer = vi.fn(async () => {});
     run.port.agent.answer = answer;
 
-    const form = within(run.card()).getByRole("form", { name: "Apply this edit to Sales_Demo.xlsx?" });
+    const form = run.view.getByRole("group", { name: "Apply this edit to Sales_Demo.xlsx?" });
     expect(form.classList.contains("dx-approval-high-risk")).toBe(true);
-    expect(form.querySelector(".dx-approval-risk-badge")?.textContent).toBe("High-impact change");
+    expect(form.querySelector(".dx-approval-risk-badge")?.textContent).toBe("High impact");
     expect(form.querySelector(".dx-approval-summary")?.textContent).toBe("Replace formulas in Sales!A1:B30 (60 cells, 12 formulas)");
     expect(form.querySelector(".dx-approval-examples")?.textContent).toContain("B3: =SUM(B2:B10) → 1200");
-    expect(within(form).queryByRole("button", { name: "Allow rest of this turn" })).toBeNull();
+    expect(within(form).queryByRole("button", { name: "Allow for rest of this turn" })).toBeNull();
     expect(form.querySelector('button[type="submit"]')).toBeNull();
 
     fireEvent.click(within(form).getByRole("button", { name: "Apply" }));

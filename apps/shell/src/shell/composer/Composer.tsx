@@ -534,7 +534,9 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
   const requestIdentity = useRef<{ key: string; id: string } | undefined>(undefined);
   const sending = useRef(false);
   const [submitting, setSubmitting] = useState(false);
-  const running = placement !== "home" && Boolean(busy || task?.status === "paused" || task?.question);
+  const answeringApproval = placement !== "home" && task?.status === "awaiting-review" &&
+    Boolean(task.question && canDeclineWithText(task.question));
+  const running = placement !== "home" && !answeringApproval && Boolean(busy || task?.status === "paused" || task?.question);
   const canSteer = Boolean(task?.acceptsSteering && mode !== "image" && output === "auto" &&
     !template && !reference && !attachments.length && !mentions.length);
   const intent = running ? canSteer ? chosenIntent ?? settings.value.runningInputDefault ?? "steer" : "queue" : undefined;
@@ -932,7 +934,7 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
   }
 
   async function sendDraft() {
-    if (mode === "image" && hostEditorSessions(port.agent) &&
+    if (!answeringApproval && mode === "image" && hostEditorSessions(port.agent) &&
         (image.references.length || mentions.length || attachments.length || reference ||
           (placement !== "home" && editTarget && !canUseImageBase(files.find(file => file.id === editTarget.fileId)?.name)))) {
       notice(hostMediaTextOnly);
@@ -941,7 +943,7 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
     // The template is fixed as it is now; one removed or re-learning since it
     // was chosen is not silently swapped for something else.
     const chosen = template ? ready.find((entry) => entry.id === template.id) : null;
-    if (template && !chosen) {
+    if (!answeringApproval && template && !chosen) {
       notice(t("dx.composer.templateGone"));
       return;
     }
@@ -969,11 +971,11 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
       ...(hostEditorSessions(port.agent) && mode !== "image" && { approvalMode }),
       ...(queueControls && intent && { inputIntent: intent }),
       ...(queueControls && intent === "steer" && task && { steerTurnId: task.id }),
-      text: template ? body : text.trim(),
+      text: answeringApproval ? text.trim() : template ? body : text.trim(),
       folderId: scope?.id ?? "",
       mentions,
       attachments,
-      activeFileId: mode === "image" ? null : editingFileId,
+      activeFileId: !answeringApproval && mode === "image" ? null : editingFileId,
       ...(output === "auto" ? {} : { documentType: DOCUMENT_TYPES[output] }),
       ...(mode === "image" ? {
         documentType: "img" as const,
@@ -1042,7 +1044,7 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
     // that document: step off it the way Home does, so "Creating your image"
     // has the canvas instead of waiting behind the deck.
     // The mode goes with it: coming back to the deck is coming back to Agent.
-    if (mode === "image" && documentOnScreen) {
+    if (!answeringApproval && mode === "image" && documentOnScreen) {
       patchDraft(() => ({ modeFileId: null }));
       dispatch({ type: "enter-stage" });
     }
@@ -1665,3 +1667,4 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
     </>
   );
 }
+import { canDeclineWithText } from "@officedex/contracts/approval";

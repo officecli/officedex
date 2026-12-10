@@ -15,6 +15,7 @@ if (process.isMainFrame && location.origin === origin) {
   };
   contextBridge.exposeInMainWorld("documents", location.pathname === "/document-preview" ? tabs : {
     connection: () => ipcRenderer.invoke("desktop:connection"),
+    notify: input => ipcRenderer.invoke("desktop:notify", input),
     readImageEditDraft: key => ipcRenderer.sendSync("desktop:image-edit-draft", "read", key),
     writeImageEditDraft: (key, raw) => ipcRenderer.sendSync("desktop:image-edit-draft", "write", key, raw),
     takeOpenFiles: () => ipcRenderer.invoke("desktop:take-open-files"),

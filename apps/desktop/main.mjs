@@ -1,4 +1,4 @@
-import { app, autoUpdater, BrowserWindow, dialog, Menu, safeStorage, screen, session, ipcMain, MessageChannelMain, shell as electronShell } from "electron";
+import { app, autoUpdater, BrowserWindow, dialog, Menu, Notification, safeStorage, screen, session, ipcMain, MessageChannelMain, shell as electronShell } from "electron";
 import { loadWindowState, saveWindowState } from "./window-state.mjs";
 import { mkdirSync } from "node:fs";
 import { copyFile, mkdtemp, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
@@ -362,6 +362,29 @@ async function start() {
   const trusted = e => !win.isDestroyed() && e.sender === win.webContents &&
     e.senderFrame === win.webContents.mainFrame && shellPage(e.senderFrame.url);
   attachImageEditDrafts(ipcMain, trusted, createImageEditDraftStore(dataDir));
+  ipcMain.handle("desktop:notify", async (event, input) => {
+    if (!trusted(event)) throw new Error("Untrusted notification request");
+    if (typeof input?.title !== "string" || typeof input.body !== "string" ||
+        !input.title.trim() || input.title.length > 256 || input.body.length > 4096) {
+      throw new Error("Invalid notification");
+    }
+    if (!Notification.isSupported()) throw new Error("Desktop notifications unavailable");
+    const notification = new Notification({ title: input.title, body: input.body });
+    await new Promise((resolve, reject) => {
+      const finish = error => {
+        clearTimeout(timer);
+        notification.removeListener("show", shown);
+        notification.removeListener("failed", failed);
+        if (error) reject(error);
+        else resolve();
+      };
+      const shown = () => finish();
+      const failed = () => finish(new Error("Notification delivery unconfirmed"));
+      const timer = setTimeout(failed, 15000);
+      notification.once("show", shown).once("failed", failed);
+      try { notification.show(); } catch (error) { finish(error); }
+    });
+  });
   ipcMain.on("desktop:window", (event, action) => {
     if (!trusted(event)) return;
     if (action === "close") win.close();

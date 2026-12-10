@@ -6,6 +6,7 @@ import { normalizeBoundedReasoning, type ModelMessage } from "./projection.ts";
 import { waterfall } from "./waterfall.ts";
 import { isSafeSpillCallId } from "./spill.ts";
 import type { Approval, Hooks, Reply, StepContext, ToolOutput } from "./waterfall.ts";
+import { canDeclineWithText } from "../../contracts/src/approval.ts";
 
 export interface LoopTool {
   parallelSafe?: boolean;
@@ -155,8 +156,27 @@ export class AgentLoop {
             for (const call of pending) {
               const tool = this.services.tools.get(call.name);
               if (group.length && !tool?.parallelSafe) break;
-              const approval = await waterfall(hooks?.["tools/pre-execute"], { ...context, call }, async () => tool?.approval?.(call));
               const gateId = `${turnId}:${reply.seq}:${calls.indexOf(call)}`;
+              const requested = turn.find(e => e.type === "gate.requested" && e.payload.gateId === gateId);
+              const resolvedDecline = turn.find(e => e.type === "gate.resolved" && e.payload.gateId === gateId);
+              if (requested?.type === "gate.requested" && resolvedDecline?.type === "gate.resolved" &&
+                  resolvedDecline.payload.optionId === "reject" && resolvedDecline.payload.reason &&
+                  canDeclineWithText({ ...requested.payload.question, kind: requested.payload.kind })) {
+                // No tool preparation or execution after refusal. The rest of this
+                // model batch must be reconsidered in light of the new direction.
+                const text = `User declined this request and said: ${JSON.stringify(resolvedDecline.payload.reason)}`;
+                const stored = await this.services.storeResult(this.sessionId, call.callId, text);
+                record({ type: "tool.result", payload: { turnId, callId: call.callId, failed: true, ...stored } });
+                for (const rest of pending) {
+                  if (rest.callId !== call.callId) {
+                    record({ type: "tool.result", payload: { turnId, callId: rest.callId, failed: true, superseded: true,
+                      text: "Skipped after the user declined an earlier request. Reconsider the task." } });
+                  }
+                }
+                group.length = 0;
+                break;
+              }
+              const approval = await waterfall(hooks?.["tools/pre-execute"], { ...context, call }, async () => tool?.approval?.(call));
               const checked = inspect().turn;
               if ((last(checked, "turn.intervene")?.seq ?? 0) > step.seq) break;
               if (!approval && checked.some(e => e.type === "gate.requested" && e.payload.gateId === gateId)) {

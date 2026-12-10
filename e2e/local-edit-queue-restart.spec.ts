@@ -43,7 +43,7 @@ test("a Local Word edit queue survives a desktop restart and waits for explicit 
     });
 
     await sendEditorPrompt(page, parked, { approvalMode: "Ask for approval" });
-    const gate = () => page.locator('form[data-form="task-input"]:visible').filter({ hasText: `Apply this edit to ${file.name}?` });
+    const gate = () => page.locator('[data-approval="editApproval"]:visible').filter({ hasText: `Apply this edit to ${file.name}?` });
     await expect(gate()).toBeVisible({ timeout: 15_000 });
     await sendEditorPrompt(page, queuedFirst);
     await sendEditorPrompt(page, queuedSecond);
@@ -76,7 +76,7 @@ test("a Local Word edit queue survives a desktop restart and waits for explicit 
     expect(await readFile(source)).toEqual(original);
     await expect(row(page, queuedEdit).getByRole("button", { name: "Send now" })).toBeDisabled();
 
-    await gate().getByRole("button", { name: "Reject", exact: true }).click();
+    await gate().getByRole("button", { name: "Don't allow", exact: true }).click();
     await expect.poll(async () => (await projection()).outcome).toBe("rejected");
     expect(prompts).toEqual([parked]);
     await row(page, queuedEdit).getByRole("button", { name: "Send now" }).click();

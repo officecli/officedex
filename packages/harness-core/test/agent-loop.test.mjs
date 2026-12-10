@@ -253,6 +253,48 @@ test("gate rejection with revise feeds user feedback back to the model instead o
   assert.equal(await loop.resume("t"), "completed");
 });
 
+for (const [kind, approveOption] of [
+  ["sandbox_escalation", "run-script-once-network"], ["sandbox_escalation", "run-script-once-file"],
+  ["edit_review", "run-script-once-local"], ["mcp_approval", "allow-mcp-tool"], ["edit_review", "approve"],
+]) test(`typed decline resumes ${approveOption} in the same turn without preparing or executing a rejected call`, async () => {
+  let requests = 0;
+  let reviews = 0;
+  const reason = '不用联网，用我粘贴的内容\nUse "this" text.';
+  const { loop, store, start, read } = fixture({
+    tools: new Map([["gated", {
+      approval: () => {
+        assert.equal(++reviews, 1);
+        return { kind, approveOption, question: {
+          id: "", text: "Approve?", allowFreeform: false,
+          options: [{ id: approveOption, label: "Approve" }, { id: "reject", label: "Reject" }],
+        } };
+      },
+      execute: () => assert.fail("Rejected tool was executed"),
+    }]]),
+    model: async messages => {
+      if (++requests === 1) return { text: "", calls: [
+        { callId: "declined", name: "gated", args: {} }, { callId: "rest", name: "gated", args: {} },
+      ] };
+      assert.equal(requests, 2);
+      const results = messages.filter(message => message.role === "tool");
+      assert.equal(results[0].content, `User declined this request and said: ${JSON.stringify(reason)}`);
+      assert.match(results[1].content, /Skipped/);
+      assert.equal(messages.filter(message => message.role === "user").length, 1);
+      return { text: "Continuing with your instructions." };
+    },
+  });
+  assert.equal(await start(), "gate");
+  const gateId = read().findLast(event => event.type === "gate.requested").payload.gateId;
+  const input = { messageId: "decline", gateId, optionId: "reject", text: reason };
+  const accepted = submitSessionInput(store, "s", input);
+  assert.deepEqual(submitSessionInput(store, "s", input), accepted);
+  assert.throws(() => submitSessionInput(store, "s", { ...input, text: "different" }), /different gate reply/);
+  assert.equal(await loop.resume("t"), "completed");
+  assert.equal(read().filter(event => event.type === "turn.start").length, 1);
+  assert.equal(read().filter(event => event.type === "tool.call").length, 0);
+  assert.equal(read().filter(event => event.type === "gate.resolved").length, 1);
+});
+
 test("persists bounded reasoning on assistant.message without polluting model messages", async () => {
   const oversized = "r".repeat(20_000);
   const { start, read, store } = fixture({

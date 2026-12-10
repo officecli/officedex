@@ -375,7 +375,22 @@ export interface AgentOutlinePage {
  */
 export type AgentOutcome = "completed" | "failed" | "stopped" | "partial" | "interrupted" | "rejected";
 
+export interface ResolvedApproval {
+  gateId: string;
+  kind: string;
+  nodeKind?: NonNullable<ReturnType<typeof import("@officedex/contracts/approval").approvalNodeKind>>;
+  approvalScope?: AgentQuestion["approvalScope"];
+  details?: AgentQuestion["details"];
+  changes?: AgentQuestion["changes"];
+  text?: string;
+  optionId: string;
+  reason?: string;
+  replyMessageId?: string;
+  resolvedAt: string;
+}
+
 export interface AgentTask {
+  resolvedApprovals?: ResolvedApproval[];
   legacyPromptTitle?: boolean;
   updatedRequirement?: string;
   wordStage?: boolean;

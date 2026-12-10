@@ -409,7 +409,6 @@
   gap: 8px;
 }
 
-.dx-tool-approval,
 .dx-tool-result {
   border-radius: 8px;
   overflow-wrap: anywhere;
@@ -432,7 +431,7 @@
 .dx-tool-node-heading > .dx-icon {
   flex: none;
 }
-.dx-tool-approval .dx-agent-question-details > div {
+.dx-approval-details > div {
   grid-template-columns: minmax(0, 1fr);
   gap: 4px;
 }
@@ -1450,29 +1449,83 @@
   color: var(--dx-text);
 }
 
-/* Humanized ToolApproval card */
-.dx-approval-high-risk {
-  border-color: var(--dx-warn-line, var(--dx-line));
+/* The approval is a sibling of the composer, outside the scroll log. */
+.dx-approval-announcement {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.dx-approval-dock {
+  container-type: inline-size;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-block-size: min(var(--dx-approval-pane-half, 50vh), 420px);
+  margin-block-end: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--dx-line);
+  border-radius: 10px;
+  background: var(--dx-surface);
+  box-shadow: 0 2px 8px var(--dx-shade-07);
+  overflow-wrap: anywhere;
+}
+.dx-approval-dock.dx-approval-high-risk { border-color: var(--dx-warning); }
+.dx-approval-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  color: var(--dx-text);
+  font-size: var(--dx-fs-14);
+  line-height: 20px;
+}
+.dx-approval-heading strong { font-weight: 600; }
+.dx-approval-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  inline-size: 28px;
+  block-size: 28px;
+  border-radius: 50%;
+  background: var(--dx-canvas);
+}
+.dx-approval-content {
+  min-block-size: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.dx-approval-content .dx-tool-node-output,
+.dx-approval-content .dx-review-diff pre {
+  max-block-size: none;
 }
 
 .dx-approval-risk-badge {
   margin-inline-start: auto;
   padding: 1px 7px;
   border-radius: 999px;
-  border: 1px solid var(--dx-line);
+  border: 1px solid var(--dx-warning);
   background: var(--dx-canvas);
-  color: var(--dx-muted);
-  font-size: var(--dx-fs-11, var(--dx-fs-12));
+  color: var(--dx-warning);
+  font-size: var(--dx-fs-12);
   line-height: 16px;
   font-weight: 500;
   white-space: nowrap;
 }
 
-.dx-approval-summary {
-  margin: 4px 0 0;
+.dx-approval-purpose {
+  margin: 0;
   font-size: var(--dx-fs-13);
   line-height: 20px;
   color: var(--dx-text);
+}
+.dx-approval-summary {
+  margin: 0;
+  color: var(--dx-muted);
+  font: var(--dx-type-meta);
 }
 
 .dx-approval-examples {
@@ -1492,8 +1545,10 @@
   margin-top: 2px;
 }
 
-.dx-tool-approval .dx-review-diff {
+.dx-approval-dock .dx-review-diff {
   margin-top: 8px;
+  max-height: none;
+  overflow: visible;
 }
 
 .dx-approval-files {
@@ -1519,48 +1574,111 @@
   white-space: nowrap;
 }
 
-.dx-approval-actions {
+.dx-approval-footer,
+.dx-approval-footer-copy,
+.dx-approval-actions,
+.dx-approval-primary {
   display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 10px;
+  align-items: center;
 }
-
-.dx-approval-actions .dx-btn {
+.dx-approval-footer {
+  flex: none;
+  justify-content: space-between;
+  gap: 6px;
+}
+.dx-approval-footer-copy {
+  min-width: 0;
+  gap: 8px;
+}
+.dx-approval-actions {
+  margin-inline-start: auto;
+  gap: 6px;
+  flex: none;
+}
+#dx-workspace .dx-approval-actions .dx-btn {
   height: 32px;
-  padding: 0 12px;
+  min-height: 32px;
+  padding: 0 8px;
   font-size: var(--dx-fs-13);
   border-radius: 8px;
+  white-space: nowrap;
 }
-
-.dx-approval-tech {
-  margin-top: 10px;
-  padding-top: 8px;
-  border-top: 1px solid var(--dx-line);
+#dx-workspace .dx-approval-primary[data-split="true"] .dx-primary:first-child {
+  border-start-end-radius: 0;
+  border-end-end-radius: 0;
 }
-
-.dx-approval-tech > summary {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  cursor: pointer;
-  list-style: none;
-  font-size: var(--dx-fs-12);
-  line-height: 18px;
+#dx-workspace .dx-approval-primary .dx-approval-split {
+  border-start-start-radius: 0;
+  border-end-start-radius: 0;
+  border-inline-start: 1px solid var(--dx-control);
+}
+.dx-approval-split .dx-icon { width: 12px; height: 12px; }
+.dx-approval-shortcut {
+  margin-inline-start: 6px;
+  font: var(--dx-type-meta);
   color: var(--dx-muted);
 }
-
-.dx-approval-tech > summary::-webkit-details-marker {
-  display: none;
+.dx-approval-allow .dx-approval-shortcut {
+  color: color-mix(in srgb, currentColor 76%, transparent);
+}
+.dx-approval-allow { position: relative; }
+.dx-approval-allow > [data-loading="true"] { visibility: hidden; }
+.dx-approval-spinner {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  inline-size: 10px;
+  block-size: 10px;
+  border: 1px solid currentColor;
+  border-inline-end-color: transparent;
+  border-radius: 50%;
+  animation: dx-approval-spin 700ms linear infinite;
+}
+@keyframes dx-approval-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .dx-approval-spinner { animation: none; }
+}
+.dx-approval-link,
+.dx-approval-hint {
+  color: var(--dx-muted);
+  font: var(--dx-type-meta);
+}
+.dx-approval-link {
+  border: 0;
+  background: transparent;
+  white-space: nowrap;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.dx-approval-link:hover { color: var(--dx-text); }
+.dx-approval-hint { white-space: normal; text-align: start; text-wrap: balance; }
+@container (width < 400px) {
+  .dx-approval-hint,
+  .dx-approval-shortcut { display: none; }
 }
 
-.dx-approval-tech > summary:hover {
-  color: var(--dx-text);
+.dx-approval-record {
+  margin-block: 4px;
+  color: var(--dx-muted);
+  font: var(--dx-type-meta);
 }
-
-.dx-approval-tech[open] > summary .dx-icon {
-  rotate: 90deg;
+.dx-approval-record-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  list-style: none;
 }
+:where([data-ui-scope="officedex"]) summary.dx-approval-record-line { cursor: pointer; }
+.dx-approval-record-line::-webkit-details-marker { display: none; }
+.dx-approval-record-line .dx-icon { flex: none; }
+.dx-approval-record-line span {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dx-approval-record[open] .dx-approval-record-line .dx-icon:last-child { rotate: 90deg; }
 
 /* Chat turns are shared by the docked conversation and Dex. The generated
    typography layer sets a margin shorthand, so match its workspace ID. */

@@ -62,7 +62,7 @@ describe("editor client tool contract", () => {
     expect(["constructor", "sheet.eval", "", undefined, 1].some(isEditorClientToolName)).toBe(false);
     for (const tool of names) expect(parseEditorClientTool(tool, cases[tool])).toEqual({ tool, args: cases[tool] });
     expect(names.filter(isReadOnlyEditorTool)).toEqual([
-      "word.readSelection", "presentation.inspect", "presentation.snapshot", "sheet.readSelection", "sheet.snapshot",
+      "word.readSelection", "word.readContext", "presentation.inspect", "presentation.snapshot", "sheet.readSelection", "sheet.snapshot",
       "workbook.snapshot", "workbook.review_write", "workbook.read_selection",
     ]);
   });

@@ -49,7 +49,7 @@ export function createShellPort(): UiPort {
     const request = createHostHttp(() => host.connection());
     const library = createHostLibrary(request, file => host.droppedPath(file));
     const preferences = createHostPreferences(request);
-    const desktop = createHostDesktopServices(request);
+    const desktop = createHostDesktopServices(request, host.notify);
     const assets = createHostAssets(request, host);
     return {
       ...port, ...library, ...desktop, ...assets, preferences,

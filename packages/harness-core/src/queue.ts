@@ -2,6 +2,7 @@ import type { SessionEvent } from "../../contracts/src/session-events";
 import type { AgentQuestion } from "../../contracts/src/uiPort";
 import type { DocumentType } from "../../contracts/src/types";
 import type { SessionStore } from "./session-store.ts";
+import { canDeclineWithText } from "../../contracts/src/approval.ts";
 
 type UserMessage = Extract<SessionEvent, { type: "user.message" }>["payload"];
 type Gate = Extract<SessionEvent, { type: "gate.requested" }>["payload"];
@@ -158,9 +159,14 @@ export class SessionQueue {
   }
 }
 
-export function routeGateAnswer(question: AgentQuestion, reply: { text?: string; optionId?: string }) {
+export function routeGateAnswer(question: AgentQuestion, reply: { text?: string; optionId?: string }):
+  { kind: "answer"; gateId: string; optionId?: string; text?: string; reason?: string } |
+  { kind: "choose-option"; gateId: string } {
   const option = question.options.find(candidate => candidate.id === reply.optionId);
-  if (option) return { kind: "answer" as const, gateId: question.id, optionId: option.id };
+  if (option) return {
+    kind: "answer" as const, gateId: question.id, optionId: option.id,
+    ...(option.id === "reject" && reply.text?.trim() && canDeclineWithText(question) && { reason: reply.text }),
+  };
   if (!reply.optionId && question.allowFreeform && reply.text?.trim()) {
     return { kind: "answer" as const, gateId: question.id, text: reply.text.trim() };
   }

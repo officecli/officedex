@@ -11,6 +11,7 @@ export interface Turn {
   preamble: AgentMessage[];
   /** Keep all post-action text; not every backend emits a single final message. */
   reply: AgentMessage[];
+  approvalReplies?: ReadonlyMap<string, AgentMessage>;
   isLatest: boolean;
 }
 
@@ -27,12 +28,19 @@ export function buildTaskTurns(task: AgentTask | null, hostQueue: boolean): Turn
 }
 
 export function buildTurns(messages: readonly AgentMessage[], runs: readonly AgentTask[]): Turn[] {
+  const approvalReplyIds = new Set(runs.flatMap(run => (run.resolvedApprovals ?? [])
+    .flatMap(record => record.replyMessageId ? [record.replyMessageId] : [])));
+  const approvalReplies = new Map<string, AgentMessage>();
   const turns: Turn[] = [];
   const byUser = new Map<string, Turn>();
   const preceding = new Map<AgentMessage, Turn>();
   let current: Turn | undefined;
   for (const message of messages) {
     if (message.role === "user") {
+      if (approvalReplyIds.has(message.id)) {
+        approvalReplies.set(message.id, message);
+        continue;
+      }
       current = emptyTurn(message.id, message);
       turns.push(current);
       byUser.set(message.id, current);
@@ -76,7 +84,12 @@ export function buildTurns(messages: readonly AgentMessage[], runs: readonly Age
   const unresolved: AgentTask[][] = [];
   const attach = (group: AgentTask[], turn: Turn) => {
     turn.attempts.push(...group);
-    for (const run of group) byRun.set(run.id, turn);
+    for (const run of group) {
+      byRun.set(run.id, turn);
+      if (run.resolvedApprovals?.some(record => record.replyMessageId && approvalReplies.has(record.replyMessageId))) {
+        turn.approvalReplies = approvalReplies;
+      }
+    }
   };
   for (const group of groups.values()) {
     const first = group[0];

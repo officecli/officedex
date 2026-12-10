@@ -72,9 +72,9 @@ export async function sendEditorPrompt(
 }
 
 export async function applyReview(page: Page, file: string, verify: () => Promise<void>) {
-  const gate = page.locator('form[data-form="task-input"]:visible').filter({ hasText: `Apply this edit to ${file}?` });
+  const gate = page.locator('[data-approval="editApproval"]:visible').filter({ hasText: `Apply this edit to ${file}?` });
   await expect(gate).toBeVisible({ timeout: 15_000 });
-  await expect(gate.getByRole("button", { name: "Reject", exact: true })).toBeVisible();
+  await expect(gate.getByRole("button", { name: "Don't allow", exact: true })).toBeVisible();
   await expect(gate.locator('button[type="submit"]')).toHaveCount(0);
   await verify();
   await gate.getByRole("button", { name: "Apply", exact: true }).click();

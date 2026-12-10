@@ -240,6 +240,14 @@ const STACKING_CONTEXTS: StackingContext[] = [
 
   // ---- the z-index element's own transform or opacity ---------------------
   {
+    file: "src/shell/styles/product.css",
+    selector: ".dx-approval-dock",
+    property: "container-type",
+    traps: [],
+    localRungs: [],
+    why: "The dock hides secondary labels at its own narrow width. The split menu is portalled to #dx-layers.",
+  },
+  {
     file: V11,
     selector: "#dx-notice",
     property: "transform",
@@ -654,6 +662,11 @@ const Z_INDEX_SITES: ZIndexSite[] = [
  * a fix must delete the entry.
  */
 const KNOWN_STYLE_LITERALS: Record<string, { zIndex: number; colours: number; why: string }> = {
+  "src/shell/editor/EditorCanvasHost.tsx": {
+    zIndex: 7,
+    colours: 0,
+    why: "Pre-existing ordering of preview, live editor and loading layers inside the canvas host.",
+  },
   "src/shell/agent/attentionOverlay.ts": {
     zIndex: 1,
     colours: 4,

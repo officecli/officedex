@@ -441,10 +441,11 @@ export function createSessions(userData, { onEvent, publish, complete, findFile,
     if (original?.payload.generation) throw failure(409, "Message ID already used for different input");
     const priorScriptGate = input.gateId && events.find(event => event.type === "gate.requested" &&
       event.payload.gateId === input.gateId && (isScriptReview(event.payload) || event.payload.kind === "mcp_approval"));
-    if (priorScriptGate && projectQueue(events).gates.get(priorScriptGate.payload.turnId)?.gateId !== input.gateId) {
+    const duplicateReply = events.find(event => event.type === "gate.resolved" && event.payload.replyId === input.messageId);
+    if (priorScriptGate && projectQueue(events).gates.get(priorScriptGate.payload.turnId)?.gateId !== input.gateId &&
+        !duplicateReply?.payload.reason) {
       throw failure(409, "This tool review is no longer pending");
     }
-    const duplicateReply = events.some(event => event.type === "gate.resolved" && event.payload.replyId === input.messageId);
     if (!original && !duplicateReply && !input.intent) {
       const pending = [...projectQueue(events).gates.values()];
       const gate = input.gateId ? pending.find(item => item.gateId === input.gateId) : pending.length === 1 ? pending[0] : undefined;

@@ -12,6 +12,7 @@ import { logShellEvent } from "../port/shellLog";
 import { useProjectAssets } from "../pages/AssetsPage";
 import { useShell } from "../state/ShellContext";
 import { AgentTurn } from "./AgentTurn";
+import { ApprovalDock } from "./ApprovalDock";
 import { buildTaskTurns } from "./buildTurns";
 import { CompactAssets } from "./CompactAssets";
 import { ConversationTimeline, type TimelineJumpOptions } from "./ConversationTimeline";
@@ -423,6 +424,7 @@ export function ConversationPane() {
             {behind ? <span>{t("dx.chat.latest")}</span> : null}
           </button>
         ) : null}
+        <ApprovalDock task={task} agent={agent} panel={pane} />
         <Composer
           // A conversation's draft is its own; switching conversations switches drafts.
           key={`${chat.folderId}:${chat.conversationId ?? ""}`}
