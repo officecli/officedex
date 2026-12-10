@@ -162,7 +162,10 @@ const OVERLAYS: readonly OverlaySite[] = [
     id: "model-picker",
     source: "composer/Composer.tsx → chooseModel (conversation column)",
     overlay: ".dx-menu",
-    reach: (page) => page.locator("#dx-conversation [data-act=model-picker]").click(),
+    reach: async (page, combination) => {
+      if (combination === "C7") await page.locator('[data-act="toggle-focus-peek"]').click();
+      await page.locator(`${combination === "C7" ? "#dx-focus-panel" : "#dx-conversation"} [data-act=model-picker]`).click();
+    },
     closeWith: "escape",
   },
   {
@@ -199,7 +202,10 @@ const OVERLAYS: readonly OverlaySite[] = [
     id: "task-context-dialog",
     source: "composer/TaskContextDialog.tsx → openTaskContext",
     overlay: "dialog#dx-modal",
-    reach: (page) => page.locator("#dx-conversation [data-act=context]").click(),
+    reach: async (page, combination) => {
+      if (combination === "C7") await page.locator('[data-act="toggle-focus-peek"]').click();
+      await page.locator(`${combination === "C7" ? "#dx-focus-panel" : "#dx-conversation"} [data-act=context]`).click();
+    },
     closeWith: "escape",
   },
   {
@@ -285,7 +291,7 @@ const REACHABILITY: Record<Combination, readonly string[]> = {
     "notice",
   ],
   C6: ["file-menu", "model-picker", "dex-model-picker", "task-context-dialog", "home-tip", "notice"],
-  C7: ["file-menu", "model-picker", "dex-model-picker", "task-context-dialog", "home-tip", "notice"],
+  C7: ["file-menu", "model-picker", "task-context-dialog", "home-tip", "notice"],
   C8: [
     "project-menu",
     "chat-menu",

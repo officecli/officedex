@@ -154,10 +154,12 @@ const CHAT_LIMIT = 200;
 export function ShellProvider({
   children,
   stateOverride,
+  initialFocusPeek = false,
   persist = true,
 }: {
   children: ReactNode;
   stateOverride?: Partial<PersistedShellState>;
+  initialFocusPeek?: boolean;
   /**
    * Off under the dev fixture. Every audit run must start from its URL, not
    * from what the previous run left in localStorage — and a fixture's file ids
@@ -166,9 +168,10 @@ export function ShellProvider({
   persist?: boolean;
 }) {
   const port = usePort();
-  const [state, dispatch] = useReducer(shellReducer, undefined, () =>
-    hydrateShellState(bootPersisted(stateOverride)),
-  );
+  const [state, dispatch] = useReducer(shellReducer, undefined, () => {
+    const initial = hydrateShellState(bootPersisted(stateOverride));
+    return initialFocusPeek ? shellReducer(initial, { type: "toggle-focus-peek" }) : initial;
+  });
   const [folders, setFolders] = useState<Folder[]>([]);
   const [files, setFiles] = useState<FileMeta[]>([]);
   const [summaries, setSummaries] = useState<AgentTaskSummary[]>([]);

@@ -192,8 +192,8 @@ test.describe("W1-A overlay engine", () => {
    * in the migration ledger rather than mapped onto controls they were not
    * about; the placements are what mattered here and all of them still exist.
    *
-   * C4/C5 dock the conversation on the left, C6 on the right, C7 floats it, C8
-   * has it alone — four different clipping contexts for the same panel. C5/C6/C7
+   * C4/C5 dock the conversation on the left, C6 on the right, C7 uses focus
+   * editing, and C8 has the conversation alone. C5/C6/C9
    * additionally carry the Dex panel over the document, which is the only r10
    * composer *inside* an overflow container (`.dx-editor-wrapper` is
    * `overflow: hidden`) and therefore the direct heir to the old
@@ -202,7 +202,8 @@ test.describe("W1-A overlay engine", () => {
   test("S2-005 the composer's model menu in every placement", async ({ page }) => {
     for (const combination of ["C4", "C5", "C6", "C7", "C8"] as Combination[]) {
       await open(page, combination);
-      const trigger = page.locator("#dx-conversation [data-act=model-picker]");
+      if (combination === "C7") await page.locator('[data-act="toggle-focus-peek"]').click();
+      const trigger = page.locator(`${combination === "C7" ? "#dx-focus-panel" : "#dx-conversation"} [data-act=model-picker]`);
       await expect(trigger).toBeVisible();
       await trigger.click();
       await page.locator(MENU).waitFor();
@@ -210,7 +211,7 @@ test.describe("W1-A overlay engine", () => {
       await closeMenu(page);
     }
 
-    for (const combination of ["C5", "C6", "C7", "C9"] as Combination[]) {
+    for (const combination of ["C5", "C6", "C9"] as Combination[]) {
       await open(page, combination);
       await page.locator("button.dx-dex[data-act=dex]").click();
       const trigger = page.locator(".dx-dex-panel [data-act=model-picker]");
@@ -395,7 +396,7 @@ test.describe("W1-A overlay engine", () => {
      * Measured from the Dex panel's own menu, because that is the one opened
      * from inside the deepest of them.
      */
-    await open(page, "C7");
+    await open(page, "C9");
     await page.locator("button.dx-dex[data-act=dex]").click();
     await page.locator(".dx-dex-panel [data-act=model-picker]").click();
     await page.locator(MENU).waitFor();

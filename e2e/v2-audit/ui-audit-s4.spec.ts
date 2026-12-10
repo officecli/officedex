@@ -81,15 +81,17 @@ test("the header keeps its close control reachable while composing", async ({ de
   await expect(bubble(page)).toBeFocused();
 });
 
-test("docking and floating the conversation restores the content column", async ({ desktop: { page } }) => {
+test("entering and expanding focus editing restores the content column", async ({ desktop: { page } }) => {
   await page.locator('[data-act="open-chat"][data-id="review-session"]').click();
   const chat = page.locator("#dx-conversation");
-  const button = chat.locator('[data-act="toggle-chat-display"]');
+  const button = chat.locator('[data-act="toggle-focus"]');
   const before = await bounds(chat);
   await button.click();
-  await expect(page.locator("#dx-workspace")).toHaveClass(/dx-chat-floating/);
-  await button.click();
-  await expect(button).toHaveAttribute("aria-pressed", "false");
+  await expect(page.locator("#dx-workspace")).toHaveClass(/dx-focus/);
+  await expect(chat).toHaveCount(0);
+  await page.locator('[data-act="toggle-focus-peek"]').click();
+  await page.locator('[data-act="expand-focus"]').click();
+  await expect(button).toBeVisible();
   await expect.poll(async () => (await bounds(chat)).x).toBeCloseTo(before.x, 0);
 });
 

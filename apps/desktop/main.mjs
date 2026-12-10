@@ -1034,11 +1034,24 @@ async function start() {
     }
     win.close();
   }
+  let focusShortcuts = { toggleMode: false, togglePeek: false };
+  ipcMain.on("desktop:focus-shortcuts", (event, toggleMode, togglePeek) => {
+    if (trusted(event) && typeof toggleMode === "boolean" && typeof togglePeek === "boolean") {
+      focusShortcuts = { toggleMode, togglePeek };
+    }
+  });
   win.webContents.on("before-input-event", (event, input) => {
     const modifier = process.platform === "darwin" ? input.meta && !input.control : input.control && !input.meta;
     const key = input.key?.toLowerCase();
     if (input.type !== "keyDown" || !modifier || input.shift || input.alt || input.isComposing ||
-        !["p", "s", "w"].includes(key)) return;
+        !["p", "s", "w", "j", "\\"].includes(key)) return;
+    if (key === "j" || key === "\\") {
+      if (!shellPage(win.webContents.mainFrame.url) ||
+          !(key === "j" ? focusShortcuts.togglePeek : focusShortcuts.toggleMode)) return;
+      event.preventDefault();
+      if (!input.isAutoRepeat) win.webContents.send("desktop:focus-shortcut", key);
+      return;
+    }
     event.preventDefault();
     if (input.isAutoRepeat) return;
     if (key === "w") requestCloseTab();

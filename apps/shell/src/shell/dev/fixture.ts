@@ -24,7 +24,11 @@
  *                                    beside it, unless ?page says otherwise)
  *   ?panel=chat|assets
  *   ?side=left|right                 which side the conversation docks on
- *   ?float=1                         float the conversation
+ *   ?focus=1|0                       focus or dock the conversation
+ *   ?focusPeek=1&anchor=left         open the panel / set its corner
+ *   ?focusSelection=1                add a reference to the fixture document
+ *   ?focusStatus=running|unread|attention
+ *                                    shorthand for prototype run states
  *   ?workspace=closed                close the content region
  *   ?file=<file id>                  open a file, in the context on screen
  *   ?tabs=<file id>,<file id>        open several; ?file picks the one in front
@@ -64,6 +68,7 @@ import { deckDemoEnabled } from "./deckDemo";
 import { generatingStagePreview } from "../editor/slidesGenerating/slidesGeneratingPreview";
 import { DOC_CHROME, SHEET_CHROME, SLIDES_CHROME } from "../../canvas/editorChrome";
 import type { EditorChrome } from "../editor/canvasSurface";
+import type { CanvasSelection } from "../editor/canvasContract";
 import {
   AUDIT_ACTIVE_FILE_ID,
   AUDIT_FOLDER_IDS,
@@ -89,22 +94,21 @@ const AUDIT_CHAT: ChatRef = { folderId: AUDIT_FOLDER_IDS.launch, conversationId:
  *
  * The axes are OD-UI-1.2's: which page the content region shows, whether a
  * conversation is beside it and on which side, whether that conversation is
- * docked, floating or has the window to itself, and whether the sidebar is
+ * docked, hidden by focus, or has the window to itself, and whether the sidebar is
  * showing. Sessions refer to these by number; spelling the flags out each time
  * is how a screenshot ends up filed under the wrong combination.
  *
  * The combinations that are missing are the ones that do not exist: Home,
- * Local and Settings never have a conversation beside them, and a floating
- * conversation always has a content region to float over.
+ * Local and Settings never have a conversation beside them.
  */
 export const SHELL_COMBINATIONS = {
   C1: { page: "home", navCollapsed: false },
   C2: { page: "home", navCollapsed: true },
   C3: { page: "local", navCollapsed: false },
   C4: { page: "assets", chat: AUDIT_CHAT, workspaceOpen: true, navCollapsed: false },
-  C5: { page: "editor", chat: AUDIT_CHAT, workspaceOpen: true, navCollapsed: false },
+  C5: { page: "editor", chat: AUDIT_CHAT, workspaceOpen: true, navCollapsed: false, chatMode: "docked" },
   C6: { page: "editor", chat: AUDIT_CHAT, workspaceOpen: true, chatPosition: "right", navCollapsed: true },
-  C7: { page: "editor", chat: AUDIT_CHAT, workspaceOpen: true, chatFloating: true, navCollapsed: true },
+  C7: { page: "editor", chat: AUDIT_CHAT, workspaceOpen: true, chatMode: "focus", navCollapsed: true },
   C8: { page: "assets", chat: AUDIT_CHAT, workspaceOpen: false, navCollapsed: false },
   C9: { page: "editor", chat: null, navCollapsed: true },
   C10: { page: "settings", navCollapsed: false },
@@ -117,6 +121,8 @@ export interface DevFixture {
   port: UiPort | null;
   /** Merged over the persisted view state, so a URL beats what localStorage kept. */
   stateOverride: Partial<PersistedShellState>;
+  initialFocusPeek: boolean;
+  selection: CanvasSelection | null;
   /** Non-null renders the mandatory-update page in place of the whole shell. */
   forceUpdate: { phase: UpdatePhase; release: AppUpdateRelease } | null;
   /**
@@ -200,7 +206,9 @@ export function readDevFixture(
   const deckRun = params.get("deckRun") === "1";
   // The gate is a state of the same run, so asking for it implies asking for it.
   const gate = params.get("gate") === "1";
-  const run = params.get("run");
+  const focusStatus = params.get("focusStatus");
+  const run = params.get("run") ?? (focusStatus === "running" ? "working" :
+    focusStatus === "unread" ? "complete" : focusStatus === "attention" ? "input" : null);
   // A run that lost its connection is looked at without one, as the prototype shows it.
   const offline = params.get("offline") === "1" || run === "offline";
 
@@ -247,7 +255,10 @@ export function readDevFixture(
   const side = params.get("side");
   if (side === "left" || side === "right") stateOverride.chatPosition = side;
 
-  if (params.get("float") === "1") stateOverride.chatFloating = true;
+  const focus = params.get("focus");
+  if (focus === "1" || focus === "0") stateOverride.chatMode = focus === "1" ? "focus" : "docked";
+  const anchor = params.get("anchor");
+  if (anchor === "left" || anchor === "right") stateOverride.focusAnchor = anchor;
   if (params.get("workspace") === "closed") stateOverride.workspaceOpen = false;
   if (params.get("theme") === "dark") stateOverride.theme = "dark";
 
@@ -291,7 +302,7 @@ export function readDevFixture(
     : emptyWorkspace
       ? createFakePort({ folders: [], files: [] })
       : prototype
-        ? prototypePort(run, params.get("chatTurns"))
+        ? prototypePort(run, params.get("chatTurns") ?? (focusStatus === "unread" ? "success" : null))
         : auditPort(deckRun || gate, gate);
 
   // Tabs come from the fixture, not from whatever the last session left in
@@ -312,7 +323,11 @@ export function readDevFixture(
 
   return {
     port,
-    stateOverride: { ...seeded, ...stateOverride },
+    stateOverride: { ...(wantsFixture ? { chatMode: "docked" } : {}), ...seeded, ...stateOverride },
+    initialFocusPeek: params.get("focusPeek") === "1",
+    selection: wantsFixture && params.get("focusSelection") === "1" && stateOverride.activeFileId
+      ? { fileId: stateOverride.activeFileId, label: "Selected passage", text: "Each milestone should have a named owner." }
+      : null,
     forceUpdate,
     canvasChrome,
     offline,

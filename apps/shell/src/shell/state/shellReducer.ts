@@ -2,7 +2,7 @@
  * The shell's view state as a pure reducer — OD-UI-1.2 (r10).
  *
  * The workspace is three columns: the sidebar (244px or hidden), the
- * conversation (320–520px, docked left or right, or floating) and the content
+ * conversation (320–520px, docked left or right, or hidden in focus mode) and the content
  * region, which shows Home, Local, a project's Assets, Settings or an open
  * document. There is no Agent/Editor mode: the standard retired it (§10,
  * "不恢复 Agent / Editor 模式切换"), and what used to be a mode is now simply
@@ -35,6 +35,8 @@ export type Page = "home" | "local" | "projects" | "assets" | "editor" | "settin
 export type SkillsSection = "library" | "ppt-templates";
 export type ChatPanel = "chat" | "assets";
 export type ChatPosition = "left" | "right";
+export type ChatMode = "docked" | "focus";
+export type FocusRestore = { navCollapsed: boolean; chatWidth: number };
 
 /** The sidebar's default and minimum expanded width (1.0.12 UI-03). */
 export const NAV_WIDTH = 244;
@@ -122,7 +124,12 @@ export interface ShellState {
   panel: ChatPanel;
   /** Whether the content region is showing beside an open conversation. */
   workspaceOpen: boolean;
-  chatFloating: boolean;
+  chatMode: ChatMode;
+  focusPeek: boolean;
+  focusRestore: FocusRestore | null;
+  focusAnchor: ChatPosition;
+  /** A Local file can show a docked composer without creating a conversation. */
+  localChatOpen: boolean;
   chatPosition: ChatPosition;
   chatWidth: number;
   /** The sidebar is fully hidden (0px). Hover shows it temporarily; that is not state. */
@@ -182,18 +189,21 @@ export type ShellAction =
    * project's New chat, a new project, a draft chat's row, the project picker.
    * Null is Home's own unfiled draft.
    */
-  | { type: "open-home-draft"; chat: ChatRef | null }
+  | { type: "open-home-draft"; chat: ChatRef | null; fromConversationSwitch?: boolean }
   /**
    * Back to a chat that has history: its messages beside the file it last
    * showed (`fileId`), or an empty editor region when it has none it can show
    * — not Assets, and nothing is re-run (1.0.12 §一, §四).
    */
-  | { type: "resume-chat"; chat: ChatRef; fileId: string | null }
+  | { type: "resume-chat"; chat: ChatRef; fileId: string | null; fromRun?: boolean }
   /** A chat that had no conversation id has just been given one by its first run. */
   | { type: "adopt-conversation"; folderId: string; conversationId: string }
   | { type: "set-panel"; panel: ChatPanel }
   | { type: "toggle-workspace" }
-  | { type: "toggle-chat-display" }
+  | { type: "toggle-focus"; narrow?: boolean }
+  | { type: "toggle-focus-peek" }
+  | { type: "close-focus-peek" }
+  | { type: "swap-focus-anchor" }
   | { type: "swap-chat" }
   | { type: "set-chat-width"; width: number }
   | { type: "toggle-nav" }
@@ -252,7 +262,11 @@ export const initialShellState: ShellState = {
   homeChat: null,
   panel: "chat",
   workspaceOpen: false,
-  chatFloating: false,
+  chatMode: "docked",
+  focusPeek: false,
+  focusRestore: null,
+  focusAnchor: "right",
+  localChatOpen: false,
   chatPosition: "left",
   chatWidth: CHAT_DEFAULT_WIDTH,
   navCollapsed: false,
@@ -287,8 +301,15 @@ const toggleIn = (list: string[], value: string) =>
 
 /* ---------------------------------------------------------------- selectors */
 
-/** The second column is on screen at all. */
-export const hasChat = (state: ShellState): boolean => state.chat !== null;
+export const canFocus = (state: ShellState): boolean =>
+  state.chat !== null || (state.page === "editor" && state.activeFileId !== null);
+
+export const showsFocusLauncher = (state: ShellState): boolean =>
+  state.chatMode === "focus" && canFocus(state);
+
+/** The conversation column, including a Local document's opt-in dock. */
+export const hasChat = (state: ShellState): boolean =>
+  state.chatMode === "docked" && (state.chat !== null || (state.localChatOpen && canFocus(state)));
 
 /** Home, Local and Settings show no document strip (they keep a blank 40px band). */
 export const showsTabStrip = (state: ShellState): boolean =>
@@ -299,7 +320,8 @@ export const showsEditor = (state: ShellState): boolean =>
   state.page === "editor" && (state.activeFileId !== null || state.stage || state.demo);
 
 /** The conversation fills the window because the content region is closed. */
-export const workspaceClosed = (state: ShellState): boolean => state.chat !== null && !state.workspaceOpen;
+export const workspaceClosed = (state: ShellState): boolean =>
+  state.chatMode === "docked" && state.chat !== null && !state.workspaceOpen;
 
 /** Whether an open file's tab belongs to a conversation (compact toolbar, chat context). */
 export const tabIsChat = (state: ShellState, fileId: string): boolean =>
@@ -309,7 +331,34 @@ export const tabIsChat = (state: ShellState, fileId: string): boolean =>
 
 /** Leaving a conversation drops everything that only means something inside one. */
 function withoutChat(state: ShellState): ShellState {
-  return { ...state, chat: null, pendingChatName: null, panel: "chat", workspaceOpen: false, chatFloating: false };
+  return { ...state, chat: null, pendingChatName: null, panel: "chat", workspaceOpen: false,
+    focusPeek: false, localChatOpen: false };
+}
+
+function leaveFocus(state: ShellState): ShellState {
+  if (state.chatMode !== "focus") return state;
+  return { ...state, ...state.focusRestore, chatMode: "docked", focusPeek: false, focusRestore: null };
+}
+
+function openChat(state: ShellState, chat: ChatRef, name?: string): ShellState {
+  return {
+    ...state,
+    homeChat: null,
+    chat,
+    pendingChatName: chat.conversationId === null ? (name?.trim() || null) : null,
+    page: "assets",
+    panel: "chat",
+    workspaceOpen: true,
+    activeFileId: null,
+    stage: false,
+    demo: false,
+    demoStartedAt: null,
+    dexOpen: false,
+    localChatOpen: false,
+    expandedFolderIds: state.expandedFolderIds.includes(chat.folderId)
+      ? state.expandedFolderIds
+      : [...state.expandedFolderIds, chat.folderId],
+  };
 }
 
 function withContext(state: ShellState, context: ChatRef | null): ShellState {
@@ -321,7 +370,8 @@ function withContext(state: ShellState, context: ChatRef | null): ShellState {
     chat: context,
     pendingChatName: null,
     panel: "chat",
-    chatFloating: false,
+    focusPeek: false,
+    localChatOpen: false,
     workspaceOpen: context !== null,
   };
 }
@@ -347,7 +397,8 @@ export function shellReducer(state: ShellState, action: ShellAction): ShellState
     }
 
     case "open-home-draft": {
-      const home = shellReducer(state, { type: "go", page: "home" });
+      const base = action.fromConversationSwitch ? leaveFocus(state) : state;
+      const home = shellReducer(base, { type: "go", page: "home" });
       if (!action.chat) return home;
       const folderId = action.chat.folderId;
       return {
@@ -360,30 +411,14 @@ export function shellReducer(state: ShellState, action: ShellAction): ShellState
     }
 
     case "resume-chat": {
-      const opened = shellReducer(state, { type: "open-chat", chat: action.chat });
-      if (action.fileId === null) return { ...opened, page: "editor", workspaceOpen: false };
+      const base = action.fromRun || !canFocus(state) || sameChat(state.chat, action.chat) ? state : leaveFocus(state);
+      const opened = openChat(base, action.chat);
+      if (action.fileId === null) return { ...opened, page: "editor", workspaceOpen: opened.chatMode === "focus" };
       return shellReducer(opened, { type: "open-file", fileId: action.fileId });
     }
 
     case "open-chat":
-      return {
-        ...state,
-        homeChat: null,
-        chat: action.chat,
-        pendingChatName: action.chat.conversationId === null ? (action.name?.trim() || null) : null,
-        page: "assets",
-        panel: "chat",
-        chatFloating: false,
-        workspaceOpen: true,
-        activeFileId: null,
-        stage: false,
-        demo: false,
-        demoStartedAt: null,
-        dexOpen: false,
-        expandedFolderIds: state.expandedFolderIds.includes(action.chat.folderId)
-          ? state.expandedFolderIds
-          : [...state.expandedFolderIds, action.chat.folderId],
-      };
+      return openChat(!canFocus(state) || sameChat(state.chat, action.chat) ? state : leaveFocus(state), action.chat, action.name);
 
     case "adopt-conversation": {
       if (
@@ -407,29 +442,45 @@ export function shellReducer(state: ShellState, action: ShellAction): ShellState
       return state.chat ? { ...state, panel: action.panel } : state;
 
     case "toggle-workspace": {
-      if (!state.chat) return state;
+      if (!state.chat || state.chatMode === "focus") return state;
       const open = !state.workspaceOpen;
       return {
         ...state,
         workspaceOpen: open,
-        // Closing the content region re-docks a floating chat: there is nothing
-        // left for it to float over.
-        chatFloating: open ? state.chatFloating : false,
         page: open && !showsEditorTarget(state) ? "assets" : state.page,
       };
     }
 
-    case "toggle-chat-display": {
-      if (!state.chat) return state;
-      const floating = !state.chatFloating;
-      if (!floating) return { ...state, chatFloating: false };
+    case "toggle-focus": {
+      if (state.chatMode === "focus") {
+        return {
+          ...leaveFocus(state),
+          // In narrow windows the dock and the document are presented one at a time.
+          workspaceOpen: action.narrow ? false : state.workspaceOpen,
+          localChatOpen: !state.chat && canFocus(state),
+        };
+      }
+      if (!canFocus(state)) return state;
       return {
         ...state,
-        chatFloating: true,
-        workspaceOpen: true,
-        page: showsEditorTarget(state) ? state.page : "assets",
+        chatMode: "focus",
+        focusPeek: false,
+        focusRestore: { navCollapsed: state.navCollapsed, chatWidth: state.chatWidth },
+        navCollapsed: true,
+        workspaceOpen: state.chat !== null,
+        dexOpen: false,
+        localChatOpen: false,
       };
     }
+
+    case "toggle-focus-peek":
+      return showsFocusLauncher(state) ? { ...state, focusPeek: !state.focusPeek } : state;
+
+    case "close-focus-peek":
+      return state.focusPeek ? { ...state, focusPeek: false } : state;
+
+    case "swap-focus-anchor":
+      return { ...state, focusAnchor: state.focusAnchor === "right" ? "left" : "right" };
 
     case "swap-chat":
       return { ...state, chatPosition: state.chatPosition === "left" ? "right" : "left" };
@@ -438,10 +489,10 @@ export function shellReducer(state: ShellState, action: ShellAction): ShellState
       return { ...state, chatWidth: clamp(Math.round(action.width), CHAT_MIN_WIDTH, CHAT_MAX_WIDTH) };
 
     case "toggle-nav":
-      return { ...state, navCollapsed: !state.navCollapsed };
+      return state.chatMode === "focus" ? state : { ...state, navCollapsed: !state.navCollapsed };
 
     case "resize-nav": {
-      if (!Number.isFinite(action.width)) return state;
+      if (state.chatMode === "focus" || !Number.isFinite(action.width)) return state;
       if (action.width < NAV_COLLAPSE_BELOW) return state.navCollapsed ? state : { ...state, navCollapsed: true };
       const max = clamp(finite(action.max, NAV_MAX_WIDTH), NAV_WIDTH, NAV_MAX_WIDTH);
       const navWidth = clamp(Math.round(action.width), NAV_WIDTH, max);
@@ -481,7 +532,7 @@ export function shellReducer(state: ShellState, action: ShellAction): ShellState
         tabContexts: { ...state.tabContexts, [action.fileId]: state.chat },
         unreadFileIds: state.unreadFileIds.filter((id) => id !== action.fileId),
         workspaceOpen: state.chat !== null,
-        ...(action.besideChat && state.chat ? { panel: "chat", chatFloating: false } : {}),
+        ...(action.besideChat && state.chat ? { panel: "chat" } : {}),
         dexOpen: false,
         stage: false,
         demo: false,
@@ -500,6 +551,7 @@ export function shellReducer(state: ShellState, action: ShellAction): ShellState
         page: "editor",
         activeFileId: action.fileId,
         unreadFileIds: state.unreadFileIds.filter((id) => id !== action.fileId),
+        focusPeek: false,
         dexOpen: false,
         stage: false,
         demo: false,
@@ -542,12 +594,15 @@ export function shellReducer(state: ShellState, action: ShellAction): ShellState
           ...withContext(base, tabContexts[next] ?? null),
           page: "editor",
           activeFileId: next,
+          focusPeek: false,
           dexOpen: false,
         };
       }
       return {
         ...base,
         activeFileId: null,
+        focusPeek: false,
+        localChatOpen: false,
         dexOpen: false,
         page: state.chat ? "assets" : "home",
       };
@@ -588,7 +643,11 @@ export function shellReducer(state: ShellState, action: ShellAction): ShellState
         navWidth: initialShellState.navWidth,
         chatWidth: initialShellState.chatWidth,
         chatPosition: initialShellState.chatPosition,
-        chatFloating: initialShellState.chatFloating,
+        chatMode: initialShellState.chatMode,
+        focusPeek: false,
+        focusRestore: null,
+        focusAnchor: initialShellState.focusAnchor,
+        localChatOpen: false,
         featuresVisible: initialShellState.featuresVisible,
       };
 
@@ -638,6 +697,7 @@ export function shellReducer(state: ShellState, action: ShellAction): ShellState
         openFileIds,
         tabContexts,
         activeFileId,
+        focusPeek: orphaned ? false : state.focusPeek,
         closedFileIds: state.closedFileIds.filter((id) => live.has(id)),
         unreadFileIds: state.unreadFileIds.filter((id) => live.has(id)),
         page: orphaned ? (state.chat ? "assets" : "home") : state.page,
@@ -676,6 +736,12 @@ export function hydrateShellState(persisted: Partial<PersistedShellState>): Shel
       : null;
   const demo = persisted.demo === true;
   const stage = persisted.stage === true;
+  const chatWidth = clamp(finite(persisted.chatWidth, CHAT_DEFAULT_WIDTH), CHAT_MIN_WIDTH, CHAT_MAX_WIDTH);
+  const focus = persisted.chatMode === "focus" || (persisted.chatMode === undefined && persisted.chatFloating === true);
+  const focusRestore = focus ? {
+    navCollapsed: (persisted.focusRestore?.navCollapsed ?? persisted.navCollapsed) === true,
+    chatWidth: clamp(finite(persisted.focusRestore?.chatWidth, chatWidth), CHAT_MIN_WIDTH, CHAT_MAX_WIDTH),
+  } : null;
   return {
     ...initialShellState,
     // A page that needs something the session did not bring back falls to Home.
@@ -684,11 +750,13 @@ export function hydrateShellState(persisted: Partial<PersistedShellState>): Shel
       (page === "assets" && !chat) || (page === "editor" && !activeFileId && !demo && !stage && !chat) ? "home" : page,
     chat,
     panel: persisted.panel === "assets" && chat ? "assets" : "chat",
-    workspaceOpen: chat ? persisted.workspaceOpen !== false : false,
-    chatFloating: Boolean(chat) && persisted.chatFloating === true,
+    workspaceOpen: Boolean(chat) && (focus || persisted.workspaceOpen !== false),
+    chatMode: focus ? "focus" : "docked",
+    focusRestore,
+    focusAnchor: persisted.focusAnchor === "left" ? "left" : "right",
     chatPosition: persisted.chatPosition === "right" ? "right" : "left",
-    chatWidth: clamp(finite(persisted.chatWidth, CHAT_DEFAULT_WIDTH), CHAT_MIN_WIDTH, CHAT_MAX_WIDTH),
-    navCollapsed: persisted.navCollapsed === true,
+    chatWidth,
+    navCollapsed: focus || persisted.navCollapsed === true,
     navWidth: clamp(finite(persisted.navWidth, NAV_WIDTH), NAV_WIDTH, NAV_MAX_WIDTH),
     expandedFolderIds: Array.isArray(persisted.expandedFolderIds) ? persisted.expandedFolderIds : [],
     openFileIds,
@@ -713,7 +781,9 @@ export function toPersisted(state: ShellState): PersistedShellState {
     chat: state.chat,
     panel: state.panel,
     workspaceOpen: state.workspaceOpen,
-    chatFloating: state.chatFloating,
+    chatMode: state.chatMode,
+    focusRestore: state.focusRestore,
+    focusAnchor: state.focusAnchor,
     chatPosition: state.chatPosition,
     chatWidth: state.chatWidth,
     navCollapsed: state.navCollapsed,

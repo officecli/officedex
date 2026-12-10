@@ -17,7 +17,7 @@
 }
 
 /* Approval takes priority over this notice without acknowledging it. */
-#shell:has(#dx-workspace:is(.dx-with-chat, .dx-chat-floating) #dx-conversation .dx-approval-dock, .dx-dex-panel:not([hidden]) .dx-approval-dock) > .shell-usage-notice {
+#shell:has(#dx-workspace.dx-with-chat #dx-conversation .dx-approval-dock, .dx-dex-panel:not([hidden]) .dx-approval-dock, .dx-focus-panel .dx-approval-dock) > .shell-usage-notice {
   display: none;
 }
 

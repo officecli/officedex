@@ -1,15 +1,46 @@
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { useKeyboardShortcuts } from "./useKeyboardShortcuts";
+import { initialShellState } from "../state/shellReducer";
 
-const mocks = vi.hoisted(() => ({ save: vi.fn(), file: { id: "deck", name: "OD23.pptx" } }));
-const windowPort = vi.hoisted(() => ({ onSaveRequested: vi.fn<(listener: () => void) => () => void>() }));
+const mocks = vi.hoisted(() => ({ save: vi.fn(), dispatch: vi.fn(), file: { id: "deck", name: "OD23.pptx" }, focused: false }));
+const windowPort = vi.hoisted(() => ({
+  onSaveRequested: vi.fn<(listener: () => void) => () => void>(),
+  onFocusShortcut: vi.fn<(listener: (key: "\\" | "j") => void) => () => void>(),
+  setFocusShortcuts: vi.fn(),
+}));
 vi.mock("../port/PortContext", () => ({ usePort: () => ({ window: windowPort }) }));
 vi.mock("./useFileActions", () => ({ useFileActions: () => ({ save: mocks.save }) }));
 vi.mock("../nav/useLibraryActions", () => ({ useLibraryActions: () => ({ openFromDisk: vi.fn() }) }));
-vi.mock("../state/ShellContext", () => ({ useShell: () => ({ dispatch: vi.fn(), activeFile: mocks.file }) }));
+vi.mock("../state/ShellContext", () => ({ useShell: () => ({
+  dispatch: mocks.dispatch, activeFile: mocks.file,
+  state: { ...initialShellState, page: "editor", activeFileId: "deck", chatMode: mocks.focused ? "focus" : "docked" },
+}) }));
 
-afterEach(() => { cleanup(); document.querySelectorAll("iframe").forEach(frame => frame.remove()); vi.clearAllMocks(); });
+afterEach(() => {
+  cleanup();
+  document.querySelectorAll("iframe").forEach(frame => frame.remove());
+  mocks.focused = false;
+  vi.clearAllMocks();
+});
+
+it("reserves J for focus mode, including events relayed from an isolated native frame", () => {
+  let handle!: (key: "\\" | "j") => void;
+  windowPort.onFocusShortcut.mockImplementation(listener => { handle = listener; return vi.fn(); });
+  const hook = renderHook(() => useKeyboardShortcuts({ onNew: vi.fn() }));
+  expect(windowPort.setFocusShortcuts).toHaveBeenLastCalledWith(true, false);
+  handle("j");
+  expect(mocks.dispatch).not.toHaveBeenCalled();
+  handle("\\");
+  expect(mocks.dispatch).toHaveBeenLastCalledWith(expect.objectContaining({ type: "toggle-focus" }));
+  mocks.focused = true;
+  hook.rerender();
+  expect(windowPort.setFocusShortcuts).toHaveBeenLastCalledWith(true, true);
+  handle("j");
+  expect(mocks.dispatch).toHaveBeenLastCalledWith({ type: "toggle-focus-peek" });
+  hook.unmount();
+  expect(windowPort.setFocusShortcuts).toHaveBeenLastCalledWith(false, false);
+});
 
 it("saves through the same host action from slide title, notes and shell focus, exactly once", async () => {
   const hook = renderHook(() => useKeyboardShortcuts({ onNew: vi.fn() }));

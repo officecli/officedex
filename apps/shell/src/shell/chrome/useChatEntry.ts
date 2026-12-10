@@ -46,8 +46,8 @@ export function useChatEntry() {
   );
 
   const bind = useCallback(
-    (folderId: string, conversationId: string) => {
-      dispatch({ type: "open-home-draft", chat: { folderId, conversationId } });
+    (folderId: string, conversationId: string, fromConversationSwitch = false) => {
+      dispatch({ type: "open-home-draft", chat: { folderId, conversationId }, fromConversationSwitch });
       focusHomeComposer();
     },
     [dispatch],
@@ -102,7 +102,7 @@ export function useChatEntry() {
         return;
       }
       if (!chat.started) {
-        bind(chat.folderId, chat.id);
+        bind(chat.folderId, chat.id, true);
         return;
       }
       let task: AgentTask | null = null;

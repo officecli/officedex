@@ -75,9 +75,7 @@
 #dx-content > .dx-tabs-strip button,
 #dx-content > .dx-tabs-strip .dx-file-tab,
 #dx-content > .dx-tabs-strip .dx-source-header-actions,
-#dx-conversation > .dx-pane-top button,
-/* A floating conversation is dragged by its own header, not the window. */
-#dx-workspace.dx-chat-floating #dx-conversation > .dx-pane-top {
+#dx-conversation > .dx-pane-top button {
   -webkit-app-region: no-drag;
 }
 

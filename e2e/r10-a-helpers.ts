@@ -25,7 +25,7 @@ import { openLayout } from "./support/v2-layout";
  * `src/shell/test/combinationSelectors.test.ts`:
  *
  *   C1  Home                       C6  document, conversation right, sidebar hidden
- *   C2  Home, sidebar hidden       C7  document, conversation floating, sidebar hidden
+ *   C2  Home, sidebar hidden       C7  document in focus editing, sidebar hidden
  *   C3  Local                      C8  conversation alone (content region closed)
  *   C4  conversation + Assets      C9  Local document, sidebar hidden
  *   C5  conversation + document    C10 Settings

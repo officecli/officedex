@@ -8,6 +8,7 @@ import {
   writePersisted,
   type PersistedShellState,
 } from "./persist";
+import { hydrateShellState, shellReducer, toPersisted } from "./shellReducer";
 
 const PLAN = { folderId: "launch", conversationId: "plan" };
 
@@ -16,7 +17,9 @@ const SESSION: PersistedShellState = {
   chat: PLAN,
   panel: "assets",
   workspaceOpen: true,
-  chatFloating: true,
+  chatMode: "focus",
+  focusAnchor: "left",
+  focusRestore: { navCollapsed: false, chatWidth: 400 },
   chatPosition: "right",
   chatWidth: 400,
   navCollapsed: true,
@@ -43,6 +46,8 @@ describe("omitSessionNavigation", () => {
     const kept = omitSessionNavigation(SESSION);
     expect(kept).toMatchObject({
       chatPosition: "right",
+      chatMode: "focus",
+      focusAnchor: "left",
       chatWidth: 400,
       navCollapsed: true,
       expandedFolderIds: ["launch"],
@@ -61,7 +66,6 @@ describe("omitSessionNavigation", () => {
       "chat",
       "panel",
       "workspaceOpen",
-      "chatFloating",
       "openFileIds",
       "activeFileId",
       "tabContexts",
@@ -75,6 +79,25 @@ describe("omitSessionNavigation", () => {
 });
 
 describe("bootPersisted", () => {
+  it("migrates legacy floating state and only saves the new fields", () => {
+    localStorage.setItem("officedex.shell.v2", JSON.stringify({ chatFloating: true, navCollapsed: false, chatWidth: 415 }));
+    const boot = hydrateShellState(bootPersisted({}, ""));
+    expect(boot).toMatchObject({ page: "home", chatMode: "focus", focusPeek: false, navCollapsed: true });
+    expect(toPersisted(boot)).not.toHaveProperty("chatFloating");
+    expect(shellReducer(boot, { type: "toggle-focus" })).toMatchObject({ chatMode: "docked", navCollapsed: false, chatWidth: 415 });
+  });
+
+  it("keeps focus and its anchor at relaunch but never restores an open peek", () => {
+    const peek = shellReducer(hydrateShellState(SESSION), { type: "toggle-focus-peek" });
+    expect(peek.focusPeek).toBe(true);
+    writePersisted(toPersisted(peek));
+    const boot = hydrateShellState(bootPersisted({}, ""));
+    expect(boot).toMatchObject({ page: "home", chatMode: "focus", focusAnchor: "left", focusPeek: false, chat: null });
+    const document = shellReducer(boot, { type: "open-local-file", fileId: "local" });
+    expect(shellReducer(document, { type: "toggle-focus" })).toMatchObject({
+      chatMode: "docked", navCollapsed: false, chatWidth: 400, localChatOpen: true, chat: null,
+    });
+  });
   it("does not restore last session's tabs on a cold launch", () => {
     writePersisted(SESSION);
     const boot = bootPersisted({}, "");

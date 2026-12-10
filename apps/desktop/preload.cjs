@@ -52,6 +52,8 @@ if (process.isMainFrame && location.origin === origin) {
       fullscreen: () => ipcRenderer.invoke("desktop:fullscreen"),
       onFullscreenChange: listener => subscribe("desktop:fullscreen-changed", listener),
       onSaveRequested: listener => subscribe("desktop:save-active", listener),
+      onFocusShortcut: listener => subscribe("desktop:focus-shortcut", listener),
+      setFocusShortcuts: (toggleMode, togglePeek) => ipcRenderer.send("desktop:focus-shortcuts", toggleMode, togglePeek),
       onCloseTabRequested: listener => subscribe("desktop:close-active-tab", listener),
       setTheme: theme => ipcRenderer.send("desktop:theme", theme),
       setLanguage: language => ipcRenderer.send("desktop:language", language),

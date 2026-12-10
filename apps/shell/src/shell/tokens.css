@@ -187,7 +187,6 @@
   --dx-z-dex-open: 24; /* the bubble, riding its open panel's corner */
   --dx-z-chat-overlay: 25; /* conversation over the editor, narrow windows */
   --dx-z-window-controls: 30;
-  --dx-z-chat-floating: 30;
   --dx-z-workspace-toggle: 35;
   --dx-z-sidebar-peek: 40; /* the hidden sidebar, shown on hover */
   --dx-z-drop: 40;

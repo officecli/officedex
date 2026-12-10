@@ -34,8 +34,7 @@
  *    query, a media query — is outside it. The narrow-window layout
  *    (`@media (max-width: 900px)`) is the large one.
  * 3. Reachable is not sensible. The walk finds every state the reducer can
- *    produce; it does not know that a floating conversation over Assets with
- *    the sidebar hidden is a state nobody designed for.
+ *    produce; the ten reviewed fixtures are only a subset of that walk.
  * 4. The registry is keyed by selector text, not by `file:line`: line numbers
  *    move every time somebody edits the file above, and the generated
  *    stylesheets are rewritten whole.
@@ -74,7 +73,8 @@ const MOVES: ShellAction[] = [
   { type: "activate-file", fileId: "file" },
   { type: "close-file", fileId: "file" },
   { type: "toggle-workspace" },
-  { type: "toggle-chat-display" },
+  { type: "toggle-focus" },
+  { type: "toggle-focus-peek" },
   { type: "swap-chat" },
   { type: "toggle-nav" },
   { type: "enter-stage" },
@@ -161,7 +161,7 @@ export const combinationsFor = (root: string): ShellCombination[] =>
  * The declaration: which of the ten reviewed shells each state selector covers.
  *
  *   C1  Home                      C6  document, conversation on the right, sidebar hidden
- *   C2  Home, sidebar hidden      C7  document, conversation floating, sidebar hidden
+ *   C2  Home, sidebar hidden      C7  document with focus launcher, sidebar hidden
  *   C3  Local                     C8  conversation alone (content region closed)
  *   C4  conversation + Assets     C9  Local document, sidebar hidden
  *   C5  conversation + document   C10 Settings
@@ -175,12 +175,9 @@ const REGISTRY: Record<string, readonly ShellCombination[]> = {
   // The same reveal as the band of global controls sees it (1.0.12 sidebar
   // resize); peek implies compact, so this too is a hover, never at rest.
   "#dx-workspace.dx-sidebar-peek": [],
-  "#dx-workspace.dx-compact:not(.dx-with-chat)": ["C2", "C9"],
+  "#dx-workspace.dx-compact:not(.dx-with-chat)": ["C2", "C7", "C9"],
   "#dx-workspace.dx-compact:not(.dx-chat-right)": ["C2", "C7", "C9"],
-  "#dx-workspace.dx-compact:not(.dx-chat-right):not(.dx-chat-floating)": ["C2", "C9"],
-  "#dx-workspace.dx-compact.dx-with-chat:not(.dx-workspace-closed)": ["C6", "C7"],
-  "#dx-workspace.dx-compact.dx-chat-floating": ["C7"],
-  "#dx-workspace.dx-chat-floating.dx-compact": ["C7"],
+  "#dx-workspace.dx-compact.dx-with-chat:not(.dx-workspace-closed)": ["C6"],
   // Which side is a preference and is kept on Home, so this one matches a
   // hidden sidebar with no conversation open as well.
   "#dx-workspace.dx-compact.dx-chat-right": ["C6"],
@@ -191,12 +188,12 @@ const REGISTRY: Record<string, readonly ShellCombination[]> = {
   "#dx-workspace.dx-compact.dx-chat-right.dx-workspace-closed": [],
 
   // ---- a conversation beside the content ----------------------------------
-  "#dx-workspace.dx-with-chat": ["C4", "C5", "C6", "C7", "C8"],
+  "#dx-workspace.dx-with-chat": ["C4", "C5", "C6", "C8"],
   "#dx-workspace:not(.dx-compact).dx-with-chat": ["C4", "C5", "C8"],
-  "#dx-workspace.dx-with-chat:not(.dx-workspace-closed)": ["C4", "C5", "C6", "C7"],
+  "#dx-workspace.dx-with-chat:not(.dx-workspace-closed)": ["C4", "C5", "C6"],
   "#dx-workspace.dx-with-chat.dx-workspace-closed": ["C8"],
   "#dx-workspace.dx-workspace-closed": ["C8"],
-  "#dx-workspace.dx-has-workspace-toggle": ["C4", "C5", "C6", "C7", "C8"],
+  "#dx-workspace.dx-has-workspace-toggle": ["C4", "C5", "C6", "C8"],
   "#dx-workspace.dx-workspace-closed.dx-has-workspace-toggle": ["C8"],
 
   // ---- on the right --------------------------------------------------------
@@ -207,11 +204,10 @@ const REGISTRY: Record<string, readonly ShellCombination[]> = {
   // The conversation alone, on the right. Reachable and outside the ten.
   "#dx-workspace.dx-with-chat.dx-chat-right.dx-workspace-closed": [],
 
-  // ---- floating ------------------------------------------------------------
-  "#dx-workspace.dx-chat-floating": ["C7"],
-  "#dx-workspace.dx-chat-floating.dx-with-chat": ["C7"],
-  // Floating, having been docked on the right. Reachable and outside the ten.
-  "#dx-workspace.dx-chat-floating.dx-with-chat.dx-chat-right": [],
+  // ---- focus editing -------------------------------------------------------
+  "#dx-workspace.dx-focus": ["C7"],
+  "#dx-workspace.dx-focus.dx-compact": ["C7"],
+  "#dx-workspace.dx-focus-peek": [],
 
   // ---- pages ---------------------------------------------------------------
   "#dx-workspace.dx-at-settings": ["C10"],

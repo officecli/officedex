@@ -275,25 +275,35 @@ describe("the conversation column (§03)", () => {
     expect(workspaceClosed(run(closed, { type: "toggle-workspace" }))).toBe(false);
   });
 
-  it("re-docks a floating conversation when the content region closes", () => {
-    const state = run(chat, { type: "toggle-chat-display" }, { type: "toggle-workspace" });
-    expect(state).toMatchObject({ chatFloating: false, workspaceOpen: false });
+  it("collapses both columns, and restores the sidebar and chat width on exit", () => {
+    for (const navCollapsed of [true, false]) {
+      const focused = run({ ...chat, navCollapsed, chatWidth: 420 }, { type: "toggle-focus" });
+      expect(focused).toMatchObject({ chatMode: "focus", focusPeek: false, navCollapsed: true,
+        focusRestore: { navCollapsed, chatWidth: 420 } });
+      const restored = run(focused, { type: "set-chat-width", width: 500 }, { type: "toggle-focus-peek" }, { type: "toggle-focus" });
+      expect(restored).toMatchObject({ chatMode: "docked", focusPeek: false, focusRestore: null, navCollapsed, chatWidth: 420 });
+    }
   });
 
-  it("floating opens the content region it floats over", () => {
-    const state = run(chat, { type: "toggle-workspace" }, { type: "toggle-chat-display" });
-    expect(state).toMatchObject({ chatFloating: true, workspaceOpen: true, page: "assets" });
+  it("has no workspace-close action while focused", () => {
+    const state = run(chat, { type: "toggle-workspace" }, { type: "toggle-focus" });
+    expect(state).toMatchObject({ chatMode: "focus", workspaceOpen: true, page: "assets" });
+    expect(run(state, { type: "toggle-workspace" })).toBe(state);
   });
 
-  it("keeps the document on screen when it floats over one", () => {
-    const state = run(chat, { type: "open-file", fileId: "a" }, { type: "toggle-chat-display" });
-    expect(state).toMatchObject({ chatFloating: true, page: "editor", activeFileId: "a" });
+  it("keeps focus through a tab switch and an agent-created conversation, but not a sidebar switch", () => {
+    const state = run(chat, { type: "open-local-file", fileId: "a" }, { type: "toggle-focus" },
+      { type: "toggle-focus-peek" }, { type: "resume-chat", chat: PLAN, fileId: "a", fromRun: true },
+      { type: "open-local-file", fileId: "b" }, { type: "activate-file", fileId: "a" });
+    expect(state).toMatchObject({ chatMode: "focus", focusPeek: false, chat: PLAN, activeFileId: "a" });
+    expect(run(state, { type: "resume-chat", chat: SALES, fileId: null }))
+      .toMatchObject({ chatMode: "docked", navCollapsed: false, chat: SALES });
   });
 
-  it("opens a result beside the same conversation, with the conversation visible", () => {
-    const state = run(chat, { type: "toggle-chat-display" }, { type: "set-panel", panel: "assets" },
+  it("locates a review result beside the same conversation without exiting focus", () => {
+    const state = run(chat, { type: "toggle-focus" }, { type: "toggle-focus-peek" }, { type: "set-panel", panel: "assets" },
       { type: "open-file", fileId: "result", besideChat: true });
-    expect(state).toMatchObject({ chat: chat.chat, page: "editor", panel: "chat", chatFloating: false,
+    expect(state).toMatchObject({ chat: chat.chat, page: "editor", panel: "chat", chatMode: "focus", focusPeek: true,
       workspaceOpen: true, activeFileId: "result" });
     expect(state.tabContexts.result).toEqual(chat.chat);
   });
@@ -305,7 +315,7 @@ describe("the conversation column (§03)", () => {
 
   it("has nothing to toggle without a conversation", () => {
     expect(run(initialShellState, { type: "toggle-workspace" })).toBe(initialShellState);
-    expect(run(initialShellState, { type: "toggle-chat-display" })).toBe(initialShellState);
+    expect(run(initialShellState, { type: "toggle-focus" })).toBe(initialShellState);
   });
 });
 
@@ -507,9 +517,12 @@ describe("hydration", () => {
     expect(hydrateShellState({ page: "editor", stage: true }).page).toBe("editor");
   });
 
-  it("has no floating or Assets panel without a conversation", () => {
+  it("migrates the focus preference even when navigation is not restored", () => {
     expect(hydrateShellState({ chatFloating: true, panel: "assets", workspaceOpen: true })).toMatchObject({
-      chatFloating: false,
+      chatMode: "focus",
+      focusPeek: false,
+      navCollapsed: true,
+      focusRestore: { navCollapsed: false, chatWidth: CHAT_DEFAULT_WIDTH },
       panel: "chat",
       workspaceOpen: false,
     });

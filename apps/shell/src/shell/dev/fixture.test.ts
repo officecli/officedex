@@ -40,7 +40,7 @@ describe("shell combinations", () => {
     expect(fixture?.stateOverride).toMatchObject({
       page: "editor",
       workspaceOpen: true,
-      chatFloating: true,
+      chatMode: "focus",
       navCollapsed: true,
     });
     expect(fixture?.stateOverride.chat).not.toBeNull();
@@ -54,10 +54,10 @@ describe("shell combinations", () => {
     }
   });
 
-  it("only floats a conversation over an open content region", () => {
+  it("only puts a named focus combination over an open content region", () => {
     for (const [name, combination] of Object.entries(SHELL_COMBINATIONS)) {
-      const floating = "chatFloating" in combination && combination.chatFloating;
-      if (floating) expect("workspaceOpen" in combination && combination.workspaceOpen, name).toBe(true);
+      const focus = "chatMode" in combination && combination.chatMode === "focus";
+      if (focus) expect("workspaceOpen" in combination && combination.workspaceOpen, name).toBe(true);
     }
   });
 
@@ -71,7 +71,7 @@ describe("shell combinations", () => {
     // one axis would silently screenshot the wrong one.
     expect(fixture?.stateOverride.navCollapsed).toBe(false);
     expect(fixture?.stateOverride.chatPosition).toBe("right");
-    expect(fixture?.stateOverride.chatFloating).toBe(true);
+    expect(fixture?.stateOverride.chatMode).toBe("focus");
   });
 });
 
@@ -116,14 +116,15 @@ describe("individual flags", () => {
     expect(readDevFixture("?section=secret", true)).toBeNull();
   });
 
-  it("closes the content region, floats and docks the conversation", () => {
-    const fixture = readDevFixture("?shellFixture=1&chat=x&workspace=closed&float=1&panel=assets&side=right", true);
+  it("sets focus mode, corner, and opt-in peek and selection", () => {
+    const fixture = readDevFixture("?shellFixture=1&chat=x&file=doc&focus=1&anchor=left&focusPeek=1&focusSelection=1", true);
     expect(fixture?.stateOverride).toMatchObject({
-      workspaceOpen: false,
-      chatFloating: true,
-      panel: "assets",
-      chatPosition: "right",
+      workspaceOpen: true,
+      chatMode: "focus",
+      focusAnchor: "left",
     });
+    expect(fixture?.initialFocusPeek).toBe(true);
+    expect(fixture?.selection?.fileId).toBe("doc");
   });
 });
 

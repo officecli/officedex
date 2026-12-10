@@ -71,6 +71,37 @@ const untilRun = (panel: Element) =>
   });
 
 describe("a Local document owns its conversation", () => {
+  it("opens and expands a focus peek without starting a chat, then binds on first send", async () => {
+    const view = await shell();
+    const initialRows = await view.port.agent.list();
+    await view.dispatch({ type: "open-local-file", fileId: "brief" });
+    await view.dispatch({ type: "toggle-focus" });
+    const launcher = () => view.find<HTMLButtonElement>('[data-act="toggle-focus-peek"]')!;
+    expect(view.state().chat).toBeNull();
+    fireEvent.click(launcher());
+    expect(launcher().getAttribute("aria-expanded")).toBe("true");
+    expect(document.activeElement).toBe(view.find("#dx-focus-panel textarea"));
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    expect(document.activeElement).toBe(launcher());
+    expect(view.find("#dx-focus-panel")).toBeNull();
+    fireEvent.click(launcher());
+    fireEvent.click(view.find('[data-act="expand-focus"]')!);
+    expect(view.find("#dx-conversation textarea")).not.toBeNull();
+    expect((await view.port.agent.list()).map(row => row.id)).toEqual(initialRows.map(row => row.id));
+    fireEvent.click(view.find('[data-act="toggle-focus"]')!);
+    fireEvent.click(launcher());
+    await view.send(view.find("#dx-focus-panel")!, "Clarify the brief");
+    await waitFor(async () => {
+      const rows = await view.port.agent.list();
+      expect(rows.find(row => row.title === "Clarify the brief")?.conversationId).toMatch(/^conv-/);
+    });
+    expect(view.state()).toMatchObject({ chatMode: "focus", chat: null });
+    await view.dispatch({ type: "open-local-file", fileId: "rich" });
+    await view.dispatch({ type: "activate-file", fileId: "brief" });
+    fireEvent.click(launcher());
+    await waitFor(() => expect(view.find("#dx-focus-log")?.textContent).toContain("Clarify the brief"));
+  });
+
   it("keeps two Local files' threads apart and follows the active file", async () => {
     const view = await shell();
 

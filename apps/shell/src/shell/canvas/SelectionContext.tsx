@@ -32,9 +32,9 @@ const SelectionContext = createContext<SelectionValue>({ selection: null, clear:
  * document's coordinates — a shell that cannot see inside the editor cannot
  * re-find anything. The adapter is expected to push null instead.
  */
-export function SelectionProvider({ children }: { children: ReactNode }) {
+export function SelectionProvider({ children, initialSelection = null }: { children: ReactNode; initialSelection?: CanvasSelection | null }) {
   const canvas = useCanvas();
-  const [selection, setSelection] = useState<CanvasSelection | null>(null);
+  const [selection, setSelection] = useState<CanvasSelection | null>(initialSelection);
   const revision = useRef(0);
 
   useEffect(() => {

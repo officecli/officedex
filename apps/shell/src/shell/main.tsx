@@ -186,8 +186,8 @@ const root = fixture?.forceUpdate ? (
     <UpdateGate updates={updates}>
       <PortProvider port={port}>
         <CanvasProvider adapter={canvas}>
-          <SelectionProvider>
-            <ShellProvider stateOverride={shellStateOverride} persist={!fixture}>
+          <SelectionProvider initialSelection={fixture?.selection}>
+            <ShellProvider stateOverride={shellStateOverride} initialFocusPeek={fixture?.initialFocusPeek} persist={!fixture}>
               <App hostConnection={hostConnection} />
               <StartupMarker />
             </ShellProvider>

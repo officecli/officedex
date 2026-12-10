@@ -25,14 +25,20 @@ import { useShell } from "../state/ShellContext";
 export function GlobalControls({
   onPeek,
   onPeekEnd,
+  focusSidebarOpen,
+  onToggleFocusSidebar,
 }: {
   onPeek: () => void;
   onPeekEnd: () => void;
+  focusSidebarOpen: boolean;
+  onToggleFocusSidebar: () => void;
 }) {
   const t = useT();
   const { state, dispatch } = useShell();
   const atHome = state.page === "home";
-  const switchLabel = t(state.navCollapsed ? "dx.sidebar.show" : "dx.sidebar.hide");
+  const focus = state.chatMode === "focus";
+  const expanded = !state.navCollapsed || (focus && focusSidebarOpen);
+  const switchLabel = t(expanded ? "dx.sidebar.hide" : "dx.sidebar.show");
 
   return (
     <div id="dx-global-controls" data-ui-scope="officedex" onPointerLeave={onPeekEnd}>
@@ -43,11 +49,11 @@ export function GlobalControls({
           className="dx-ib"
           aria-label={switchLabel}
           title={switchLabel}
-          aria-expanded={!state.navCollapsed}
+          aria-expanded={expanded}
           aria-controls="dx-sidebar"
           data-act="toggle-sidebar"
-          onPointerOver={onPeek}
-          onClick={() => dispatch({ type: "toggle-nav" })}
+          onPointerOver={focus ? undefined : onPeek}
+          onClick={focus ? onToggleFocusSidebar : () => dispatch({ type: "toggle-nav" })}
         >
           <Icon name="PanelLeft" />
         </button>

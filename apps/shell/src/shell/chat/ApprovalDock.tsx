@@ -7,7 +7,7 @@ import { Icon } from "../kit/Icon";
 import { closeMenu, menuIsOpen, openMenu } from "../kit/layers";
 import { approvalNodeKind, basenameOf, describeApproval, type ApprovalKind } from "./describeApproval";
 
-type Props = { task?: AgentTask | null; agent: Agent; panel: RefObject<HTMLElement | null> };
+type Props = { task?: AgentTask | null; agent: Agent; panel: RefObject<HTMLElement | null>; escapeRejects?: boolean };
 
 export function ApprovalDock(props: Props) {
   const { task, agent } = props;
@@ -36,7 +36,7 @@ export function ApprovalTechnicalDetails({ details }: { details: ReturnType<type
   </dl>;
 }
 
-function PendingApproval({ agent, panel, question, kind, description }: Props & {
+function PendingApproval({ agent, panel, question, kind, description, escapeRejects = true }: Props & {
   question: AgentQuestion; kind: ApprovalKind; description: ReturnType<typeof describeApproval>;
 }) {
   const t = useT();
@@ -82,7 +82,7 @@ function PendingApproval({ agent, panel, question, kind, description }: Props & 
       const focused = root.ownerDocument.activeElement;
       if (!focused || !root.contains(focused) || focused.closest('textarea, input, [contenteditable]:not([contenteditable="false"])') ||
           event.defaultPrevented || event.isComposing || event.repeat || menuIsOpen() || submitting.current) return;
-      const option = event.key === "Escape" ? reject
+      const option = event.key === "Escape" && escapeRejects ? reject
         : event.key === "Enter" && (mac ? event.metaKey : event.ctrlKey) ? approve : undefined;
       if (!option) return;
       event.preventDefault();
@@ -143,9 +143,9 @@ function PendingApproval({ agent, panel, question, kind, description }: Props & 
         </div>
         <div className="dx-approval-actions">
           {reject ? <button type="button" className="dx-btn" data-act="agent-answer" data-option-id={reject.id}
-            disabled={pending} aria-keyshortcuts="Escape" onClick={() => void submit(reject.id)}>
+            disabled={pending} aria-keyshortcuts={escapeRejects ? "Escape" : undefined} onClick={() => void submit(reject.id)}>
             {t("dx.approval.reject")}
-            <kbd className="dx-approval-shortcut" aria-hidden="true">Esc</kbd>
+            {escapeRejects && <kbd className="dx-approval-shortcut" aria-hidden="true">Esc</kbd>}
           </button> : null}
           <div className="dx-approval-primary" data-split={Boolean(approve && turn)}>
             {approve ? <button type="button" className="dx-btn dx-primary dx-approval-allow" data-act="agent-answer" data-option-id={approve.id}

@@ -536,17 +536,9 @@
   }
 }
 
-#dx-workspace.dx-compact:not(.dx-chat-right):not(.dx-chat-floating) #dx-conversation>.dx-pane-top,
+#dx-workspace.dx-compact:not(.dx-chat-right) #dx-conversation>.dx-pane-top,
 #dx-workspace.dx-compact.dx-chat-right.dx-workspace-closed #dx-conversation>.dx-pane-top {
   padding-left: 244px;
-}
-
-#dx-workspace.dx-compact.dx-chat-floating #dx-content>.dx-tabs-strip {
-  padding-left: 244px;
-}
-
-#dx-workspace.dx-compact.dx-chat-floating #dx-conversation>.dx-pane-top {
-  padding-left: 12px;
 }
 
 /* One surface for the existing 40px outer title row; never enters the editor iframe. */

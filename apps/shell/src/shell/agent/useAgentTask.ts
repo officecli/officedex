@@ -382,7 +382,7 @@ export function useAgentTask() {
             : visibleScope.current === `conversation:${folderId}:${id}`;
           if (!queueTarget) {
             if (!stillOnTargetScope(folderId, existing)) throw new Error("The conversation changed before generation started.");
-            dispatch({ type: "resume-chat", chat: { folderId, conversationId: id }, fileId: null });
+            dispatch({ type: "resume-chat", chat: { folderId, conversationId: id }, fileId: null, fromRun: true });
             dispatch({ type: "enter-stage" });
           }
           const { messageId, inputIntent } = submission;
@@ -420,7 +420,7 @@ export function useAgentTask() {
           const id = conversationKey(task);
           if (!queueTarget) {
             if (!stillOnTargetScope(folderId, existing)) throw new Error("The conversation changed before generation started.");
-            dispatch({ type: "resume-chat", chat: { folderId, conversationId: id }, fileId: null });
+            dispatch({ type: "resume-chat", chat: { folderId, conversationId: id }, fileId: null, fromRun: true });
             dispatch({ type: "enter-stage" });
           }
           if (outputType === "xlsx") {
@@ -447,6 +447,9 @@ export function useAgentTask() {
         Boolean(submission.reference && submission.reference.fileId !== id);
       if (hostEditor && hostFile && hostType && !newFile && !submission.imageGeneration &&
           !submission.newConversation && !hasOtherFile(hostFile.id)) {
+        // TODO(focus editing): present DOCX edits as native revisions with
+        // accept/reject; mark affected PPTX thumbnails and offer per-run undo.
+        // Focus mode currently uses the same in-place editor tools as the dock.
         return attempt(async () => {
           const existingId = queuedSessionId ?? submission.conversationId ?? conversationId ?? undefined;
           const validateWorkbookImage = (id: string) => {
@@ -490,7 +493,7 @@ export function useAgentTask() {
           if (id !== conversationId) {
             if (conversationOpen) {
               if (conversationId) {
-                dispatch({ type: "resume-chat", chat: { folderId: scopeFolderId, conversationId: id }, fileId: hostFile.id });
+                dispatch({ type: "resume-chat", chat: { folderId: scopeFolderId, conversationId: id }, fileId: hostFile.id, fromRun: true });
               } else {
                 if (shellState.pendingChatName) setChatMeta(id, { name: shellState.pendingChatName });
                 dispatch({ type: "adopt-conversation", folderId: scopeFolderId, conversationId: id });
@@ -530,7 +533,7 @@ export function useAgentTask() {
           if (!queueTarget) {
             if (!stillOnTargetScope(folderId, existing)) throw new Error("The conversation changed before sending.");
             if (document) setChatMeta(id, { folderId, fileId: document.id, createdAt: Date.now() });
-            dispatch({ type: "resume-chat", chat: { folderId, conversationId: id }, fileId: document?.id ?? null });
+            dispatch({ type: "resume-chat", chat: { folderId, conversationId: id }, fileId: document?.id ?? null, fromRun: true });
           }
           const isVisible = () => isVisibleHostTask(task, queueTarget ? shellState.activeFileId : document?.id ?? null);
           if (!submission.inputIntent && task.question?.allowFreeform) await hostEditor.answer(task, { text: submission.text }, isVisible);

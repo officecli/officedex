@@ -8,6 +8,7 @@ import { useCanvas } from "../canvas/CanvasContext";
 import { useLibraryActions } from "../nav/useLibraryActions";
 import { usePort } from "../port/PortContext";
 import { useShell } from "../state/ShellContext";
+import { workspaceClosed } from "../state/shellReducer";
 import "./documentReview.css";
 
 export function DocumentReviewCard({ task }: { task: AgentTask }) {
@@ -38,7 +39,7 @@ export function DocumentReviewCard({ task }: { task: AgentTask }) {
 
   const load = () => perform("load", t("dx.documentReview.failure"), async () => setRecord(await host!.documentReview(task)));
   const locate = (fileId: string, item: DocumentReviewItem) => perform(item.id, t("dx.documentReview.locateFailed"), async () => {
-    if (state.activeFileId !== fileId || state.page !== "editor" || (state.chat && (!state.workspaceOpen || state.chatFloating))) {
+    if (state.activeFileId !== fileId || state.page !== "editor" || workspaceClosed(state)) {
       await openFile(fileId, { inlineError: true, besideChat: true });
     }
     await canvas?.locateReview?.(fileId, item.location, item.status === "rejected" ? item.before : item.after);

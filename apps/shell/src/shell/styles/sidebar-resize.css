@@ -81,7 +81,7 @@
 }
 
 @media (max-width: 900px) {
-  #dx-workspace:not(.dx-compact).dx-with-chat:not(.dx-workspace-closed):not(.dx-chat-floating) {
+  #dx-workspace:not(.dx-compact).dx-with-chat:not(.dx-workspace-closed) {
     grid-template-columns: var(--dx-nav) minmax(0, 1fr);
   }
 }

@@ -305,6 +305,7 @@ describe("the top-left band", () => {
 
   it("renders after conversation and content so no-drag controls stay clickable over compact drag strips", async () => {
     const view = await shell();
+    await view.dispatch({ type: "open-chat", chat: { folderId: PROTOTYPE_FOLDER_IDS.launch, conversationId: PROTOTYPE_CHAT_IDS.plan } });
     const controls = view.find("#dx-global-controls")!;
     const conversation = view.find("#dx-conversation")!;
     const content = view.find("#dx-content")!;

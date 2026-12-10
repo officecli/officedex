@@ -912,6 +912,8 @@ export interface SettingsPort {
 /** The desktop window controls in the top-left. No-ops in a plain browser. */
 export interface WindowPort {
   onSaveRequested?(listener: () => void): () => void;
+  onFocusShortcut?(listener: (key: "\\" | "j") => void): () => void;
+  setFocusShortcuts?(toggleMode: boolean, togglePeek: boolean): void;
   onCloseTabRequested?(listener: () => void): () => void;
   setTheme?(theme: "light" | "dark"): void;
   printActive?(): void;

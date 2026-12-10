@@ -108,9 +108,9 @@ async function openNameDialog(page: Page): Promise<Locator> {
 
 test.describe("W1-C overlays and the token bridge", () => {
   test("a portalled library overlay mounts inside #shell and reads the bridged tokens", async ({ page }) => {
-    // C7 = a document with the conversation floating: it has a composer to
+    // C6 = a document with a docked conversation: it has a composer to
     // refuse the attachments and a tab strip for the host to stay clear of.
-    await open(page, "C7");
+    await open(page, "C6");
     await raiseToast(page);
 
     const inside = await page.evaluate(() => {
@@ -237,7 +237,7 @@ test.describe("W1-C overlays and the token bridge", () => {
   });
 
   test("a notification leaves every document tab clickable", async ({ page }) => {
-    // C7 = a document with the conversation floating: seven tabs on the strip.
+    // C7 = a document in focus editing: seven tabs on the strip.
     await open(page, "C7");
     await expect(page.locator(".dx-file-tab")).not.toHaveCount(0);
 

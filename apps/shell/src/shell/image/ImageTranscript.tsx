@@ -26,9 +26,11 @@ import "./imageTranscript.css";
 export function ImageTranscript({
   agent,
   highlightedTurnId,
+  latestOnly = false,
 }: {
   agent: ReturnType<typeof useAgentTask>;
   highlightedTurnId?: string | null;
+  latestOnly?: boolean;
 }) {
   const { dispatch } = useShell();
   const t = useT();
@@ -45,7 +47,7 @@ export function ImageTranscript({
         <span>{t("shell.imageWs.creation")}</span>
       </div>
 
-      {series.batches.map((batch) => (
+      {(latestOnly ? series.batches.slice(-1) : series.batches).map((batch) => (
         <Fragment key={batch.id}>
           <div
             className={highlightedTurnId === batch.id ? "shell-task-user dx-timeline-target" : "shell-task-user"}

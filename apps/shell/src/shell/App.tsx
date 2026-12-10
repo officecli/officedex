@@ -1,5 +1,5 @@
 import { SetupHost } from "./onboarding/SetupHost";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { ToastHost } from "@officedex/ui-shared/ui";
 import { AccountPage } from "./account/AccountPage";
@@ -13,6 +13,7 @@ import { useCanvasSelection } from "./canvas/SelectionContext";
 import { useCanvasDirty } from "./canvas/useCanvasDirty";
 import { useDocumentDraft } from "./canvas/useDocumentDraft";
 import { ConversationPane } from "./chat/ConversationPane";
+import { DexLauncher, useUnseenOutput } from "./chat/DexLauncher";
 import { runStateOf, isRunning } from "./chat/runState";
 import { DocumentTabs } from "./chrome/DocumentTabs";
 import { GlobalControls } from "./chrome/GlobalControls";
@@ -48,7 +49,7 @@ import { SkillsPage } from "./pages/SkillsPage";
 import { usePort } from "./port/PortContext";
 import { workspaceClasses } from "./state/workspaceClasses";
 import { useShell } from "./state/ShellContext";
-import { navMaxWidth, tabIsChat, workspaceClosed } from "./state/shellReducer";
+import { hasChat, navMaxWidth, showsFocusLauncher, tabIsChat, workspaceClosed } from "./state/shellReducer";
 import { useT } from "@officedex/ui-shared/i18n";
 import "./app.css";
 import "./styles/ua-baseline.css";
@@ -119,6 +120,32 @@ function Workspace({ hostConnection }: { hostConnection?: () => Promise<HostConn
   const viewportWidth = useViewportWidth();
   const [peek, setPeek] = useState(false);
   const [featureFlyout, setFeatureFlyout] = useState(false);
+  const focus = showsFocusLauncher(state);
+  const docked = hasChat(state);
+  const unseen = useUnseenOutput(agent.task, (docked && state.panel === "chat") || (focus && state.focusPeek));
+
+  const previousMode = useRef(state.chatMode);
+  useLayoutEffect(() => {
+    if (previousMode.current === state.chatMode) return;
+    previousMode.current = state.chatMode;
+    if (document.activeElement !== document.body) return;
+    shell.current?.querySelector<HTMLElement>(
+      state.chatMode === "focus" ? '[data-act="toggle-focus-peek"]' : '[data-act="toggle-focus"]',
+    )?.focus({ preventScroll: true });
+  }, [state.chatMode]);
+
+  useEffect(() => {
+    if (!focus || !state.focusPeek) return;
+    // A click in an isolated Kit iframe moves focus there without bubbling a
+    // pointer event into the shell. Do not mistake a window app-switch for it.
+    const onBlur = () => {
+      if (document.activeElement?.tagName === "IFRAME" && editorWrapper.current?.contains(document.activeElement)) {
+        dispatch({ type: "close-focus-peek" });
+      }
+    };
+    window.addEventListener("blur", onBlur);
+    return () => window.removeEventListener("blur", onBlur);
+  }, [focus, state.focusPeek, dispatch]);
 
   const hostSessionId = scope.kind === "conversation" ? scope.conversationId : null;
   const previewed = useRef<string | null>(null);
@@ -301,7 +328,7 @@ function Workspace({ hostConnection }: { hostConnection?: () => Promise<HostConn
    * corner whether the content region is open or not (§03).
    */
   const spokenIn = agent.task !== null && (agent.task.messages.length > 0 || agent.task.status !== "idle");
-  const hasWorkspaceToggle = state.chat !== null && (spokenIn || (onEditor && (activeFile !== null || state.stage)));
+  const hasWorkspaceToggle = docked && state.chat !== null && (spokenIn || (onEditor && (activeFile !== null || state.stage)));
   const closed = workspaceClosed(state);
   const editorKind = activeFile?.type === "sheet" || hostWorkbookStage ? "sheet" : "other";
   /*
@@ -309,7 +336,7 @@ function Workspace({ hostConnection }: { hostConnection?: () => Promise<HostConn
    * screen, and only then. Waiting for review does not light it: nothing is
    * happening in there any more.
    */
-  const attentionActive = running && onEditor && (activeFile !== null || surface.chrome !== null);
+  const attentionActive = !focus && running && onEditor && (activeFile !== null || surface.chrome !== null);
 
   const classes = workspaceClasses(state, { peek, hasWorkspaceToggle }).join(" ");
 
@@ -346,12 +373,16 @@ function Workspace({ hostConnection }: { hostConnection?: () => Promise<HostConn
           featuresExpanded={featuresExpanded}
         />
 
-        <SidebarResizer onResizing={setSidebarResizing} />
+        {state.chatMode !== "focus" && <SidebarResizer onResizing={setSidebarResizing} />}
 
-        <ConversationPane />
-        <Splitter onResizing={setResizing} />
+        {docked && <ConversationPane />}
+        {docked && <Splitter onResizing={setResizing} />}
 
-        <main id="dx-content" inert={closed ? true : undefined}>
+        <main id="dx-content" inert={closed ? true : undefined} onPointerDownCapture={event => {
+          if (focus && state.focusPeek && !(event.target as Element).closest(".dx-focus-layer")) {
+            dispatch({ type: "close-focus-peek" });
+          }
+        }}>
           <DocumentTabs workingFileIds={touched.working} />
 
           {state.page === "home" ? <Home onQuickStart={createOfType} /> : null}
@@ -401,8 +432,10 @@ function Workspace({ hostConnection }: { hostConnection?: () => Promise<HostConn
             />
             <ImageWorkspace agent={agent} />
             <AttentionBorder active={attentionActive} reducedMotion={reduceMotion} />
-            {onEditor && activeFile && activeFile.type !== "image" ? <Dex host={editorWrapper} editorKind={editorKind} /> : null}
+            {!focus && !state.localChatOpen && onEditor && activeFile && activeFile.type !== "image"
+              ? <Dex host={editorWrapper} editorKind={editorKind} /> : null}
           </section>
+          {focus && <DexLauncher unread={unseen} />}
         </main>
 
         {/*
@@ -411,7 +444,8 @@ function Workspace({ hostConnection }: { hostConnection?: () => Promise<HostConn
           `no-drag` buttons punch through the full-width top drag bars when the
           sidebar is collapsed or peeking.
         */}
-        <GlobalControls onPeek={startPeek} onPeekEnd={endPeek} />
+        <GlobalControls onPeek={startPeek} onPeekEnd={endPeek} focusSidebarOpen={peek}
+          onToggleFocusSidebar={() => { holdPeek(); setPeek(open => !open); }} />
 
         {hasWorkspaceToggle ? (
           <button

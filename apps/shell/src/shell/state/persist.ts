@@ -8,13 +8,11 @@
  * session navigation and are not restored on launch — see
  * `omitSessionNavigation`.
  *
- * One namespaced key, one version. A shape change bumps the version and the
- * old value is dropped rather than migrated — view state is cheap to rebuild.
- * `v2` is the OD-UI-1.2 shape; `v1` belonged to the Agent/Editor shell and
- * shares no field that would mean the same thing here.
+ * `v2` is the OD-UI-1.2 shape. The old floating preference is read on the
+ * same key and normalized to focus mode when the shell hydrates.
  */
 
-import type { AvatarId, ChatPanel, ChatPosition, ChatRef, Page, SettingsSectionId } from "./shellReducer";
+import type { AvatarId, ChatMode, ChatPanel, ChatPosition, ChatRef, FocusRestore, Page, SettingsSectionId } from "./shellReducer";
 
 const KEY = "officedex.shell.v2";
 
@@ -23,7 +21,11 @@ export interface PersistedShellState {
   chat: ChatRef | null;
   panel: ChatPanel;
   workspaceOpen: boolean;
-  chatFloating: boolean;
+  chatMode: ChatMode;
+  focusRestore: FocusRestore | null;
+  focusAnchor: ChatPosition;
+  /** Read-only compatibility with workspaces saved before focus editing. */
+  chatFloating?: boolean;
   chatPosition: ChatPosition;
   chatWidth: number;
   navCollapsed: boolean;
@@ -76,7 +78,6 @@ export function omitSessionNavigation(
   delete preferences.chat;
   delete preferences.panel;
   delete preferences.workspaceOpen;
-  delete preferences.chatFloating;
   delete preferences.openFileIds;
   delete preferences.activeFileId;
   delete preferences.tabContexts;

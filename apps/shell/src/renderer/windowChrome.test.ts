@@ -31,7 +31,7 @@ describe("window chrome", () => {
   it("delegates title-band dragging to Electron in apps/shell/src/shell", () => {
     const css = readFileSync(path.join(shellDir, "app.css"), "utf8");
     expect(css).toMatch(/#dx-conversation > \.dx-pane-top\s*\{\s*-webkit-app-region: drag;[^}]*user-select: none;/);
-    expect(css).toMatch(/#dx-global-controls button,\s*#dx-workspace-toggle,[^{]+#dx-conversation > \.dx-pane-top button,[^{]+\.dx-chat-floating[^{]+\{\s*-webkit-app-region: no-drag;/);
+    expect(css).toMatch(/#dx-global-controls button,\s*#dx-workspace-toggle,[^{]+#dx-conversation > \.dx-pane-top button\s*\{\s*-webkit-app-region: no-drag;/);
     expect(readFileSync(path.join(shellDir, "onboarding/setup.css"), "utf8")).toMatch(/\.setup-drag\s*\{[^}]*-webkit-app-region:\s*drag;/);
   });
 });

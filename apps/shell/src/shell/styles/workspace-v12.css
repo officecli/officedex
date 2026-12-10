@@ -747,53 +747,6 @@
   gap: 4px;
 }
 
-#dx-conversation>.dx-pane-top [data-act=toggle-chat-display] {
-  margin-left: 0;
-}
-
-#dx-workspace.dx-chat-floating.dx-with-chat,
-#dx-workspace.dx-chat-floating.dx-with-chat.dx-chat-right {
-  grid-template-columns: var(--dx-nav) minmax(0, 1fr);
-  grid-template-areas: "nav main";
-}
-
-#dx-workspace.dx-chat-floating #dx-splitter {
-  display: none;
-}
-
-#dx-workspace.dx-chat-floating #dx-conversation {
-  display: flex;
-  position: absolute;
-  width: min(var(--dx-chat), calc(100% - 32px));
-  min-width: 280px;
-  height: min(600px, calc(100% - 80px));
-  border: 1px solid var(--dx-line);
-  border-radius: 12px;
-  box-shadow: 0 8px 28px var(--dx-shade-14);
-  overflow: hidden;
-  z-index: var(--dx-z-chat-floating);
-}
-
-#dx-workspace.dx-chat-floating #dx-conversation>.dx-pane-top {
-  padding-left: 8px;
-  padding-right: 8px;
-  cursor: grab;
-  touch-action: none;
-}
-
-#dx-workspace.dx-chat-floating #dx-conversation>.dx-pane-top .dx-ib {
-  cursor: pointer;
-}
-
-#dx-workspace.dx-chat-floating #dx-content>.dx-tabs-strip {
-  padding-left: 0;
-  padding-right: 44px;
-}
-
-#dx-workspace.dx-chat-floating.dx-compact #dx-content>.dx-tabs-strip {
-  padding-left: 132px;
-}
-
 /* Codex-style document tabs: one selection surface, no nested button fill. */
 
 #dx-workspace .dx-document-tabs {
@@ -1047,16 +1000,12 @@
   flex: none;
 }
 
-#dx-workspace.dx-compact:not(.dx-chat-right):not(.dx-chat-floating) #dx-conversation>.dx-pane-top {
+#dx-workspace.dx-compact:not(.dx-chat-right) #dx-conversation>.dx-pane-top {
   padding-left: 132px;
 }
 
 #dx-workspace.dx-compact.dx-chat-right.dx-workspace-closed #dx-conversation>.dx-pane-top {
   padding-left: 132px;
-}
-
-#dx-workspace.dx-chat-floating #dx-conversation>.dx-pane-top {
-  padding-left: 12px;
 }
 
 #dx-conversation>.dx-chat-scroll {

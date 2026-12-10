@@ -10,6 +10,8 @@ interface NativeWindow {
   fullscreen(): Promise<boolean>;
   onFullscreenChange(listener: (fullscreen: boolean) => void): () => void;
   onSaveRequested(listener: () => void): () => void;
+  onFocusShortcut?(listener: (key: "\\" | "j") => void): () => void;
+  setFocusShortcuts?(toggleMode: boolean, togglePeek: boolean): void;
   onCloseTabRequested?(listener: () => void): () => void;
   setTheme?(theme: "light" | "dark"): void;
   setLanguage?(language: string): void;
@@ -61,6 +63,8 @@ export function createNativeWindowControls(): WindowPort {
     toggleFullscreen: () => host?.toggleFullscreen(),
     isFullscreen: () => fullscreen,
     onSaveRequested: host?.onSaveRequested,
+    onFocusShortcut: host?.onFocusShortcut,
+    setFocusShortcuts: host?.setFocusShortcuts,
     onCloseTabRequested: host?.onCloseTabRequested,
     setTheme: theme => host?.setTheme?.(theme),
     printActive: host?.printActive ? () => host.printActive?.() : undefined,

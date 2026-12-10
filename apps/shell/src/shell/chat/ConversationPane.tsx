@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { PanelLeftClose, PanelRightClose } from "lucide-react";
 
 import { useT } from "@officedex/ui-shared/i18n";
 import { useAgent } from "../agent/AgentContext";
 import { Composer } from "../composer/Composer";
 import { useReduceMotion } from "../composer/useComposerSettings";
-import { holdTextSelection } from "../kit/dragSelection";
 import { Icon } from "../kit/Icon";
 import { ImageTranscript } from "../image/ImageTranscript";
 import { useImageSeries } from "../image/useImageSeries";
@@ -33,16 +33,13 @@ const scrollMemory = new Map<string, number>();
  * — OD-CHAT-2026.09 §3.
  *
  * The 40px header holds the conversation's name on the left and, on the right,
- * the Assets switch and the float / dock switch. There are no Chat / Assets
+ * the Assets switch and the Focus editing command. There are no Chat / Assets
  * tabs and no count: the folder button is pressed for Assets and released for
  * Chat. The project's name is not repeated here.
  *
  * The composer is fixed to the bottom and the messages scroll above it. New
  * content is followed only while the view is already at the bottom; someone
  * reading further up is left where they are, with "Latest update" to come back.
- *
- * Floating, the whole column becomes a panel of the same width, at most 600px
- * tall, dragged by its header and kept inside the window.
  */
 /** Duration of the focus highlight pulse on a jumped-to user message. */
 const TIMELINE_PULSE_MS = 1100;
@@ -67,7 +64,7 @@ function anchorTopOf(container: HTMLElement, node: HTMLElement): number {
 
 export function ConversationPane() {
   const t = useT();
-  const { state, dispatch, currentChat, chatMeta, setChatWorkspace, toggleChatBookmark } = useShell();
+  const { state, dispatch, currentChat, chatMeta, setChatWorkspace, toggleChatBookmark, activeFile, scope } = useShell();
   const agent = useAgent();
   const assets = useProjectAssets();
   const reduceMotion = useReduceMotion();
@@ -77,8 +74,6 @@ export function ConversationPane() {
   const following = useRef(true);
   const [behind, setBehind] = useState(false);
   const [scrolledUp, setScrolledUp] = useState(false);
-  const [point, setPoint] = useState<{ x: number; y: number } | null>(null);
-  const drag = useRef<{ id: number; x: number; y: number; left: number; top: number; release: () => void } | null>(null);
   const [viewport, setViewport] = useState<{ top: number; height: number }>({ top: 40, height: 320 });
   const [activeTurnId, setActiveTurnId] = useState<string | null>(null);
   const [highlightedTurnId, setHighlightedTurnId] = useState<string | null>(null);
@@ -93,11 +88,12 @@ export function ConversationPane() {
   const pendingRestore = useRef<number | null>(null);
 
   const chat = state.chat;
-  const key = `${chat?.folderId ?? ""}:${chat?.conversationId ?? ""}:${state.panel}`;
+  const draftKey = chat ? `${chat.folderId}:${chat.conversationId ?? ""}` : activeFile?.id ?? "";
+  const key = `${draftKey}:${state.panel}`;
   const task = agent.task;
   const imageTask = task?.documentType === "img";
   const imageSeries = useImageSeries(imageTask ? task : null);
-  const title = currentChat?.name ?? state.pendingChatName ?? task?.title ?? t("dx.chat.untitled");
+  const title = currentChat?.name ?? state.pendingChatName ?? task?.title ?? activeFile?.name ?? t("dx.chat.untitled");
 
   const turns = useMemo(() => imageTask ? [] : buildTaskTurns(task, Boolean(agent.hostQueue)), [task, imageTask, agent.hostQueue]);
 
@@ -110,7 +106,7 @@ export function ConversationPane() {
   );
   const showTimeline = state.panel === "chat" && timelineTurns.length >= 2;
 
-  const conversationId = chat?.conversationId ?? null;
+  const conversationId = scope.kind === "conversation" ? scope.conversationId : null;
   const bookmarkKey = conversationId ?? task?.conversationId ?? task?.id ?? null;
   const persistedBookmarks = bookmarkKey ? chatMeta[bookmarkKey]?.bookmarkedTurnIds : undefined;
   const bookmarkedIds = useMemo(
@@ -208,7 +204,7 @@ export function ConversationPane() {
       observer?.disconnect();
       window.removeEventListener("resize", measure);
     };
-  }, [showTimeline, key, state.chatFloating, state.chatWidth]);
+  }, [showTimeline, key, state.chatWidth]);
 
   useLayoutEffect(() => {
     if (!showTimeline) {
@@ -274,63 +270,16 @@ export function ConversationPane() {
     });
   };
 
-  // A floating panel stays inside the window as the window changes.
-  useEffect(() => {
-    if (!state.chatFloating) {
-      setPoint(null);
-      return;
-    }
-    const clamp = () => setPoint((current) => (current ? { ...current } : current));
-    window.addEventListener("resize", clamp);
-    return () => window.removeEventListener("resize", clamp);
-  }, [state.chatFloating]);
-
-  const floatingStyle = (() => {
-    if (!state.chatFloating) return undefined;
-    const width = pane.current?.offsetWidth ?? state.chatWidth;
-    const height = pane.current?.offsetHeight ?? 600;
-    const start =
-      state.chatPosition === "right" ? window.innerWidth - width - 16 : (state.navCollapsed ? 0 : state.navWidth) + 16;
-    const x = Math.max(8, Math.min(point?.x ?? start, window.innerWidth - width - 8));
-    const y = Math.max(48, Math.min(point?.y ?? window.innerHeight - height - 16, window.innerHeight - height - 8));
-    return { left: x, top: y, right: "auto", bottom: "auto" } as const;
-  })();
-
-  const onHeaderPointerDown = (event: PointerEvent<HTMLDivElement>) => {
-    if (!state.chatFloating || event.button !== 0 || (event.target as HTMLElement).closest("button")) return;
-    const rect = pane.current!.getBoundingClientRect();
-    event.preventDefault();
-    drag.current = { id: event.pointerId, x: event.clientX, y: event.clientY, left: rect.left, top: rect.top, release: holdTextSelection() };
-    event.currentTarget.setPointerCapture(event.pointerId);
-  };
-  const onHeaderPointerMove = (event: PointerEvent<HTMLDivElement>) => {
-    const current = drag.current;
-    if (!current || current.id !== event.pointerId) return;
-    setPoint({ x: current.left + event.clientX - current.x, y: current.top + event.clientY - current.y });
-  };
-  // A pane that goes away mid-drag must not leave the whole app unselectable.
-  useEffect(() => () => drag.current?.release(), []);
-  const endDrag = () => {
-    drag.current?.release();
-    drag.current = null;
-  };
-
-  if (!chat) return <section id="dx-conversation" data-ui-scope="officedex" ref={pane} />;
+  const FocusIcon = state.chatPosition === "right" ? PanelRightClose : PanelLeftClose;
 
   return (
-    <section id="dx-conversation" data-ui-scope="officedex" ref={pane} style={floatingStyle} aria-label={title}>
-      <div
-        className="dx-pane-top"
-        title={state.chatFloating ? t("dx.chat.dragToMove") : undefined}
-        onPointerDown={onHeaderPointerDown}
-        onPointerMove={onHeaderPointerMove}
-        onPointerUp={endDrag}
-        onPointerCancel={endDrag}
-      >
+    <section id="dx-conversation" data-ui-scope="officedex" data-local-chat={chat ? undefined : ""}
+      ref={pane} aria-label={title}>
+      <div className="dx-pane-top">
         <h2 className="dx-conversation-title dx-ellipsis" title={title}>
           {title}
         </h2>
-        <button
+        {chat && <button
           type="button"
           className={assets.length > 0 ? "dx-ib dx-ib-has-badge" : "dx-ib"}
           aria-label={t("dx.assets.title")}
@@ -349,18 +298,17 @@ export function ConversationPane() {
               {assets.length > 99 ? "99+" : assets.length}
             </span>
           ) : null}
-        </button>
+        </button>}
         <button
           type="button"
           className="dx-ib"
-          aria-label={t(state.chatFloating ? "dx.chat.dock" : "dx.chat.float")}
-          title={t(state.chatFloating ? "dx.chat.dock" : "dx.chat.float")}
-          aria-pressed={state.chatFloating}
-          data-act="toggle-chat-display"
-          onClick={() => dispatch({ type: "toggle-chat-display" })}
+          aria-label={t("dx.focus.edit")}
+          title={t("dx.focus.edit")}
+          data-tooltip={t("dx.focus.edit")}
+          data-act="toggle-focus"
+          onClick={() => dispatch({ type: "toggle-focus" })}
         >
-          {/* 1.0.12 UI-12: four corners to float, two stacked windows to dock again. */}
-          <Icon name={state.chatFloating ? "WindowRestore" : "WindowMaximize"} />
+          <FocusIcon size={16} className="dx-icon" aria-hidden="true" />
         </button>
       </div>
 
@@ -427,15 +375,15 @@ export function ConversationPane() {
         <ApprovalDock task={task} agent={agent} panel={pane} />
         <Composer
           // A conversation's draft is its own; switching conversations switches drafts.
-          key={`${chat.folderId}:${chat.conversationId ?? ""}`}
-          draftKey={`${chat.folderId}:${chat.conversationId ?? ""}`}
-          placement="task"
+          key={draftKey}
+          draftKey={draftKey}
+          placement={chat ? "task" : "floating"}
           busy={agent.busy}
           task={task}
           queueControls={agent.hostQueue}
           canStop={agent.busy || task?.status === "paused" || (task?.status === "awaiting-review" && Boolean(task.question))}
           imageTask={imageTask}
-          onSend={(submission) => agent.send({ ...submission, folderId: chat.folderId })}
+          onSend={agent.send}
           onStop={() => agent.stop(task?.id)}
         />
       </div>
