@@ -86,15 +86,18 @@ function tokens(page: Page, selector: string) {
  *
  * This exercises a caller of the shared service directly.
  */
-async function raiseToast(page: Page): Promise<void> {
-  await page.locator("#dx-conversation input[type=file]").first().setInputFiles(
+async function raiseToast(page: Page, placement: "docked" | "focus"): Promise<void> {
+  if (placement === "focus") await page.locator('[data-act="toggle-focus-peek"]').click();
+  const panel = page.locator(placement === "focus" ? "#dx-focus-panel" : "#dx-conversation");
+  await expect(panel).toBeVisible();
+  await panel.locator('input[type=file]:not([webkitdirectory])').setInputFiles(
     Array.from({ length: 12 }, (_, index) => ({
       name: `attachment-${index}.txt`,
       mimeType: "text/plain",
       buffer: Buffer.from("x"),
     })),
   );
-  await expect(page.locator(".od-toast").first()).toBeVisible();
+  await expect(page.locator(".od-toast").filter({ hasText: "Only the first 10 files were attached." })).toBeVisible();
 }
 
 /** C1 = Home with the sidebar showing, where the project tree's New is. */
@@ -111,7 +114,7 @@ test.describe("W1-C overlays and the token bridge", () => {
     // C6 = a document with a docked conversation: it has a composer to
     // refuse the attachments and a tab strip for the host to stay clear of.
     await open(page, "C6");
-    await raiseToast(page);
+    await raiseToast(page, "docked");
 
     const inside = await page.evaluate(() => {
       const host = document.querySelector<HTMLElement>(".od-toast-host");
@@ -270,7 +273,7 @@ test.describe("W1-C overlays and the token bridge", () => {
     }
     await expect(page.locator(".od-toast-host")).toHaveCSS("pointer-events", "none");
 
-    await raiseToast(page);
+    await raiseToast(page, "focus");
     await expect(page.locator(".od-toast-host")).toHaveCount(1);
     const withToast = await hits();
 
