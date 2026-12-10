@@ -3,6 +3,17 @@ import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { unzipSync, strFromU8 } from "fflate";
 import { expect, test } from "./support/v2-desktop";
+import type { Page } from "@playwright/test";
+import { journal } from "./support/v2-editing";
+
+async function expectLockedWordPrewarm(page: Page) {
+  const skeleton = page.getByTestId("shell-generating-stage");
+  await expect(skeleton).toBeVisible({ timeout: 15_000 });
+  await expect(skeleton).toHaveAttribute("data-stage-kind", "doc");
+  const prewarm = page.getByTestId("shell-live-doc");
+  await expect(prewarm).toHaveAttribute("aria-hidden", "true");
+  await expect(prewarm).toHaveAttribute("inert", "");
+}
 
 test("desktop approval picker sends the selected mode with the turn", async ({ page }) => {
   const picker = page.getByRole("button", { name: "Approve for me", exact: true });
@@ -19,13 +30,14 @@ test("desktop approval picker sends the selected mode with the turn", async ({ p
   await expect(page.locator("#dx-conversation").getByRole("button", { name: "Full access", exact: true })).toBeVisible();
 });
 
-for (const keep of [true, false]) test(`a reviewed Word draft ${keep ? "keeps" : "deletes"} the selected paragraph in the rendered file`, async ({ page, hostRequest }) => {
+for (const keep of [true, false]) test(`a reviewed Word draft ${keep ? "keeps" : "deletes"} the selected paragraph in the rendered file`, async ({ page, hostRequest, userData }, info) => {
   const edited = "Keep my tournament note.";
   const revision = "Only include ranked changes";
   const reviewRevision = "Also add a closing line";
   const begin = Promise.withResolvers<void>();
   const next = Promise.withResolvers<void>();
   let calls = 0;
+  const providerTurns: object[] = [];
   const paragraph = (id: string, args: object) => ({ id, type: "function", function: {
     name: "write_draft_paragraph", arguments: JSON.stringify({ title: "Update notes", ...args }),
   } });
@@ -38,7 +50,17 @@ for (const keep of [true, false]) test(`a reviewed Word draft ${keep ? "keeps" :
       response.end(JSON.stringify({ choices: [{ message: { role: "assistant", content: "Patch notes" } }] }));
       return;
     }
+    if (messages[0]?.role === "system" && messages[0].content.startsWith("Identify the chat reply language")) {
+      response.writeHead(200, { "Content-Type": "text/event-stream" });
+      response.end(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: "en en" }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`);
+      return;
+    }
     const count = ++calls;
+    providerTurns.push({
+      count,
+      latestUser: messages.findLast((m: { role: string }) => m.role === "user")?.content,
+      toolReceipts: messages.flatMap((m: { tool_call_id?: string }) => m.tool_call_id ? [m.tool_call_id] : []),
+    });
     let tools;
     if (count === 1) {
       await begin.promise;
@@ -67,10 +89,12 @@ for (const keep of [true, false]) test(`a reviewed Word draft ${keep ? "keeps" :
     await composer.fill("Create a Word document about these patch notes. Supplied announcement: Tournament event began. Ranked matchmaking changed.");
     await composer.press("Enter");
     await expect.poll(() => calls).toBe(1);
-    await expect(page.locator(".dx-word-caret")).toBeVisible();
+    await expectLockedWordPrewarm(page);
     begin.resolve();
+    await page.getByText("Review Word draft", { exact: true }).click();
     const draft = page.locator("[data-word-draft]");
     await expect(draft).toBeVisible();
+    await expect(page.getByTestId("shell-live-doc")).toHaveAttribute("inert", "");
     const first = draft.locator('[data-draft-paragraph="event"]');
     await first.getByRole("button", { name: "Edit paragraph" }).click();
     await first.getByRole("textbox").fill(edited);
@@ -106,6 +130,14 @@ for (const keep of [true, false]) test(`a reviewed Word draft ${keep ? "keeps" :
     expect(xml).toContain("Ranked matchmaking changed.");
     expect(xml).not.toContain("Tournament event began.");
   } finally {
+    const events = await journal(userData);
+    await info.attach("word-review-fixture", { contentType: "application/json", body: JSON.stringify({
+      providerTurns,
+      events: events.map(({ type, payload }) => ({
+        type, turnId: payload.turnId, optionId: payload.optionId, outcome: payload.outcome,
+        tool: payload.name, callId: payload.callId, label: payload.label,
+      })),
+    }) });
     begin.resolve();
     next.resolve();
     server.closeAllConnections();
@@ -243,7 +275,13 @@ for (const choice of ["allow", "reject", "typed"]) (choice === "allow" ? lookupW
       await composer.press("Enter");
     } else {
       if (allowed) await expect(page.locator("#dx-content")).toBeHidden();
-      else await expect(page.locator(".dx-word-caret")).toBeVisible();
+      else {
+        const skeleton = page.getByTestId("shell-generating-stage");
+        await expect(skeleton).toBeVisible();
+        await expect(skeleton).toHaveAttribute("data-stage-kind", "doc");
+        await expect(skeleton).toContainText("Waiting for you to confirm");
+        await expect(page.getByTestId("shell-live-doc")).toHaveCount(0);
+      }
       await (allowed ? allow : reject).click();
     }
     await expect(approval).toHaveCount(0);
