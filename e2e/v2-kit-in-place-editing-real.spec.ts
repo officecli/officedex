@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import type { EditorClientTool } from "../packages/contracts/src/editor-bridge";
 import type { WorkbookToolName } from "../packages/contracts/src/sheet-workbook-tools";
+import { selectApprovalMode } from "./support/v2-editing";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const kinds = { docx: "document", pptx: "presentation", xlsx: "sheet" } as const;
@@ -15,6 +16,7 @@ type Editor = { frame: FrameLocator; session: string };
 const shellOrigin = "https://workspace.officedex.local";
 const marker = "P207 persisted edit";
 const originalText = "P207 original text";
+const independentParagraph = "Independent second paragraph.";
 
 function ooxml(bytes: Buffer, kind: Kind) {
   return Object.entries(unzipSync(bytes)).filter(([name]) =>
@@ -51,7 +53,7 @@ async function withKit(
     if (original) {
       const document = "word/document.xml";
       original[document] = strToU8(strFromU8(original[document]).replace("<w:t></w:t>", `<w:t>${originalText}</w:t>`)
-        .replace("</w:p>", "</w:p><w:p><w:r><w:t>Independent second paragraph.</w:t></w:r></w:p>"));
+        .replace("</w:p>", `</w:p><w:p><w:r><w:t>${independentParagraph}</w:t></w:r></w:p>`));
     }
     await mkdir(directory, { recursive: true });
     const input = original ? zipSync(original) : fixture;
@@ -160,16 +162,20 @@ async function prepare(
     page,
     names,
     open,
-    async openLocal(name: string) {
+    async openLocal(name: string): Promise<Editor> {
       await page.locator('[data-act="local"]').click();
       await page.locator(`tr[data-act="open-local"][data-id="${fixtures[name]}"]`).click();
+      const frame = owner(name).contentFrame();
+      const ready = frame.locator(`html[data-ready="${kinds[kind]}"]`);
       try {
-        await owner(name).contentFrame().locator(`html[data-ready="${kinds[kind]}"]`)
-          .waitFor({ state: "attached", timeout: 10_000 });
+        await ready.waitFor({ state: "attached", timeout: 10_000 });
       } catch (error) {
         const message = await page.locator('[data-failed="open"] .dx-tab-title').first().getAttribute("title").catch(() => null);
         throw new Error(message ?? `Could not open ${name}`, { cause: error });
       }
+      const session = await ready.evaluate(() => new URL(location.href).searchParams.get("session"));
+      expect(session).toBeTruthy();
+      return { frame, session: session! };
     },
     async close(name: string) {
       await page.locator(`[data-act="close-file"][data-id="${fixtures[name]}"]`).click();
@@ -355,7 +361,7 @@ test("replacing Word text with itself reports noChanges without saving", async (
     const editor = await open(names.target);
     await selectWord(page, editor);
     expect(await tool(names.target, { tool: "word.readSelection", args: {} }))
-      .toMatchObject({ text: originalText });
+      .toMatchObject({ text: `${originalText}\r${independentParagraph}` });
     await editor.frame.locator("html").evaluate(root => {
       document.addEventListener("officedex:save-intent", () => { root.dataset.observedSaveIntent = "true"; });
     });
@@ -479,7 +485,7 @@ test("a typed workbook edit recalculates the total after closing and reopening",
     const column = salesFixture ? 6 : 1;
     await open(names.target);
     const { activeSheetId: sheet_id } = await call("workbook.snapshot", { max_rows: 1, max_columns: 1 });
-    await expect(page.locator('[data-act="save"] span')).toHaveText("Saved");
+    await expect(page.locator('[data-act="save"]')).toHaveAttribute("data-status", "saved");
     const args = { sheet_id, start_row: row, start_column: column, values: [[20]], review_id: "sales-edit" };
     expect(await call("workbook.review_write", args)).toMatchObject({ cells: 1, target: salesFixture ? "销售明细!G9" : "Numbers!B2" });
     expect(await call("workbook.write_cells", args))
@@ -742,6 +748,7 @@ test("workbook add_chart saves the requested type and workbook.save persists a p
 async function approveLocalEdit(page: Page, file: string, prompt: string, assertBeforeApproval: () => Promise<void>) {
   const composer = page.getByLabel("Message Dex about this document");
   if (!await composer.isVisible()) await page.locator('button.dx-dex[data-act="dex"]').click();
+  await selectApprovalMode(page, "Ask for approval");
   await composer.fill(prompt);
   await page.getByTitle("Send message").click();
   const gate = page.locator('.dx-dex-composer-wrap [data-approval="editApproval"]');
@@ -858,7 +865,7 @@ test("the Local PowerPoint composer inspects and updates an existing title by ID
 
 test("Word review restores one paragraph and preserves a separately saved paragraph", async () => {
   await withKit("docx", async ({ page, names, openLocal, bytes, editorCommand, close }) => {
-    await openLocal(names.target);
+    const old = await openLocal(names.target);
     await page.locator('button.dx-dex[data-act="dex"]').click();
     await approveLocalEdit(page, names.target, "Replace the opening sentence.", async () => {});
     const panel = page.locator(".dx-dex-panel");
@@ -877,7 +884,7 @@ test("Word review restores one paragraph and preserves a separately saved paragr
     await expect(item).toContainText("Keep the author's wording.");
 
     await expect(editorCommand(names.target, { tool: "word.replaceExact", args: {
-      find: "Independent second paragraph.", text: "Manually saved second paragraph.",
+      find: independentParagraph, text: "Manually saved second paragraph.",
     } }, true)).resolves.toMatchObject({ saved: true });
     await item.getByRole("button", { name: "Revert" }).click();
     await expect(item).toContainText("Reverted");
@@ -887,12 +894,11 @@ test("Word review restores one paragraph and preserves a separately saved paragr
     await expect.poll(() => editorCommand(names.target, { tool: "word.readSelection", args: {} }).catch(() => null))
       .toMatchObject({ text: expect.any(String) });
     await close(names.target);
-    await openLocal(names.target);
-    const reopened = page.frameLocator('iframe[title="target.docx"]');
-    await reopened.locator("#canvas").click({ position: { x: 240, y: 260 } });
-    await page.keyboard.press("ControlOrMeta+a");
-    await expect.poll(() => editorCommand(names.target, { tool: "word.readSelection", args: {} }))
-      .toMatchObject({ text: expect.stringContaining("Manually saved second paragraph.") });
+    const reopened = await openLocal(names.target);
+    expect(reopened.session).not.toBe(old.session);
+    const context = await editorCommand(names.target, { tool: "word.readContext", args: {} }) as { text: string };
+    expect(context.text).toContain(originalText);
+    expect(context.text).toContain("Manually saved second paragraph.");
   }, "local");
 });
 
