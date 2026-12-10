@@ -141,13 +141,19 @@ export function createWordLiveStage() {
     }
   }
 
-  async function readAnchors(context) {
+  async function syncWrite(context, signal) {
+    signal?.throwIfAborted();
+    await context.sync();
+    signal?.throwIfAborted();
+  }
+
+  async function readAnchors(context, signal) {
     const body = context.document.body;
     if (!body.paragraphs || !body.tables) return undefined;
     const { paragraphs, tables } = body;
     paragraphs.load("items");
     tables.load("items");
-    await context.sync();
+    await syncWrite(context, signal);
     return { paragraphs: paragraphs.items, tables: tables.items };
   }
 
@@ -163,11 +169,12 @@ export function createWordLiveStage() {
       });
   }
 
-  async function writeAtAnchor(word, prior, index, render) {
+  async function writeAtAnchor(word, prior, index, render, signal) {
     let written;
     await word.run(async context => {
       const body = context.document.body;
-      let layout = await readAnchors(context);
+      signal?.throwIfAborted();
+      let layout = await readAnchors(context, signal);
       if (layout && leadingParagraphs === undefined) leadingParagraphs = layout.paragraphs.length;
       const ordered = positions();
       const replaced = ordered.find(item => item.anchor === prior);
@@ -181,8 +188,8 @@ export function createWordLiveStage() {
         ];
         for (const at of paragraphIndices.reverse()) layout.paragraphs[at].delete();
         if (old.tableCount) layout.tables[replaced.table].delete();
-        await context.sync();
-        layout = await readAnchors(context);
+        await syncWrite(context, signal);
+        layout = await readAnchors(context, signal);
       }
       const next = ordered.find(item => item.anchor !== prior && item.anchor.index > index);
       let before;
@@ -210,15 +217,16 @@ export function createWordLiveStage() {
         },
       };
       render(sink);
-      await context.sync();
-      const after = layout ? await readAnchors(context) : undefined;
+      await syncWrite(context, signal);
+      const after = layout ? await readAnchors(context, signal) : undefined;
       const span = layout && after ? after.paragraphs.length - layout.paragraphs.length : textCount + tableCells;
       written = { index, span, textCount, tableCount, tableCells };
     });
     return written;
   }
 
-  async function applyBlock(writerApi, op, camera) {
+  async function applyBlock(writerApi, op, camera, signal) {
+    signal?.throwIfAborted();
     const word = writerApi?.Word;
     if (!word?.run) throw new Error("Kit Writer Word JS-API is unavailable");
 
@@ -230,7 +238,7 @@ export function createWordLiveStage() {
           const all = context.document.body.getRange("Content");
           all.insertText("", "Replace");
         }
-        await context.sync();
+        await syncWrite(context, signal);
       });
       resetState();
       publishStats();
@@ -258,7 +266,7 @@ export function createWordLiveStage() {
               size: 11.5, color: palette.muted, italic: true, spaceAfter: 12,
             });
           }
-        });
+        }, signal);
         metaAnchor = anchor.span > 0 ? { ...anchor, fingerprint } : undefined;
         metaApplied = Boolean(metaAnchor);
         if (camera?.follow) camera.scroll?.();
@@ -355,7 +363,7 @@ export function createWordLiveStage() {
             break;
           }
         }
-      });
+      }, signal);
       if (camera?.follow) camera.scroll?.();
 
       appliedBlocks.set(op.blockId, { ...anchor, fingerprint, type: op.block.type });

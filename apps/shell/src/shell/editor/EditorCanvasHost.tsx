@@ -4,7 +4,7 @@ import { useLocale, useT } from "@officedex/ui-shared/i18n";
 import type { AgentTask, FileMeta } from "../../shared/uiPort";
 import { readDocumentZoom, writeDocumentZoom } from "../state/documentView";
 import { CanvasPlaceholder } from "./CanvasPlaceholder";
-import type { CanvasAdapter, CanvasToolbarProfile } from "./canvasContract";
+import type { CanvasAdapter, CanvasToolbarProfile, LiveStageFrameLoss } from "./canvasContract";
 import { canvasLocaleTag, publishCanvasLocale } from "./canvasLocale";
 import { publishCanvasBox } from "./canvasSurface";
 import { DOC_CHROME, SHEET_CHROME, SLIDES_CHROME, STAGE_CHROME, useEditorChrome } from "../../canvas/editorChrome";
@@ -133,7 +133,8 @@ export function EditorCanvasHost({
   const mountedAdapter = useRef<CanvasAdapter | null>(null);
   const ackedCoverIdsRef = useRef<Set<string>>(new Set());
   const [failedLiveStage, setFailedLiveStage] = useState<{ key: string; recoverable: boolean } | null>(null);
-  const [failedOfficeStageKey, setFailedOfficeStageKey] = useState<string | null>(null);
+  const [stageRecovery, setStageRecovery] = useState<{ key: string; exhausted: boolean }>();
+  const [frameLoss, setFrameLoss] = useState<{ key: string; losses: LiveStageFrameLoss[] }>();
   const [readyRenderKeys, setReadyRenderKeys] = useState<ReadonlySet<string>>(() => new Set());
   const [failedCoverRenderKeys, setFailedCoverRenderKeys] = useState<ReadonlySet<string>>(() => new Set());
   const failedCoverRenderKeysRef = useRef(failedCoverRenderKeys);
@@ -264,12 +265,12 @@ export function EditorCanvasHost({
   const useNativeWorkbookLiveStage = Boolean(
     visible && stage && !file && !fileless && !useNativeLiveStage && hostWorkbookStage && workbookStageKey &&
     hostWorkbookStage.regions.length > 0 && adapter?.supportsLiveStage && adapter.showLiveWorkbookStage &&
-    failedOfficeStageKey !== workbookStageKey,
+    !(stageRecovery?.key === workbookStageKey && stageRecovery.exhausted),
   );
   const useNativeDocumentLiveStage = Boolean(
     visible && stage && !file && !fileless && !useNativeLiveStage && !useNativeWorkbookLiveStage &&
     hostDocumentStage && documentStageKey && hostDocumentStage.blocks.length > 0 &&
-    adapter?.supportsLiveStage && adapter.showLiveDocumentStage && failedOfficeStageKey !== documentStageKey,
+    adapter?.supportsLiveStage && adapter.showLiveDocumentStage && !(stageRecovery?.key === documentStageKey && stageRecovery.exhausted),
   );
   const anyNativeLiveStage = useNativeLiveStage || useNativeWorkbookLiveStage || useNativeDocumentLiveStage;
   const [lifecycle, setLifecycle] = useState<LiveStageLifecycle>();
@@ -315,6 +316,16 @@ export function EditorCanvasHost({
     : currentLifecycle;
   const observeStage = useCallback((taskId: string, kind: LiveStageEvent["kind"]) => {
     setLifecycle(previous => previous?.taskId === taskId ? liveStageLifecycle(previous, { taskId, kind }) : previous);
+  }, []);
+  const recoverStage = useCallback((taskId: string, key: string) => {
+    if (hostRef.current) liveStageTraceFor(hostRef.current.ownerDocument).mark(taskId, "stage.frozen");
+    observeStage(taskId, "sessionLost");
+    setStageRecovery(previous => ({ key, exhausted: previous?.key === key }));
+  }, [observeStage]);
+  const reportOmission = useCallback((key: string, loss: LiveStageFrameLoss) => {
+    setFrameLoss(previous => ({ key, losses: [
+      ...(previous?.key === key ? previous.losses.filter(item => item.seq !== loss.seq) : []), loss,
+    ] }));
   }, []);
   useLayoutEffect(() => {
     if (observedLifecycle && observedLifecycle !== lifecycle) setLifecycle(observedLifecycle);
@@ -986,14 +997,23 @@ export function EditorCanvasHost({
       };
       active.showLiveStage({
         taskId: hostStage.taskId,
+        recovering: stageRecovery?.key === key && !stageRecovery.exhausted,
+        onFrameOmitted: loss => reportOmission(key, loss),
         ...(hostStage.epoch !== undefined && { epoch: hostStage.epoch }),
         ...(hostStage.attemptId !== undefined && { attemptId: hostStage.attemptId }),
         slides: drawableHostSlides,
         camera,
         statusText: beingDrawnLabel,
         ...(liveStageWarning && { warningText: liveStageWarning }),
-        onFirstFrame: () => observeStage(hostStage.taskId, "nativeFrame"),
+        onFirstFrame: () => {
+          if (stageRecovery?.key === key && hostRef.current) liveStageTraceFor(hostRef.current.ownerDocument).mark(hostStage.taskId, "stage.recovered");
+          observeStage(hostStage.taskId, "nativeFrame");
+        },
         onSessionFallback: info => {
+          if (info?.retrySession && stageRecovery?.key !== key) {
+            recoverStage(hostStage.taskId, key);
+            return;
+          }
           observeStage(hostStage.taskId, "sessionLost");
           setFailedLiveStage({ key, recoverable: Boolean(info?.recoverable) });
         },
@@ -1196,13 +1216,7 @@ export function EditorCanvasHost({
     } else {
       active.showLiveStage(null);
     }
-  }, [adapter, allHostSlides, beingDrawnLabel, camera, drawableHostSlides, hostStage?.attemptId, hostStage?.epoch, hostStage?.taskId, hostStageKey, liveStageWarning, observeStage, prewarmTaskId, prewarmType, t, useNativeLiveStage]);
-
-  useEffect(() => {
-    if (failedOfficeStageKey && failedOfficeStageKey !== workbookStageKey && failedOfficeStageKey !== documentStageKey) {
-      setFailedOfficeStageKey(null);
-    }
-  }, [documentStageKey, failedOfficeStageKey, workbookStageKey]);
+  }, [adapter, allHostSlides, beingDrawnLabel, camera, drawableHostSlides, hostStage?.attemptId, hostStage?.epoch, hostStage?.taskId, hostStageKey, liveStageWarning, observeStage, prewarmTaskId, prewarmType, recoverStage, reportOmission, stageRecovery, t, useNativeLiveStage]);
 
   const openingFinalLabel = t("shell.canvas.live.openingFinal");
   const retryLabel = t("shell.canvas.live.retry");
@@ -1220,6 +1234,8 @@ export function EditorCanvasHost({
         ...(hostWorkbookStage.attemptId ? { attemptId: hostWorkbookStage.attemptId } : {}),
         regions: hostWorkbookStage.regions,
         camera,
+        recovering: stageRecovery?.key === key && !stageRecovery.exhausted,
+        onFrameOmitted: loss => reportOmission(key, loss),
         statusText: hostWorkbookStage.statusText,
         openingFinalText: openingFinalLabel,
         ...(hostWorkbookStage.failureText ? { failureText: hostWorkbookStage.failureText } : {}),
@@ -1227,18 +1243,18 @@ export function EditorCanvasHost({
         closeLabel,
         onRetry: hostWorkbookStage.onRetry,
         onClose: hostWorkbookStage.onClose,
-        onFirstFrame: () => observeStage(hostWorkbookStage.taskId, "nativeFrame"),
-        onSessionFallback: () => {
-          observeStage(hostWorkbookStage.taskId, "sessionLost");
-          setFailedOfficeStageKey(key);
+        onFirstFrame: () => {
+          if (stageRecovery?.key === key && hostRef.current) liveStageTraceFor(hostRef.current.ownerDocument).mark(hostWorkbookStage.taskId, "stage.recovered");
+          observeStage(hostWorkbookStage.taskId, "nativeFrame");
         },
+        onSessionFallback: () => recoverStage(hostWorkbookStage.taskId, key),
       });
     } else if (prewarmTaskId && prewarmType === "xlsx" && !hostWorkbookStage?.regions.length) {
       active.showLiveWorkbookStage({ prewarm: true, taskId: prewarmTaskId, regions: [], statusText: liveWorkbookLabel });
     } else {
       active.showLiveWorkbookStage(null);
     }
-  }, [adapter, camera, closeLabel, hostWorkbookStage, liveWorkbookLabel, observeStage, openingFinalLabel, prewarmTaskId, prewarmType, retryLabel, useNativeWorkbookLiveStage, workbookStageKey]);
+  }, [adapter, camera, closeLabel, hostWorkbookStage, liveWorkbookLabel, observeStage, openingFinalLabel, prewarmTaskId, prewarmType, recoverStage, reportOmission, retryLabel, stageRecovery, useNativeWorkbookLiveStage, workbookStageKey]);
 
   useEffect(() => {
     const active = mountedAdapter.current;
@@ -1250,6 +1266,8 @@ export function EditorCanvasHost({
         ...(hostDocumentStage.attemptId ? { attemptId: hostDocumentStage.attemptId } : {}),
         blocks: hostDocumentStage.blocks,
         camera,
+        recovering: stageRecovery?.key === key && !stageRecovery.exhausted,
+        onFrameOmitted: loss => reportOmission(key, loss),
         statusText: hostDocumentStage.statusText,
         openingFinalText: openingFinalLabel,
         ...(hostDocumentStage.failureText ? { failureText: hostDocumentStage.failureText } : {}),
@@ -1257,23 +1275,26 @@ export function EditorCanvasHost({
         closeLabel,
         onRetry: hostDocumentStage.onRetry,
         onClose: hostDocumentStage.onClose,
-        onFirstFrame: () => observeStage(hostDocumentStage.taskId, "nativeFrame"),
-        onSessionFallback: () => {
-          observeStage(hostDocumentStage.taskId, "sessionLost");
-          setFailedOfficeStageKey(key);
+        onFirstFrame: () => {
+          if (stageRecovery?.key === key && hostRef.current) liveStageTraceFor(hostRef.current.ownerDocument).mark(hostDocumentStage.taskId, "stage.recovered");
+          observeStage(hostDocumentStage.taskId, "nativeFrame");
         },
+        onSessionFallback: () => recoverStage(hostDocumentStage.taskId, key),
       });
     } else if (prewarmTaskId && prewarmType === "docx" && !hostDocumentStage?.blocks.length) {
       active.showLiveDocumentStage({ prewarm: true, taskId: prewarmTaskId, blocks: [], statusText: liveDocumentLabel });
     } else {
       active.showLiveDocumentStage(null);
     }
-  }, [adapter, camera, closeLabel, documentStageKey, hostDocumentStage, liveDocumentLabel, observeStage, openingFinalLabel, prewarmTaskId, prewarmType, retryLabel, useNativeDocumentLiveStage]);
+  }, [adapter, camera, closeLabel, documentStageKey, hostDocumentStage, liveDocumentLabel, observeStage, openingFinalLabel, prewarmTaskId, prewarmType, recoverStage, reportOmission, retryLabel, stageRecovery, useNativeDocumentLiveStage]);
 
   // Keep established PPT covers above the retained snapshot.
   const renderDraft = draftActive && draft;
   const concealDraft = observedLifecycle?.phase === "native" ||
     (draft?.suite === "slides" && (coverLayers.some(layer => layer.visible) || (!useNativeLiveStage && hasHostSlides)));
+  const canceled = stageTask?.outcome === "stopped";
+  const omissionCount = frameLoss && [hostStageKey, workbookStageKey, documentStageKey].includes(frameLoss.key)
+    ? frameLoss.losses.length : 0;
   const canInspect = Boolean(renderDraft && !stageTask?.outcome);
   const inspect = () => {
     if (canInspect && camera.mode === "following") sendCamera({ kind: "inspect" });
@@ -1295,8 +1316,11 @@ export function EditorCanvasHost({
         if (["PageUp", "PageDown", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) inspect();
       }}
     >
-      {renderDraft && <DraftStage key={stageTaskId} model={draft} concealed={concealDraft}
+      {renderDraft && <DraftStage key={stageTaskId} model={draft} concealed={concealDraft && !canceled}
         camera={camera} onInspectSheet={sheet => sendCamera({ kind: "inspect", sheet })} />}
+      {draftActive && (canceled || omissionCount > 0) && <p className="dx-live-stage-notice" role="status">
+        {canceled ? t("shell.liveStage.canceled") : t("shell.liveStage.omitted", { count: omissionCount })}
+      </p>}
       {canInspect && <div className="dx-live-stage-camera">
         {concealDraft && draft?.suite === "sheet" && draft.sheets.length > 1 &&
           <div className="dx-draft-tabs">

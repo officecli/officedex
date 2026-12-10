@@ -680,6 +680,8 @@
   "shell.canvas.live.retry": "Wiederholen",
   "shell.liveStage.draftBadge": "Entwurf",
   "shell.liveStage.resumeFollow": "Zur Live-Position",
+  "shell.liveStage.canceled": "Erstellung gestoppt",
+  "shell.liveStage.omitted": "{count} Inhalte erscheinen in der fertigen Datei",
   "shell.canvas.live.close": "Schließen",
   "shell.canvas.gen.research": "Forschungsquellen",
   "shell.canvas.gen.outline": "Erstellung des Entwurfs",

@@ -699,6 +699,8 @@ export const zh: Record<string, string> = {
   "shell.canvas.live.retry": "重试",
   "shell.liveStage.draftBadge": "草稿",
   "shell.liveStage.resumeFollow": "回到实时位置",
+  "shell.liveStage.canceled": "已停止生成",
+  "shell.liveStage.omitted": "{count} 处内容稍后在最终文件中呈现",
   "shell.canvas.live.close": "关闭",
   "shell.canvas.gen.research": "正在检索资料",
   "shell.canvas.gen.outline": "正在起草大纲",

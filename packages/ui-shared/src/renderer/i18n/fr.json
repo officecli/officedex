@@ -680,6 +680,8 @@
   "shell.canvas.live.retry": "Réessayer",
   "shell.liveStage.draftBadge": "Brouillon",
   "shell.liveStage.resumeFollow": "Revenir à la position en direct",
+  "shell.liveStage.canceled": "Génération arrêtée",
+  "shell.liveStage.omitted": "{count} éléments apparaîtront dans le fichier final",
   "shell.canvas.live.close": "Fermer",
   "shell.canvas.gen.research": "Sources de recherche",
   "shell.canvas.gen.outline": "Ébauche du plan général",

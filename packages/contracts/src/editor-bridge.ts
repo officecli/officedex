@@ -530,6 +530,7 @@ export type HostToEditorCommand =
   | ({ id: string } & LiveStageSheetApplyCommand)
   | ({ id: string } & LiveStageDocApplyCommand)
   | { id: string; method: "stage.camera"; sheet?: number; slide?: number }
+  | { id: string; method: "stage.snapshot" }
   | { id: string; method: "exportCopy"; copyToken: string }
   | { id: string; method: "reload"; content: string; nextChangeSetRevision?: number }
   | { id: string; method: "setToolbar"; mode: ToolbarMode }

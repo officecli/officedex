@@ -45,6 +45,7 @@ export class KitFrames {
     frame.src = `${KIT_ORIGIN}/index.html?${new URLSearchParams({ session: sessionId, suite, locale })}`;
     this.frames.set(sessionId, { frame, independent: Boolean(scratchContainer) });
     container.append(frame);
+    return frame;
   }
 
   show(sessionId: string | null) {

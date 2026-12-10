@@ -680,6 +680,8 @@
   "shell.canvas.live.retry": "Retrocedimiento",
   "shell.liveStage.draftBadge": "Borrador",
   "shell.liveStage.resumeFollow": "Volver a la posición en directo",
+  "shell.liveStage.canceled": "Generación detenida",
+  "shell.liveStage.omitted": "{count} elementos aparecerán en el archivo final",
   "shell.canvas.live.close": "Cerrar",
   "shell.canvas.gen.research": "Fuentes de investigación",
   "shell.canvas.gen.outline": "Redacción del esbozo",

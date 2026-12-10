@@ -859,6 +859,22 @@ globalThis.window?.addEventListener("message", async function connect(e) {
   const liveStageSlideStats = Object.create(null);
   const sheetLiveStage = createSheetLiveStage();
   const wordLiveStage = createWordLiveStage();
+  async function runLiveWrite(write) {
+    const controller = new AbortController();
+    liveStageDrawAbort = controller;
+    const promise = write(controller.signal);
+    liveStageDrawPromise = promise;
+    try { return await promise; }
+    catch (error) {
+      if (controller.signal.aborted) throw controller.signal.reason;
+      throw Object.assign(new Error(error?.message ?? String(error), { cause: error }),
+        { code: "LIVE_STAGE_SLIDE_ERROR" });
+    }
+    finally {
+      if (liveStageDrawAbort === controller) liveStageDrawAbort = undefined;
+      if (liveStageDrawPromise === promise) liveStageDrawPromise = null;
+    }
+  }
   let liveStageScrollFrame;
   function scrollLiveDocument() {
     if (liveStageScrollFrame !== undefined) return;
@@ -958,7 +974,7 @@ globalThis.window?.addEventListener("message", async function connect(e) {
       if (typeof data.generation === "number" && data.generation < liveStageGeneration) {
         return { ok: true, canceled: true };
       }
-      return sheetLiveStage.applyRegion(activeEditor.api.sheet, data.region, data.camera);
+      return runLiveWrite(signal => sheetLiveStage.applyRegion(activeEditor.api.sheet, data.region, data.camera, signal));
     }
     if (data.method === "stage.applyDocBlock") {
       if (!liveStage || mode !== "edit" || activeEditor.suite !== "document") {
@@ -969,9 +985,17 @@ globalThis.window?.addEventListener("message", async function connect(e) {
       if (typeof data.generation === "number" && data.generation < liveStageGeneration) {
         return { ok: true, canceled: true };
       }
-      return wordLiveStage.applyBlock(activeEditor.api.writer, data.op, {
+      return runLiveWrite(signal => wordLiveStage.applyBlock(activeEditor.api.writer, data.op, {
         follow: data.camera?.follow ?? true, scroll: scrollLiveDocument,
-      });
+      }, signal));
+    }
+    if (data.method === "stage.snapshot") {
+      if (!liveStage || mode !== "edit") throw new Error("No live stage session");
+      const suite = activeEditor.suite;
+      const content = suite === "sheet" ? sheetLiveStage.getStats().sheets :
+        suite === "document" ? wordLiveStage.getStats().blocks + Number(wordLiveStage.getStats().metaApplied)
+          : Object.keys(liveStageSlideStats).length;
+      return { suite, content };
     }
     if (data.method === "stage.camera") {
       if (!liveStage || mode !== "edit") throw new Error("No live stage session");

@@ -709,6 +709,8 @@ export const en: Record<string, string> = {
   "shell.canvas.live.retry": "Retry",
   "shell.liveStage.draftBadge": "Draft",
   "shell.liveStage.resumeFollow": "Return to live position",
+  "shell.liveStage.canceled": "Generation stopped",
+  "shell.liveStage.omitted": "{count} items will appear in the final file",
   "shell.canvas.live.close": "Close",
   "shell.canvas.gen.research": "Researching sources",
   "shell.canvas.gen.outline": "Drafting the outline",

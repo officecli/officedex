@@ -847,13 +847,20 @@ async function start() {
         command?.method === "stage.clearSlide" ||
         command?.method === "stage.applySheetRegion" ||
         command?.method === "stage.applyDocBlock" ||
-        command?.method === "stage.camera"
+        command?.method === "stage.camera" ||
+        command?.method === "stage.snapshot"
       ) {
         return { ok: false, error: { code: liveStageErrorCodes.sessionClosed, message: "Live stage session is closed" } };
       }
       throw new Error("Invalid document command");
     }
     if (doc.liveStage) {
+      if (command?.method === "stage.snapshot") {
+        try {
+          const result = await editorCommand(ports.get(id), { method: "stage.snapshot" }, 2_000);
+          return { ok: true, result };
+        } catch (error) { return serializeLiveStageError(error); }
+      }
       if (command?.method === "stage.camera") {
         const suite = doc.opened.suite;
         const sheet = command.sheet;

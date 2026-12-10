@@ -1175,7 +1175,7 @@ describe("EditorCanvasHost live stage slide warnings", () => {
       const coverAnchored = document.querySelector('[data-live-stage-static-cover="true"]');
       expect(coverAnchored?.getAttribute("data-live-stage-cover-slide")).toBe("2");
       expect(decodeURIComponent(coverAnchored?.querySelector("img.shell-streamed-slide")?.getAttribute("src") ?? "")).toContain("Selected Fail Slide 3");
-    });
+    }, { timeout: 2_000 });
   });
 
   it("lifts static cover immediately on first-chunk stageProgress while paused mid-draw, restores cover on chunk-2 failure, and increments drawnSlides only on full completion", async () => {
@@ -1490,14 +1490,14 @@ describe("EditorCanvasHost live stage slide warnings", () => {
           }
           slide1Calls += 1;
           drawIds[slide1Calls] = cmd.drawId ?? "";
-          if (slide1Calls === 1) {
+          if (slide1Calls <= 2) {
             return Promise.resolve({
               ok: false,
               error: { code: "LIVE_STAGE_SLIDE_ERROR", message: "rev 1 failed", selectedSlide: 1, selectedSlideBlank: true, slideCleared: true },
             });
           }
-          if (slide1Calls === 2) return rev2Gate.promise;
-          if (slide1Calls === 3) return rev3Gate.promise;
+          if (slide1Calls === 3) return rev2Gate.promise;
+          if (slide1Calls <= 5) return rev3Gate.promise;
           return rev4Gate.promise;
         }
         if (cmd.method === "stage.clearSlide") {
@@ -1565,7 +1565,10 @@ describe("EditorCanvasHost live stage slide warnings", () => {
         />
       </LocaleProvider>,
     );
-    await waitFor(() => expect(document.querySelector('[data-live-stage-static-cover="true"]')).not.toBeNull());
+    await waitFor(() => {
+      expect(slide1Calls).toBe(2);
+      expect(document.querySelector('[data-live-stage-static-cover="true"]')).not.toBeNull();
+    });
 
     // 2. Page 1 rev 2 starts drawing; BEFORE rev 2 settles, supersede with rev 3 AND evict Page 2!
     rerender(
@@ -1581,7 +1584,7 @@ describe("EditorCanvasHost live stage slide warnings", () => {
         />
       </LocaleProvider>,
     );
-    await waitFor(() => expect(slide1Calls).toBe(2));
+    await waitFor(() => expect(slide1Calls).toBe(3));
 
     rerender(
       <LocaleProvider initialLocale="en">
@@ -1605,7 +1608,7 @@ describe("EditorCanvasHost live stage slide warnings", () => {
     await act(async () => {
       clearSlide2Gate.resolve({ ok: true, result: { slide: 2, objects: 0, cleared: true, selectedSlide: 1, selectedSlideBlank: false } });
     });
-    await waitFor(() => expect(slide1Calls).toBe(3));
+    await waitFor(() => expect(slide1Calls).toBe(4));
     const coverAfterClear = document.querySelector('[data-live-stage-static-cover="true"]');
     expect(coverAfterClear).not.toBeNull();
     expect(decodeURIComponent(coverAfterClear?.querySelector("img.shell-streamed-slide")?.getAttribute("src") ?? "")).toContain("Page 1 Rev 3");
@@ -1619,6 +1622,7 @@ describe("EditorCanvasHost live stage slide warnings", () => {
       });
     });
     await waitFor(() => {
+      expect(slide1Calls).toBe(5);
       const cover = document.querySelector('[data-live-stage-static-cover="true"]');
       expect(cover).not.toBeNull();
       expect(decodeURIComponent(cover?.querySelector("img.shell-streamed-slide")?.getAttribute("src") ?? "")).toContain("Page 1 Rev 3");
@@ -1640,9 +1644,9 @@ describe("EditorCanvasHost live stage slide warnings", () => {
         />
       </LocaleProvider>,
     );
-    await waitFor(() => expect(slide1Calls).toBe(4));
+    await waitFor(() => expect(slide1Calls).toBe(6));
     await act(async () => {
-      emit({ sessionId: "live-r37-receipt", type: "stageProgress", drawId: drawIds[4], slide: 1 });
+      emit({ sessionId: "live-r37-receipt", type: "stageProgress", drawId: drawIds[6], slide: 1 });
     });
     await waitFor(() => expect(document.querySelector('[data-live-stage-static-cover="true"]')).toBeNull());
     await act(async () => {
@@ -1655,7 +1659,7 @@ describe("EditorCanvasHost live stage slide warnings", () => {
     const r5 = mk(0, 5, "Page 1 Rev 5 Updating");
     const rev5Gate = Promise.withResolvers<unknown>();
     editor.command.mockImplementationOnce((_sid: string, cmd: { method: string; drawId?: string }) => {
-      if (cmd.method === "stage.drawSlide") drawIds[5] = cmd.drawId ?? "";
+      if (cmd.method === "stage.drawSlide") drawIds[7] = cmd.drawId ?? "";
       return rev5Gate.promise;
     });
     rerender(
@@ -1680,9 +1684,9 @@ describe("EditorCanvasHost live stage slide warnings", () => {
     expect(document.querySelector('[data-live-stage-task="t-r37"]')?.getAttribute("data-drawn-slides")).toBe("0");
 
     // Once rev 5 commits chunk 1 -> cover lifts again, and completion sets drawnSlides = "1"!
-    await waitFor(() => expect(drawIds[5]).toBeTruthy());
+    await waitFor(() => expect(drawIds[7]).toBeTruthy());
     await act(async () => {
-      emit({ sessionId: "live-r37-receipt", type: "stageProgress", drawId: drawIds[5], slide: 1 });
+      emit({ sessionId: "live-r37-receipt", type: "stageProgress", drawId: drawIds[7], slide: 1 });
     });
     await waitFor(() => expect(document.querySelector('[data-live-stage-static-cover="true"]')).toBeNull());
     await act(async () => {

@@ -78,12 +78,15 @@ function sanitizeSheetName(name, fallback) {
   return cleaned || fallback;
 }
 
-async function ensureGridCapacity(sheet, requiredRows, requiredCols) {
+async function ensureGridCapacity(sheet, requiredRows, requiredCols, signal) {
+  signal?.throwIfAborted();
   if (requiredRows > sheet.rowCount && sheet.rowCount > 0) {
     await sheet.addRows(sheet.rowCount - 1, requiredRows - sheet.rowCount, "down");
+    signal?.throwIfAborted();
   }
   if (requiredCols > sheet.columnCount && sheet.columnCount > 0) {
     await sheet.addColumns(sheet.columnCount - 1, requiredCols - sheet.columnCount, "right");
+    signal?.throwIfAborted();
   }
 }
 
@@ -177,7 +180,8 @@ export function createSheetLiveStage() {
     activeSheetName = sheet.name;
   }
 
-  async function applyRegion(sheetApi, region, camera) {
+  async function applyRegion(sheetApi, region, camera, signal) {
+    signal?.throwIfAborted();
     const workbook = sheetApi?.workbook;
     if (!workbook) throw new Error("Kit Sheet workbook API is unavailable");
     const follow = camera === undefined || camera.follow === true;
@@ -199,6 +203,7 @@ export function createSheetLiveStage() {
       }
       for (let i = 0; i < region.sheetNames.length; i++) {
         const ws = await ensureWorksheet(workbook, i, region.sheetNames[i]);
+        signal?.throwIfAborted();
         if (ws && !sheetStateByIndex.has(i)) {
           sheetStateByIndex.set(i, {
             name: ws.name,
@@ -218,6 +223,7 @@ export function createSheetLiveStage() {
     }
 
     const sheet = await ensureWorksheet(workbook, region.index, region.sheet);
+    signal?.throwIfAborted();
     if (!sheet) throw new Error(`Could not resolve worksheet ${region.sheet}`);
     if (follow) activateSheet(workbook, sheet);
 
@@ -245,7 +251,7 @@ export function createSheetLiveStage() {
       const hasTitle = Boolean(region.title);
       const hasSummary = Array.isArray(region.summary) && region.summary.length > 0;
       const estimatedRows = (hasTitle ? 2 : 0) + (hasSummary ? 2 : 0) + 1;
-      await ensureGridCapacity(sheet, Math.max(estimatedRows + 4, 20), Math.max(colCount + 2, 10));
+      await ensureGridCapacity(sheet, Math.max(estimatedRows + 4, 20), Math.max(colCount + 2, 10), signal);
 
       if (hasTitle) {
         const titleRow = Array.from({ length: colCount }, (_, c) => ({
@@ -257,6 +263,7 @@ export function createSheetLiveStage() {
           vertical: "middle",
         }));
         await sheet.getRange({ type: "cells", row: cursorRow, column: 0, rowCount: 1, columnCount: colCount }).setData([titleRow]);
+        signal?.throwIfAborted();
         cursorRow += 1;
         if (region.subtitle) {
           const subRow = Array.from({ length: colCount }, (_, c) => ({
@@ -267,6 +274,7 @@ export function createSheetLiveStage() {
             background: theme.zebraBgHex,
           }));
           await sheet.getRange({ type: "cells", row: cursorRow, column: 0, rowCount: 1, columnCount: colCount }).setData([subRow]);
+          signal?.throwIfAborted();
           cursorRow += 1;
         }
       }
@@ -288,6 +296,7 @@ export function createSheetLiveStage() {
           bold: true,
         }));
         await sheet.getRange({ type: "cells", row: cursorRow, column: 0, rowCount: 2, columnCount: kpiCols }).setData([labelRow, valueRow]);
+        signal?.throwIfAborted();
         cursorRow += 2;
       }
 
@@ -308,6 +317,7 @@ export function createSheetLiveStage() {
         };
       });
       await sheet.getRange({ type: "cells", row: cursorRow, column: 0, rowCount: 1, columnCount: colCount }).setData([headerRowData]);
+      signal?.throwIfAborted();
 
       // Apply sensible column widths based on metadata or header length.
       const widths = Array.from({ length: colCount }, (_, c) => {
@@ -323,6 +333,7 @@ export function createSheetLiveStage() {
       } catch {
         // Non-fatal if Kit skips column width update.
       }
+      signal?.throwIfAborted();
 
       const freeze = region.freezeRow ?? (cursorRow + 1);
       if (freeze > 0 && freeze < sheet.rowCount) {
@@ -332,6 +343,7 @@ export function createSheetLiveStage() {
           // Non-fatal if freeze is unsupported in current frame.
         }
       }
+      signal?.throwIfAborted();
 
       try {
         if (follow) sheet.setActiveCell?.({ row: cursorRow, column: 0 });
@@ -353,7 +365,7 @@ export function createSheetLiveStage() {
       // Semantic `start` is 1-based relative to the header row (`start = 1` is first data row).
       const semanticOffset = Math.max(0, region.start - 1);
       const targetRow = state.dataStartRow + semanticOffset;
-      await ensureGridCapacity(sheet, targetRow + region.rows.length + 4, Math.max(colCount + 2, 10));
+      await ensureGridCapacity(sheet, targetRow + region.rows.length + 4, Math.max(colCount + 2, 10), signal);
 
       const matrix = region.rows.map((cells, rIdx) => {
         const absoluteRow = targetRow + rIdx;
@@ -386,6 +398,7 @@ export function createSheetLiveStage() {
         rowCount: matrix.length,
         columnCount: colCount,
       }).setData(matrix);
+      signal?.throwIfAborted();
 
       state.maxRow = Math.max(state.maxRow, targetRow + matrix.length - 1);
       totalRowsWritten += matrix.length;
@@ -403,7 +416,7 @@ export function createSheetLiveStage() {
     if (region.kind === "result") {
       const targetRow = Math.max(state.maxRow + 2, state.dataStartRow + 1);
       const colCount = Math.max(2, state.colCount);
-      await ensureGridCapacity(sheet, targetRow + region.rows.length + 4, colCount + 2);
+      await ensureGridCapacity(sheet, targetRow + region.rows.length + 4, colCount + 2, signal);
       const matrix = region.rows.map(([label, val]) => {
         const coerced = coerceCellValue(val ?? "");
         return [
@@ -418,6 +431,7 @@ export function createSheetLiveStage() {
         rowCount: matrix.length,
         columnCount: 2,
       }).setData(matrix);
+      signal?.throwIfAborted();
       state.maxRow = Math.max(state.maxRow, targetRow + matrix.length - 1);
       try {
         if (follow) sheet.setActiveCell?.({ row: targetRow, column: 0 });

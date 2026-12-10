@@ -442,6 +442,7 @@ it("streams slide.svg frames into a native Kit live stage, handles structured IP
     .mockReturnValueOnce(draw1.promise) // slide 1 rev 1
     // Structured IPC envelope: LIVE_STAGE_SLIDE_ERROR keeps session alive even if message says "closed"!
     .mockResolvedValueOnce({ ok: false, error: { code: "LIVE_STAGE_SLIDE_ERROR", message: "SVG tag was not closed" } })
+    .mockResolvedValueOnce({ ok: false, error: { code: "LIVE_STAGE_SLIDE_ERROR", message: "SVG tag was not closed" } })
     .mockResolvedValueOnce({ ok: true, result: { slide: 3, objects: 4, partial: true, missingAssets: ["Missing hero.png"] } })
     .mockResolvedValueOnce({ ok: true, result: { slide: 2, objects: 2 } }) // slide 2 rev 2 succeeds and clears warning!
     .mockReturnValueOnce(staleDraw.promise) // slide 3 rev 2 will be superseded while in flight!
@@ -509,6 +510,7 @@ it("streams slide.svg frames into a native Kit live stage, handles structured IP
     expect(editor.openLiveStage).toHaveBeenCalledOnce();
     draw1.resolve({ ok: true, result: { slide: 1, objects: 3 } });
     await waitFor(() => expect(slideFailure).toHaveBeenCalledWith(1, "SVG tag was not closed", 2));
+    expect(editor.command.mock.calls.filter(([, cmd]) => cmd.method === "stage.drawSlide" && cmd.slide === 2)).toHaveLength(2);
     await waitFor(() => expect(slideWarning).toHaveBeenCalledWith(2, ["Missing hero.png"], 3));
     // Failed slide 2 MUST NOT be counted in data-drawn-slides (only slides 1 & 3 succeeded -> "2").
     await waitFor(() => expect(container.querySelector('[data-live-stage-task="task-a"]')?.getAttribute("data-drawn-slides")).toBe("2"));
@@ -535,7 +537,7 @@ it("streams slide.svg frames into a native Kit live stage, handles structured IP
     // Slide 3 rev 6 replaced rev 3 and is still in flight, so current-revision drawn count is "2" until Slide 3 finishes.
     await waitFor(() => expect(container.querySelector('[data-live-stage-task="task-a"]')?.getAttribute("data-drawn-slides")).toBe("2"));
     // Slide 3 rev 6 is now in flight (staleDraw); replace it with rev 7 BEFORE staleDraw settles!
-    await waitFor(() => expect(editor.command).toHaveBeenCalledTimes(5));
+    await waitFor(() => expect(editor.command).toHaveBeenCalledTimes(6));
     canvas.showLiveStage!({
       taskId: "task-a",
       epoch: 1,

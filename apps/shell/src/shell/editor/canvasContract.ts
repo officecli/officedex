@@ -281,6 +281,8 @@ export interface CanvasLiveSlideFailureMeta {
 
 export interface CanvasLivePresentationStage {
   prewarm?: boolean;
+  recovering?: boolean;
+  onFrameOmitted?: (loss: LiveStageFrameLoss) => void;
   camera?: LiveStageCamera;
   taskId: string;
   epoch?: number;
@@ -289,7 +291,7 @@ export interface CanvasLivePresentationStage {
   statusText: string;
   onFirstFrame?: () => void;
   warningText?: string;
-  onSessionFallback?: (info?: { recoverable?: boolean }) => void;
+  onSessionFallback?: (info?: { recoverable?: boolean; retrySession?: boolean }) => void;
   onSessionRecovered?: () => void;
   onDisplayChange?: (state: CanvasLiveDisplayState) => void;
   /** Called once the in-flight draw associated with `ackId` settles (completed, failed, or cancelled). */
@@ -303,6 +305,8 @@ export interface CanvasLivePresentationStage {
 
 export interface CanvasLiveWorkbookStage {
   prewarm?: boolean;
+  recovering?: boolean;
+  onFrameOmitted?: (loss: LiveStageFrameLoss) => void;
   camera?: LiveStageCamera;
   taskId: string;
   attemptId?: string;
@@ -323,6 +327,8 @@ export interface CanvasLiveWorkbookStage {
 
 export interface CanvasLiveDocumentStage {
   prewarm?: boolean;
+  recovering?: boolean;
+  onFrameOmitted?: (loss: LiveStageFrameLoss) => void;
   camera?: LiveStageCamera;
   taskId: string;
   attemptId?: string;
@@ -341,6 +347,8 @@ export interface CanvasLiveDocumentStage {
   onClose?: () => void;
   onSessionFallback?: (info?: { recoverable?: boolean }) => void;
 }
+
+export type LiveStageFrameLoss = { seq: number | string; key: string; code: string };
 
 export interface CanvasAdapter {
   executeClientTool?(

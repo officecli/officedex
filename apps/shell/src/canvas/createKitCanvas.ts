@@ -88,6 +88,7 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
     attemptId?: string;
     stageKey: string;
     prewarmPending?: boolean;
+    recovering?: boolean;
     camera?: CanvasLivePresentationStage["camera"];
     resumeCamera?: boolean;
     stage: HTMLElement;
@@ -120,7 +121,8 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
     cancelOpenPromise?: Promise<void>;
     activeSessionId?: string;
     wake?: () => void;
-    onSessionFallback?: (info?: { recoverable?: boolean }) => void;
+    onSessionFallback?: CanvasLivePresentationStage["onSessionFallback"];
+    onFrameOmitted?: CanvasLivePresentationStage["onFrameOmitted"];
     onFirstFrame?: () => void;
     firstFrameWritten?: boolean;
     onSessionRecovered?: () => void;
@@ -218,6 +220,15 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
           readySettled = true;
           reject(signal.reason);
         };
+        const onSessionLost = (detail: string) => {
+          const err = new Error(`${liveStageErrorCodes.sessionClosed}: ${detail}`);
+          if (!readySettled) {
+            readySettled = true;
+            clearTimeout(timeout);
+            signal.removeEventListener("abort", onAbort);
+            reject(err);
+          } else failSession(err);
+        };
         const unsubscribeLifecycle = editor!.onEvent(event => {
           if (event.sessionId !== session.sessionId) return;
           if (event.type === "state" && !readySettled) {
@@ -227,26 +238,20 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
             resolve();
             return;
           }
-          if (event.type === "failure") {
-            const err = new Error(`${liveStageErrorCodes.sessionClosed}: ${event.detail}`);
-            if (!readySettled) {
-              readySettled = true;
-              clearTimeout(timeout);
-              signal.removeEventListener("abort", onAbort);
-              reject(err);
-            } else {
-              // Full-lifecycle disconnect/failure monitoring even while idle between slides.
-              failSession(err);
-            }
-          }
+          if (event.type === "failure") onSessionLost(event.detail);
         });
+        const frame = scratchFrames.add(session, title, canvasLocaleTag(readCanvasLocale()) ?? "en", container);
+        const observer = new MutationObserver(() => {
+          if (!signal.aborted && !container.contains(frame)) onSessionLost("Editor frame disconnected");
+        });
+        observer.observe(container, { childList: true });
         releaseLifecycle = () => {
           clearTimeout(timeout);
           signal.removeEventListener("abort", onAbort);
           unsubscribeLifecycle();
+          observer.disconnect();
         };
         signal.addEventListener("abort", onAbort, { once: true });
-        scratchFrames.add(session, title, canvasLocaleTag(readCanvasLocale()) ?? "en", container);
       });
       signal.throwIfAborted();
       return await run(session, sessionFailure);
@@ -379,6 +384,39 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
     return typeof (value as { ok?: unknown }).ok === "boolean";
   }
 
+  async function assertScratchSnapshot(sessionId: string, suite: KitViewSession["suite"]) {
+    const raw = await editor!.command(sessionId, { id: crypto.randomUUID(), method: "stage.snapshot" });
+    if (!isLiveStageEnvelope<{ suite?: unknown; content?: unknown }>(raw) || !raw.ok ||
+        raw.result?.suite !== suite || raw.result.content !== 0) {
+      throw new Error(`${liveStageErrorCodes.sessionClosed}: Recovery session is not an empty scratch document`);
+    }
+  }
+
+  async function applyOfficeFrame(
+    state: OfficeLiveStageState,
+    sessionId: string,
+    seq: number,
+    key: string,
+    command: Parameters<KitViewPort["command"]>[1],
+  ) {
+    for (let attempt = 0; attempt <= 1; attempt += 1) {
+      if (state.stop.signal.aborted || state.writeStop.signal.aborted) return;
+      const result = await editor!.command(sessionId, { ...command, id: crypto.randomUUID() });
+      if (!isLiveStageEnvelope(result) || result.ok) return result;
+      const code = result.error.code;
+      if (code === liveStageErrorCodes.sessionClosed || code === liveStageErrorCodes.timeout ||
+          code === liveStageErrorCodes.cancelled) return result;
+      if (attempt === 0) await new Promise<void>(resolve => setTimeout(resolve, 300));
+      else {
+        if (state.recovering) {
+          throw new Error(`${liveStageErrorCodes.sessionClosed}: Recovery could not replay a frame`);
+        }
+        state.onFrameOmitted?.({ seq, key, code });
+        return result;
+      }
+    }
+  }
+
   function updateWarningBanner(banner: HTMLElement, warningText?: string) {
     if (warningText) {
       banner.textContent = warningText;
@@ -488,6 +526,7 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
       liveStage.note.textContent = next.statusText;
       updateWarningBanner(liveStage.warning, next.warningText);
       liveStage.onSessionFallback = next.onSessionFallback;
+      liveStage.onFrameOmitted = next.onFrameOmitted;
       liveStage.onFirstFrame = next.onFirstFrame;
       if (liveStage.camera?.mode === "paused" && next.camera?.mode === "following") liveStage.resumeCamera = true;
       liveStage.camera = next.camera;
@@ -522,7 +561,7 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
     const doc = element.ownerDocument;
     const stage = doc.createElement("div");
     stage.className = "shell-live-deck";
-    installPrewarm(stage, next.prewarm);
+    installPrewarm(stage, next.prewarm || next.recovering);
     stage.dataset.stageKind = "slides";
     stage.dataset.testid = "shell-live-deck";
     stage.dataset.liveStageTask = next.taskId;
@@ -554,6 +593,7 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
       attemptId: next.attemptId,
       stageKey,
       prewarmPending: next.prewarm,
+      recovering: next.recovering,
       camera: next.camera,
       stage,
       note,
@@ -570,6 +610,7 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
       pendingClears: new Set(),
       clearRetries: new Map(),
       onSessionFallback: next.onSessionFallback,
+      onFrameOmitted: next.onFrameOmitted,
       onFirstFrame: next.onFirstFrame,
       onSessionRecovered: next.onSessionRecovered,
       onDisplayChange: next.onDisplayChange,
@@ -591,7 +632,9 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
         prewarmFailedTask = state.taskId;
         return;
       }
-      if (state.onSessionFallback) state.onSessionFallback(info);
+      const retrySession = [liveStageErrorCodes.timeout, liveStageErrorCodes.sessionClosed]
+        .some(code => String(error).includes(code));
+      if (state.onSessionFallback) state.onSessionFallback({ ...info, ...(retrySession && !info?.recoverable && { retrySession }) });
       else options.onError(String(error));
     };
 
@@ -645,7 +688,9 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
           trace.mark(next.taskId, "prewarm.ready");
           state.openRequestId = undefined;
           state.activeSessionId = session.sessionId;
+          if (state.recovering) await assertScratchSnapshot(session.sessionId, "presentation");
           const drawLoop = async () => {
+            const retriedDraws = new Map<number, string>();
             const isKitSlideCurrent = (targetIndex: number) => {
               const snapshotEntry = state.snapshot.get(targetIndex);
               return Boolean(
@@ -881,6 +926,13 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
                 }
               }
               if (!indices.length) {
+                if (state.recovering && state.snapshot.size > 0 &&
+                    [...state.snapshot.keys()].every(isKitSlideCurrent) && !state.firstFrameWritten) {
+                  state.recovering = false;
+                  state.firstFrameWritten = true;
+                  revealPrewarm(state.stage);
+                  state.onFirstFrame?.();
+                }
                 await new Promise<void>(resolve => {
                   state.wake = resolve;
                   if (signal.aborted || state.pendingClears.size > 0 || state.desired.size > 0) resolve();
@@ -1120,6 +1172,23 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
                   continue;
                 }
 
+                const invalidReceipt = !drawResult || !isValidCompletedDrawReceipt(drawResult);
+                // Cover/asset safety failures retain their existing static fallback behavior.
+                const retryableDraw = (slideFailureMessage !== undefined || invalidReceipt) &&
+                  !slideFailureMeta?.coverAckTimeout && !slideFailureMeta?.staticPreviewFallback;
+                if (retryableDraw && retriedDraws.get(slideIndex) !== receiptKey) {
+                  retriedDraws.set(slideIndex, receiptKey);
+                  await new Promise<void>(resolve => setTimeout(resolve, 300));
+                  break;
+                }
+                if (slideFailureMessage !== undefined || invalidReceipt) {
+                  if (state.recovering) {
+                    throw new Error(`${liveStageErrorCodes.sessionClosed}: Recovery could not replay a slide`);
+                  }
+                  if (retryableDraw) {
+                    state.onFrameOmitted?.({ seq: item.frameId ?? receiptKey, key: `slide:${slideIndex}`, code: liveStageErrorCodes.slideError });
+                  }
+                }
                 state.attempted.set(slideIndex, fingerprint);
                 if (state.desired.get(slideIndex)?.receiptKey === receiptKey) {
                   state.desired.delete(slideIndex);
@@ -1144,7 +1213,7 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
                 state.drawn.set(slideIndex, fingerprint);
                 stage.dataset.drawnSlides = String(state.drawn.size);
                 trace.mark(next.taskId, "first_native_frame");
-                if (!state.firstFrameWritten) {
+                if (!state.firstFrameWritten && !state.recovering) {
                   state.firstFrameWritten = true;
                   revealPrewarm(state.stage);
                   state.onFirstFrame?.();
@@ -1388,6 +1457,8 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
     suite: "sheet" | "document";
     stageKey: string;
     prewarmPending?: boolean;
+    recovering?: boolean;
+    onFrameOmitted?: CanvasLiveWorkbookStage["onFrameOmitted"];
     camera?: CanvasLiveWorkbookStage["camera"];
     stage: HTMLDivElement;
     note: HTMLDivElement;
@@ -1628,6 +1699,8 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
     bannerOpts: {
       taskId: string;
       prewarm?: boolean;
+      recovering?: boolean;
+      onFrameOmitted?: CanvasLiveWorkbookStage["onFrameOmitted"];
       camera?: CanvasLiveWorkbookStage["camera"];
       statusText: string;
       openingFinalText?: string;
@@ -1653,7 +1726,7 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
     const doc = element.ownerDocument;
     const stage = doc.createElement("div");
     stage.className = "shell-live-deck";
-    installPrewarm(stage, bannerOpts.prewarm);
+    installPrewarm(stage, bannerOpts.prewarm || bannerOpts.recovering);
     stage.dataset.stageKind = kind;
     stage.dataset.testid = kind === "sheet" ? "shell-live-sheet" : "shell-live-doc";
     stage.dataset.liveStageTask = stageKey;
@@ -1687,6 +1760,8 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
       suite,
       stageKey,
       prewarmPending: bannerOpts.prewarm,
+      recovering: bannerOpts.recovering,
+      onFrameOmitted: bannerOpts.onFrameOmitted,
       camera: bannerOpts.camera,
       stage,
       note,
@@ -1741,7 +1816,11 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
             trace.mark(state.taskId, "prewarm.ready");
             state.openRequestId = undefined;
             state.activeSessionId = session.sessionId;
+            if (state.recovering) await assertScratchSnapshot(session.sessionId, suite);
+            let appliedFrame = false;
             const recordFirstFrame = () => {
+              appliedFrame = true;
+              if (state.recovering) return;
               if (state.firstFrameWritten) return;
               state.firstFrameWritten = true;
               revealPrewarm(state.stage);
@@ -1764,12 +1843,14 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
                 if (kind === "sheet") {
                   const next = nextSheetItem(state);
                   if (!next) {
+                    if (state.recovering && appliedFrame) { state.recovering = false; recordFirstFrame(); }
                     await new Promise<void>(resolve => {
                       state.wake = () => { state.wake = undefined; resolve(); };
                     });
                     continue;
                   }
-                  const envelope = await editor.command(session.sessionId, {
+                  const envelope = await applyOfficeFrame(state, session.sessionId, next.item.sequence,
+                    "index" in next.item.region ? `sheet:${next.item.region.index}` : next.item.region.kind, {
                     id: crypto.randomUUID(),
                     method: "stage.applySheetRegion",
                     region: next.item.region,
@@ -1793,12 +1874,14 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
                 } else {
                   const next = state.docQueue.shift();
                   if (!next) {
+                    if (state.recovering && appliedFrame) { state.recovering = false; recordFirstFrame(); }
                     await new Promise<void>(resolve => {
                       state.wake = () => { state.wake = undefined; resolve(); };
                     });
                     continue;
                   }
-                  const envelope = await editor.command(session.sessionId, {
+                  const envelope = await applyOfficeFrame(state, session.sessionId, next.sequence,
+                    next.op.kind === "block" ? next.op.blockId : next.op.kind, {
                     id: crypto.randomUUID(),
                     method: "stage.applyDocBlock",
                     op: next.op,
@@ -1861,6 +1944,8 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
       officeLiveStage.stageKey = stageKey;
       officeLiveStage.stage.dataset.liveStageTask = stageKey;
       officeLiveStage.onFirstFrame = next.onFirstFrame;
+      officeLiveStage.onFrameOmitted = next.onFrameOmitted;
+      officeLiveStage.onSessionFallback = next.onSessionFallback;
       if (officeLiveStage.camera !== next.camera) {
         officeLiveStage.camera = next.camera;
         officeLiveStage.wake?.();
@@ -1886,6 +1971,8 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
       officeLiveStage.stageKey = stageKey;
       officeLiveStage.stage.dataset.liveStageTask = stageKey;
       officeLiveStage.onFirstFrame = next.onFirstFrame;
+      officeLiveStage.onFrameOmitted = next.onFrameOmitted;
+      officeLiveStage.onSessionFallback = next.onSessionFallback;
       if (officeLiveStage.camera !== next.camera) {
         officeLiveStage.camera = next.camera;
         officeLiveStage.wake?.();

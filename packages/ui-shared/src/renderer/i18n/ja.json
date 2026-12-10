@@ -680,6 +680,8 @@
   "shell.canvas.live.retry": "リトリート",
   "shell.liveStage.draftBadge": "下書き",
   "shell.liveStage.resumeFollow": "ライブ位置に戻る",
+  "shell.liveStage.canceled": "生成を停止しました",
+  "shell.liveStage.omitted": "{count} 件の内容は完成ファイルに表示されます",
   "shell.canvas.live.close": "閉じる",
   "shell.canvas.gen.research": "リサーチ・ソース",
   "shell.canvas.gen.outline": "概要の書き方",
