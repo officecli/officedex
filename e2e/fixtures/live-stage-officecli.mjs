@@ -1,10 +1,12 @@
 #!/usr/bin/env node
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { setTimeout as sleep } from "node:timers/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { deflateSync } from "node:zlib";
 import XLSX from "xlsx";
+import { playLiveStageScenario } from "./live-stage-scenario.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const blankPptx = path.resolve(here, "../../apps/host/assets/blank.pptx");
@@ -67,6 +69,7 @@ function event(requestId, type, payload) {
 
 let buffer = Buffer.alloc(0);
 let cancelRequested = false;
+const scenarioStop = new AbortController();
 
 process.stdin.on("data", chunk => {
   buffer = Buffer.concat([buffer, chunk]);
@@ -98,6 +101,7 @@ function handle(message) {
   }
   if (method === "task/cancel") {
     cancelRequested = true;
+    scenarioStop.abort();
     process.stdout.write(reply(id, { accepted: true, task_id: taskId }));
     process.stdout.write(event(id, "task.cancelled", {}));
     return;
@@ -115,6 +119,16 @@ function handle(message) {
   const gateFile = gateMatch?.[1] || process.env.OFFICEDEX_LIVE_STAGE_GATE_FILE;
 
   const out = params.args.out;
+  const scenarioFile = /\[live-stage-scenario:([^\]]+)\]/.exec(promptText)?.[1];
+  if (scenarioFile) {
+    process.stdout.write(reply(id, { session_id: sessionId, task_id: taskId, status: "running" }));
+    void runScenario(id, scenarioFile, out, params.args.document_type).catch(error => {
+      if (scenarioStop.signal.aborted) return;
+      process.stderr.write(`Invalid live-stage fixture scenario: ${error.message}\n`);
+      process.stdout.write(event(id, "task.failed", { message: "Invalid live-stage fixture scenario" }));
+    });
+    return;
+  }
   if (params.args.document_type === "xlsx") {
     process.stdout.write(reply(id, { session_id: sessionId, task_id: taskId, status: "running" }));
     process.stdout.write(event(id, "task.progress", {
@@ -278,4 +292,38 @@ function handle(message) {
       finish();
     }
   }, 60);
+}
+
+async function runScenario(id, filename, out, suite) {
+  if (!path.isAbsolute(filename) || !["pptx", "xlsx", "docx"].includes(suite)) throw new Error("Invalid fixture scenario request");
+  const scenario = JSON.parse(readFileSync(filename, "utf8"));
+  const artifactName = `LiveStageFixture.${suite}`;
+  const signal = scenarioStop.signal;
+  await playLiveStageScenario(scenario, {
+    signal,
+    sleep: ms => sleep(ms, undefined, { signal }),
+    emit: (type, payload) => process.stdout.write(event(id, type, payload)),
+    output() {
+      const outputPath = path.join(out, artifactName);
+      if (suite === "xlsx" && scenario.workbookRows) {
+        const book = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet(scenario.workbookRows), scenario.workbookSheet ?? "Sheet1");
+        XLSX.writeFile(book, outputPath);
+      } else {
+        const source = scenario.artifact ?? path.resolve(here, `../../apps/host/assets/blank.${suite}`);
+        if (!path.isAbsolute(source) || path.extname(source) !== `.${suite}`) throw new Error("Artifact must match scenario suite");
+        copyFileSync(source, outputPath);
+      }
+      return { file_path: outputPath, document_type: suite, document_name: artifactName };
+    },
+    async checkpoint(name) {
+      const base = `${filename}.${name}`;
+      writeFileSync(`${base}.ready`, "");
+      const deadline = Date.now() + 60_000;
+      while (!existsSync(`${base}.continue`)) {
+        if (Date.now() >= deadline) throw new Error(`Checkpoint ${name} was not released`);
+        await sleep(25, undefined, { signal });
+      }
+    },
+  });
 }

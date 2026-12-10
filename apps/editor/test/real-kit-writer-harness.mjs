@@ -1,0 +1,169 @@
+import { createServer } from "node:http";
+import { copyFile, mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { _electron as electron } from "@playwright/test";
+import { KitClient } from "../../../packages/kit-host/src/client.mjs";
+
+const paths = () => ({
+  dist: process.env.OFFICEDEX_EDITOR_DIST,
+  binary: process.env.OFFICEDEX_KIT_BINARY,
+  electron: process.env.OFFICEDEX_ELECTRON_BINARY,
+});
+
+export async function missingRealKitArtifacts() {
+  const { dist, binary, electron: executable } = paths();
+  const files = [
+    ["OFFICEDEX_EDITOR_DIST/bundle/offline-editor.js", dist && path.join(dist, "bundle/offline-editor.js")],
+    ["OFFICEDEX_EDITOR_DIST/resources/catalog.json", dist && path.join(dist, "resources/catalog.json")],
+    ["OFFICEDEX_KIT_BINARY", binary],
+    ["OFFICEDEX_ELECTRON_BINARY", executable],
+  ];
+  const missing = [];
+  for (const [name, file] of files) {
+    if (!path.isAbsolute(file ?? "") || !(await stat(file).catch(() => null))?.isFile()) missing.push(name);
+  }
+  return missing;
+}
+
+const mime = {
+  ".mjs": "text/javascript", ".js": "text/javascript", ".css": "text/css", ".wasm": "application/wasm",
+  ".svg": "image/svg+xml", ".json": "application/json", ".woff2": "font/woff2",
+};
+
+export async function withRealKitWriters(run) {
+  const { dist, binary, electron: executable } = paths();
+  const catalog = JSON.parse(await readFile(path.join(dist, "resources/catalog.json"), "utf8"));
+  const files = new Map([
+    ["/sdk.mjs", path.join(dist, "bundle/offline-editor.js")],
+    ["/word-live-stage.mjs", new URL("../word-live-stage.mjs", import.meta.url)],
+    ["/sheet-live-stage.mjs", new URL("../sheet-live-stage.mjs", import.meta.url)],
+  ]);
+  for (const name of Object.keys(catalog.files)) {
+    if (name.split(/[\\/]/).some(part => !part || part === "." || part === "..")) throw new Error("Invalid Kit resource");
+    files.set(`/resources/${name}`, path.join(dist, "resources", name));
+  }
+  const server = createServer(async (request, response) => {
+    const route = request.url.split("?")[0];
+    if (route === "/") {
+      response.writeHead(200, { "content-type": "text/html" });
+      response.end('<!doctype html><meta charset="utf-8"><main style="height:700px"></main>');
+      return;
+    }
+    const file = files.get(route);
+    if (!file) { response.writeHead(404).end(); return; }
+    try {
+      response.writeHead(200, { "content-type": mime[path.extname(route)] ?? "application/octet-stream" });
+      response.end(await readFile(file));
+    } catch (error) { response.destroy(error); }
+  });
+  const work = await mkdtemp(path.join(tmpdir(), "officedex-real-kit-writers-"));
+  let app;
+  let kit;
+  try {
+    await new Promise((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", resolve);
+    });
+    const origin = `http://127.0.0.1:${server.address().port}`;
+    kit = KitClient.launch(binary, path.join(work, "kit"), { timeoutMs: 20_000 });
+    const env = Object.fromEntries(["PATH", "LANG", "TMPDIR", "SystemRoot"].flatMap(key =>
+      process.env[key] ? [[key, process.env[key]]] : []));
+    app = await electron.launch({
+      timeout: 20_000,
+      executablePath: executable,
+      args: [fileURLToPath(new URL("../smoke/window.cjs", import.meta.url))],
+      env: { ...env, OFFICEDEX_DEV_USER_DATA_DIR: path.join(work, "profile") },
+    });
+    const page = await app.firstWindow();
+    await page.exposeFunction("readFonts", () => kit.request("font-catalog"));
+    await page.exposeFunction("readFont", async id => (await kit.request("font-read", { resourceId: id })).bytes.toString("base64"));
+    await page.goto(origin);
+
+    await run(async extension => {
+      if (extension !== "docx" && extension !== "xlsx") throw new Error("Invalid writer suite");
+      const target = path.join(work, `blank.${extension}`);
+      await copyFile(new URL(`../../host/assets/blank.${extension}`, import.meta.url), target);
+      const { suite, content, nextChangeSetRevision, documentId } = await kit.request("open", { path: target });
+      await page.evaluate(async ({ suite, content, nextChangeSetRevision, catalog }) => {
+        const { createOfflineEditor } = await import("/sdk.mjs");
+        const editor = await createOfflineEditor({
+          container: document.querySelector("main"), suite, mode: "edit", content,
+          ...(suite === "sheet" ? { user: { uid: "1", name: "QA" } } : { nextChangeSetRevision }),
+          language: "en-US", direction: "ltr",
+          assets: { baseUrl: location.origin, resolveReadUrl: () => `${location.origin}/missing-test-media` },
+          resources: { baseUrl: `${location.origin}/resources/`, catalog,
+            runtimeScripts: ["shared/react.js", "shared/react-dom.js", "shared/react-aliases.js"] },
+          fontProvider: {
+            async getSystemCatalog() {
+              const { pending, schemaVersion, catalogVersion, fonts } = await window.readFonts();
+              return { status: "available", pending, catalog: { schemaVersion, catalogVersion, fonts } };
+            },
+            async readResource(id) {
+              return Uint8Array.from(atob(await window.readFont(id)), char => char.charCodeAt(0));
+            },
+          },
+        });
+        editor.on("change", () => {});
+        await editor.start();
+        if (suite === "document") {
+          const { createWordLiveStage } = await import("/word-live-stage.mjs");
+          const writer = createWordLiveStage();
+          window.fixtureWriter = {
+            editor,
+            apply: op => writer.applyBlock(editor.api.writer, op),
+            ready: () => editor.api.writer.Word.run(async context => {
+              context.document.getSelection().load("text");
+              await context.sync();
+            }),
+            read: () => editor.api.writer.Word.run(async context => {
+              const body = context.document.body;
+              body.load("text");
+              await context.sync();
+              return body.text;
+            }),
+          };
+        } else {
+          const { createSheetLiveStage } = await import("/sheet-live-stage.mjs");
+          const writer = createSheetLiveStage();
+          window.fixtureWriter = {
+            editor,
+            apply: region => writer.applyRegion(editor.api.sheet, region),
+            ready: () => editor.api.sheet.workbook.getActiveWorksheet(),
+            read: (name, row, column, rowCount, columnCount) => {
+              const sheet = editor.api.sheet.workbook.getWorksheets().find(sheet => sheet.name === name);
+              return Array.from({ length: rowCount }, (_, r) => Array.from({ length: columnCount }, (_, c) =>
+                sheet.getCell(row + r, column + c).getCellText()));
+            },
+          };
+        }
+      }, { suite, content, nextChangeSetRevision, catalog });
+      await page.waitForFunction(async () => {
+        try { await window.fixtureWriter.ready(); return true; }
+        catch (error) {
+          if (error.name !== "PageControllerError") throw error;
+          return false;
+        }
+      }, undefined, { timeout: 10_000, polling: 50 });
+      return {
+        apply: op => page.evaluate(op => window.fixtureWriter.apply(op), op),
+        read: (...args) => page.evaluate(args => window.fixtureWriter.read(...args), args),
+        async close() {
+          await page.evaluate(() => window.fixtureWriter.editor.destroy());
+          await kit.request("close", { documentId });
+          await page.reload();
+        },
+      };
+    });
+  } finally {
+    try { await app?.close(); }
+    finally {
+      try { await kit?.close(); }
+      finally {
+        await new Promise(resolve => server.close(resolve));
+        await rm(work, { recursive: true, force: true });
+      }
+    }
+  }
+}
