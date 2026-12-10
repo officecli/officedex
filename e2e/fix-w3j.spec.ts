@@ -92,7 +92,9 @@ test.describe("zh-CN renders the shell in Chinese", () => {
     await open(page, "C1");
 
     // The band: traffic lights, the sidebar switch, the Logo Home tab (§02).
-    expect(await attr(page, "#dx-global-controls [data-act=toggle-sidebar]", "aria-label")).toBe("隐藏侧栏");
+    const sidebar = page.locator("#dx-global-controls [data-act=toggle-sidebar]");
+    await expect(sidebar).toHaveAccessibleName("切换侧栏");
+    await expect(sidebar).toHaveAttribute("aria-expanded", "true");
     expect(await attr(page, "[data-act=window-close]", "title")).toBe("关闭窗口");
     expect(await attr(page, "[data-act=home]", "aria-label")).toBe("OfficeDex 首页");
     expect(await attr(page, "[data-act=home]", "data-tooltip")).toBe("首页");
@@ -148,7 +150,7 @@ test.describe("zh-CN renders the shell in Chinese", () => {
   test("Local: the page header, search, Recent and My Files", async ({ page }) => {
     await open(page, "C3");
 
-    expect(await text(page, ".dx-local-page > .dx-page-header h1")).toBe("本地文件");
+    await expect(page.getByRole("heading", { level: 1, name: "本地文件", exact: true })).toBeVisible();
     expect(await attr(page, "[data-local-search]", "placeholder")).toBe("搜索文件和文件夹");
     expect(await attr(page, "[data-local-search]", "aria-label")).toBe("搜索文件和文件夹");
     expect(await text(page, ".dx-local-recent h2")).toBe("最近打开");
@@ -159,7 +161,7 @@ test.describe("zh-CN renders the shell in Chinese", () => {
     expect(await text(page, ".dx-local-sort span")).toBe("排序");
     expect(await attr(page, "[data-local-sort]", "aria-label")).toBe("排序本地文件");
     const headers = (await page.locator("#dx-local-results thead th").allTextContents()).map((entry) => entry.trim());
-    expect(headers.filter(Boolean).map((entry) => entry.replace(/\s*↓$/, ""))).toEqual(["名称", "大小", "修改时间"]);
+    expect(headers.filter(Boolean).map((entry) => entry.replace(/\s*↓$/, ""))).toEqual(["名称", "修改时间"]);
 
     // The two view buttons, which carry no text of their own.
     expect(await attr(page, "[data-act=local-layout][data-id=list]", "aria-label")).toBe("列表视图");
@@ -175,12 +177,13 @@ test.describe("zh-CN renders the shell in Chinese", () => {
     // A tab's tooltip says which context it belongs to (§18), in Chinese.
     expect(await attr(page, ".dx-tab-title", "title")).toMatch(/本地文件|对话 · /);
 
-    // The save chip reads one of the two states, both translated.
-    expect(await text(page, "[data-act=save]")).toMatch(/^(已保存|未保存)$/);
-    expect(await attr(page, "[data-act=save]", "aria-label")).toMatch(/^保存 /);
-    expect(await text(page, "[data-act=share]")).toBe("分享");
-    expect(await attr(page, "[data-act=editor-command][data-id=present]", "aria-label")).toBe("放映");
-    expect(await attr(page, "[data-act=editor-command][data-id=fullscreen]", "aria-label")).toBe("全屏");
+    // The icon buttons advertise the same localized action and save state.
+    const save = page.locator("[data-act=save]");
+    await expect(save).toHaveAccessibleName(/^保存 /);
+    await expect(save).toHaveAttribute("title", /^(已保存|未保存，点击保存)$/);
+    await expect(page.locator("[data-act=share]")).toHaveAccessibleName("分享");
+    await expect(page.locator("[data-act=toggle-focus]")).toHaveAccessibleName("最大化文档区域");
+    await expect(page.locator("[data-act=editor-command][data-id=present], [data-act=editor-command][data-id=fullscreen]")).toHaveCount(0);
 
     // The conversation column beside it, and the divider between the two.
     expect(await attr(page, "#dx-splitter [role=separator]", "aria-label")).toBe("调整对话栏宽度");
@@ -223,7 +226,7 @@ test.describe("zh-CN renders the shell in Chinese", () => {
     await open(page, "C10");
 
     await expect(page.getByRole("heading", { name: "设置", level: 1 })).toBeVisible();
-    expect(await text(page, ".dx-page-header p")).toBe("让 OfficeDex 按你的方式工作。");
+    await expect(page.getByText("仅影响工作区，不改变文档外观。", { exact: true })).toBeVisible();
     await expect(page.getByRole("navigation", { name: "设置" })).toBeVisible();
 
     const nav = (await page.locator(".dx-settings-nav button").allTextContents()).map((entry) => entry.trim());
@@ -294,21 +297,24 @@ test.describe("en-US is the English the prototype wrote", () => {
     expect(homeHeaders.filter(Boolean)).toEqual(["Name", "Type", "Last opened", "Status"]);
 
     await open(page, "C3");
-    expect(await text(page, ".dx-local-page > .dx-page-header h1")).toBe("Local");
+    await expect(page.getByRole("heading", { level: 1, name: "Local", exact: true })).toBeVisible();
     expect(await attr(page, "[data-local-search]", "placeholder")).toBe("Search files and folders");
     expect(await text(page, ".dx-local-breadcrumb h2")).toBe("My Files");
     const localHeaders = (await page.locator("#dx-local-results thead th").allTextContents()).map((entry) =>
       entry.trim().replace(/\s*↓$/, ""),
     );
-    expect(localHeaders.filter(Boolean)).toEqual(["Name", "Size", "Modified"]);
+    expect(localHeaders.filter(Boolean)).toEqual(["Name", "Modified"]);
   });
 
   test("the tab strip and the save / share row keep their English", async ({ page }) => {
     await open(page, "C5");
     expect(await attr(page, ".dx-document-tabs", "aria-label")).toBe("Open documents");
     expect(await attr(page, "[data-act=close-file]", "aria-label")).toMatch(/^Close /);
-    expect(await text(page, "[data-act=share]")).toBe("Share");
-    expect(await text(page, "[data-act=save]")).toMatch(/^(Saved|Unsaved)$/);
+    await expect(page.locator("[data-act=share]")).toHaveAccessibleName("Share");
+    const save = page.locator("[data-act=save]");
+    await expect(save).toHaveAccessibleName(/^Save /);
+    await expect(save).toHaveAttribute("title", /^(Saved|Unsaved, click to save)$/);
+    await expect(page.locator("[data-act=toggle-focus]")).toHaveAccessibleName("Maximize document pane");
     expect(await attr(page, "#dx-splitter [role=separator]", "aria-label")).toBe("Resize conversation");
     await expect(page.locator("#dx-workspace-toggle")).toHaveCount(0);
   });
