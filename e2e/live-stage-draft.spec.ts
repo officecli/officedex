@@ -75,3 +75,49 @@ for (const example of cases) {
     } finally { await app.close(); }
   });
 }
+
+for (const reducedMotion of ["no-preference", "reduce"] as const) {
+  test(`live-stage draws a five-slide burst with ${reducedMotion} motion`, async ({ userData }) => {
+    const scenario = await createLiveStageScenario(userData, { steps: [
+      { kind: "checkpoint", payload: { name: "before-burst" } },
+      { kind: "deck.begin", payload: { slides: 5 } },
+      ...Array.from({ length: 5 }, (_, index) => ({ kind: "slide.svg" as const, payload: {
+        slide: index + 1,
+        svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720"><text x="40" y="80">Burst slide ${index + 1}</text></svg>`,
+      } })),
+      { kind: "checkpoint", payload: { name: "after-burst" } },
+      { kind: "output" }, { kind: "completed" },
+    ] });
+    const app = await launchDesktop(userData, {
+      OFFICEDEX_DEV_OFFICECLI_BINARY: fileURLToPath(new URL("./fixtures/live-stage-officecli.mjs", import.meta.url)),
+    });
+    try {
+      const page = await app.firstWindow();
+      await page.waitForURL("https://workspace.officedex.local/");
+      await page.emulateMedia({ reducedMotion });
+      const host = requestDesktopHost(page);
+      await host("PUT", "/v1/models", { type: "openai", protocol: "chat", baseUrl: "https://offline-smoke.invalid/v1",
+        model: "fixture", apiKey: "fixture" });
+      await host("PUT", "/v1/models/selection", { id: "custom" });
+      const session = await submitOffice(page, "pptx", `Create a PowerPoint presentation ${scenario.promptFlag}`, { explicit: true });
+      await scenario.atCheckpoint("before-burst", async () => {
+        await expect.poll(async () => (await readLiveStageTrace(page)).at(-1)?.marks.map(mark => mark.name))
+          .toContain("prewarm.ready");
+      });
+      await scenario.atCheckpoint("after-burst", async sentAt => {
+        const deck = page.getByTestId("shell-live-deck");
+        await expect(deck).toHaveAttribute("data-drawn-slides", "5", { timeout: 12_000 });
+        const root = deck.locator("iframe").contentFrame().locator("html");
+        const stats = Object.values(JSON.parse(await root.getAttribute("data-live-stage-slides") || "{}")) as
+          Array<{ pace: string; writeMs: number; finishedAt: number; nativeShapes: number }>;
+        expect(stats).toHaveLength(5);
+        expect(stats.every(item => item.nativeShapes >= 1)).toBe(true);
+        if (reducedMotion === "reduce") expect(stats.map(item => item.pace)).toEqual(Array(5).fill("instant"));
+        else expect(stats.some(item => item.pace === "compressed")).toBe(true);
+        const writeTime = stats.reduce((sum, item) => sum + item.writeMs, 0);
+        expect(Math.max(...stats.map(item => item.finishedAt)) - sentAt).toBeLessThanOrEqual(5 * 300 + writeTime);
+      });
+      await generatedFile(page, host, session, "pptx");
+    } finally { await app.close(); }
+  });
+}

@@ -684,7 +684,7 @@ export function installPresentationSvgSlideHost({
  */
 export async function drawLivePresentationSlide(
   presentationApi,
-  { slide: number, svg, assets },
+  { slide: number, svg, assets, pace = "full", cover = true },
   {
     host = globalThis[EMBEDDED_SVG_SLIDE_HOST_KEY],
     sleep = abortableSleep,
@@ -725,7 +725,7 @@ export async function drawLivePresentationSlide(
 
     // Let Shell mount and acknowledge the static cover BEFORE Kit clears shapes or switches slides.
     if (signal?.aborted) throw abortError();
-    if (typeof onBeforeSlideMutate === "function") {
+    if (cover && typeof onBeforeSlideMutate === "function") {
       await onBeforeSlideMutate(number);
     }
     if (signal?.aborted) throw abortError();
@@ -741,9 +741,13 @@ export async function drawLivePresentationSlide(
     throw error;
   }
 
-  const boundedChunk = Number.isInteger(chunkSize) && chunkSize > 0 ? Math.min(chunkSize, 12) : FIXED_CHUNK_SIZE;
-  const boundedBeat = Number.isFinite(beatMs) && beatMs >= 0 ? Math.min(beatMs, 250) : FIXED_BEAT_MS;
   const irNodes = Array.isArray(compiled.ir.nodes) ? compiled.ir.nodes : [];
+  const progressive = pace === "full";
+  const boundedChunk = progressive
+    ? (Number.isInteger(chunkSize) && chunkSize > 0 ? Math.min(chunkSize, 12) : FIXED_CHUNK_SIZE)
+    : Math.max(1, irNodes.length);
+  const boundedBeat = !progressive ? 0 :
+    Number.isFinite(beatMs) && beatMs >= 0 ? Math.min(beatMs, 250) : FIXED_BEAT_MS;
   const totalChunks = Math.max(1, Math.ceil(irNodes.length / boundedChunk));
   const chunkPaceScale = totalChunks > 16 ? Math.max(0.35, 16 / totalChunks) : 1;
   const arriveMs = boundedBeat > 0 ? Math.round(boundedBeat * 2.2) : 0;
@@ -772,17 +776,17 @@ export async function drawLivePresentationSlide(
 
       const targetSlide = slides.getItemAt(number - 1);
       targetSlide.load("id");
-      targetSlide.shapes.load("items");
+      if (cover) targetSlide.shapes.load("items");
       await context.sync();
       if (signal?.aborted) throw abortError();
 
       // Clear existing shapes AND reset background when replacing with a background-less slide.
-      const existing = Array.isArray(targetSlide.shapes.items) ? targetSlide.shapes.items : [];
+      const existing = cover && Array.isArray(targetSlide.shapes.items) ? targetSlide.shapes.items : [];
       const hadExistingShapes = existing.length > 0;
       for (const shape of existing) {
         if (typeof shape?.delete === "function") shape.delete();
       }
-      if (!compiled.ir.background) {
+      if (cover && !compiled.ir.background) {
         resetSlideBackground(targetSlide);
       }
       if (typeof presentation.setSelectedSlides === "function") {
@@ -793,7 +797,7 @@ export async function drawLivePresentationSlide(
       onSlideSelected?.(number);
       if (signal?.aborted) throw abortError();
 
-      let attentionSupported = typeof presentation.focusAttention === "function";
+      let attentionSupported = progressive && typeof presentation.focusAttention === "function";
       const focusRegion = async rect => {
         if (!attentionSupported || !rect) return;
         try {

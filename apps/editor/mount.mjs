@@ -1047,6 +1047,7 @@ globalThis.window?.addEventListener("message", async function connect(e) {
       liveStageDrawAbort?.abort();
       const controller = new AbortController();
       liveStageDrawAbort = controller;
+      const writeStartedAt = performance.now();
       const drawRun = drawLivePresentationSlide(activeEditor.api.presentation, data, {
         signal: controller.signal,
         onBeforeSlideMutate: async slideNum => {
@@ -1083,6 +1084,9 @@ globalThis.window?.addEventListener("message", async function connect(e) {
           void reportLiveStageProgress({ drawId, slide: slideNum, phase: "selected" }).catch(() => {});
         },
         onFirstChunkCommitted: slideNum => {
+          if (data.pace === "compressed") {
+            document.getElementById("canvas")?.animate?.([{ opacity: 0.88 }, { opacity: 1 }], 150);
+          }
           void reportLiveStageProgress({ drawId, slide: slideNum, phase: "firstChunk" }).catch(() => {});
         },
       });
@@ -1102,10 +1106,13 @@ globalThis.window?.addEventListener("message", async function connect(e) {
             nativeShapes: drawn.nativeShapes ?? 0,
             nativeImages: drawn.nativeImages ?? 0,
             partial: Boolean(drawn.partial),
+            pace: data.pace ?? "full",
+            writeMs: performance.now() - writeStartedAt,
+            finishedAt: Date.now(),
           };
           document.documentElement.dataset.liveStageSlides = JSON.stringify(liveStageSlideStats);
         }
-        scheduleLiveStageAttentionKeepAlive();
+        if (data.pace === undefined || data.pace === "full") scheduleLiveStageAttentionKeepAlive();
         return drawn;
       } catch (error) {
         if (error && typeof error === "object") {

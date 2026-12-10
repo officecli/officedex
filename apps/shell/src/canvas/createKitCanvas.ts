@@ -1003,7 +1003,11 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
                 // slides stay directly inside the live PowerPoint editor so the user watches each slide
                 // arrive and draw chunk-by-chunk with `focusAttention` instead of flashing a static PNG.
                 const needsStaticCover =
-                  state.kitDrawnSlides.has(slideIndex) || state.lastSelectedSlideBlank === true;
+                  state.kitDrawnSlides.has(slideIndex) || state.dirtySlides.has(slideIndex) ||
+                  state.lastSelectedSlideBlank === true;
+                const pace = isMotionReduced(stage) ? "instant" :
+                  [...state.desired].some(([index, queued]) => index !== slideIndex &&
+                    state.attempted.get(index) !== queued.fingerprint) ? "compressed" : "full";
                 state.inFlightSlide = { slideIndex, receiptKey, drawId, frameId: item.frameId, needsStaticCover };
                 state.dirtySlides.add(slideIndex);
                 try {
@@ -1013,6 +1017,8 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
                     slide: expectedSlide,
                     drawId,
                     svg: item.svg,
+                    pace,
+                    cover: needsStaticCover,
                     ...(item.assets ? { assets: item.assets } : {}),
                   });
                   if (isLiveStageEnvelope(raw)) {

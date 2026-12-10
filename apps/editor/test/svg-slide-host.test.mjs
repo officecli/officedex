@@ -1295,6 +1295,34 @@ test("computeChunkAttentionBounds and drawLivePresentationSlide choreograph whol
   }
 });
 
+test("live-stage full, compressed and instant pacing preserve new-slide and replacement semantics", async () => {
+  for (const pace of ["full", "compressed", "instant"]) {
+    const { api, ops } = makeFakePowerPoint(1, 1);
+    const nodes = Array.from({ length: 5 }, (_, id) => ({ id: `node-${id}`, kind: "shape", left: 30, top: 30, width: 60, height: 60 }));
+    const sleeps = [];
+    let chunkSize;
+    let covers = 0;
+    await drawLivePresentationSlide(api, { slide: 1, svg: "<svg/>", pace, cover: pace === "full" }, {
+      chunkSize: 2,
+      sleep: async ms => { sleeps.push(ms); },
+      onBeforeSlideMutate: async () => { covers += 1; },
+      host: {
+        compile: async () => ({ ir: { version: 1, width: 960, height: 540, nodes }, diagnostics: [] }),
+        apply: async (context, slide, ir, options) => {
+          chunkSize = options.chunkSize;
+          for (const shape of ir.nodes) slide.shapes.addGeometricShape("Rectangle", { name: shape.id });
+          await options.onChunk({ done: ir.nodes.length, total: ir.nodes.length });
+        },
+      },
+    });
+    assert.equal(covers, pace === "full" ? 1 : 0, pace);
+    assert.equal(ops.filter(([op]) => op === "shape.delete").length, covers, pace);
+    assert.equal(chunkSize, pace === "full" ? 2 : nodes.length, pace);
+    if (pace === "full") assert.ok(sleeps.length > 1, pace);
+    else assert.deepEqual(sleeps, [], pace);
+  }
+});
+
 test("installLiveStageAttentionAlignment restores mop-attention-overlay offset when Kit paint resets it to 0px", () => {
   const observerCallbacks = [];
   class FakeMutationObserver {

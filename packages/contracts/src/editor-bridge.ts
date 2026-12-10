@@ -320,12 +320,16 @@ export function isLiveStageErrorCode(value: unknown): value is LiveStageErrorCod
   return typeof value === "string" && (Object.values(liveStageErrorCodes) as string[]).includes(value);
 }
 
+export type LiveStagePace = "full" | "compressed" | "instant";
+
 export type LiveStageDrawCommand = {
   method: "stage.drawSlide";
   slide: number;
   drawId: string;
   svg: string;
   assets?: Record<string, PreviewImageAsset>;
+  pace?: LiveStagePace;
+  cover?: boolean;
   generation?: number;
 };
 
@@ -392,11 +396,16 @@ export function parseLiveStageDrawCommand(raw: unknown): LiveStageDrawCommand | 
   if (generation !== undefined && (typeof generation !== "number" || !Number.isSafeInteger(generation) || generation < 0)) {
     return undefined;
   }
+  const { pace, cover } = record;
+  if (pace !== undefined && pace !== "full" && pace !== "compressed" && pace !== "instant") return undefined;
+  if (cover !== undefined && typeof cover !== "boolean") return undefined;
   return {
     method: "stage.drawSlide",
     slide,
     drawId,
     svg: normalizedSvg,
+    ...(pace !== undefined && { pace }),
+    ...(cover !== undefined && { cover }),
     ...(parsedAssets.assets ? { assets: parsedAssets.assets } : {}),
     ...(generation !== undefined ? { generation } : {}),
   };
