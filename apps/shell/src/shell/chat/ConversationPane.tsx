@@ -4,19 +4,17 @@ import { useT } from "@officedex/ui-shared/i18n";
 import { useAgent } from "../agent/AgentContext";
 import { Composer } from "../composer/Composer";
 import { useReduceMotion } from "../composer/useComposerSettings";
-import { DexFace } from "../dex/DexFace";
 import { holdTextSelection } from "../kit/dragSelection";
 import { Icon } from "../kit/Icon";
 import { ImageTranscript } from "../image/ImageTranscript";
 import { useImageSeries } from "../image/useImageSeries";
 import { logShellEvent } from "../port/shellLog";
-import type { AgentMessage } from "../../shared/uiPort";
 import { useProjectAssets } from "../pages/AssetsPage";
 import { useShell } from "../state/ShellContext";
-import { AgentRun } from "./AgentRun";
+import { AgentTurn } from "./AgentTurn";
+import { buildTaskTurns } from "./buildTurns";
 import { CompactAssets } from "./CompactAssets";
 import { ConversationTimeline, type TimelineJumpOptions } from "./ConversationTimeline";
-import { MarkdownText } from "./MarkdownText";
 import { deriveTimelineTurns, findActiveTurnIndex, type TimelineAnchor } from "./timelineTurns";
 
 /** How close to the bottom still counts as "following" (AGENT-STATE-STANDARD §07). */
@@ -100,19 +98,14 @@ export function ConversationPane() {
   const imageSeries = useImageSeries(imageTask ? task : null);
   const title = currentChat?.name ?? state.pendingChatName ?? task?.title ?? t("dx.chat.untitled");
 
-  // Keep the same card mounted when the current run moves into history.
-  const runsList = useMemo(() => {
-    const map = new Map(task?.history?.map((run) => [run.id, run]));
-    if (task && !imageTask && task.status !== "idle") map.set(task.id, task);
-    return Array.from(map.values());
-  }, [task, imageTask]);
+  const turns = useMemo(() => imageTask ? [] : buildTaskTurns(task, Boolean(agent.hostQueue)), [task, imageTask, agent.hostQueue]);
 
   const timelineTurns = useMemo(
     () =>
       state.panel === "chat"
-        ? deriveTimelineTurns({ task, runs: runsList, imageSeries: imageTask ? imageSeries : null, t })
+        ? deriveTimelineTurns({ task, turns, imageSeries: imageTask ? imageSeries : null, t })
         : [],
-    [state.panel, task, runsList, imageTask, imageSeries, t],
+    [state.panel, task, turns, imageTask, imageSeries, t],
   );
   const showTimeline = state.panel === "chat" && timelineTurns.length >= 2;
 
@@ -380,57 +373,13 @@ export function ConversationPane() {
       >
         {state.panel === "assets" ? (
           <CompactAssets />
-        ) : task && (imageTask || runsList.length > 0 || task.messages.length > 0) ? (
-          <>
-            {!imageTask && (() => {
-              const pendingIds = new Set(agent.hostQueue ? task.queued?.map(message => message.id) : []);
-              const turnItems = interleaveTranscript(task.messages.filter(message => !pendingIds.has(message.id)), runsList);
-              return turnItems.map((entry) => {
-                if (entry.kind === "run") {
-                  return <AgentRun key={entry.run.id} task={agent.hostQueue ? { ...entry.run, queued: undefined } : entry.run} agent={agent}
-                    onPasteSource={() => composer.current?.querySelector<HTMLTextAreaElement>("textarea[data-draft]")?.focus()} />;
-                }
-                const { message, previousUser, pairedRun, precededByRun } = entry;
-                return (
-                  <Message
-                    key={message.id}
-                    message={message}
-                    highlighted={highlightedTurnId === message.id}
-                    hideAuthor={precededByRun}
-                    onRegenerate={
-                      message.role !== "user" && !agent.busy && (pairedRun || previousUser?.text)
-                        ? () => {
-                            if (pairedRun && !pairedRun.batch && !pairedRun.recovery) {
-                              void agent.retry(pairedRun.id);
-                              return;
-                            }
-                            if (previousUser?.text) {
-                              void agent.send({
-                                text: previousUser.text,
-                                folderId: chat.folderId,
-                                attachments: [],
-                                activeFileId: state.activeFileId,
-                                mentions: [],
-                                ...(previousUser.reference ? { reference: previousUser.reference } : {}),
-                              });
-                            }
-                          }
-                        : undefined
-                    }
-                  />
-                );
-              });
-            })()}
-            {imageTask ? <ImageTranscript agent={agent} highlightedTurnId={highlightedTurnId} /> : null}
-          </>
+        ) : imageTask ? (
+          <ImageTranscript agent={agent} highlightedTurnId={highlightedTurnId} />
+        ) : turns.length ? (
+          turns.map(turn => <AgentTurn key={turn.id} turn={turn} agent={agent} highlighted={highlightedTurnId === turn.id}
+            onPasteSource={() => composer.current?.querySelector<HTMLTextAreaElement>("textarea[data-draft]")?.focus()} />)
         ) : (
-          <div className="dx-message">
-            <div className="dx-author">
-              <DexFace variant="tiny" />
-              {t("settings.about.productName")}
-            </div>
-            {t("dx.chat.greeting")}
-          </div>
+          <div className="dx-message">{t("dx.chat.greeting")}</div>
         )}
       </div>
 
@@ -491,206 +440,4 @@ export function ConversationPane() {
       ) : null}
     </section>
   );
-}
-
-/**
- * A message — OD-CHAT §2, "用户消息紧凑气泡".
- *
- * The user's is a bubble that hugs its words: right-aligned, at most 90% wide,
- * 8 × 12 padding, 16px radius. What it quoted sits above the text and what it
- * referred to below, as metadata. The agent's is plain reading text under its
- * name — paragraphs are not boxed.
- */
-function Message({
-  message,
-  highlighted,
-  hideAuthor = false,
-  onRegenerate,
-}: {
-  message: AgentMessage;
-  highlighted?: boolean;
-  hideAuthor?: boolean;
-  onRegenerate?: () => void;
-}) {
-  const t = useT();
-  const [copied, setCopied] = useState(false);
-
-  useEffect(() => {
-    if (!copied) return;
-    const timer = window.setTimeout(() => setCopied(false), 1800);
-    return () => window.clearTimeout(timer);
-  }, [copied]);
-
-  if (message.role === "user") {
-    return (
-      <div
-        className={highlighted ? "dx-message dx-user dx-timeline-target" : "dx-message dx-user"}
-        data-turn-id={message.id}
-      >
-        {message.reference?.text ? <blockquote>{message.reference.text}</blockquote> : null}
-        {message.text}
-        {message.reference ? <p className="dx-metadata">{message.reference.label}</p> : null}
-      </div>
-    );
-  }
-
-  const copyMessage = () => {
-    if (!message.text || !navigator.clipboard?.writeText) return;
-    void navigator.clipboard.writeText(message.text).then(
-      () => setCopied(true),
-      () => setCopied(false),
-    );
-  };
-
-  return (
-    <div className={hideAuthor ? "dx-message dx-message-continued" : "dx-message"}>
-      {!hideAuthor ? (
-        <div className="dx-author">
-          <DexFace variant="tiny" />
-          {t("settings.about.productName")}
-        </div>
-      ) : null}
-      <MarkdownText text={message.text} />
-      {message.text ? (
-        <div className="dx-message-actions" role="group" aria-label={t("dx.message.actionsAria")}>
-          <button
-            type="button"
-            className="dx-message-action"
-            data-act="copy-message"
-            aria-label={t(copied ? "dx.message.copied" : "dx.message.copy")}
-            title={t(copied ? "dx.message.copied" : "dx.message.copy")}
-            onClick={copyMessage}
-          >
-            <Icon name={copied ? "Check" : "Copy"} size={13} />
-            <span>{t(copied ? "dx.message.copied" : "dx.message.copy")}</span>
-          </button>
-          {onRegenerate ? (
-            <button
-              type="button"
-              className="dx-message-action"
-              data-act="regenerate-message"
-              aria-label={t("dx.message.regenerate")}
-              title={t("dx.message.regenerate")}
-              onClick={onRegenerate}
-            >
-              <Icon name="RotateCcw" size={13} />
-              <span>{t("dx.message.regenerate")}</span>
-            </button>
-          ) : null}
-        </div>
-      ) : null}
-    </div>
-  );
-}
-
-type TranscriptItem =
-  | { kind: "run"; run: import("../../shared/uiPort").AgentTask }
-  | {
-      kind: "message";
-      message: AgentMessage;
-      previousUser?: AgentMessage;
-      pairedRun?: import("../../shared/uiPort").AgentTask;
-      precededByRun: boolean;
-    };
-
-/**
- * Interleaves conversation messages and AgentRun cards chronologically so each
- * turn reads naturally: user prompt → agent activity/artifacts → assistant reply.
- */
-function interleaveTranscript(
-  messages: readonly AgentMessage[],
-  runs: readonly import("../../shared/uiPort").AgentTask[],
-): TranscriptItem[] {
-  if (runs.length === 0) {
-    let lastUser: AgentMessage | undefined;
-    return messages.map((message) => {
-      if (message.role === "user") {
-        lastUser = message;
-        return { kind: "message", message, precededByRun: false };
-      }
-      return { kind: "message", message, previousUser: lastUser, precededByRun: false };
-    });
-  }
-
-  const userMessages = messages.filter((message) => message.role === "user");
-  const runsByUserId = new Map<string, import("../../shared/uiPort").AgentTask[]>();
-  const unassigned: import("../../shared/uiPort").AgentTask[] = [];
-
-  for (const run of runs) {
-    let targetUserId = run.sourceMessageId;
-    if (!targetUserId) {
-      const replyIndex = messages.findIndex(
-        (message) => message.role !== "user" && message.id.startsWith(`${run.id}:`),
-      );
-      if (replyIndex > 0) {
-        const priorUser = [...messages.slice(0, replyIndex)].reverse().find((m) => m.role === "user");
-        targetUserId = priorUser?.id;
-      }
-    }
-    if (!targetUserId && run.startedAt !== undefined && userMessages.length > 0) {
-      const priorUser = [...userMessages].reverse().find((m) => m.createdAt <= run.startedAt!);
-      targetUserId = priorUser?.id;
-    }
-    if (targetUserId && userMessages.some((m) => m.id === targetUserId)) {
-      const list = runsByUserId.get(targetUserId) ?? [];
-      list.push(run);
-      runsByUserId.set(targetUserId, list);
-    } else {
-      unassigned.push(run);
-    }
-  }
-
-  // If a conversation has user messages and unassigned runs (e.g., synthetic fixtures),
-  // pair 1:1 when counts match, otherwise attach to the latest user turn.
-  if (unassigned.length > 0 && userMessages.length > 0) {
-    if (unassigned.length === userMessages.length && runsByUserId.size === 0) {
-      userMessages.forEach((user, index) => {
-        runsByUserId.set(user.id, [unassigned[index]]);
-      });
-      unassigned.length = 0;
-    } else {
-      const lastUserId = userMessages[userMessages.length - 1].id;
-      const list = runsByUserId.get(lastUserId) ?? [];
-      list.push(...unassigned);
-      runsByUserId.set(lastUserId, list);
-      unassigned.length = 0;
-    }
-  }
-
-  const items: TranscriptItem[] = [];
-  let currentUser: AgentMessage | undefined;
-  let currentRun: import("../../shared/uiPort").AgentTask | undefined;
-  let justRenderedRun = false;
-
-  for (const message of messages) {
-    if (message.role === "user") {
-      currentUser = message;
-      currentRun = undefined;
-      justRenderedRun = false;
-      items.push({ kind: "message", message, precededByRun: false });
-      const pairedRuns = runsByUserId.get(message.id);
-      if (pairedRuns?.length) {
-        for (const run of pairedRuns) {
-          items.push({ kind: "run", run });
-          currentRun = run;
-          justRenderedRun = true;
-        }
-      }
-    } else {
-      items.push({
-        kind: "message",
-        message,
-        previousUser: currentUser,
-        pairedRun: currentRun,
-        precededByRun: justRenderedRun,
-      });
-      justRenderedRun = false;
-    }
-  }
-
-  for (const run of unassigned) {
-    items.push({ kind: "run", run });
-  }
-
-  return items;
 }

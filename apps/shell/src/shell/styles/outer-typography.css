@@ -113,7 +113,7 @@
   font-weight: 500;
 }
 
-#dx-workspace :is(.dx-agent-run-status,.dx-agent-process>summary,.dx-agent-tool>summary,.dx-agent-result strong) {
+#dx-workspace :is(.dx-agent-run-status,.dx-agent-process>summary,.dx-agent-result strong) {
   font-size: var(--dx-fs-13);
   line-height: 20px;
   font-weight: 400;
@@ -175,7 +175,7 @@
   letter-spacing: 0;
 }
 
-#dx-workspace :is(.dx-metadata,.dx-agent-elapsed,.dx-agent-run-status small,.dx-agent-process>summary small,.dx-agent-tool>summary small,.dx-agent-result small,.dx-agent-tool-detail,.dx-agent-details,.dx-agent-jump,.dx-editor-status,.dx-message-skill,.dx-task-skill,.dx-skills-prototype-note,.dx-skill-feature-tag),
+#dx-workspace :is(.dx-metadata,.dx-agent-elapsed,.dx-agent-run-status small,.dx-agent-process>summary small,.dx-agent-tool>summary,.dx-agent-tool>summary small,.dx-agent-result small,.dx-agent-tool-detail,.dx-agent-details,.dx-agent-jump,.dx-editor-status,.dx-message-skill,.dx-task-skill,.dx-skills-prototype-note,.dx-skill-feature-tag),
 #dx-layers :is(.dx-menu-item small,.dx-skill-command-menu small),
 #dx-modal .dx-metadata {
   font-size: var(--dx-fs-12);

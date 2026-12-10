@@ -289,7 +289,7 @@ export function ImageTools({ draft, onChange, onExit, onMention, onQuoteText, di
       ) : null}
 
       {open === "style" ? (
-        <ImagePopover anchor={anchors.style} title={t("shell.imageTool.style")} width={350} onClose={close}>
+        <ImagePopover anchor={anchors.style} title={t("shell.imageTool.style")} width={420} onClose={close}>
           <div className="shell-ig-list" role="radiogroup" aria-label={t("shell.imageTool.styles")}>
             {IMAGE_STYLES.map((entry) => (
               <button
@@ -364,7 +364,7 @@ function ImageModelButton({
         <ChevronDown className="shell-ig-chevron" size={12} strokeWidth={1.8} aria-hidden="true" />
       </button>
       {open ? (
-        <ImagePopover anchor={anchor} title={t("shell.imageTool.model")} width={350} onClose={close}>
+        <ImagePopover anchor={anchor} title={t("shell.imageTool.model")} width={420} onClose={close}>
           <div className="shell-ig-list" role="radiogroup" aria-label={t("shell.imageTool.models")}>
             {MODELS.map((entry) => (
               <button

@@ -61,21 +61,34 @@ export function editorCommand(port, command, timeout = commandTimeout(command.me
       if (error) reject(error);
       else resolve(result);
     };
-    const lostReply = message => {
-      if (!mutates) return finish(new Error(message));
+    const lostReply = (message, code) => {
+      if (!mutates) {
+        const err = new Error(message);
+        if (code) err.code = code;
+        return finish(err);
+      }
       uncertainPorts.set(port, unconfirmedEdit);
       finish(null, unconfirmedEdit);
     };
-    const closed = () => lostReply("Editor port disconnected during command");
+    const closed = () => lostReply("Editor port disconnected during command", "LIVE_STAGE_SESSION_CLOSED");
     const reply = ({ data }) => {
       if (data?.id !== id || data.method) return;
       if (mutates && data.ok === true && data.result?.uncertain === true) {
         uncertainPorts.set(port, unconfirmedEdit);
         return finish(null, unconfirmedEdit);
       }
-      finish(data.ok === true ? null : new Error(data.error ?? "Editor rejected command"), data.result);
+      if (data.ok === true) return finish(null, data.result);
+      const err = new Error(data.error ?? "Editor rejected command");
+      if (typeof data.errorCode === "string" && data.errorCode) err.code = data.errorCode;
+      if (Number.isInteger(data.selectedSlide) && data.selectedSlide >= 1) err.selectedSlide = data.selectedSlide;
+      if (typeof data.selectedSlideBlank === "boolean") err.selectedSlideBlank = data.selectedSlideBlank;
+      if (data.slideCleared === true) err.slideCleared = true;
+      if (data.untouched === true) err.untouched = true;
+      if (data.coverAckTimeout === true) err.coverAckTimeout = true;
+      if (data.staticPreviewFallback === true) err.staticPreviewFallback = true;
+      finish(err);
     };
-    const timer = setTimeout(() => lostReply("Editor command timed out"), timeout);
+    const timer = setTimeout(() => lostReply("Editor command timed out", "LIVE_STAGE_TIMEOUT"), timeout);
     port.on("message", reply).once("close", closed);
     try { port.postMessage({ ...command, id }); }
     catch (error) { finish(error); }

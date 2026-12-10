@@ -321,7 +321,14 @@ jobs:
           export OFFICEDEX_EDITOR_DIST="$resources/offline-editor"
           export OFFICEDEX_DEV_OFFICECLI_BINARY="$resources/officecli/officecli"
           export OFFICEDEX_P208_PRESENTATION="$resources/presentation"
+          export OFFICEDEX_ACCEPTANCE_REPORT_DIR="$RUNNER_TEMP/acceptance-reports"
           bash scripts/verify-acceptance-regressions.sh --full
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: acceptance-reports-macos-arm64
+          path: ${{ runner.temp }}/acceptance-reports/*.json
+          if-no-files-found: warn
 
   candidate:
     if: inputs.operation == 'candidate'

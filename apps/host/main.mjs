@@ -15,7 +15,7 @@ import { createSessions } from "./src/sessions.mjs";
 import { createAttachmentSource } from "./src/attachment-source.mjs";
 import { createTemplates } from "./src/templates.mjs";
 import { createFileGrants } from "./src/file-grants.mjs";
-import { createHostModel } from "./src/hosted-model.mjs";
+import { createHostedServices } from "./src/hosted-model.mjs";
 import { createHostAuth } from "./src/auth.mjs";
 import { createHostSystem } from "./src/system.mjs";
 import { createProviderSettings } from "./src/provider-settings.mjs";
@@ -72,9 +72,9 @@ process.once("message", async boot => {
     resources.push(system);
     const publish = message => gateway.publish(message);
     const generate = createGeneration({ library, templates, openRunner, publish });
-    const rawHostedComplete = createHostModel();
+    const hosted = createHostedServices();
     const hostedComplete = async request => {
-      try { return await rawHostedComplete(request); }
+      try { return await hosted.complete(request); }
       finally { auth.invalidate(); }
     };
     const attachmentSource = createAttachmentSource(process);
@@ -92,6 +92,10 @@ process.once("message", async boot => {
       agentCapabilities: createGeneralCapabilities({
         userData: boot.userData,
         complete,
+        async hostedSearch(request) {
+          try { return await hosted.search(request); }
+          finally { auth.invalidate(); }
+        },
         resolveFsGrant: library.resolveFsGrant,
         createFsTools,
       }),

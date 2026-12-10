@@ -1,6 +1,8 @@
 import type { AgentTask } from "../../shared/uiPort";
 import type { ImageSeries } from "../image/useImageSeries";
 import { RUN_TITLE_KEY, runStateOf } from "./runState";
+import { buildTurns, type Turn } from "./buildTurns";
+import { humanizeRunError } from "./humanizeRunError";
 
 export type Translate = (key: string, params?: Record<string, string | number>) => string;
 
@@ -31,7 +33,7 @@ function normalizeInline(value: string | undefined): string {
 
 function runPreview(run: AgentTask, t: Translate): string {
   const state = runStateOf(run);
-  if (run.error?.trim()) return normalizeInline(run.error);
+  if (run.error?.trim()) return humanizeRunError(run, t);
   const parts: string[] = [];
   if (state) parts.push(t(RUN_TITLE_KEY[state]));
   const detail = normalizeInline(run.artifact?.name ?? run.targetFileName ?? run.phase);
@@ -48,12 +50,14 @@ function runPreview(run: AgentTask, t: Translate): string {
  */
 export function deriveTimelineTurns({
   task,
-  runs,
+  runs = [],
+  turns,
   imageSeries,
   t,
 }: {
   task: AgentTask | null;
-  runs: readonly AgentTask[];
+  runs?: readonly AgentTask[];
+  turns?: readonly Turn[];
   imageSeries: ImageSeries | null;
   t: Translate;
 }): TimelineTurn[] {
@@ -76,41 +80,19 @@ export function deriveTimelineTurns({
     });
   }
 
-  const userIndices: number[] = [];
-  for (let index = 0; index < task.messages.length; index += 1) {
-    if (task.messages[index].role === "user") userIndices.push(index);
-  }
-  if (userIndices.length === 0) return [];
-
-  return userIndices.map((messageIndex, turnIndex) => {
-    const userMessage = task.messages[messageIndex];
-    const nextUserIndex = userIndices[turnIndex + 1] ?? task.messages.length;
+  return (turns ?? buildTurns(task.messages, runs)).flatMap(turn => {
+    const userMessage = turn.user;
+    if (!userMessage) return [];
     const title =
       normalizeInline(userMessage.text) ||
       normalizeInline(userMessage.reference?.text) ||
       normalizeInline(userMessage.reference?.label) ||
       t("dx.timeline.untitledTurn");
 
-    const agentReplies: string[] = [];
-    for (let cursor = messageIndex + 1; cursor < nextUserIndex; cursor += 1) {
-      const entry = task.messages[cursor];
-      if (entry.role !== "user") {
-        const text = normalizeInline(entry.text);
-        if (text) agentReplies.push(text);
-      }
-    }
-
-    let preview = agentReplies.join(" ");
-    if (!preview && runs.length > 0) {
-      const matchedRun =
-        runs.length === userIndices.length
-          ? runs[turnIndex]
-          : runs.find((run) => normalizeInline(run.title) === title) ??
-            (turnIndex === userIndices.length - 1 ? runs[runs.length - 1] : undefined);
-      if (matchedRun) preview = runPreview(matchedRun, t);
-    }
-
-    return { id: userMessage.id, title, preview };
+    const run = turn.attempts.at(-1);
+    const preview = turn.reply.map(message => normalizeInline(message.text)).join(" ") ||
+      (run ? runPreview(run, t) : turn.preamble.map(message => normalizeInline(message.text)).join(" "));
+    return [{ id: turn.id, title, preview }];
   });
 }
 

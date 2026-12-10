@@ -87,6 +87,13 @@ export function createAgentFiles({ resolveFsGrant, fsToolDefinitions, createFsTo
         kind: "edit_review", approveOption,
         question: {
           id: "", text: `Write ${relative} in this project?`, allowFreeform: false,
+          approvalScope: {
+            toolName: call.name,
+            fileName: relative,
+            writePaths: [relative],
+            ...(args.overwrite === true && { highRisk: true }),
+            editSummary: { action: "write_file", overwrite: args.overwrite === true },
+          },
           details: [{ label: "Proposed write", value: detail }],
           options: [{ id: approveOption, label: "Apply" }, { id: "reject", label: "Reject" }],
         },

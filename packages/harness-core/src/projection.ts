@@ -94,6 +94,36 @@ export function deriveModelMessages(events: readonly SessionEvent[]): ModelMessa
 }
 
 const PLAN_STATUSES = new Set(["pending", "in_progress", "done", "skipped", "failed"]);
+const MAX_REASONING_CHARS = 16_384;
+
+export function normalizeBoundedReasoning(value: unknown): string | undefined {
+  if (typeof value !== "string" || !value.trim()) return undefined;
+  let out = "";
+  const limit = Math.min(value.length, MAX_REASONING_CHARS);
+  for (let i = 0; i < limit; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code >= 0xD800 && code <= 0xDBFF) {
+      const next = i + 1 < value.length ? value.charCodeAt(i + 1) : 0;
+      if (next >= 0xDC00 && next <= 0xDFFF) {
+        if (out.length + 2 > MAX_REASONING_CHARS) break;
+        out += value.slice(i, i + 2);
+        i += 1;
+      } else {
+        out += "\uFFFD";
+      }
+    } else if (code >= 0xDC00 && code <= 0xDFFF) {
+      out += "\uFFFD";
+    } else {
+      out += value[i];
+    }
+    if (out.length >= MAX_REASONING_CHARS) break;
+  }
+  return out.trim() ? out : undefined;
+}
+
+function sanitizeReasoning(value: unknown): string | undefined {
+  return normalizeBoundedReasoning(value);
+}
 
 function compactText(value: string, limit: number): string {
   const line = value.replace(/\s+/g, " ").trim();
@@ -170,7 +200,7 @@ export function projectUiTask(events: readonly SessionEvent[], labels?: GateLabe
   const turnPrompts = new Map<string, string>();
   const pendingTools = new Map<string, { kind: "script" | "mcp"; name: string; purpose?: string }>();
   const stepCalls = new Map<string, { call: AgentStepCall; startedAt: number }>();
-  const stepStarts = new Map<string, number>();
+  const actionStarted = new Set<string>();
   const confirmedOutlines = new Map<string, NonNullable<AgentTask["outline"]>>();
   const base: AgentTask = {
     id: head.sessionId, conversationId: head.sessionId, title: head.payload.title,
@@ -178,8 +208,13 @@ export function projectUiTask(events: readonly SessionEvent[], labels?: GateLabe
     messages: [], suggestion: null, question: null,
   };
   let latest = base;
+  let title = base.title;
   for (const event of events.slice(1)) {
     if (event.sessionId !== head.sessionId) throw new Error("Mixed session history");
+    if (event.type === "session.titled") {
+      title = event.payload.title;
+      continue;
+    }
     if (event.type === "user.message") {
       const { messageId: id, text, reference } = event.payload;
       if (!seen.has(id)) {
@@ -206,6 +241,7 @@ export function projectUiTask(events: readonly SessionEvent[], labels?: GateLabe
       const priorAttempt = attempts.get(root);
       const kind = documentType ?? head.payload.documentType;
       latest = { ...base, id: turnId, logicalTaskId: root, sourceMessageId: messageId, status: "working", startedAt: event.at,
+        ...(event.payload.wordStage && { wordStage: true }),
         attempt: (priorAttempt?.attempt ?? 0) + 1, steps: [], messages: [],
         ...(kind === "docx" || kind === "xlsx" || kind === "pptx" || kind === "img" ? { documentType: kind } : {}),
       };
@@ -258,15 +294,20 @@ export function projectUiTask(events: readonly SessionEvent[], labels?: GateLabe
     if (task.finishedAt !== undefined) continue;
     switch (event.type) {
       case "step.start": {
-        const step: AgentStep = { id: event.payload.stepId, label: event.payload.label, state: "active" };
+        const step: AgentStep = { id: event.payload.stepId, label: event.payload.label, state: "active", startedAt: event.at };
         task.steps.push(step);
-        stepStarts.set(`${task.id}:${event.payload.stepId}`, event.at);
-        task.phase = event.payload.label;
+        if (event.payload.label !== "Model request") actionStarted.add(task.id);
+        if (event.payload.label === "Model request") {
+          task.phase = task.plan?.find(item => item.status === "in_progress")?.title.trim() ?? "";
+        } else {
+          task.phase = event.payload.label;
+        }
         const item = task.batch?.find(item => item.fileId === event.payload.fileId);
         if (item && item.status === "queued") { item.status = "running"; item.taskId = task.id; }
         break;
       }
       case "tool.call": {
+        actionStarted.add(task.id);
         const { name, turnId, callId, args } = event.payload;
         const kind = name.startsWith("mcp_") ? "mcp" : name.startsWith("script_run") ? "script" : undefined;
         const purpose = args.purpose;
@@ -288,7 +329,7 @@ export function projectUiTask(events: readonly SessionEvent[], labels?: GateLabe
           if (plan.length) {
             task.plan = plan;
             const active = plan.find(s => s.status === "in_progress");
-            if (active) task.phase = active.title;
+            task.phase = active ? active.title : "";
           }
         }
         break;
@@ -326,8 +367,13 @@ export function projectUiTask(events: readonly SessionEvent[], labels?: GateLabe
       case "step.end": {
         const step = task.steps.find(item => item.id === event.payload.stepId);
         if (step) {
-          step.state = "done";
-          const startedAt = stepStarts.get(`${task.id}:${event.payload.stepId}`);
+          step.state = event.payload.failed ? "active" : "done";
+          if (typeof event.payload.label === "string" && event.payload.label.trim()) {
+            step.label = event.payload.label.trim();
+          }
+          const reasoning = sanitizeReasoning(event.payload.reasoning);
+          if (reasoning) step.reasoning = reasoning;
+          const startedAt = step.startedAt;
           if (startedAt !== undefined) step.durationMs = Math.max(0, event.at - startedAt);
         }
         if (event.payload.outline) task.outline = event.payload.outline.map(page => ({ ...page }));
@@ -340,9 +386,21 @@ export function projectUiTask(events: readonly SessionEvent[], labels?: GateLabe
         }
         break;
       }
-      case "assistant.message":
-        if (event.payload.text) messages.push({ id: `${task.id}:${event.seq}`, role: "agent", text: event.payload.text, createdAt: event.at });
+      case "assistant.message": {
+        const reasoning = sanitizeReasoning(event.payload.reasoning);
+        if (reasoning) {
+          const currentStep = task.steps.at(-1);
+          if (currentStep) currentStep.reasoning = reasoning;
+        }
+        // The model request starts before the model can speak. It is the actual
+        // dispatch, not that request (or turn.end), that separates the preamble.
+        // Declared calls are present even if execution is parked for approval.
+        if (event.payload.text) messages.push({
+          id: `${task.id}:${event.seq}`, role: "agent", text: event.payload.text, createdAt: event.at,
+          phase: !actionStarted.has(task.id) && event.payload.calls?.length ? "preamble" : "reply",
+        });
         break;
+      }
       case "turn.intervene":
         task.updatedRequirement = event.payload.text;
         if (event.payload.fromQueue) {
@@ -382,7 +440,8 @@ export function projectUiTask(events: readonly SessionEvent[], labels?: GateLabe
       case "turn.resumed": task.status = task.question ? "awaiting-review" : "working"; break;
       case "artifact.changed":
         if (!/(?:^|[\\/])\.officedex-proposal-[^\\/]+[\\/]/.test(event.payload.path)) {
-          task.artifact = { path: event.payload.path, name: event.payload.name };
+          task.artifact = { path: event.payload.path, name: event.payload.name,
+            ...(task.documentType === "xlsx" && { fileId: event.payload.fileId }) };
         }
         break;
       case "turn.end": {
@@ -424,9 +483,14 @@ export function projectUiTask(events: readonly SessionEvent[], labels?: GateLabe
       }
     }
   }
-  const result = { ...latest, messages,
+  const journalSeq = events.at(-1)?.seq;
+  const firstPrompt = events.find(event => event.type === "user.message")?.payload.text;
+  const result = { ...latest, messages, title,
+    ...(!head.payload.titleMode && !head.payload.origin && firstPrompt &&
+      head.payload.title === firstPrompt.trim().slice(0, 80) ? { legacyPromptTitle: true } : {}),
+    ...(typeof journalSeq === "number" && Number.isFinite(journalSeq) && journalSeq > 0 ? { journalSeq } : {}),
     queued: projectQueue(events).pending.map(({ messageId: id, text }) => ({ id, text })),
-    history: [...attempts.values()].filter(task => task !== latest) };
+    history: [...turns.values()].filter(task => task !== latest) } satisfies AgentTask;
   if (latest.documentType === "img" && imageRuns.size) {
     const runs = [...imageRuns.values()];
     result.image = { runs };

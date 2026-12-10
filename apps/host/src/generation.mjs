@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { accessSync, constants, statSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { blankOfficeFile } from "./library-blank.mjs";
@@ -106,18 +107,23 @@ function reviewResponse(gate, { optionId, answer }) {
 }
 
 export function createGeneration({ library, templates, openRunner, publish }) {
-  async function generate({ options, prompt, folderId, sessionId, turnId, signal, requestInput, draftPayload, validateDraft }) {
+  async function generate({ options, prompt, outputLanguage, folderId, sessionId, turnId, signal, requestInput, onProgress, onOutline, draftPayload, validateDraft }) {
     signal.throwIfAborted();
     const { kind, fileName, slideCount, includeImages, enableWebSearch, templateId, ratio, size, style, fps, generationMode } = options;
+    if (outputLanguage && (kind === "document" || kind === "pptx")) {
+      prompt += `\n\nWrite the new content in ${outputLanguage} unless the user explicitly requests otherwise. For a template, retain its layout and localize its headings and body. Preserve proper names, formulas, identifiers and quoted source text.`;
+    }
     const officeOptions = {
       signal,
+      ...(onProgress && { onProgress }),
+      ...(onOutline && { onOutline }),
       ...(generationMode === "plan" && { async onInput(request) {
         const gate = reviewGate(request);
         const answer = await requestInput(gate, AbortSignal.any([signal, request.signal]));
         return reviewResponse(gate, answer);
       } }),
     };
-    const stage = library.stageGeneration(folderId, turnId, options.baseFileId);
+    const stage = library.stageGeneration(folderId, turnId, options.baseFileId, options.appendFileId);
     try {
       const documentType = typeFor[options.documentType] ?? options.documentType;
       let template;
@@ -132,27 +138,64 @@ export function createGeneration({ library, templates, openRunner, publish }) {
       let output;
       switch (kind) {
         case "pptx": {
+          const attemptId = randomUUID();
+          if (!signal.aborted) {
+            publish({ type: "pptx.vibe_ops", sessionId, taskId: turnId, attemptId, reset: true });
+          }
           const pptRequest = generationMode === "plan" ? { prompt, slideCount } : fastPptRequest(prompt, slideCount);
           output = await runner.generatePptx({
             ...input, ...pptRequest, generationMode, enableImages: includeImages, enableWebSearch,
             ...(template && { templateAssetDir: template.localAssetDir }),
           }, {
             ...officeOptions,
-            onSlide({ slideIndex, svg, phase }) {
-              if (!signal.aborted) publish({ type: "pptx.vibe_ops", sessionId, taskId: turnId, slideIndex, svg, phase });
+            onSlide({ slideIndex, svg, assets, reason, phase }) {
+              if (!signal.aborted) {
+                publish({
+                  type: "pptx.vibe_ops",
+                  sessionId,
+                  taskId: turnId,
+                  attemptId,
+                  slideIndex,
+                  ...(reason ? { reason } : { svg, ...(assets && { assets }) }),
+                  phase,
+                });
+              }
             },
           });
           break;
         }
-        case "image": output = await runner.generateImage({ ...input, ratio, size, style, referenceImage: stage.referenceImage }, { signal }); break;
-        case "gif": output = await runner.generateGif({ ...input, fps }, { signal }); break;
+        case "image": output = await runner.generateImage({ ...input, ratio, size, style, referenceImage: stage.referenceImage }, officeOptions); break;
+        case "gif": output = await runner.generateGif({ ...input, fps }, officeOptions); break;
         case "document":
           if (documentType === "docx" && draftPayload?.sections.length === 0) {
             const filePath = path.join(stage.directory, "Draft.docx");
             await writeFile(filePath, blankOfficeFile("doc"), { flag: "wx" });
             output = { documentType, filePath };
           } else if (documentType === "docx" && draftPayload) {
-            output = await runner.renderWordDraft(input, draftPayload, { signal });
+            output = await runner.renderWordDraft(input, draftPayload, officeOptions);
+          } else if (documentType === "xlsx") {
+            const attemptId = randomUUID();
+            let appendReady = false;
+            output = await runner.generateDocument({ ...input, documentType, generationMode, appendWorkbook: stage.appendWorkbook }, {
+              ...officeOptions,
+              onSheetRegion(region) {
+                if (region.kind === "append-ready") { appendReady = true; return; }
+                if (!signal.aborted && JSON.stringify(region).length <= 128 * 1024) {
+                  publish({ type: "xlsx.region", sessionId, taskId: turnId, attemptId, region });
+                }
+              },
+            });
+            if (options.appendFileId && !appendReady) throw new Error("OfficeCLI did not confirm the workbook merge. Update the generation engine and try again.");
+          } else if (documentType === "docx") {
+            const attemptId = randomUUID();
+            output = await runner.generateDocument({ ...input, documentType, generationMode }, {
+              ...officeOptions,
+              onDocBlock(op) {
+                if (!signal.aborted && JSON.stringify(op).length <= 128 * 1024) {
+                  publish({ type: "docx.doc_block", sessionId, taskId: turnId, attemptId, op });
+                }
+              },
+            });
           } else output = await runner.generateDocument({ ...input, documentType, generationMode }, officeOptions);
           break;
         default: throw new Error("Unsupported generation format.");

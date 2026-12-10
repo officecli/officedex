@@ -21,14 +21,28 @@ test("workspace grants are SBPL parameters and read-only grants no directory wri
   assert.throws(() => seatbeltArgs({ ...options, mode: "danger-full-access" }));
 });
 
-test("checking a Node or Python working directory does not grant the shell toolset", () => {
+const expandedUtilities = [
+  "/bin/[", "/bin/cp", "/bin/date", "/bin/mkdir", "/bin/mv", "/bin/rm", "/bin/test",
+  "/usr/bin/awk", "/usr/bin/basename", "/usr/bin/comm", "/usr/bin/diff", "/usr/bin/dirname",
+  "/usr/bin/env", "/usr/bin/find", "/usr/bin/join", "/usr/bin/mktemp", "/usr/bin/nl",
+  "/usr/bin/stat", "/usr/bin/touch", "/usr/bin/uname", "/usr/bin/which", "/usr/bin/xargs",
+];
+
+test("only shell profiles get the expanded utilities (except stat for the directory identity check)", () => {
+  const options = { mode: "workspace-write", workspace: "/project", scratch: "/tmp/private", runtime: "/runtime", args: [] };
+  const profileFor = (command, cwdIdentity) => {
+    const argv = seatbeltArgs({ ...options, command, cwdIdentity });
+    return argv[argv.indexOf("-p") + 1];
+  };
+  for (const utility of expandedUtilities) assert.ok(profileFor("/bin/sh").includes(`(literal "${utility}")`), utility);
   for (const command of ["/runtime/node", "/runtime/python3"]) {
-    const argv = seatbeltArgs({ mode: "workspace-write", workspace: "/project", scratch: "/tmp/private",
-      runtime: "/runtime", command, args: [], cwdIdentity: "1:2:3" });
-    const profile = argv[argv.indexOf("-p") + 1];
+    const profile = profileFor(command, "1:2:3");
     assert.ok(profile.includes('(literal "/bin/dash")'));
-    for (const unrelated of ["/bin/sh", "/bin/bash", "/bin/zsh", "/usr/bin/grep"]) {
-      assert.ok(!profile.includes(`(literal "${unrelated}")`));
+    assert.ok(profile.includes('(literal "/usr/bin/stat")'));
+    assert.ok(!profileFor(command).includes('(literal "/usr/bin/stat")'));
+    for (const unrelated of ["/bin/sh", "/bin/bash", "/bin/zsh", "/usr/bin/grep", "/usr/bin/sed",
+      ...expandedUtilities.filter(utility => utility !== "/usr/bin/stat")]) {
+      assert.ok(!profile.includes(`(literal "${unrelated}")`), `${command} unexpectedly permits ${unrelated}`);
     }
   }
 });
@@ -190,6 +204,40 @@ if (process.platform === "darwin") {
   const pythonRuntime = "/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework";
   const python = { runtime: pythonRuntime, command: `${pythonRuntime}/Versions/Current/bin/python3` };
 
+  test("expanded Seatbelt shell utilities preserve all write boundaries", async t => {
+    const { root, base, grant } = await project(t);
+    const excluded = join(root, "excluded");
+    const protectedDir = join(root, "protected");
+    const outside = join(base, "outside");
+    await Promise.all([excluded, protectedDir, outside].map(dir => mkdir(dir)));
+    grant.excludedPaths.push(excluded);
+    grant.protectedPaths.push(protectedDir);
+    const run = (script, operands = [], mode = "workspace-write") =>
+      runSandbox({ ...shell, mode, grant, args: ["-c", script, "probe", ...operands] });
+    const allowed = await run(`/bin/date +%Y-%m-%d &&
+      /usr/bin/awk 'BEGIN {print 6 * 7}' &&
+      /bin/mkdir output && /usr/bin/touch output/local &&
+      /bin/cp output/local output/copied && /bin/mv output/copied output/moved &&
+      /bin/rm output/moved && /usr/bin/mktemp "$TMPDIR/probe.XXXXXX"`);
+    assert.equal(allowed.code, 0, allowed.stderr);
+    assert.match(allowed.stdout, /^\d{4}-\d{2}-\d{2}\n42\n/);
+    assert.ok((await lstat(join(root, "output", "local"))).isFile());
+    await writeFile(join(root, "source"), "workspace");
+    for (const [dir, mode] of [
+      [outside, "workspace-write"], [excluded, "workspace-write"], [protectedDir, "workspace-write"],
+      [join(root, "output"), "read-only"],
+    ]) {
+      const target = join(dir, "sentinel");
+      await writeFile(target, "keep me");
+      for (const operation of ['/bin/rm "$1"', '/bin/mv source "$1"', '/bin/cp source "$1"']) {
+        const denied = await run(operation, [target], mode);
+        assert.notEqual(denied.code, 0, `${operation} unexpectedly succeeded for ${dir} (${mode})`);
+        assert.equal(await readFile(target, "utf8"), "keep me");
+        assert.equal(await readFile(join(root, "source"), "utf8"), "workspace");
+      }
+    }
+  });
+
   test("workspace shell grants permit analysis while excluding private entries and protecting managed files", async t => {
     const { root, grant } = await project(t);
     const excluded = join(root, "private");
@@ -322,5 +370,21 @@ with socket.create_connection(('127.0.0.1', ${server.address().port}), timeout=2
     assert.equal(result.stdout, "ok");
     assert.equal(result.stderr, "\ufffd");
     assert.ok(Buffer.byteLength(result.stdout) + Buffer.byteLength(result.stderr) <= 7);
+  });
+
+  test("Seatbelt permits /usr/bin/sed in shell scripts while keeping writes confined to the workspace", async t => {
+    const { root, base, grant } = await project(t);
+    const inside = join(root, "notes.txt");
+    const outside = join(base, "outside.txt");
+    await writeFile(inside, "line1\nline2\nline3\n");
+    await writeFile(outside, "original\n");
+
+    const sliced = await runSandbox({ ...shell, grant, args: ["-c", "sed -n '1,2p' notes.txt"] });
+    assert.equal(sliced.code, 0, sliced.stderr);
+    assert.equal(sliced.stdout, "line1\nline2\n");
+
+    const escaped = await runSandbox({ ...shell, grant, args: ["-c", 'sed -i "" "s/original/tampered/" "$1"', "probe", outside] });
+    assert.notEqual(escaped.code, 0);
+    assert.equal(await readFile(outside, "utf8"), "original\n");
   });
 }

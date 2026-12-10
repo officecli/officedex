@@ -46,7 +46,8 @@
 
 import { useSyncExternalStore } from "react";
 
-export type CanvasLocale = "en" | "zh";
+import { localeTags, type Locale } from "@officedex/ui-shared/i18n";
+export type CanvasLocale = Locale;
 
 let locale: CanvasLocale | null = null;
 const listeners = new Set<() => void>();
@@ -81,9 +82,7 @@ export function useCanvasLocale(): CanvasLocale | null {
  * chose.
  */
 export function canvasLocaleTag(value: CanvasLocale | null = locale): string | null {
-  if (value === "zh") return "zh-CN";
-  if (value === "en") return "en-US";
-  return null;
+  return value ? localeTags[value] : null;
 }
 
 /**

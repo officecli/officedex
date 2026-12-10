@@ -42,6 +42,29 @@ function endTurn(store, id, turnId, outcome = "completed") {
   return store.append(id, { type: "turn.end", payload: { turnId, outcome } });
 }
 
+test("a failed title request preserves the original name and does not retry on reopen or follow-up", { timeout: 5000 }, async t => {
+  const { userData } = fixture(t);
+  let titles = 0;
+  let ended = Promise.withResolvers();
+  const sessions = createSessions(userData, {
+    onEvent(event) { if (event.type === "turn.end") ended.resolve(event.payload.outcome); },
+    async complete({ stream }) {
+      if (stream === false) { titles++; throw new Error("title unavailable"); }
+      return { text: "Done" };
+    },
+  });
+  t.after(() => sessions.close());
+  const header = { title: "Original", titleMode: "auto", folderId: "project" };
+  const { body: { id } } = await request(sessions, "POST", "", header);
+  for (const messageId of ["first", "follow-up"]) {
+    ended = Promise.withResolvers();
+    await request(sessions, "POST", `/${id}/turns`, { messageId, text: messageId });
+    assert.equal(await ended.promise, "completed");
+    assert.equal((await request(sessions, "GET", `/${id}/projection`)).body.title, header.title);
+  }
+  assert.equal(titles, 1);
+});
+
 test("pause and immediate resume complete the same in-flight turn once", { timeout: 5000 }, async t => {
   const { userData } = fixture(t);
   const entered = Promise.withResolvers();
@@ -548,4 +571,121 @@ test("gateway replays the session journal then publishes the new durable input o
   const response = await post(`/${id}/turns`, { messageId: "m", text: "Write notes" });
   assert.equal(response.status, 202);
   assert.deepEqual(JSON.parse((await published)[0]), { type: "session.event", sessionId: id, event: sessions.readEvents(id)[1] });
+});
+
+test("streams live reasoning deltas over WebSocket and persists reasoning onto the projected step", { timeout: 5_000 }, async t => {
+  const { userData } = fixture(t);
+  const token = randomBytes(32).toString("hex");
+  const ended = Promise.withResolvers();
+  let gateway;
+  const sessions = createSessions(userData, {
+    publish: msg => gateway.publish(msg),
+    onEvent: event => {
+      gateway.publish({ type: "session.event", sessionId: event.sessionId, event });
+      if (event.type === "turn.end") ended.resolve(event.payload);
+    },
+    complete: async req => {
+      req.onDelta?.({ reasoning: "Checking totals. " });
+      req.onDelta?.({ reasoning: "Formatting reply." });
+      req.onDelta?.({ reasoning: "x".repeat(20_000) });
+      return { text: "All done." };
+    },
+  });
+  t.after(() => sessions.close());
+  gateway = await startGateway({ token, routes: [sessions.route], readEvents: sessions.readEvents });
+  t.after(() => gateway.close());
+
+  const host = `127.0.0.1:${gateway.port}`;
+  const req = (method, suffix, body) => fetch(`http://${host}${routeRoot}${suffix}`, {
+    method,
+    headers: { Authorization: `Bearer ${token}`, ...(body ? { "Content-Type": "application/json" } : {}) },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  });
+  const { id } = await (await req("POST", "", { title: "Reasoning", folderId: "local" })).json();
+  const socket = new WebSocket(`ws://${host}/v1/stream`, ["officedex", token]);
+  t.after(() => socket.terminate());
+  await once(socket, "open");
+  const received = [];
+  socket.on("message", raw => received.push(JSON.parse(raw.toString())));
+  socket.send(JSON.stringify({ type: "session.subscribe", sessionId: id, afterSeq: 0 }));
+  await new Promise(resolve => setTimeout(resolve, 40));
+
+  const res = await req("POST", `/${id}/turns`, { messageId: "m1", text: "Summarize" });
+  assert.equal(res.status, 202);
+  await ended.promise;
+  await new Promise(resolve => setTimeout(resolve, 60));
+
+  const deltas = received.filter(msg => msg.type === "assistant.delta");
+  assert.ok(deltas.length >= 1);
+  const streamed = deltas.map(d => d.reasoningDelta).join("");
+  assert.equal(streamed.length, 16_384);
+  assert.ok(streamed.startsWith("Checking totals. Formatting reply."));
+  assert.ok(deltas[0].stepId);
+  assert.ok(deltas[0].attemptId);
+  let expectedOffset = 0;
+  for (const delta of deltas) {
+    assert.equal(delta.reasoningOffset, expectedOffset);
+    expectedOffset += delta.reasoningDelta.length;
+  }
+
+  const projection = await (await req("GET", `/${id}/projection`)).json();
+  assert.equal(projection.steps[0].reasoning.length, 16_384);
+  assert.equal(projection.steps[0].reasoning, streamed);
+  assert.equal(projection.phase, "");
+});
+
+test("stops publishing live reasoning deltas while paused but retains persisted reasoning on resume", { timeout: 5_000 }, async t => {
+  const { userData } = fixture(t);
+  const token = randomBytes(32).toString("hex");
+  const started = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const ended = Promise.withResolvers();
+  let gateway;
+  const sessions = createSessions(userData, {
+    publish: msg => gateway.publish(msg),
+    onEvent: event => {
+      gateway.publish({ type: "session.event", sessionId: event.sessionId, event });
+      if (event.type === "turn.end") ended.resolve(event.payload);
+    },
+    complete: async req => {
+      started.resolve(req);
+      return await release.promise;
+    },
+  });
+  t.after(() => sessions.close());
+  gateway = await startGateway({ token, routes: [sessions.route], readEvents: sessions.readEvents });
+  t.after(() => gateway.close());
+
+  const host = `127.0.0.1:${gateway.port}`;
+  const req = (method, suffix, body) => fetch(`http://${host}${routeRoot}${suffix}`, {
+    method,
+    headers: { Authorization: `Bearer ${token}`, ...(body ? { "Content-Type": "application/json" } : {}) },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  });
+  const { id } = await (await req("POST", "", { title: "Pause Reasoning", folderId: "local" })).json();
+  const socket = new WebSocket(`ws://${host}/v1/stream`, ["officedex", token]);
+  t.after(() => socket.terminate());
+  await once(socket, "open");
+  const deltas = [];
+  socket.on("message", raw => {
+    const msg = JSON.parse(raw.toString());
+    if (msg.type === "assistant.delta") deltas.push(msg);
+  });
+  socket.send(JSON.stringify({ type: "session.subscribe", sessionId: id, afterSeq: 0 }));
+  await new Promise(resolve => setTimeout(resolve, 40));
+
+  await req("POST", `/${id}/turns`, { messageId: "m1", text: "Analyze" });
+  const modelReq = await started.promise;
+  const turnId = (await (await req("GET", `/${id}/projection`)).json()).id;
+  await req("POST", `/${id}/turns/${turnId}/pause`);
+  modelReq.onDelta?.({ reasoning: "Private while paused. ".repeat(30) });
+  await new Promise(resolve => setTimeout(resolve, 80));
+  assert.equal(deltas.length, 0);
+
+  release.resolve({ text: "Finished after resume." });
+  await new Promise(resolve => setTimeout(resolve, 40));
+  await req("POST", `/${id}/turns/${turnId}/resume`);
+  await ended.promise;
+  const projection = await (await req("GET", `/${id}/projection`)).json();
+  assert.ok(projection.steps[0].reasoning.startsWith("Private while paused."));
 });

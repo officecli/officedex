@@ -8,6 +8,30 @@ import { openModal } from "../../kit/layers";
 import { Field, Row, Select, Toggle } from "./kit";
 
 const copy = {
+  de: {
+    heading: "MCP-Server", loading: "Server werden geladen…", empty: "Keine MCP-Server konfiguriert.",
+    add: "Server hinzufügen", edit: "Server bearbeiten", remove: "Server löschen", save: "Speichern", cancel: "Abbrechen", retry: "Erneut versuchen",
+    name: "Name", transport: "Transport", command: "Befehl", args: "Argumente", addArg: "Argument hinzufügen", argument: "Argument", removeArg: "Argument entfernen", url: "Server-URL", enabled: "Aktiviert",
+    loadFailed: "Server konnten nicht geladen werden.", saveFailed: "Speichern fehlgeschlagen.", deleteFailed: "Löschen fehlgeschlagen.", invalidUrl: "Eine HTTPS- oder lokale HTTP-URL ohne Zugangsdaten, Abfrage oder Fragment eingeben.", confirm: (name: string) => `MCP-Server „${name}“ entfernen?`,
+  },
+  es: {
+    heading: "Servidores MCP", loading: "Cargando servidores…", empty: "No hay servidores MCP configurados.",
+    add: "Añadir servidor", edit: "Editar servidor", remove: "Eliminar servidor", save: "Guardar", cancel: "Cancelar", retry: "Reintentar",
+    name: "Nombre", transport: "Transporte", command: "Comando", args: "Argumentos", addArg: "Añadir argumento", argument: "Argumento", removeArg: "Quitar argumento", url: "URL del servidor", enabled: "Activado",
+    loadFailed: "No se pudieron cargar los servidores.", saveFailed: "No se pudo guardar el servidor.", deleteFailed: "No se pudo eliminar el servidor.", invalidUrl: "Introduce una URL HTTPS o HTTP local sin credenciales, consulta ni fragmento.", confirm: (name: string) => `¿Eliminar el servidor MCP «${name}»?`,
+  },
+  fr: {
+    heading: "Serveurs MCP", loading: "Chargement des serveurs…", empty: "Aucun serveur MCP configuré.",
+    add: "Ajouter un serveur", edit: "Modifier le serveur", remove: "Supprimer le serveur", save: "Enregistrer", cancel: "Annuler", retry: "Réessayer",
+    name: "Nom", transport: "Transport", command: "Commande", args: "Arguments", addArg: "Ajouter un argument", argument: "Argument", removeArg: "Retirer l’argument", url: "URL du serveur", enabled: "Activé",
+    loadFailed: "Impossible de charger les serveurs.", saveFailed: "Impossible d’enregistrer le serveur.", deleteFailed: "Impossible de supprimer le serveur.", invalidUrl: "Saisissez une URL HTTPS ou HTTP locale sans identifiants, paramètres ni fragment.", confirm: (name: string) => `Supprimer le serveur MCP « ${name} » ?`,
+  },
+  ja: {
+    heading: "MCP サーバー", loading: "読み込み中…", empty: "MCP サーバーは設定されていません。",
+    add: "サーバーを追加", edit: "サーバーを編集", remove: "サーバーを削除", save: "保存", cancel: "キャンセル", retry: "再試行",
+    name: "名前", transport: "通信方式", command: "コマンド", args: "引数", addArg: "引数を追加", argument: "引数", removeArg: "引数を削除", url: "サーバー URL", enabled: "有効",
+    loadFailed: "サーバーを読み込めませんでした。", saveFailed: "サーバーを保存できませんでした。", deleteFailed: "サーバーを削除できませんでした。", invalidUrl: "認証情報、クエリ、フラグメントを含まない HTTPS またはループバック HTTP URL を入力してください。", confirm: (name: string) => `MCP サーバー「${name}」を削除しますか？`,
+  },
   en: {
     heading: "MCP servers", loading: "Loading servers…", empty: "No MCP servers configured.",
     add: "Add server", edit: "Edit server", remove: "Delete server", save: "Save", cancel: "Cancel", retry: "Retry",

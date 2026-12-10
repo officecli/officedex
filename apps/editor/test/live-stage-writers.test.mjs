@@ -1,0 +1,222 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { createSheetLiveStage } from "../sheet-live-stage.mjs";
+import { createWordLiveStage, escapeHtml, formatInlineSafeHtml } from "../word-live-stage.mjs";
+
+function makeFakeSheetApi() {
+  const sheets = [];
+  let activeId = null;
+  let nextId = 1;
+  function makeSheet(name) {
+    const id = `ws-${nextId++}`;
+    const writes = [];
+    const widths = [];
+    const charts = [];
+    let frozenRows = 0;
+    let activeCell = null;
+    const sheet = {
+      id,
+      name,
+      rowCount: 100,
+      columnCount: 26,
+      writes,
+      widths,
+      chartsAdded: charts,
+      get frozenRows() { return frozenRows; },
+      get activeCell() { return activeCell; },
+      async rename(next) { sheet.name = next; },
+      async addRows(_idx, count) { sheet.rowCount += count; },
+      async addColumns(_idx, count) { sheet.columnCount += count; },
+      getRange(target) {
+        return {
+          async setData(matrix) {
+            writes.push({ target, matrix });
+          },
+        };
+      },
+      async setColumnsWidth(cols) { widths.push(...cols); },
+      async setFrozenRowCount(count) { frozenRows = count; },
+      setActiveCell(cell) { activeCell = cell; },
+      charts: {
+        async addFromSelection(spec) {
+          charts.push(spec);
+          return { chartId: `chart-${charts.length}`, chartType: spec.chart?.type ?? "column" };
+        },
+      },
+    };
+    sheets.push(sheet);
+    if (!activeId) activeId = id;
+    return sheet;
+  }
+  makeSheet("Sheet1");
+  return {
+    sheets,
+    workbook: {
+      getWorksheets: () => sheets,
+      getWorksheetById: id => sheets.find(s => s.id === id),
+      getActiveWorksheet: () => sheets.find(s => s.id === activeId) ?? sheets[0],
+      setActiveWorksheet: id => { activeId = id; },
+      async addWorksheet(name) { makeSheet(name); },
+    },
+  };
+}
+
+test("sheet-live-stage applies workbook_meta, rich header with KPI summary, formatted rows, and native chart", async () => {
+  const api = makeFakeSheetApi();
+  const stage = createSheetLiveStage();
+
+  await stage.applyRegion(api, {
+    kind: "workbook_meta",
+    title: "Q4 Financial Model",
+    subtitle: "Regional Breakdown",
+    sheetNames: ["Summary", "Orders"],
+    theme: { primaryHex: "#1E4D3B", headerBgHex: "#1E4D3B", headerFgHex: "#FFFFFF", zebraBgHex: "#F2F7F5" },
+  });
+  assert.deepEqual(api.sheets.map(s => s.name), ["Summary", "Orders"]);
+
+  await stage.applyRegion(api, {
+    kind: "header",
+    sheet: "Summary",
+    index: 0,
+    start: 0,
+    title: "Summary",
+    subtitle: "Executive KPIs",
+    summary: [{ label: "Total", value: "$125,000" }, { label: "Growth", value: "+18%" }],
+    columns: [
+      { label: "Region", width: 18, format: "text", align: "left" },
+      { label: "Revenue", width: 14, format: "currency", align: "right" },
+    ],
+    rows: [["Region", "Revenue"]],
+    freezeRow: 5,
+  });
+
+  const summarySheet = api.sheets[0];
+  assert.equal(summarySheet.frozenRows, 5);
+  assert.equal(summarySheet.widths.length, 2);
+
+  await stage.applyRegion(api, {
+    kind: "rows",
+    sheet: "Summary",
+    index: 0,
+    start: 1,
+    rows: [
+      ["North", "75000"],
+      ["Total", "=SUM(B6:B6)"],
+    ],
+    isTotalsRow: true,
+  });
+
+  const lastWrite = summarySheet.writes.at(-1);
+  assert.equal(lastWrite.matrix[0][1].value, 75000);
+  assert.equal(lastWrite.matrix[0][1].align, "right");
+  assert.equal(lastWrite.matrix[1][1].value, "=SUM(B6:B6)");
+  assert.equal(lastWrite.matrix[1][1].bold, true);
+
+  const chartRes = await stage.applyRegion(api, {
+    kind: "chart",
+    sheet: "Summary",
+    index: 0,
+    start: 1,
+    title: "Revenue by Region",
+    chartType: "column",
+    rangeA1: "A5:B7",
+    rows: [["North", "75000"]],
+  });
+  assert.equal(chartRes.chartAdded, true);
+  assert.equal(summarySheet.chartsAdded.length, 1);
+  assert.equal(stage.getStats().charts, 1);
+  assert.equal(stage.getStats().rows, 2);
+});
+
+test("word-live-stage renders rich blocks natively via Word.run, stays idempotent, and prevents XSS", async () => {
+  const paragraphs = [];
+  const tableCalls = [];
+  const writerApi = {
+    Word: {
+      async run(fn) {
+        const body = {
+          insertParagraph(text, loc) {
+            const p = {
+              text,
+              loc,
+              runs: [{ text }],
+              font: {},
+              insertText(extra) {
+                const run = { text: extra, font: {} };
+                p.runs.push(run);
+                return run;
+              },
+              getRange: () => ({ select() {} }),
+            };
+            paragraphs.push(p);
+            return p;
+          },
+          insertTable(rows, cols, loc, values) {
+            tableCalls.push({ rows, cols, loc, values });
+            return { getRange: () => ({ select() {} }) };
+          },
+          clear() {},
+        };
+        await fn({ document: { body }, async sync() {} });
+      },
+    },
+  };
+
+  const stage = createWordLiveStage();
+  await stage.applyBlock(writerApi, {
+    kind: "meta",
+    title: "Launch Plan",
+    subtitle: "Q4 Rollout",
+    themePreset: "executive",
+  });
+  assert.equal(paragraphs.length, 2);
+  assert.equal(paragraphs[1].text, "Launch Plan");
+  assert.equal(paragraphs[1].font.bold, true);
+
+  await stage.applyBlock(writerApi, {
+    kind: "block",
+    blockId: "b1",
+    index: 0,
+    block: { type: "heading", level: 1, text: "Security" },
+  });
+  await stage.applyBlock(writerApi, {
+    kind: "block",
+    blockId: "b2",
+    index: 1,
+    block: {
+      type: "paragraph",
+      text: '**Safe** text with <script>window.__xss=1</script> and <img src=x onerror="window.__xss=2">',
+    },
+  });
+  // Idempotent replay should not duplicate insertion.
+  const replay = await stage.applyBlock(writerApi, {
+    kind: "block",
+    blockId: "b2",
+    index: 1,
+    block: {
+      type: "paragraph",
+      text: '**Safe** text with <script>window.__xss=1</script> and <img src=x onerror="window.__xss=2">',
+    },
+  });
+  assert.equal(replay.skipped, true);
+
+  const para = paragraphs[3];
+  assert.equal(para.text, "Safe");
+  assert.equal(para.font.bold, true);
+  assert.equal(para.runs[1].text, ' text with <script>window.__xss=1</script> and <img src=x onerror="window.__xss=2">');
+
+  await stage.applyBlock(writerApi, {
+    kind: "block",
+    blockId: "b3",
+    index: 2,
+    block: { type: "table", title: "Milestones", columns: ["Phase", "Owner"], rows: [["P1", "Alice"]] },
+  });
+  assert.equal(tableCalls.length, 1);
+  assert.equal(stage.getStats().tables, 1);
+  assert.equal(stage.getStats().headings, 1);
+  assert.equal(stage.getStats().blocks, 3);
+
+  assert.equal(escapeHtml(`<a href="javascript:alert(1)">`), "&lt;a href=&quot;javascript:alert(1)&quot;&gt;");
+  assert.match(formatInlineSafeHtml("`code` *em* **strong**"), /<code[^>]*>code<\/code> <em>em<\/em> <strong>strong<\/strong>/);
+});

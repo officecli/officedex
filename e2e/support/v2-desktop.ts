@@ -11,15 +11,23 @@ const fixtures = fileURLToPath(new URL("../fixtures/", import.meta.url));
 const entry = fileURLToPath(new URL("../../apps/desktop/main.mjs", import.meta.url));
 type HostRequest = <T = unknown>(method: string, route: string, body?: unknown) => Promise<T>;
 
-export function launchDesktop(userData: string) {
-  const executablePath = process.env.OFFICEDEX_ELECTRON_BINARY;
-  if (!executablePath) throw new Error("Set OFFICEDEX_ELECTRON_BINARY to the local Electron executable.");
+export function launchDesktop(userData: string, extraEnv: Record<string, string> = {}) {
+  const packaged = process.env.OFFICEDEX_PACKAGED_EXECUTABLE;
+  const executablePath = packaged || process.env.OFFICEDEX_ELECTRON_BINARY;
+  if (!executablePath) throw new Error("Set OFFICEDEX_PACKAGED_EXECUTABLE or OFFICEDEX_ELECTRON_BINARY to the local Electron executable.");
   const inherited = ["PATH", "LANG", "TMPDIR", "OFFICEDEX_EDITOR_DIST", "OFFICEDEX_KIT_BINARY",
-    "OFFICEDEX_DEV_OFFICECLI_BINARY", "OFFICECLI_MOP_PRESENTATION_ROOT"];
+    "OFFICEDEX_DEV_OFFICECLI_BINARY", "OFFICECLI_MOP_PRESENTATION_ROOT", "OFFICEDEX_P208_PRESENTATION",
+    "OFFICEDEX_LIVE_STAGE_GATE_FILE"];
   const env = { ...Object.fromEntries(inherited.flatMap(key => process.env[key] ? [[key, process.env[key]!]] : [])),
+    ...(!process.env.OFFICECLI_MOP_PRESENTATION_ROOT && process.env.OFFICEDEX_P208_PRESENTATION
+      ? { OFFICECLI_MOP_PRESENTATION_ROOT: process.env.OFFICEDEX_P208_PRESENTATION }
+      : {}),
+    ...extraEnv,
     OFFICEDEX_DEV_USER_DATA_DIR: userData,
     OFFICEDEX_DEV_OFFICECLI_HOME: path.join(path.dirname(userData), "cli") };
-  const args = process.platform === "darwin" ? ["--use-mock-keychain", entry] : [entry];
+  const args = packaged
+    ? (process.platform === "darwin" ? ["--use-mock-keychain"] : [])
+    : (process.platform === "darwin" ? ["--use-mock-keychain", entry] : [entry]);
   return _electron.launch({ executablePath, args, env });
 }
 

@@ -111,7 +111,7 @@ function chatReply(onDelta: HostedRequest["onDelta"]) {
           tools.set(index, parts);
         }
       }
-      if (content || reasoning) observe(onDelta, { ...(content && { text: content }), ...(reasoning && { reasoning }) });
+      if (content) observe(onDelta, { text: content });
     }
   }
 

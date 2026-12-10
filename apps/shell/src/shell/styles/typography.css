@@ -42,14 +42,11 @@
 #shell .dx-menu:not(.dx-skill-command-menu) hr { margin-block:4px; }
 #shell .dx-menu .dx-key { font:var(--dx-type-meta); flex:none; }
 #shell .od-overlay-layer .od-menu__section { font:var(--dx-type-meta); letter-spacing:0; }
-#shell .dx-menu:not(.dx-skill-command-menu) button:has(.dx-menu-description) { align-items:flex-start; }
+#shell .dx-menu:not(.dx-skill-command-menu) button:has(.dx-menu-description) { align-items:center; padding:8px 10px; gap:10px; }
 #shell .dx-menu-leading { display:inline-flex; align-items:center; justify-content:center; flex:none; }
-#shell .dx-menu:not(.dx-skill-command-menu) button:has(.dx-menu-description) > .dx-menu-leading,
-#shell .dx-menu:not(.dx-skill-command-menu) button:has(.dx-menu-description) > .dx-selection-mark { margin-top:2px; }
-#shell .dx-menu:not(.dx-skill-command-menu) button:has(.dx-menu-description) > .dx-key { margin-top:1px; }
-#shell .dx-menu-item-body { display:flex; flex-direction:column; min-width:0; }
+#shell .dx-menu-item-body { display:flex; flex-direction:column; flex:1; min-width:0; }
 #shell .dx-menu-item-label { font-weight:500; }
-#shell .dx-menu .dx-menu-description { display:block; margin-top:2px; color:var(--dx-muted); white-space:normal; overflow-wrap:anywhere; max-width:32ch; font:var(--dx-type-meta); }
+#shell .dx-menu .dx-menu-description { display:block; margin-top:2px; color:var(--dx-muted); white-space:normal; overflow-wrap:break-word; font:var(--dx-type-meta); }
 #shell .dx-source-saved { font:var(--dx-type-ui); }
 @media (min-width: 601px) {
   #shell .dx-source-share { font:var(--dx-type-ui); font-weight:500; }

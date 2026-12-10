@@ -2,15 +2,16 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { usePort } from "../port/PortContext";
 import { instructionText, reviewRequestedBy } from "@officedex/ui-shared/requestIntent";
-import { requestsNewFile, inferHomeTaskRoute } from "@officedex/ui-shared/homeIntake";
+import { requestsDeliverableWithoutOpenFile, requestsNewFile, inferHomeTaskRoute } from "@officedex/ui-shared/homeIntake";
 import { translate } from "@officedex/ui-shared/i18n";
 import type { AgentMessage, AgentOutlinePage, AgentTask, InputFileReplacement } from "../../shared/uiPort";
 import { imageDimensions, imageSizeProblem, imageStyleText, ratioBucket } from "../../shared/imageGeneration";
-import { canUseImageBase, hostEditorSessions, hostMediaTextOnly, isWorkbookImageName } from "../../services/hostSessions";
+import { canUseImageBase, hostEditorSessions, hostMediaTextOnly, isWorkbookImageName, registerHostFolderScope } from "../../services/hostSessions";
 import { planModeRequested } from "../../services/planMode";
 import { useShell } from "../state/ShellContext";
 import { newConversationId } from "../state/libraryMeta";
 import { rememberConfirmedSuggestion } from "./confirmedSuggestions";
+import { localPromptTitle } from "./localPromptTitle";
 import { useCanvas } from "../canvas/CanvasContext";
 import type { ComposerSubmission } from "../composer/Composer";
 import type { CanvasAdapter } from "../editor/canvasContract";
@@ -115,6 +116,11 @@ export function useAgentTask() {
   const scopeKey = `${kind}:${scopeFolderId}:${conversationId ?? fileId ?? ""}`;
   const settings = useComposerSettings();
   const [task, setTask] = useState<AgentTask | null>(null);
+  useEffect(() => {
+    if (!conversationId || task?.conversationId !== conversationId) return;
+    const title = localPromptTitle(task, chatMeta[conversationId]);
+    if (title) setChatMeta(conversationId, { localPromptTitle: title });
+  }, [conversationId, task, chatMeta, setChatMeta]);
 
   /**
    * The in-place edit currently on screen, when the last thing that happened
@@ -129,6 +135,7 @@ export function useAgentTask() {
   /** The newest snapshot of the local edit, for handing to the conversation when it ends. */
   const localSnapshot = useRef<AgentTask | null>(null);
   const lastLocalSubmission = useRef<ComposerSubmission | null>(null);
+  const workbookRequests = useRef(new Map<string, { text: string; appendFileId?: string; generationMode?: "fast" | "plan" }>());
   const localAttempt = useRef(1);
   const [localQueue, setLocalQueue] = useState<Array<{ id: string; input: ComposerSubmission }>>([]);
   const queueRef = useRef(localQueue);
@@ -165,6 +172,7 @@ export function useAgentTask() {
         hostLocalSession.current.id === conversationKey(previous) ? previous : null);
       return;
     }
+    const releaseFolderScope = !conversationId ? registerHostFolderScope(scopeFolderId) : undefined;
     void (async () => {
       try {
         // The port shows one conversation per folder and keeps its own idea of
@@ -187,6 +195,7 @@ export function useAgentTask() {
     })();
     return () => {
       cancelled = true;
+      releaseFolderScope?.();
     };
   }, [port, kind, scopeFolderId, conversationId, scopeKey]);
 
@@ -231,6 +240,13 @@ export function useAgentTask() {
         }
         if (event.kind === "cleared") {
           if (event.folderId !== scopeFolderId) return;
+          if (event.conversationId) {
+            if (!event.keepBinding && kind === "file" && hostLocalSession.current?.id === event.conversationId) {
+              hostLocalSession.current = null;
+            }
+            setTask(prev => (prev && conversationKey(prev) === event.conversationId ? null : prev));
+            return;
+          }
           // The folder's panel was emptied. An addressed conversation is not
           // that panel, and a document without one shows nothing anyway.
           if (kind !== "folder") return;
@@ -313,8 +329,13 @@ export function useAgentTask() {
         ? (files.find((file) => file.id === submission.activeFileId) ?? null)
         : null;
       const route = inferHomeTaskRoute({ prompt: submission.text, documentType: submission.documentType });
-      const newFile = Boolean(submission.documentType) || requestsNewFile(submission.text) || route.kind === "unsupported_format";
-      const outputType = submission.documentType ?? (route.kind === "generate" ? route.documentType : undefined);
+      const appendFile = target?.type === "sheet" && !submission.documentType && !explicitTargets &&
+        /(?:新增|添加|加|插入|新建).{0,24}(?:工作表|子表|[一张个](?:.{0,10})表|sheet)|\b(?:add|insert|create)\b.{0,40}\b(?:worksheet|sheet|tab)\b/iu.test(submission.text) ? target : undefined;
+      const newFile = Boolean(submission.documentType || appendFile) ||
+        requestsNewFile(submission.text) ||
+        (!target && !explicitTargets && requestsDeliverableWithoutOpenFile(submission.text)) ||
+        route.kind === "unsupported_format";
+      const outputType = appendFile ? "xlsx" : submission.documentType ?? (route.kind === "generate" ? route.documentType : undefined);
       const media = hostEditor && route.kind !== "unsupported_format" && mediaOutput(submission);
       if (hostEditor && media) {
         const folderId = submission.folderId || scopeFolderId;
@@ -345,6 +366,7 @@ export function useAgentTask() {
             : undefined);
           const prepared = await hostEditor.prepare({
             key: `${existing ?? scopeKey}:${folderId}:${media}`, sessionId: existing, folderId, documentType: media,
+            autoTitle: !(existing && chatMeta[existing]?.name || shellState.pendingChatName),
             title: (existing ? chatMeta[existing]?.name : undefined) || shellState.pendingChatName || submission.text.trim().slice(0, 80),
           });
           const id = conversationKey(prepared);
@@ -384,6 +406,7 @@ export function useAgentTask() {
           const existing = queuedSessionId ?? (submission.newConversation ? undefined : submission.conversationId ?? conversationId ?? undefined);
           const task = await hostEditor.prepare({
             key: `${existing ?? scopeKey}:${folderId}:${outputType}`, sessionId: existing, folderId, documentType: outputType,
+            autoTitle: !(existing && chatMeta[existing]?.name || shellState.pendingChatName),
             title: (existing ? chatMeta[existing]?.name : undefined) || shellState.pendingChatName || submission.text.trim().slice(0, 80),
           });
           const id = conversationKey(task);
@@ -392,10 +415,13 @@ export function useAgentTask() {
             dispatch({ type: "resume-chat", chat: { folderId, conversationId: id }, fileId: null });
             dispatch({ type: "enter-stage" });
           }
+          if (outputType === "xlsx") {
+            workbookRequests.current.set(id, { text: submission.text, ...mode, ...(appendFile && { appendFileId: appendFile.id }) });
+          }
           await hostEditor.generate(id, submission.text, outputType === "pptx"
             ? { kind: "pptx", documentType: outputType, templateId: submission.pptxTemplate?.id, ...mode,
                 includeImages: !textOnly && defaults!.enableImages, ...(defaults!.enableWebSearch && { enableWebSearch: true }) }
-            : { kind: "document", documentType: outputType, ...mode }, () => queueTarget
+            : { kind: "document", documentType: outputType, ...mode, ...(appendFile && { appendFileId: appendFile.id }) }, () => queueTarget
               ? isVisibleHostTask(queueTarget, shellState.activeFileId)
               : visibleScope.current === `conversation:${folderId}:${id}`, submission);
         });
@@ -441,6 +467,7 @@ export function useAgentTask() {
           }
           const task = await hostEditor.prepare({
             key: existingId ?? scopeKey, sessionId: existingId, folderId: scopeFolderId,
+            autoTitle: !(existingId && chatMeta[existingId]?.name || shellState.pendingChatName),
             title: (existingId ? chatMeta[existingId]?.name : shellState.pendingChatName) || hostFile.name,
             documentType: hostType,
           });
@@ -488,6 +515,7 @@ export function useAgentTask() {
           }
           const task = await hostEditor.prepare({
             key: existing ?? scopeKey, sessionId: existing, folderId,
+            autoTitle: !(existing && chatMeta[existing]?.name || shellState.pendingChatName),
             title: (existing ? chatMeta[existing]?.name : undefined) || shellState.pendingChatName || submission.text.trim().slice(0, 80) || "Chat",
           });
           const id = conversationKey(task);
@@ -795,6 +823,14 @@ export function useAgentTask() {
       }
       const requested = shown?.id === taskId ? shown : shown?.history?.find(run => run.id === taskId);
       if (requested && hostEditor?.owns(requested)) {
+        const sessionId = requested.conversationId;
+        const request = sessionId && workbookRequests.current.get(sessionId);
+        if (request && sessionId && requested.id === shown?.id && requested.documentType === "xlsx" && requested.outcome === "failed") {
+          const { text, ...options } = request;
+          await attempt(() => hostEditor.generate(sessionId, text, { kind: "document", documentType: "xlsx", ...options },
+            () => visibleScope.current === `conversation:${requested.folderId}:${sessionId}`));
+          return;
+        }
         reportPortFailure(new Error(requested.error ?? "Check the document before sending another edit."));
         return;
       }

@@ -32,7 +32,9 @@ test("desktop release config uses staged paths and preserves macOS bundle identi
   assert.equal(settings.npmRebuild, false);
   assert.equal(settings.asar, true);
   assert.deepEqual(settings.asarUnpack, [
-    "vendor/ripgrep/{rg,rg.exe}", "packages/harness-tools/src/authorized-fs.mjs",
+    "vendor/ripgrep/{rg,rg.exe}",
+    "packages/harness-tools/src/authorized-fs.mjs",
+    "packages/harness-tools/src/officecli-asset-reader.mjs",
   ]);
   assert.deepEqual(settings.extraResources, [
     { from: resources, to: ".", filter: ["**/*", "!**/._*", "!**/.DS_Store"] },
@@ -105,4 +107,58 @@ test("desktop release config rejects an ambiguous layout and resources beyond 15
   await config({ env });
   await writeFile(path.join(subdirectory, "b".repeat(136)), "");
   await assert.rejects(config({ env }), /Resource path exceeds 150 characters/);
+});
+
+test("pack-v2-app stageModules + assetFiles keep all browser-served editor modules free of Node banners and node: imports", async t => {
+  const { copyFile } = await import("node:fs/promises");
+  const { fileURLToPath, pathToFileURL } = await import("node:url");
+  const { assetFiles, stageModules } = await import("../../../scripts/pack-v2-app.mjs");
+  const repoRoot = fileURLToPath(new URL("../../../", import.meta.url));
+  const staged = await mkdtemp(path.join(tmpdir(), "officedex-stage-browser-check-"));
+  t.after(() => rm(staged, { recursive: true, force: true }));
+
+  // Copy all static assetFiles first (matching stageApp order), then run real esbuild stageModules
+  // from apps/host/main.mjs (which imports stream-protocol.ts -> preview-image-validator.mjs!).
+  // stageModules MUST NOT overwrite preview-image-validator.mjs with a Node createRequire banner!
+  for (const rel of assetFiles) {
+    const dst = path.join(staged, rel);
+    await mkdir(path.dirname(dst), { recursive: true });
+    await copyFile(path.join(repoRoot, rel), dst);
+  }
+  await stageModules(staged, { roots: [path.join(repoRoot, "apps/host/main.mjs")] });
+
+  const browserModules = [
+    "apps/editor/mount.mjs",
+    "apps/editor/svg-slide-host.mjs",
+    "apps/editor/sheet-workbook-executor.mjs",
+    "apps/editor/print-pages.mjs",
+    "apps/editor/frame-clock.mjs",
+    "scripts/embedded-frame-clock.mjs",
+    "packages/contracts/src/preview-image-validator.mjs",
+  ];
+  for (const rel of browserModules) {
+    const content = await readFile(path.join(staged, rel), "utf8");
+    assert.doesNotMatch(
+      content,
+      /from\s*["']node:|__officedexCreateRequire/,
+      `staged browser module ${rel} must not contain Node built-in imports or createRequire banners`,
+    );
+  }
+  const sourceValidator = await readFile(
+    path.join(repoRoot, "packages/contracts/src/preview-image-validator.mjs"),
+    "utf8",
+  );
+  const stagedValidator = await readFile(
+    path.join(staged, "packages/contracts/src/preview-image-validator.mjs"),
+    "utf8",
+  );
+  assert.equal(stagedValidator, sourceValidator, "preview-image-validator.mjs must remain byte-identical without Node banner");
+
+  // Confirm BOTH staged Node stream-protocol.mjs AND staged browser svg-slide-host.mjs link cleanly
+  // against the staged pure ESM preview-image-validator.mjs!
+  const stagedHost = await import(pathToFileURL(path.join(staged, "apps/editor/svg-slide-host.mjs")).href);
+  const stagedProtocol = await import(pathToFileURL(path.join(staged, "packages/contracts/src/stream-protocol.mjs")).href);
+  assert.equal(typeof stagedHost.drawLivePresentationSlide, "function");
+  assert.equal(typeof stagedHost.installPresentationSvgSlideHost, "function");
+  assert.equal(typeof stagedProtocol.validateSlidePreviewImages, "function");
 });

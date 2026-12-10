@@ -1,14 +1,17 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { useLocale, useT } from "@officedex/ui-shared/i18n";
-import type { FileMeta } from "../../shared/uiPort";
+import type { AgentTask, FileMeta } from "../../shared/uiPort";
 import { readDocumentZoom, writeDocumentZoom } from "../state/documentView";
 import { CanvasPlaceholder } from "./CanvasPlaceholder";
 import type { CanvasAdapter, CanvasToolbarProfile } from "./canvasContract";
 import { canvasLocaleTag, publishCanvasLocale } from "./canvasLocale";
 import { publishCanvasBox } from "./canvasSurface";
+import { DOC_CHROME, SHEET_CHROME, SLIDES_CHROME, STAGE_CHROME, useEditorChrome } from "../../canvas/editorChrome";
+import type { DocStreamBlock, SheetRegionV2 } from "@officedex/contracts/stream-protocol";
+import { agentTaskToGeneratingTask, generatingStageKindForDocumentType } from "./slidesGenerating/agentTaskAdapter";
 import { fixtureGenerationTask } from "./slidesGenerating/generationTaskFixtures";
-import { slidesGeneratingPreview } from "./slidesGenerating/slidesGeneratingPreview";
+import { generatingStagePreview } from "./slidesGenerating/slidesGeneratingPreview";
 import { PresentationStage } from "../../canvas/PresentationStage";
 import type { HostSlide } from "../../services/hostEditorTools";
 
@@ -30,7 +33,29 @@ export interface EditorCanvasHostProps {
   fileless?: boolean;
   /** The user explicitly selected the live generation canvas. */
   stage?: boolean;
-  hostStage?: { taskId: string; slide?: HostSlide };
+  hostStage?: { taskId: string; epoch?: number; attemptId?: string; slide?: HostSlide; slides?: readonly HostSlide[] };
+  /** Active Excel generation stream driving the native Kit Sheet live stage. */
+  hostWorkbookStage?: {
+    taskId: string;
+    attemptId?: string;
+    regions: ReadonlyArray<{ sequence: number; region: SheetRegionV2 }>;
+    statusText: string;
+    failureText?: string;
+    onRetry?: () => void;
+    onClose?: () => void;
+  };
+  /** Active Word generation stream driving the native Kit Writer live stage. */
+  hostDocumentStage?: {
+    taskId: string;
+    attemptId?: string;
+    blocks: ReadonlyArray<{ sequence: number; op: DocStreamBlock }>;
+    statusText: string;
+    failureText?: string;
+    onRetry?: () => void;
+    onClose?: () => void;
+  };
+  /** Active office generation task driving `<GeneratingStage />` before the first frame streams in. */
+  stageTask?: AgentTask | null;
   /**
    * When the recording was last asked for. It both restarts the replay and
    * decides whether the recording still outranks a run; only the demo uses it.
@@ -60,6 +85,31 @@ export interface EditorCanvasHostProps {
  * The invariant is guarded by EditorCanvasHost.test.tsx, which asserts node
  * identity across a mode change, a Home round trip and a tab switch.
  */
+function hashFrameText(value: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < value.length; i++) {
+    hash ^= value.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(36);
+}
+
+/** Strict frame identity so `undefined` revision never matches a numeric revision or a different SVG payload. */
+function slideFrameIdentity(slide: {
+  revision?: number;
+  svg: string;
+  assets?: Record<string, { mimeType: string; data: string }>;
+}): string {
+  if (slide.revision !== undefined) return `rev:${slide.revision}`;
+  const assetSig = slide.assets
+    ? Object.entries(slide.assets)
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([k, v]) => `${k}:${v.mimeType}:${v.data.length}:${hashFrameText(v.data)}`)
+        .join(",")
+    : "";
+  return `content:${slide.svg.length}:${hashFrameText(slide.svg)}|${assetSig}`;
+}
+
 export function EditorCanvasHost({
   file,
   visible,
@@ -67,14 +117,662 @@ export function EditorCanvasHost({
   fileless,
   stage,
   hostStage,
+  hostWorkbookStage,
+  hostDocumentStage,
+  stageTask,
   demoStartedAt,
   onDemoSuperseded,
   toolbarProfile = "full",
 }: EditorCanvasHostProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const mountedAdapter = useRef<CanvasAdapter | null>(null);
+  const ackedCoverIdsRef = useRef<Set<string>>(new Set());
+  const [failedLiveStage, setFailedLiveStage] = useState<{ key: string; recoverable: boolean } | null>(null);
+  const [failedOfficeStageKey, setFailedOfficeStageKey] = useState<string | null>(null);
+  const [readyRenderKeys, setReadyRenderKeys] = useState<ReadonlySet<string>>(() => new Set());
+  const [failedCoverRenderKeys, setFailedCoverRenderKeys] = useState<ReadonlySet<string>>(() => new Set());
+  const failedCoverRenderKeysRef = useRef(failedCoverRenderKeys);
+  failedCoverRenderKeysRef.current = failedCoverRenderKeys;
+  const [deferredDecodeRetries, setDeferredDecodeRetries] = useState<{
+    stageKey: string;
+    bySlide: Record<
+      number,
+      {
+        slideIndex: number;
+        frameId: string;
+        slide: Extract<HostSlide, { svg: string }>;
+        renderKey: string;
+      }
+    >;
+  } | null>(null);
+  const retriedDecodeKeysRef = useRef<Set<string>>(new Set());
+  const [pendingCoverAck, setPendingCoverAck] = useState<{
+    stageKey: string;
+    ackId: string;
+    slideIndex: number;
+    frameId?: string;
+  } | null>(null);
+  const [ackedCover, setAckedCover] = useState<{
+    stageKey: string;
+    ackId: string;
+    slideIndex: number;
+    frameId?: string;
+    slide: Extract<HostSlide, { svg: string }>;
+  } | null>(null);
+  const ackedCoverRef = useRef(ackedCover);
+  const updateAckedCover = (
+    next:
+      | typeof ackedCover
+      | ((prev: typeof ackedCover) => typeof ackedCover),
+  ) => {
+    setAckedCover(prev => {
+      const resolved = typeof next === "function" ? next(prev) : next;
+      ackedCoverRef.current = resolved;
+      return resolved;
+    });
+  };
+  const [staticSlideOverlay, setStaticSlideOverlay] = useState<{
+    stageKey: string;
+    slideIndex: number;
+    frameId: string;
+    slide: Extract<HostSlide, { svg: string }>;
+  } | null>(null);
+  const staticSlideOverlayRef = useRef(staticSlideOverlay);
+  const updateStaticSlideOverlay = (
+    next:
+      | typeof staticSlideOverlay
+      | ((prev: typeof staticSlideOverlay) => typeof staticSlideOverlay),
+  ) => {
+    setStaticSlideOverlay(prev => {
+      const resolved = typeof next === "function" ? next(prev) : next;
+      staticSlideOverlayRef.current = resolved;
+      return resolved;
+    });
+  };
+  const [pendingStaticSlideOverlay, setPendingStaticSlideOverlay] = useState<{
+    stageKey: string;
+    slideIndex: number;
+    frameId: string;
+    slide: Extract<HostSlide, { svg: string }>;
+  } | null>(null);
+  const [kitDisplay, setKitDisplay] = useState<{
+    stageKey: string;
+    selectedSlideIndex: number | null;
+    blank: boolean;
+    staleOnly?: boolean;
+    source: "display" | "callback";
+    revision?: number;
+  } | null>(null);
+  const kitDisplayRef = useRef(kitDisplay);
+  const updateKitDisplay = (
+    next:
+      | typeof kitDisplay
+      | ((prev: typeof kitDisplay) => typeof kitDisplay),
+  ) => {
+    setKitDisplay(prev => {
+      const resolved = typeof next === "function" ? next(prev) : next;
+      kitDisplayRef.current = resolved;
+      return resolved;
+    });
+  };
+  const [slideWarnings, setSlideWarnings] = useState<{
+    stageKey: string;
+    bySlide: Record<number, { message: string; kind: "failure" | "warning"; frameId: string }>;
+  } | null>(null);
   const locale = useLocale();
   const t = useT();
+
+  const hostStageKey = hostStage
+    ? `${hostStage.taskId}|${hostStage.epoch ?? ""}|${hostStage.attemptId ?? ""}`
+    : null;
+
+  const allHostSlides = useMemo(
+    () => (hostStage?.slides?.length ? hostStage.slides : hostStage?.slide ? [hostStage.slide] : []),
+    [hostStage?.slide, hostStage?.slides],
+  );
+  const drawableHostSlides = useMemo(() => {
+    return allHostSlides
+      .filter((frame): frame is Extract<HostSlide, { svg: string }> => "svg" in frame)
+      .map(frame => ({
+        slideIndex: frame.slideIndex,
+        svg: frame.svg,
+        ...(frame.assets && { assets: frame.assets }),
+        ...(frame.epoch !== undefined && { epoch: frame.epoch }),
+        ...(frame.revision !== undefined && { revision: frame.revision }),
+        frameId: slideFrameIdentity(frame),
+      }));
+  }, [allHostSlides]);
+
+  const workbookStageKey = hostWorkbookStage
+    ? `sheet|${hostWorkbookStage.taskId}|${hostWorkbookStage.attemptId ?? ""}`
+    : null;
+  const documentStageKey = hostDocumentStage
+    ? `doc|${hostDocumentStage.taskId}|${hostDocumentStage.attemptId ?? ""}`
+    : null;
+
+  // Keep a healthy native stage alive when an oversized or evicted slide arrives alongside valid slides;
+  // aggregate ALL unresolved per-slide unavailable reasons AND draw warnings across the full deck snapshot.
+  const useNativeLiveStage = Boolean(
+    visible && stage && !file && !fileless && hostStage && hostStageKey && adapter?.supportsLiveStage && adapter.showLiveStage &&
+    drawableHostSlides.length > 0 && failedLiveStage?.key !== hostStageKey,
+  );
+  const useNativeWorkbookLiveStage = Boolean(
+    visible && stage && !file && !fileless && !useNativeLiveStage && hostWorkbookStage && workbookStageKey &&
+    hostWorkbookStage.regions.length > 0 && adapter?.supportsLiveStage && adapter.showLiveWorkbookStage &&
+    failedOfficeStageKey !== workbookStageKey,
+  );
+  const useNativeDocumentLiveStage = Boolean(
+    visible && stage && !file && !fileless && !useNativeLiveStage && !useNativeWorkbookLiveStage &&
+    hostDocumentStage && documentStageKey && hostDocumentStage.blocks.length > 0 &&
+    adapter?.supportsLiveStage && adapter.showLiveDocumentStage && failedOfficeStageKey !== documentStageKey,
+  );
+  const anyNativeLiveStage = useNativeLiveStage || useNativeWorkbookLiveStage || useNativeDocumentLiveStage;
+  const preSlideGeneratingTask = useMemo(
+    () => (
+      visible && stage && !file && !fileless && !anyNativeLiveStage && !allHostSlides.length
+        ? agentTaskToGeneratingTask(stageTask)
+        : null
+    ),
+    [allHostSlides.length, anyNativeLiveStage, file, fileless, stage, stageTask, visible],
+  );
+  const preStreamStageKind = generatingStageKindForDocumentType(preSlideGeneratingTask?.documentType) ?? "slides";
+  const [liveStageHeaderHeight, setLiveStageHeaderHeight] = useState(31);
+  useEffect(() => {
+    if (!anyNativeLiveStage) return;
+    const host = hostRef.current;
+    if (!host) return;
+    const measureHeader = () => {
+      const frameEl = host.querySelector<HTMLElement>(".shell-live-deck-frame");
+      if (!frameEl) return;
+      const hostRect = host.getBoundingClientRect();
+      const frameRect = frameEl.getBoundingClientRect();
+      const measured = frameRect.height > 0 && hostRect.height > 0
+        ? Math.round(frameRect.top - hostRect.top)
+        : frameEl.offsetTop;
+      if (measured > 0) setLiveStageHeaderHeight(measured);
+    };
+    measureHeader();
+    const mutationObserver = typeof MutationObserver !== "undefined"
+      ? new MutationObserver(measureHeader)
+      : null;
+    mutationObserver?.observe(host, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["hidden", "class", "style"],
+    });
+    const resizeObserver = typeof ResizeObserver !== "undefined"
+      ? new ResizeObserver(measureHeader)
+      : null;
+    resizeObserver?.observe(host);
+    return () => {
+      mutationObserver?.disconnect();
+      resizeObserver?.disconnect();
+    };
+  }, [anyNativeLiveStage]);
+  // Publish editor chrome for the live presentation/workbook/document stage so Shell's outer
+  // `AttentionBorder` glows tightly around the Kit editor below the status banner and above its
+  // 32px / 36px status bar without cutting across any text. Depend ONLY on primitive booleans/numbers
+  // so fresh object literals from App.tsx never re-trigger `useEditorChrome` in a loop.
+  const hasHostStage = Boolean(hostStage);
+  const hasHostSlides = allHostSlides.length > 0;
+  const hasFile = Boolean(file);
+  const isFileless = Boolean(fileless);
+  const isStage = Boolean(stage);
+  const hasPreStreamStage = Boolean(preSlideGeneratingTask);
+  const liveStageChrome = useMemo(() => {
+    if (useNativeLiveStage) {
+      return {
+        insets: {
+          top: liveStageHeaderHeight,
+          right: 0,
+          bottom: SLIDES_CHROME.insets.bottom,
+          left: 0,
+        },
+        ownsStatusBar: true,
+        attentionInset: 5,
+      };
+    }
+    if (useNativeWorkbookLiveStage) {
+      return {
+        insets: {
+          top: liveStageHeaderHeight,
+          right: 0,
+          bottom: SHEET_CHROME.insets.bottom,
+          left: 0,
+        },
+        ownsStatusBar: true,
+        attentionInset: 5,
+      };
+    }
+    if (useNativeDocumentLiveStage) {
+      return {
+        insets: {
+          top: liveStageHeaderHeight,
+          right: 0,
+          bottom: DOC_CHROME.insets.bottom,
+          left: 0,
+        },
+        ownsStatusBar: true,
+        attentionInset: 5,
+      };
+    }
+    if (visible && isStage && !hasFile && !isFileless && ((hasHostStage && hasHostSlides) || hasPreStreamStage)) {
+      return STAGE_CHROME;
+    }
+    return null;
+  }, [
+    hasFile,
+    hasHostSlides,
+    hasHostStage,
+    hasPreStreamStage,
+    isFileless,
+    isStage,
+    liveStageHeaderHeight,
+    useNativeDocumentLiveStage,
+    useNativeLiveStage,
+    useNativeWorkbookLiveStage,
+    visible,
+  ]);
+  useEditorChrome(liveStageChrome);
+  const beingDrawnLabel = t("shell.canvas.beingDrawn");
+  const formatUnavailableSlide = (slideIndex: number, reason: "svg-too-large" | "preview-budget-exceeded" | "invalid-assets") => {
+    const slide = slideIndex + 1;
+    if (reason === "invalid-assets") {
+      return `${t("pptx.stage.slideNumber", { slide })}: ${locale === "zh" ? "预览包含无效图片资产，未更新此页预览。" : "Preview contains invalid image assets and was not updated."}`;
+    }
+    return t("pptx.stage.previewTooLarge", { slide });
+  };
+  const unavailableSlideWarning = useMemo(() => {
+    const bySlide = new Map<number, string>();
+    for (const frame of allHostSlides) {
+      if ("reason" in frame) {
+        bySlide.set(frame.slideIndex, formatUnavailableSlide(frame.slideIndex, frame.reason));
+      }
+    }
+    if (bySlide.size === 0) return undefined;
+    return [...bySlide.entries()]
+      .sort(([a], [b]) => a - b)
+      .map(([, text]) => text)
+      .join(" · ");
+  }, [allHostSlides, locale, t]);
+  const liveStageWarning = useMemo(() => {
+    const bySlide = new Map<number, string>();
+    for (const frame of allHostSlides) {
+      if ("reason" in frame) {
+        bySlide.set(frame.slideIndex, formatUnavailableSlide(frame.slideIndex, frame.reason));
+      }
+    }
+    if (hostStageKey && slideWarnings?.stageKey === hostStageKey) {
+      const activeFrameIdBySlide = new Map(drawableHostSlides.map(slide => [slide.slideIndex, slideFrameIdentity(slide)]));
+      for (const [idxKey, entry] of Object.entries(slideWarnings.bySlide)) {
+        const idx = Number(idxKey);
+        if (!activeFrameIdBySlide.has(idx) || !entry?.message) continue;
+        if (entry.frameId !== activeFrameIdBySlide.get(idx)) continue;
+        bySlide.set(idx, `${t("pptx.stage.slideNumber", { slide: idx + 1 })}: ${entry.message}`);
+      }
+    }
+    if (bySlide.size === 0) return undefined;
+    return [...bySlide.entries()]
+      .sort(([a], [b]) => a - b)
+      .map(([, text]) => text)
+      .join(" · ");
+  }, [allHostSlides, drawableHostSlides, hostStageKey, locale, slideWarnings, t]);
+  const staticFallbackSlide = useMemo(() => {
+    if (hostStage?.slide && "svg" in hostStage.slide) return hostStage.slide;
+    const lastDrawable = [...allHostSlides].reverse().find(frame => "svg" in frame);
+    return lastDrawable ?? hostStage?.slide;
+  }, [allHostSlides, hostStage?.slide]);
+
+  // Track Kit's ACTUAL currently selected slide (reported by Kit rather than inferred from the latest
+  // queued stream frame). Keep the static SVG cover up over a blank/failed Kit slide until Kit confirms
+  // switching to another drawn slide or cleanly redrawing the selected slide.
+  const activePendingAck =
+    useNativeLiveStage && hostStageKey && pendingCoverAck?.stageKey === hostStageKey
+      ? pendingCoverAck
+      : null;
+  const pendingAckSlide = useMemo(() => {
+    if (!activePendingAck) return undefined;
+    return allHostSlides.find(
+      (frame): frame is Extract<HostSlide, { svg: string }> =>
+        "svg" in frame &&
+        frame.slideIndex === activePendingAck.slideIndex &&
+        (!activePendingAck.frameId || slideFrameIdentity(frame) === activePendingAck.frameId),
+    );
+  }, [activePendingAck, allHostSlides]);
+  const baseCover = useMemo(() => {
+    if (!useNativeLiveStage || !hostStageKey) return undefined;
+    // Prefer an explicit per-slide static preview overlay (e.g. a compiler-unsupported `<feImage>`
+    // slide) over an older blank Kit slide. Keep returning the captured slide snapshot even after
+    // that same slide receives a newer revision so its `<img>` DOM node stays mounted until Kit
+    // confirms switching/committing the new revision (R56 P2-2).
+    // Wait for static image decode before showing the overlay, and drop it if decode fails, so
+    // intact native Kit slides underneath are never obscured by a loading box or error alert (R59 P2).
+    if (staticSlideOverlay?.stageKey === hostStageKey) {
+      const overlayKey = `${hostStageKey}:${staticSlideOverlay.slide.slideIndex}:${slideFrameIdentity(staticSlideOverlay.slide)}`;
+      if (!failedCoverRenderKeys.has(overlayKey)) {
+        return { slide: staticSlideOverlay.slide, waitForDecode: true };
+      }
+    }
+    if (kitDisplay?.stageKey === hostStageKey && kitDisplay.blank) {
+      let candidate: Extract<HostSlide, { svg: string }> | undefined;
+      if (kitDisplay.selectedSlideIndex !== null) {
+        candidate = allHostSlides.find(
+          (frame): frame is Extract<HostSlide, { svg: string }> =>
+            "svg" in frame && frame.slideIndex === kitDisplay.selectedSlideIndex,
+        );
+      }
+      if (!candidate && staticFallbackSlide && "svg" in staticFallbackSlide) {
+        candidate = staticFallbackSlide;
+      }
+      if (!candidate) return undefined;
+      if (kitDisplay.staleOnly) {
+        const candidateKey = `${hostStageKey}:${candidate.slideIndex}:${slideFrameIdentity(candidate)}`;
+        // When Kit still physically displays an intact older native revision and the newer revision's
+        // static preview failed to decode, do NOT mount a broken error overlay over the healthy slide!
+        if (failedCoverRenderKeys.has(candidateKey)) {
+          return undefined;
+        }
+        return { slide: candidate, waitForDecode: true };
+      }
+      return { slide: candidate, waitForDecode: false };
+    }
+    return undefined;
+  }, [allHostSlides, failedCoverRenderKeys, hostStageKey, kitDisplay, staticFallbackSlide, staticSlideOverlay, useNativeLiveStage]);
+
+  const ackedCoverSlide = useMemo(() => {
+    if (!useNativeLiveStage || !hostStageKey || ackedCover?.stageKey !== hostStageKey) return undefined;
+    return ackedCover.slide;
+  }, [ackedCover, hostStageKey, useNativeLiveStage]);
+
+  const coverLayers = useMemo(() => {
+    const layers: Array<{
+      role: "static" | "retained" | "prepare";
+      slide: Extract<HostSlide, { svg: string }>;
+      renderKey: string;
+      zIndex: number;
+      visible: boolean;
+    }> = [];
+    const ackedKey = ackedCoverSlide && hostStageKey
+      ? `${hostStageKey}:${ackedCoverSlide.slideIndex}:${slideFrameIdentity(ackedCoverSlide)}`
+      : null;
+    if (baseCover && hostStageKey) {
+      const renderKey = `${hostStageKey}:${baseCover.slide.slideIndex}:${slideFrameIdentity(baseCover.slide)}`;
+      // Keep the existing cover mounted underneath (`retained`) while an acknowledged cover is on
+      // top so if Main already timed out the ACK, restoring the old cover preserves its exact
+      // decoded `<img>` DOM node with zero unmount or re-decode (R55 P2-1).
+      const retainedUnderAcked = Boolean(ackedKey && ackedKey !== renderKey);
+      layers.push({
+        role: retainedUnderAcked ? "retained" : "static",
+        slide: baseCover.slide,
+        renderKey,
+        zIndex: 2,
+        visible: baseCover.waitForDecode ? readyRenderKeys.has(renderKey) : true,
+      });
+    }
+    if (ackedCoverSlide && hostStageKey && ackedKey) {
+      const alreadyPrimary = layers.some(layer => layer.renderKey === ackedKey);
+      if (!alreadyPrimary) {
+        layers.push({
+          role: "static",
+          slide: ackedCoverSlide,
+          renderKey: ackedKey,
+          zIndex: 3,
+          visible: true,
+        });
+      }
+    }
+    if (pendingStaticSlideOverlay?.stageKey === hostStageKey && hostStageKey) {
+      const stillCurrent = drawableHostSlides.some(
+        slide =>
+          slide.slideIndex === pendingStaticSlideOverlay.slideIndex &&
+          slideFrameIdentity(slide) === pendingStaticSlideOverlay.frameId,
+      );
+      const renderKey = `${hostStageKey}:${pendingStaticSlideOverlay.slide.slideIndex}:${slideFrameIdentity(pendingStaticSlideOverlay.slide)}`;
+      const alreadyPresent = layers.some(layer => layer.renderKey === renderKey);
+      if (stillCurrent && !alreadyPresent && !failedCoverRenderKeys.has(renderKey)) {
+        layers.push({
+          role: layers.length === 0 ? "static" : "prepare",
+          slide: pendingStaticSlideOverlay.slide,
+          renderKey,
+          zIndex: layers.length === 0 ? 2 : 4,
+          visible: readyRenderKeys.has(renderKey),
+        });
+      }
+    }
+    if (pendingAckSlide && hostStageKey) {
+      const renderKey = `${hostStageKey}:${pendingAckSlide.slideIndex}:${slideFrameIdentity(pendingAckSlide)}`;
+      const alreadyPresent = layers.some(layer => layer.renderKey === renderKey);
+      if (!alreadyPresent) {
+        layers.push({
+          role: layers.length === 0 ? "static" : "prepare",
+          slide: pendingAckSlide,
+          renderKey,
+          zIndex: layers.length === 0 ? 2 : 4,
+          visible: readyRenderKeys.has(renderKey),
+        });
+      }
+    }
+    if (deferredDecodeRetries?.stageKey === hostStageKey && hostStageKey) {
+      const entries = Object.values(deferredDecodeRetries.bySlide).sort((a, b) => a.slideIndex - b.slideIndex);
+      for (const entry of entries) {
+        const stillCurrent = drawableHostSlides.some(
+          slide => slide.slideIndex === entry.slideIndex && slideFrameIdentity(slide) === entry.frameId,
+        );
+        const alreadyPresent = layers.some(layer => layer.renderKey === entry.renderKey);
+        if (stillCurrent && !alreadyPresent && !failedCoverRenderKeys.has(entry.renderKey)) {
+          layers.push({
+            role: "prepare",
+            slide: entry.slide,
+            renderKey: entry.renderKey,
+            zIndex: 4,
+            visible: false,
+          });
+        }
+      }
+    }
+    return layers;
+  }, [ackedCoverSlide, baseCover, deferredDecodeRetries, drawableHostSlides, failedCoverRenderKeys, hostStageKey, pendingAckSlide, pendingStaticSlideOverlay, readyRenderKeys]);
+
+  const pendingAckRenderKey = pendingAckSlide && hostStageKey
+    ? `${hostStageKey}:${pendingAckSlide.slideIndex}:${slideFrameIdentity(pendingAckSlide)}`
+    : null;
+  const pendingAckImageReady = Boolean(pendingAckRenderKey && readyRenderKeys.has(pendingAckRenderKey));
+
+  useEffect(() => {
+    const activeKeys = new Set(coverLayers.map(layer => layer.renderKey));
+    setReadyRenderKeys(prev => {
+      if (prev.size === 0) return prev;
+      let changed = false;
+      for (const k of prev) {
+        if (!activeKeys.has(k)) {
+          changed = true;
+          break;
+        }
+      }
+      if (!changed) return prev;
+      const next = new Set<string>();
+      for (const k of prev) {
+        if (activeKeys.has(k)) next.add(k);
+      }
+      return next;
+    });
+  }, [coverLayers]);
+
+  useEffect(() => {
+    if (failedLiveStage && failedLiveStage.key !== hostStageKey) {
+      setFailedLiveStage(null);
+    }
+    if (kitDisplay && (!useNativeLiveStage || kitDisplay.stageKey !== hostStageKey)) {
+      ackedCoverIdsRef.current.clear();
+      retriedDecodeKeysRef.current.clear();
+      setReadyRenderKeys(new Set());
+      setFailedCoverRenderKeys(new Set());
+      setPendingCoverAck(null);
+      setDeferredDecodeRetries(null);
+      ackedCoverRef.current = null;
+      updateAckedCover(null);
+      staticSlideOverlayRef.current = null;
+      updateStaticSlideOverlay(null);
+      setPendingStaticSlideOverlay(null);
+      kitDisplayRef.current = null;
+      updateKitDisplay(null);
+    } else if (pendingCoverAck && (!useNativeLiveStage || pendingCoverAck.stageKey !== hostStageKey)) {
+      ackedCoverIdsRef.current.clear();
+      retriedDecodeKeysRef.current.clear();
+      setReadyRenderKeys(new Set());
+      setFailedCoverRenderKeys(new Set());
+      setPendingCoverAck(null);
+      setDeferredDecodeRetries(null);
+      ackedCoverRef.current = null;
+      updateAckedCover(null);
+    } else if (ackedCover && (!useNativeLiveStage || ackedCover.stageKey !== hostStageKey)) {
+      ackedCoverRef.current = null;
+      updateAckedCover(null);
+    }
+    if (deferredDecodeRetries) {
+      if (!useNativeLiveStage || deferredDecodeRetries.stageKey !== hostStageKey) {
+        setDeferredDecodeRetries(null);
+      } else {
+        const activeFrameBySlide = new Map(drawableHostSlides.map(slide => [slide.slideIndex, slideFrameIdentity(slide)]));
+        const entries = Object.values(deferredDecodeRetries.bySlide);
+        const needsPrune = entries.some(
+          entry =>
+            failedCoverRenderKeys.has(entry.renderKey) ||
+            activeFrameBySlide.get(entry.slideIndex) !== entry.frameId,
+        );
+        if (needsPrune) {
+          const nextBySlide: typeof deferredDecodeRetries.bySlide = {};
+          for (const entry of entries) {
+            if (failedCoverRenderKeys.has(entry.renderKey)) continue;
+            if (activeFrameBySlide.get(entry.slideIndex) !== entry.frameId) continue;
+            nextBySlide[entry.slideIndex] = entry;
+          }
+          setDeferredDecodeRetries(
+            Object.keys(nextBySlide).length > 0 ? { stageKey: hostStageKey, bySlide: nextBySlide } : null,
+          );
+        }
+      }
+    }
+    if (staticSlideOverlay) {
+      if (!useNativeLiveStage || staticSlideOverlay.stageKey !== hostStageKey) {
+        staticSlideOverlayRef.current = null;
+        updateStaticSlideOverlay(null);
+      } else {
+        // Keep the captured overlay alive across same-slide revision updates (v1 -> v2) until Kit
+        // actually confirms switching/committing; only drop it here if the slide index was evicted.
+        const slideStillPresent = drawableHostSlides.some(
+          slide => slide.slideIndex === staticSlideOverlay.slideIndex,
+        );
+        if (!slideStillPresent) {
+          staticSlideOverlayRef.current = null;
+          updateStaticSlideOverlay(null);
+        }
+      }
+    }
+    if (pendingStaticSlideOverlay) {
+      if (!useNativeLiveStage || pendingStaticSlideOverlay.stageKey !== hostStageKey) {
+        setPendingStaticSlideOverlay(null);
+      } else {
+        // Never promote or retain an unshown pending static overlay once its slide is evicted or
+        // superseded by a newer revision (`frameId` mismatch); only an already-visible overlay in
+        // `staticSlideOverlay` is kept across same-slide updates until Kit confirms (R61 P2-1).
+        const frameStillCurrent = drawableHostSlides.some(
+          slide =>
+            slide.slideIndex === pendingStaticSlideOverlay.slideIndex &&
+            slideFrameIdentity(slide) === pendingStaticSlideOverlay.frameId,
+        );
+        if (!frameStillCurrent) {
+          setPendingStaticSlideOverlay(null);
+        }
+      }
+    }
+    if (slideWarnings && slideWarnings.stageKey !== hostStageKey) {
+      setSlideWarnings(null);
+      return;
+    }
+    if (slideWarnings && hostStageKey && slideWarnings.stageKey === hostStageKey) {
+      const activeFrameIdBySlide = new Map(drawableHostSlides.map(slide => [slide.slideIndex, slideFrameIdentity(slide)]));
+      const keys = Object.keys(slideWarnings.bySlide);
+      const needsPrune = keys.some(k => {
+        const idx = Number(k);
+        if (!activeFrameIdBySlide.has(idx)) return true;
+        return slideWarnings.bySlide[idx]?.frameId !== activeFrameIdBySlide.get(idx);
+      });
+      if (needsPrune) {
+        const pruned: Record<number, { message: string; kind: "failure" | "warning"; frameId: string }> = {};
+        for (const k of keys) {
+          const idx = Number(k);
+          if (!activeFrameIdBySlide.has(idx)) continue;
+          const entry = slideWarnings.bySlide[idx];
+          if (entry?.frameId !== activeFrameIdBySlide.get(idx)) continue;
+          pruned[idx] = entry;
+        }
+        setSlideWarnings({ stageKey: hostStageKey, bySlide: pruned });
+      }
+    }
+  }, [ackedCover, deferredDecodeRetries, drawableHostSlides, failedCoverRenderKeys, failedLiveStage, hostStageKey, kitDisplay, pendingCoverAck, pendingStaticSlideOverlay, slideWarnings, staticSlideOverlay, useNativeLiveStage]);
+
+  useLayoutEffect(() => {
+    if (!useNativeLiveStage || !hostStageKey || pendingStaticSlideOverlay?.stageKey !== hostStageKey) return;
+    const currentSlide = drawableHostSlides.find(
+      slide => slide.slideIndex === pendingStaticSlideOverlay.slideIndex,
+    );
+    if (!currentSlide || slideFrameIdentity(currentSlide) !== pendingStaticSlideOverlay.frameId) {
+      setPendingStaticSlideOverlay(null);
+      return;
+    }
+    const pendingKey = `${hostStageKey}:${pendingStaticSlideOverlay.slide.slideIndex}:${slideFrameIdentity(pendingStaticSlideOverlay.slide)}`;
+    if (readyRenderKeys.has(pendingKey)) {
+      staticSlideOverlayRef.current = pendingStaticSlideOverlay;
+      updateStaticSlideOverlay(pendingStaticSlideOverlay);
+      setPendingStaticSlideOverlay(null);
+      return;
+    }
+    if (failedCoverRenderKeys.has(pendingKey)) {
+      setPendingStaticSlideOverlay(null);
+    }
+  }, [drawableHostSlides, failedCoverRenderKeys, hostStageKey, pendingStaticSlideOverlay, readyRenderKeys, useNativeLiveStage]);
+
+  useEffect(() => {
+    if (!useNativeLiveStage || !hostStageKey || !deferredDecodeRetries || deferredDecodeRetries.stageKey !== hostStageKey) return;
+    const activeFrameBySlide = new Map(drawableHostSlides.map(slide => [slide.slideIndex, slideFrameIdentity(slide)]));
+    const entries = Object.values(deferredDecodeRetries.bySlide).sort((a, b) => a.slideIndex - b.slideIndex);
+    for (const { renderKey, slideIndex, frameId } of entries) {
+      if (failedCoverRenderKeys.has(renderKey)) continue;
+      if (activeFrameBySlide.get(slideIndex) !== frameId) continue;
+      if (!readyRenderKeys.has(renderKey)) continue;
+      if (retriedDecodeKeysRef.current.has(renderKey)) continue;
+      retriedDecodeKeysRef.current.add(renderKey);
+      mountedAdapter.current?.retryLiveStageSlide?.(slideIndex, frameId);
+    }
+  }, [deferredDecodeRetries, drawableHostSlides, failedCoverRenderKeys, hostStageKey, readyRenderKeys, useNativeLiveStage]);
+
+  useLayoutEffect(() => {
+    if (!activePendingAck || !pendingAckSlide || !hostStageKey || !pendingAckRenderKey) return;
+    // Re-verify the cover slide still matches the exact frame that initiated this draw's ACK handshake.
+    if (activePendingAck.frameId && slideFrameIdentity(pendingAckSlide) !== activePendingAck.frameId) return;
+    const { ackId } = activePendingAck;
+    if (ackedCoverIdsRef.current.has(ackId)) return;
+    // Wait until StreamingSlide has rendered, committed, AND decoded the cover `<img>` for this exact
+    // slide frame before acknowledging Kit to clear/switch slides!
+    if (!pendingAckImageReady) return;
+    ackedCoverIdsRef.current.add(ackId);
+    // Promote the decoded cover into `ackedCover` (keeping `staticSlideOverlay` intact until Kit
+    // actually confirms selecting/committing the new slide, so an already-timed-out ACK in Main
+    // never drops the previous static fallback slide!).
+    const nextAcked = {
+      stageKey: hostStageKey,
+      ackId,
+      slideIndex: pendingAckSlide.slideIndex,
+      ...(activePendingAck.frameId ? { frameId: activePendingAck.frameId } : {}),
+      slide: pendingAckSlide,
+    };
+    ackedCoverRef.current = nextAcked;
+    updateAckedCover(nextAcked);
+    setPendingCoverAck(prev => (prev?.stageKey === hostStageKey && prev.ackId === ackId ? null : prev));
+    mountedAdapter.current?.ackLiveStageCover?.(ackId);
+  }, [activePendingAck, hostStageKey, pendingAckImageReady, pendingAckRenderKey, pendingAckSlide]);
 
   /**
    * The shell's language, on the channel the canvas root can read.
@@ -93,9 +791,8 @@ export function EditorCanvasHost({
    * fallback all do.
    */
   useEffect(() => {
-    const value = locale === "zh" ? "zh" : "en";
-    publishCanvasLocale(value);
-    document.documentElement.lang = canvasLocaleTag(value) ?? "en-US";
+    publishCanvasLocale(locale);
+    document.documentElement.lang = canvasLocaleTag(locale) ?? "en-US";
   }, [locale]);
 
   /**
@@ -186,6 +883,299 @@ export function EditorCanvasHost({
     else active.hide();
   }, [adapter, demoStartedAt, file, fileless, stage, toolbarProfile, visible]);
 
+  useEffect(() => {
+    const active = mountedAdapter.current;
+    if (!active?.showLiveStage) return;
+    if (useNativeLiveStage && hostStage && hostStageKey) {
+      const key = hostStageKey;
+      const revisionBySlide = new Map(drawableHostSlides.map(slide => [slide.slideIndex, slide.revision]));
+      const frameIdBySlide = new Map(drawableHostSlides.map(slide => [slide.slideIndex, slideFrameIdentity(slide)]));
+      const drawableFrameBySlide = new Map(
+        allHostSlides
+          .filter((frame): frame is Extract<HostSlide, { svg: string }> => "svg" in frame)
+          .map(frame => [frame.slideIndex, frame]),
+      );
+      const setSlideStatus = (slideIndex: number, message: string, kind: "failure" | "warning", revision?: number) => {
+        const resolvedFrameId = revision !== undefined ? `rev:${revision}` : (frameIdBySlide.get(slideIndex) ?? `rev:undefined`);
+        setSlideWarnings(prev => ({
+          stageKey: key,
+          bySlide: {
+            ...(prev?.stageKey === key ? prev.bySlide : {}),
+            [slideIndex]: { message, kind, frameId: resolvedFrameId },
+          },
+        }));
+      };
+      const clearSlideWarning = (slideIndex: number) => {
+        setSlideWarnings(prev => {
+          if (!prev || prev.stageKey !== key || !(slideIndex in prev.bySlide)) return prev;
+          const next = { ...prev.bySlide };
+          delete next[slideIndex];
+          return { stageKey: key, bySlide: next };
+        });
+      };
+      active.showLiveStage({
+        taskId: hostStage.taskId,
+        ...(hostStage.epoch !== undefined && { epoch: hostStage.epoch }),
+        ...(hostStage.attemptId !== undefined && { attemptId: hostStage.attemptId }),
+        slides: drawableHostSlides,
+        statusText: beingDrawnLabel,
+        ...(liveStageWarning && { warningText: liveStageWarning }),
+        onSessionFallback: info => setFailedLiveStage({ key, recoverable: Boolean(info?.recoverable) }),
+        onSessionRecovered: () => setFailedLiveStage(prev => (prev?.key === key && prev.recoverable ? null : prev)),
+        deferCoverAck: true,
+        onDisplayChange: display => {
+          if (display.ackId) {
+            if (display.selectedSlideIndex !== null) {
+              setPendingCoverAck({
+                stageKey: key,
+                ackId: display.ackId,
+                slideIndex: display.selectedSlideIndex,
+                ...(display.ackFrameId ? { frameId: display.ackFrameId } : {}),
+              });
+            }
+            return;
+          }
+          const prevDisplay = kitDisplayRef.current;
+          const nextStaleOnly = Boolean(display.blank && display.staleOnly);
+          const isUnchangedDisplay = Boolean(
+            prevDisplay?.stageKey === key &&
+            prevDisplay.source === "display" &&
+            prevDisplay.selectedSlideIndex === display.selectedSlideIndex &&
+            prevDisplay.blank === display.blank &&
+            Boolean(prevDisplay.staleOnly) === nextStaleOnly,
+          );
+          // Dismiss `staticSlideOverlay` ONLY on a `drawId`-matched Kit `selected` / `firstChunk`
+          // progress confirmation whose acknowledged frame is STILL the current revision (or on
+          // `onSlideSuccess` / `onSlideWarning`) — NEVER on a stale superseded draw or untagged sync!
+          const ackedCurrent = ackedCoverRef.current;
+          const ackedFrameStillCurrent = Boolean(
+            ackedCurrent &&
+            (!ackedCurrent.frameId || frameIdBySlide.get(ackedCurrent.slideIndex) === ackedCurrent.frameId),
+          );
+          const kitConfirmedAckedTarget = Boolean(
+            ackedCurrent?.stageKey === key &&
+            ackedFrameStillCurrent &&
+            display.drawId &&
+            display.drawId === ackedCurrent.ackId,
+          );
+          const kitCommittedFreshChunk = Boolean(!display.blank && display.drawId);
+          if (kitConfirmedAckedTarget || kitCommittedFreshChunk) {
+            updateStaticSlideOverlay(prev => (prev?.stageKey === key ? null : prev));
+            setPendingStaticSlideOverlay(prev => (prev?.stageKey === key ? null : prev));
+          }
+          if (!display.blank && (!isUnchangedDisplay || kitConfirmedAckedTarget)) {
+            ackedCoverRef.current = null;
+            updateAckedCover(null);
+          }
+          if (!isUnchangedDisplay) {
+            const nextDisplay = {
+              stageKey: key,
+              selectedSlideIndex: display.selectedSlideIndex,
+              blank: display.blank,
+              ...(nextStaleOnly ? { staleOnly: true } : {}),
+              source: "display" as const,
+              revision: prevDisplay?.stageKey === key && prevDisplay.selectedSlideIndex === display.selectedSlideIndex
+                ? prevDisplay.revision
+                : undefined,
+            };
+            kitDisplayRef.current = nextDisplay;
+            updateKitDisplay(nextDisplay);
+          }
+        },
+        onCoverAckSettled: ackId => {
+          setPendingCoverAck(prev => (prev?.stageKey === key && prev.ackId === ackId ? null : prev));
+          updateAckedCover(prev => (prev?.stageKey === key && prev.ackId === ackId ? null : prev));
+        },
+        onSlideFailure: (slideIndex, reason, revision, meta) => {
+          const resolvedRevision = revision !== undefined ? revision : revisionBySlide.get(slideIndex);
+          const resolvedFrameId = resolvedRevision !== undefined
+            ? `rev:${resolvedRevision}`
+            : (frameIdBySlide.get(slideIndex) ?? "rev:undefined");
+          setSlideStatus(slideIndex, reason, "failure", resolvedRevision);
+          if (meta?.coverAckTimeout && meta.untouched) {
+            const matchedSlide = drawableFrameBySlide.get(slideIndex);
+            if (matchedSlide && slideFrameIdentity(matchedSlide) === resolvedFrameId) {
+              const retryRenderKey = `${key}:${slideIndex}:${resolvedFrameId}`;
+              if (
+                !failedCoverRenderKeysRef.current.has(retryRenderKey) &&
+                !retriedDecodeKeysRef.current.has(retryRenderKey)
+              ) {
+                // Keep each slow-decoding cover mounted invisibly per slide until `img.decode()`
+                // resolves so consecutive timeouts never overwrite an earlier slide's retry (R71/R72 P2).
+                setDeferredDecodeRetries(prev => ({
+                  stageKey: key,
+                  bySlide: {
+                    ...(prev?.stageKey === key ? prev.bySlide : {}),
+                    [slideIndex]: {
+                      slideIndex,
+                      frameId: resolvedFrameId,
+                      slide: matchedSlide,
+                      renderKey: retryRenderKey,
+                    },
+                  },
+                }));
+              }
+            }
+          } else {
+            setDeferredDecodeRetries(prev => {
+              if (!prev || prev.stageKey !== key || !(slideIndex in prev.bySlide)) return prev;
+              const nextBySlide = { ...prev.bySlide };
+              delete nextBySlide[slideIndex];
+              return Object.keys(nextBySlide).length > 0 ? { stageKey: key, bySlide: nextBySlide } : null;
+            });
+          }
+          if (meta?.staticPreviewFallback) {
+            const matchedSlide = drawableFrameBySlide.get(slideIndex);
+            if (matchedSlide && slideFrameIdentity(matchedSlide) === resolvedFrameId) {
+              const currentOverlay = staticSlideOverlayRef.current;
+              const alreadyShowing =
+                currentOverlay?.stageKey === key &&
+                currentOverlay.slideIndex === slideIndex &&
+                currentOverlay.frameId === resolvedFrameId;
+              if (!alreadyShowing) {
+                // Stage the new static fallback in `pendingStaticSlideOverlay` so any previously
+                // decoded static overlay (or intact native slide underneath) stays visible until
+                // the new static image finishes decoding; if decode fails, the prior view stays intact (R60 P2).
+                setPendingStaticSlideOverlay({
+                  stageKey: key,
+                  slideIndex,
+                  frameId: resolvedFrameId,
+                  slide: matchedSlide,
+                });
+              }
+            }
+          }
+          updateKitDisplay(prev => {
+            if (prev?.stageKey === key && prev.source === "display") return prev;
+            const current = prev?.stageKey === key ? prev : null;
+            if (meta?.selectedSlideIndex !== undefined) {
+              return {
+                stageKey: key,
+                selectedSlideIndex: meta.selectedSlideIndex,
+                blank: meta.selectedSlideBlank !== false,
+                source: "callback",
+                revision: meta.selectedSlideIndex === slideIndex
+                  ? resolvedRevision
+                  : current?.selectedSlideIndex === meta.selectedSlideIndex
+                    ? current.revision
+                    : undefined,
+              };
+            }
+            if (meta?.selectedSlideBlank === true) {
+              // Kit has never selected any slide yet (initial blank deck): follow latest drawable static frame.
+              return { stageKey: key, selectedSlideIndex: null, blank: true, source: "callback" };
+            }
+            if (meta?.untouched) {
+              if (current) return current;
+              return { stageKey: key, selectedSlideIndex: null, blank: true, source: "callback" };
+            }
+            // Conservative fallback when a mock/adapter omits Kit selection metadata.
+            return { stageKey: key, selectedSlideIndex: slideIndex, blank: true, source: "callback", revision: resolvedRevision };
+          });
+        },
+        onSlideWarning: (slideIndex, missingAssets, revision) => {
+          const resolvedRevision = revision !== undefined ? revision : revisionBySlide.get(slideIndex);
+          ackedCoverRef.current = null;
+          updateAckedCover(null);
+          setDeferredDecodeRetries(prev => {
+            if (!prev || prev.stageKey !== key || !(slideIndex in prev.bySlide)) return prev;
+            const nextBySlide = { ...prev.bySlide };
+            delete nextBySlide[slideIndex];
+            return Object.keys(nextBySlide).length > 0 ? { stageKey: key, bySlide: nextBySlide } : null;
+          });
+          updateStaticSlideOverlay(prev => (prev?.stageKey === key ? null : prev));
+          setPendingStaticSlideOverlay(prev => (prev?.stageKey === key ? null : prev));
+          setSlideStatus(
+            slideIndex,
+            missingAssets[0] ?? t("pptx.stage.previewTooLarge", { slide: slideIndex + 1 }),
+            "warning",
+            resolvedRevision,
+          );
+          updateKitDisplay(prev => {
+            if (prev?.stageKey === key && prev.source === "display") return prev;
+            return { stageKey: key, selectedSlideIndex: slideIndex, blank: false, source: "callback", revision: resolvedRevision };
+          });
+        },
+        onSlideSuccess: (slideIndex, revision) => {
+          const resolvedRevision = revision !== undefined ? revision : revisionBySlide.get(slideIndex);
+          ackedCoverRef.current = null;
+          updateAckedCover(null);
+          setDeferredDecodeRetries(prev => {
+            if (!prev || prev.stageKey !== key || !(slideIndex in prev.bySlide)) return prev;
+            const nextBySlide = { ...prev.bySlide };
+            delete nextBySlide[slideIndex];
+            return Object.keys(nextBySlide).length > 0 ? { stageKey: key, bySlide: nextBySlide } : null;
+          });
+          updateStaticSlideOverlay(prev => (prev?.stageKey === key ? null : prev));
+          setPendingStaticSlideOverlay(prev => (prev?.stageKey === key ? null : prev));
+          clearSlideWarning(slideIndex);
+          updateKitDisplay(prev => {
+            if (prev?.stageKey === key && prev.source === "display") return prev;
+            return { stageKey: key, selectedSlideIndex: slideIndex, blank: false, source: "callback", revision: resolvedRevision };
+          });
+        },
+      });
+    } else {
+      active.showLiveStage(null);
+    }
+  }, [adapter, allHostSlides, beingDrawnLabel, drawableHostSlides, hostStage?.attemptId, hostStage?.epoch, hostStage?.taskId, hostStageKey, liveStageWarning, t, useNativeLiveStage]);
+
+  useEffect(() => {
+    if (failedOfficeStageKey && failedOfficeStageKey !== workbookStageKey && failedOfficeStageKey !== documentStageKey) {
+      setFailedOfficeStageKey(null);
+    }
+  }, [documentStageKey, failedOfficeStageKey, workbookStageKey]);
+
+  const openingFinalLabel = t("shell.canvas.live.openingFinal");
+  const retryLabel = t("shell.canvas.live.retry");
+  const closeLabel = t("shell.canvas.live.close");
+
+  useEffect(() => {
+    const active = mountedAdapter.current;
+    if (!active?.showLiveWorkbookStage) return;
+    if (useNativeWorkbookLiveStage && hostWorkbookStage && workbookStageKey) {
+      const key = workbookStageKey;
+      active.showLiveWorkbookStage({
+        taskId: hostWorkbookStage.taskId,
+        ...(hostWorkbookStage.attemptId ? { attemptId: hostWorkbookStage.attemptId } : {}),
+        regions: hostWorkbookStage.regions,
+        statusText: hostWorkbookStage.statusText,
+        openingFinalText: openingFinalLabel,
+        ...(hostWorkbookStage.failureText ? { failureText: hostWorkbookStage.failureText } : {}),
+        retryLabel,
+        closeLabel,
+        onRetry: hostWorkbookStage.onRetry,
+        onClose: hostWorkbookStage.onClose,
+        onSessionFallback: () => setFailedOfficeStageKey(key),
+      });
+    } else {
+      active.showLiveWorkbookStage(null);
+    }
+  }, [adapter, closeLabel, hostWorkbookStage, openingFinalLabel, retryLabel, useNativeWorkbookLiveStage, workbookStageKey]);
+
+  useEffect(() => {
+    const active = mountedAdapter.current;
+    if (!active?.showLiveDocumentStage) return;
+    if (useNativeDocumentLiveStage && hostDocumentStage && documentStageKey) {
+      const key = documentStageKey;
+      active.showLiveDocumentStage({
+        taskId: hostDocumentStage.taskId,
+        ...(hostDocumentStage.attemptId ? { attemptId: hostDocumentStage.attemptId } : {}),
+        blocks: hostDocumentStage.blocks,
+        statusText: hostDocumentStage.statusText,
+        openingFinalText: openingFinalLabel,
+        ...(hostDocumentStage.failureText ? { failureText: hostDocumentStage.failureText } : {}),
+        retryLabel,
+        closeLabel,
+        onRetry: hostDocumentStage.onRetry,
+        onClose: hostDocumentStage.onClose,
+        onSessionFallback: () => setFailedOfficeStageKey(key),
+      });
+    } else {
+      active.showLiveDocumentStage(null);
+    }
+  }, [adapter, closeLabel, documentStageKey, hostDocumentStage, openingFinalLabel, retryLabel, useNativeDocumentLiveStage]);
+
   return (
     <div
       ref={hostRef}
@@ -195,15 +1185,68 @@ export function EditorCanvasHost({
       role="document"
       aria-label={file ? file.name : t("shell.canvas.documentAria")}
     >
-      {visible && stage && !file && hostStage ?
-        <PresentationStage key={hostStage.taskId} streamedSlide={hostStage.slide} /> :
-        adapter ? null : <HostPlaceholder type={file?.type ?? "doc"} />}
+      {visible && stage && !file && hostStage && !useNativeLiveStage && allHostSlides.length > 0 ?
+        <PresentationStage
+          key={hostStageKey ?? hostStage.taskId}
+          streamedSlide={staticFallbackSlide}
+          warningText={unavailableSlideWarning}
+        /> :
+        preSlideGeneratingTask ?
+          <CanvasPlaceholder type={preStreamStageKind} mode="generating" task={preSlideGeneratingTask} /> :
+        visible && stage && !file && hostStage && coverLayers.length > 0 ?
+          coverLayers.map(layer => (
+            <div
+              key={layer.renderKey}
+              style={{
+                position: "absolute",
+                inset: 0,
+                zIndex: layer.zIndex,
+                display: "flex",
+                flexDirection: "column",
+                background: "var(--shell-sunken)",
+                opacity: layer.visible ? 1 : 0,
+                pointerEvents: layer.visible ? "auto" : "none",
+              }}
+              {...(layer.role === "static"
+                ? { "data-live-stage-static-cover": "true" }
+                : layer.role === "retained"
+                  ? { "data-live-stage-retained-cover": "true" }
+                  : { "data-live-stage-prepare-cover": "true" })}
+              data-live-stage-cover-slide={String(layer.slide.slideIndex)}
+              data-live-stage-cover-ready={layer.visible ? "true" : "false"}
+            >
+              <PresentationStage
+                key={layer.renderKey}
+                streamedSlide={layer.slide}
+                warningText={liveStageWarning}
+                renderKey={layer.renderKey}
+                onImageReady={readyKey => {
+                  setReadyRenderKeys(prev => {
+                    if (prev.has(readyKey)) return prev;
+                    const next = new Set(prev);
+                    next.add(readyKey);
+                    return next;
+                  });
+                }}
+                onImageError={failedKey => {
+                  setFailedCoverRenderKeys(prev => {
+                    if (prev.has(failedKey)) return prev;
+                    const next = new Set(prev);
+                    next.add(failedKey);
+                    failedCoverRenderKeysRef.current = next;
+                    return next;
+                  });
+                }}
+              />
+            </div>
+          )) :
+          adapter ? null : <HostPlaceholder type={file?.type ?? "doc"} />}
     </div>
   );
 }
 
 function HostPlaceholder({ type }: { type: FileMeta["type"] }) {
-  const phase = slidesGeneratingPreview();
-  if (!phase) return <CanvasPlaceholder type={type} />;
-  return <CanvasPlaceholder type="slides" mode="generating" task={fixtureGenerationTask(phase)} />;
+  const preview = generatingStagePreview();
+  if (!preview) return <CanvasPlaceholder type={type} />;
+  return <CanvasPlaceholder type={preview.kind} mode="generating" task={fixtureGenerationTask(preview.phase, preview.kind)} />;
 }

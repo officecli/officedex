@@ -1,8 +1,11 @@
 const shells = ["/bin/sh", "/bin/bash", "/bin/dash", "/bin/zsh"];
 const directoryCheckShell = "/bin/dash";
 const shellUtilities = [
-  "/bin/cat", "/bin/echo", "/bin/ls", "/bin/sleep", "/usr/bin/cut", "/usr/bin/grep", "/usr/bin/head",
-  "/usr/bin/paste", "/usr/bin/printf", "/usr/bin/sort", "/usr/bin/tail", "/usr/bin/tr", "/usr/bin/uniq", "/usr/bin/wc",
+  "/bin/[", "/bin/cat", "/bin/cp", "/bin/date", "/bin/echo", "/bin/ls", "/bin/mkdir", "/bin/mv", "/bin/rm", "/bin/sleep", "/bin/test",
+  "/usr/bin/awk", "/usr/bin/basename", "/usr/bin/comm", "/usr/bin/cut", "/usr/bin/diff", "/usr/bin/dirname", "/usr/bin/env",
+  "/usr/bin/find", "/usr/bin/grep", "/usr/bin/head", "/usr/bin/join", "/usr/bin/mktemp", "/usr/bin/nl", "/usr/bin/paste",
+  "/usr/bin/printf", "/usr/bin/sed", "/usr/bin/sort", "/usr/bin/stat", "/usr/bin/tail", "/usr/bin/touch", "/usr/bin/tr",
+  "/usr/bin/uname", "/usr/bin/uniq", "/usr/bin/wc", "/usr/bin/which", "/usr/bin/xargs",
 ];
 const rootCheck = `if [ "$(/usr/bin/stat -f '%d:%i:%B' .)" != "$1" ]; then
   printf '%s\\n' 'The sandbox project directory changed.' >&2

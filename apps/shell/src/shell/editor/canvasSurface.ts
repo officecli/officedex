@@ -92,6 +92,8 @@ export interface EditorChrome {
    * scrollbar), and a stage could have neither.
    */
   readonly ownsStatusBar: boolean;
+  /** Optional override for the outer AttentionBorder margin around this surface. */
+  readonly attentionInset?: number;
 }
 
 export interface CanvasSurface {
@@ -144,7 +146,7 @@ function sameBox(a: CanvasBox | null, b: CanvasBox | null): boolean {
 
 function sameChrome(a: EditorChrome | null, b: EditorChrome | null): boolean {
   if (a === null || b === null) return a === b;
-  return a.ownsStatusBar === b.ownsStatusBar && sameInsets(a.insets, b.insets);
+  return a.ownsStatusBar === b.ownsStatusBar && a.attentionInset === b.attentionInset && sameInsets(a.insets, b.insets);
 }
 
 /**

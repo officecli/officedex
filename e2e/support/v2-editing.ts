@@ -32,11 +32,39 @@ export async function editorTool<T>(page: Page, id: string, payload: EditorClien
   }), { id, payload }) as T;
 }
 
-export async function sendEditorPrompt(page: Page, prompt: string) {
+export async function selectApprovalMode(
+  page: Page,
+  mode: "Ask for approval" | "Approve for me" | "Full access",
+  scope: "panel" | "home" = "panel",
+) {
+  const notice = page.locator(".shell-usage-notice").getByRole("button", { name: "Got it" });
+  if (await notice.isVisible()) await notice.click();
+  let container = page.locator(".dx-home-composer");
+  if (scope === "panel") {
+    const panel = page.locator(".dx-dex-panel");
+    if (!await panel.isVisible()) await page.locator('button.dx-dex[data-act="dex"]').click();
+    container = panel;
+  }
+  const picker = container.locator('[data-act="approval-picker"]:visible');
+  await expect(picker).toBeVisible({ timeout: 10_000 });
+  if ((await picker.getAttribute("aria-label")) === mode) return;
+  await picker.click();
+  const menu = page.locator("#dx-layers .dx-approval-menu");
+  await expect(menu).toBeVisible({ timeout: 5_000 });
+  await menu.getByRole("menuitemradio", { name: new RegExp(mode) }).click();
+  await expect(picker).toHaveAttribute("aria-label", mode);
+}
+
+export async function sendEditorPrompt(
+  page: Page,
+  prompt: string,
+  options?: { approvalMode?: "Ask for approval" | "Approve for me" | "Full access" },
+) {
   const notice = page.locator(".shell-usage-notice").getByRole("button", { name: "Got it" });
   if (await notice.isVisible()) await notice.click();
   const panel = page.locator(".dx-dex-panel");
   if (!await panel.isVisible()) await page.locator('button.dx-dex[data-act="dex"]').click();
+  if (options?.approvalMode) await selectApprovalMode(page, options.approvalMode, "panel");
   const composer = panel.locator("textarea");
   await composer.fill(prompt);
   await composer.press("Enter");
@@ -47,9 +75,9 @@ export async function applyReview(page: Page, file: string, verify: () => Promis
   const gate = page.locator('form[data-form="task-input"]:visible').filter({ hasText: `Apply this edit to ${file}?` });
   await expect(gate).toBeVisible({ timeout: 15_000 });
   await expect(gate.getByRole("button", { name: "Reject", exact: true })).toBeVisible();
+  await expect(gate.locator('button[type="submit"]')).toHaveCount(0);
   await verify();
   await gate.getByRole("button", { name: "Apply", exact: true }).click();
-  await gate.locator('button[type="submit"]').click();
 }
 
 export async function journal(userData: string): Promise<JournalEvent[]> {
@@ -71,7 +99,7 @@ export async function editingModel(hostRequest: HostRequest, next: (messages: Me
       const chunks = [];
       for await (const chunk of request) chunks.push(chunk);
       const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-      const call = next(body.messages);
+      const call = body.tools?.length ? next(body.messages) : undefined;
       if (call && !body.tools?.some(tool => tool.function.name === call.name)) {
         throw new Error(`Host did not offer ${call.name}`);
       }

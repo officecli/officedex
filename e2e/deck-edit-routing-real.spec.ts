@@ -32,9 +32,9 @@ test.describe("an instruction about an open deck", () => {
       try {
         const beforeState = await inspect();
         expect(beforeState.slides[0].shapes.some(shape => shape.text === "After shortcut")).toBe(true);
-        await sendEditorPrompt(page, prompt);
-        await applyReview(page, file.name, async () => {
-          if (review) {
+        await sendEditorPrompt(page, prompt, review ? { approvalMode: "Ask for approval" } : undefined);
+        if (review) {
+          await applyReview(page, file.name, async () => {
             const gate = page.locator('form[data-form="task-input"]:visible');
             await expect(gate).toContainText("After shortcut");
             await expect(gate).toContainText("Hello World");
@@ -42,8 +42,8 @@ test.describe("an instruction about an open deck", () => {
             expect(await readFile(path)).toEqual(before);
             expect((await journal(userData)).filter(event => event.type === "client_tool.requested"
               && event.payload.name === "presentation.runScript")).toEqual([]);
-          }
-        });
+          });
+        }
         await expect.poll(async () => (await inspect()).slides[0].shapes.map(shape => shape.text)).toContain("Hello World");
         await expect.poll(async () => officeXml(await readFile(path), slides)).toContain("Hello World");
         const afterState = await inspect();

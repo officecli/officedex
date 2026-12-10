@@ -18,7 +18,7 @@ test("unstarted requests are visible in the UI queue and absent from the model",
   assert.equal(projectUiTask(events).messages.length, 2);
 });
 
-test("retry lineage produces one result card and one user message", () => {
+test("retry lineage keeps both attempts and one user message", () => {
   const events = toLog(user, start,
     ["assistant.attempt", { turnId: "t1", outcome: "failed", reason: "network" }],
     ["turn.end", { turnId: "t1", outcome: "failed", error: "network" }],
@@ -27,10 +27,24 @@ test("retry lineage produces one result card and one user message", () => {
     ["turn.end", { turnId: "t2", outcome: "completed" }]);
   const task = projectUiTask(events);
   assert.deepEqual([task.id, task.logicalTaskId, task.attempt, task.outcome], ["t2", "t1", 2, "completed"]);
-  assert.deepEqual(task.history, []);
+  assert.deepEqual(task.history.map(run => [run.id, run.logicalTaskId, run.attempt]), [["t1", "t1", 1]]);
   assert.equal(task.messages.length, 1);
   assert.equal(task.artifact.name, "Q3.pptx");
   assert.deepEqual(deriveModelMessages(events), [{ role: "user", content: "make a deck" }]);
+});
+
+test("journal sequence splits preamble from reply even with identical timestamps", () => {
+  const call = { callId: "fetch", name: "web_fetch", args: {} };
+  const task = projectUiTask(toLog(user, start,
+    ["step.start", { turnId: "t1", stepId: "m1", label: "Model request" }],
+    ["assistant.message", { turnId: "t1", text: "I will check the source.", calls: [call] }],
+    ["tool.call", { turnId: "t1", ...call }],
+    ["tool.result", { turnId: "t1", callId: call.callId, text: "source" }],
+    ["assistant.message", { turnId: "t1", text: "Here is the result.", calls: [] }],
+    ["turn.end", { turnId: "t1", outcome: "completed" }],
+  ).map(event => ({ ...event, at: 123 })));
+  assert.deepEqual(task.messages.slice(1).map(message => message.phase), ["preamble", "reply"]);
+  assert.equal(task.steps[0].startedAt, 123);
 });
 
 test("parallel tool results stay adjacent to their request in declared order", () => {
@@ -194,4 +208,81 @@ test("a superseded lookup does not create a source failure", () => {
   ));
   assert.equal(task.sourceLookup, undefined);
   assert.equal(task.steps[0].calls[0].status, "skipped");
+});
+
+test("does not leak raw Model request into task.phase and projects persisted reasoning onto its step", () => {
+  const running = projectUiTask(toLog(user, start,
+    ["step.start", { turnId: "t1", stepId: "s1", label: "Model request" }],
+  ));
+  assert.equal(running.phase, "");
+  assert.equal(running.steps[0].reasoning, undefined);
+
+  const completed = projectUiTask(toLog(user, start,
+    ["step.start", { turnId: "t1", stepId: "s1", label: "Model request" }],
+    ["assistant.message", { turnId: "t1", text: "Done.", reasoning: "Checked totals first." }],
+    ["step.end", { turnId: "t1", stepId: "s1" }],
+    ["turn.end", { turnId: "t1", outcome: "completed" }],
+  ));
+  assert.equal(completed.steps[0].reasoning, "Checked totals first.");
+  assert.equal(completed.phase, "");
+  assert.equal(completed.journalSeq, 7);
+});
+
+test("clears completed plan phase on subsequent generic Model request step and ignores invalid journal reasoning", () => {
+  const events = toLog(
+    user,
+    start,
+    ["step.start", { turnId: "t1", stepId: "s1", label: "Model request" }],
+    ["tool.call", { turnId: "t1", callId: "p1", name: "plan_update", args: { steps: [
+      { title: "Draft slides", status: "in_progress" },
+    ] } }],
+    ["tool.result", { turnId: "t1", callId: "p1", text: "{}" }],
+    ["step.end", { turnId: "t1", stepId: "s1" }],
+    ["step.start", { turnId: "t1", stepId: "s2", label: "Model request" }],
+    ["tool.call", { turnId: "t1", callId: "p2", name: "plan_update", args: { steps: [
+      { title: "Draft slides", status: "done" },
+    ] } }],
+    ["tool.result", { turnId: "t1", callId: "p2", text: "{}" }],
+    ["step.end", { turnId: "t1", stepId: "s2" }],
+    ["step.start", { turnId: "t1", stepId: "s3", label: "Model request" }],
+    ["assistant.message", { turnId: "t1", text: "Finished", reasoning: 123 }],
+  );
+  const task = projectUiTask(events);
+  assert.equal(task.phase, "");
+  assert.equal(task.steps[2].reasoning, undefined);
+
+  const oversized = projectUiTask(toLog(
+    user,
+    start,
+    ["step.start", { turnId: "t1", stepId: "s1", label: "Model request" }],
+    ["assistant.message", { turnId: "t1", text: "Ok", reasoning: "a".repeat(16_383) + "\uD83D\uDE80" }],
+  ));
+  assert.equal(oversized.steps[0].reasoning.length, 16_383);
+});
+
+test("projects generation step.end label, bounded reasoning, outline, and failed state", () => {
+  const events = toLog(
+    user,
+    start,
+    ["step.start", { turnId: "t1", stepId: "t1:1:gen:1", label: "Expanding slides" }],
+    ["step.end", {
+      turnId: "t1",
+      stepId: "t1:1:gen:1",
+      label: "Wrote 2 validated slides",
+      reasoning: "[Slide 1]\nOpening hook.\n\n[Slide 2]\nPatch metrics.",
+      outline: [
+        { slide: 1, title: "Overview", state: "ready" },
+        { slide: 2, title: "Metrics", state: "ready" },
+      ],
+    }],
+    ["step.start", { turnId: "t1", stepId: "t1:1:gen:2", label: "Assembling deck" }],
+    ["step.end", { turnId: "t1", stepId: "t1:1:gen:2", reasoning: "Pack error.", failed: true }],
+  );
+  const task = projectUiTask(events);
+  assert.equal(task.steps[0].label, "Wrote 2 validated slides");
+  assert.equal(task.steps[0].state, "done");
+  assert.equal(task.steps[0].reasoning, "[Slide 1]\nOpening hook.\n\n[Slide 2]\nPatch metrics.");
+  assert.equal(task.steps[1].state, "active");
+  assert.equal(task.steps[1].reasoning, "Pack error.");
+  assert.equal(task.outline?.length, 2);
 });

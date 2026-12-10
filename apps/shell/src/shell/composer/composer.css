@@ -378,15 +378,81 @@
 .dx-compose-queue-edit > div { display: flex; justify-content: flex-end; gap: 6px; }
 .dx-compose-queue-edit button { padding-inline: 8px; }
 
-.dx-compose-intent { padding: 0 8px 4px; }
-.dx-compose-intent select {
-  max-width: 100%;
-  padding: 3px 5px;
-  border: 1px solid var(--dx-line);
-  border-radius: var(--shell-radius-control);
-  background: var(--dx-surface);
-  color: var(--dx-text);
-  font: var(--dx-type-meta);
+.dx-composer-tools:has(.dx-compose-intent),
+.shell-cx-toolbar:has(.dx-compose-intent) {
+  flex-wrap: wrap;
+  row-gap: 4px;
 }
 
-.dx-compose-intent select:disabled { color: var(--dx-muted); }
+.dx-composer-tools:has(.dx-compose-intent) .dx-composer-tools-start {
+  flex: 1 1 auto;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.dx-composer-tools:has(.dx-compose-intent) .dx-composer-tools-end {
+  flex: 0 1 auto;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.dx-compose-intent {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  border-radius: 6px;
+  color: var(--dx-muted);
+  cursor: pointer;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.dx-compose-intent:hover {
+  background: var(--dx-hover);
+  color: var(--dx-text);
+}
+
+.dx-compose-intent:has(select:focus-visible) {
+  outline: 2px solid var(--dx-focus);
+  outline-offset: 1px;
+}
+
+.dx-compose-intent select {
+  appearance: none;
+  -webkit-appearance: none;
+  width: auto;
+  max-width: 100%;
+  height: 100%;
+  padding: 0 22px 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font-size: var(--dx-fs-13);
+  line-height: 20px;
+  font-weight: 400;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dx-compose-intent select:focus {
+  outline: none;
+}
+
+.dx-compose-intent select:disabled {
+  color: var(--dx-muted);
+  cursor: default;
+}
+
+.dx-compose-intent .dx-icon {
+  position: absolute;
+  right: 6px;
+  pointer-events: none;
+  width: 12px;
+  height: 12px;
+  color: currentColor;
+}

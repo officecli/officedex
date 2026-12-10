@@ -2,7 +2,7 @@ import type { DocumentType } from "../../contracts/src/types";
 import type { RecordedCall, SessionEvent, SessionInput, SessionPayloads } from "../../contracts/src/session-events";
 import { SessionQueue, cancelActiveTurns, projectQueue, type QueueDispatch } from "./queue.ts";
 import type { SessionStore } from "./session-store.ts";
-import type { ModelMessage } from "./projection.ts";
+import { normalizeBoundedReasoning, type ModelMessage } from "./projection.ts";
 import { waterfall } from "./waterfall.ts";
 import { isSafeSpillCallId } from "./spill.ts";
 import type { Approval, Hooks, Reply, StepContext, ToolOutput } from "./waterfall.ts";
@@ -170,7 +170,11 @@ export class AgentLoop {
                     question: { ...approval.question, id: gateId }, outline: approval.outline } });
                   return "gate";
                 }
-                if (resolved.type !== "gate.resolved" || resolved.payload.optionId !== approval.approveOption) {
+                const approved = resolved.type === "gate.resolved" && (
+                  resolved.payload.optionId === approval.approveOption ||
+                  (approval.approveOptions?.includes(resolved.payload.optionId ?? "") ?? false)
+                );
+                if (!approved) {
                   const feedback = resolved.type === "gate.resolved" ? resolved.payload.answer?.trim() ?? "" : "";
                   const wantsRevise = resolved.type === "gate.resolved" &&
                     (resolved.payload.optionId === "revise" || (resolved.payload.optionId !== "reject" && feedback.length > 0));
@@ -210,7 +214,7 @@ export class AgentLoop {
               } catch (error) {
                 if (error instanceof Parked) throw error;
                 inspect(true);
-                result = { text: String(error), failed: true };
+                result = { text: error instanceof Error ? error.message : String(error), failed: true };
               }
               result = await waterfall(hooks?.["tools/post-execute"], { ...ctx, result }, async () => result);
               inspect(true);
@@ -268,14 +272,19 @@ export class AgentLoop {
           const { events: journal } = inspect(true);
           if (request.signal.aborted) break;
           const calls = journalCalls(journal, response.calls);
-          this.append({ type: "assistant.message", payload: { turnId, text: response.text, calls } }, journal.length);
+          const reasoning = normalizeBoundedReasoning(response.reasoning);
+          this.append({
+            type: "assistant.message",
+            payload: { turnId, text: response.text, calls, ...(reasoning ? { reasoning } : {}) },
+          }, journal.length);
           break;
         }
         this.requests.delete(turnId);
       }
     } catch (error) {
       if (error instanceof Parked) return error.message;
-      try { record({ type: "turn.end", payload: { turnId, outcome: "failed", error: String(error) } }, true); }
+      const message = error instanceof Error ? error.message : String(error);
+      try { record({ type: "turn.end", payload: { turnId, outcome: "failed", error: message } }, true); }
       catch (ended) { if (ended instanceof Parked) return ended.message; throw ended; }
       return "failed";
     } finally { this.requests.delete(turnId); this.running.delete(turnId); }

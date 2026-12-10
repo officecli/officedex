@@ -148,7 +148,6 @@ async function approveEdit(page: Page, request: HostRequest, file: HostFile, pro
   await expect(gate).toBeVisible();
   expect((await readFile(file.path)).equals(original)).toBe(true);
   await gate.getByRole("button", { name: "Apply", exact: true }).click();
-  await gate.locator("button[type=submit]").click();
   const task = await waitForRun(page, request, id);
   expect(task.suggestion).toMatchObject({ targetFileId: file.id, applied: true });
   return id;

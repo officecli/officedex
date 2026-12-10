@@ -53,10 +53,13 @@ export interface HostedReply {
   settlement: HostedSettlement;
 }
 
+export type HostedProtocol = "auto" | "responses" | "chat";
+
 export interface HostedOptions {
   fetch: typeof globalThis.fetch;
   credentials: (signal?: AbortSignal) => HostedCredentials | Promise<HostedCredentials>;
   baseUrl?: string;
+  protocol?: HostedProtocol;
 }
 
 const errors = {
@@ -162,6 +165,212 @@ function wireMessage(message: HostedMessage) {
     };
   }
   return { role, content };
+}
+
+function responsesInput(messages: readonly HostedMessage[]) {
+  const input: object[] = [];
+  for (const message of messages) {
+    if (message.role === "tool") {
+      input.push({ type: "function_call_output", call_id: message.callId, output: message.content });
+      continue;
+    }
+    if (message.role !== "assistant" || message.content || !message.calls?.length) {
+      input.push({ role: message.role, content: message.content });
+    }
+    if (message.role === "assistant" && message.calls?.length) {
+      for (const call of message.calls) {
+        input.push({ type: "function_call", call_id: call.callId, name: call.name, arguments: JSON.stringify(call.args) });
+      }
+    }
+  }
+  return input;
+}
+
+const responsesUnsupportedByFetch = new WeakMap<typeof globalThis.fetch, Set<string>>();
+
+function isResponsesUnsupported(send: typeof globalThis.fetch, url: string) {
+  return responsesUnsupportedByFetch.get(send)?.has(url) ?? false;
+}
+
+function markResponsesUnsupported(send: typeof globalThis.fetch, url: string) {
+  let set = responsesUnsupportedByFetch.get(send);
+  if (!set) {
+    set = new Set();
+    responsesUnsupportedByFetch.set(send, set);
+  }
+  set.add(url);
+}
+
+type ResponseSlot = {
+  itemId?: string;
+  text: Map<number, string>;
+  call?: ToolParts;
+  argumentsDone?: boolean;
+};
+
+function responsePartText(value: unknown) {
+  const part = record(value);
+  if (part?.type === "output_text" && typeof part.text === "string") return part.text;
+  if (part?.type === "refusal" && typeof part.refusal === "string") return part.refusal;
+  return "";
+}
+
+function responseReasoningText(item: Record<string, unknown>) {
+  if (!Array.isArray(item.summary)) return "";
+  let out = "";
+  for (const entry of item.summary) {
+    const part = record(entry);
+    if (typeof part?.text === "string") out += part.text;
+  }
+  return out;
+}
+
+function createResponsesAccumulator(onDelta?: (delta: HostedDelta) => void) {
+  const slots = new Map<number, ResponseSlot>();
+  let sawReasoningDelta = false;
+
+  function requireIndex(value: unknown) {
+    if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
+      throw new HostedError("invalid_response");
+    }
+    return value;
+  }
+
+  function slotFor(event: Record<string, unknown>, item?: Record<string, unknown>) {
+    const position = requireIndex(event.output_index);
+    const slot: ResponseSlot = slots.get(position) ?? { text: new Map() };
+    const itemId = item?.id ?? event.item_id;
+    if (itemId !== undefined) {
+      if (typeof itemId !== "string" || (slot.itemId !== undefined && slot.itemId !== itemId)) {
+        throw new HostedError("invalid_response");
+      }
+      slot.itemId = itemId;
+    }
+    slots.set(position, slot);
+    return slot;
+  }
+
+  function applyOutputItem(slot: ResponseSlot, item: Record<string, unknown>, done: boolean) {
+    if (item.type === "message" && done && Array.isArray(item.content)) {
+      slot.text = new Map(item.content.map((part, position) => [position, responsePartText(part)]));
+    }
+    if (item.type === "reasoning" && done && !sawReasoningDelta) {
+      const reasoning = responseReasoningText(item);
+      if (reasoning) observe(onDelta, { reasoning });
+    }
+    if (item.type === "function_call") {
+      if (done && item.status != null && item.status !== "completed") {
+        throw new HostedError("incomplete_response");
+      }
+      if (typeof item.call_id !== "string" || typeof item.name !== "string") {
+        throw new HostedError("invalid_response");
+      }
+      const args = item.arguments ?? slot.call?.args ?? "";
+      if (typeof args !== "string") throw new HostedError("invalid_response");
+      slot.call = { id: item.call_id, name: item.name, args };
+      if (done) slot.argumentsDone = true;
+    }
+  }
+
+  function consume(kind: string, event: Record<string, unknown>) {
+    if (event.error != null) throw errorFrom({ error: event.error });
+    switch (kind) {
+      case "error":
+        throw errorFrom(event.error != null ? { error: event.error } : { error: event });
+      case "response.failed":
+        throw errorFrom({ error: record(event.response)?.error });
+      case "response.incomplete":
+        throw new HostedError("incomplete_response");
+      case "response.output_item.added":
+      case "response.output_item.done": {
+        const item = record(event.item);
+        if (!item) throw new HostedError("invalid_response");
+        applyOutputItem(slotFor(event, item), item, kind === "response.output_item.done");
+        break;
+      }
+      case "response.output_text.delta":
+      case "response.refusal.delta": {
+        if (typeof event.delta !== "string") throw new HostedError("invalid_response");
+        const { text: parts } = slotFor(event);
+        const position = requireIndex(event.content_index);
+        parts.set(position, (parts.get(position) ?? "") + event.delta);
+        if (event.delta) observe(onDelta, { text: event.delta });
+        break;
+      }
+      case "response.output_text.done":
+      case "response.refusal.done": {
+        const value = kind === "response.output_text.done" ? event.text : event.refusal;
+        if (typeof value !== "string") throw new HostedError("invalid_response");
+        slotFor(event).text.set(requireIndex(event.content_index), value);
+        break;
+      }
+      case "response.function_call_arguments.delta":
+      case "response.function_call_arguments.done": {
+        const slot = slotFor(event);
+        if (!slot.call) throw new HostedError("invalid_response");
+        if (kind === "response.function_call_arguments.done") {
+          if (typeof event.arguments !== "string") throw new HostedError("invalid_response");
+          slot.call.args = event.arguments;
+          slot.argumentsDone = true;
+        } else {
+          if (typeof event.delta !== "string" || slot.argumentsDone) throw new HostedError("invalid_response");
+          slot.call.args += event.delta;
+        }
+        break;
+      }
+      case "response.reasoning_summary_text.delta": {
+        if (typeof event.delta !== "string") throw new HostedError("invalid_response");
+        if (event.delta) {
+          sawReasoningDelta = true;
+          observe(onDelta, { reasoning: event.delta });
+        }
+        break;
+      }
+    }
+  }
+
+  function finish(response: Record<string, unknown>, streaming: boolean, billing: HostedSettlement): HostedReply {
+    if (response.status === "failed" || response.error != null) throw errorFrom({ error: response.error });
+    if (response.status !== "completed" && !(streaming && response.status === undefined)) {
+      throw new HostedError("incomplete_response");
+    }
+    if (Array.isArray(response.output) && response.output.length) {
+      slots.clear();
+      for (const [position, value] of response.output.entries()) {
+        const item = record(value);
+        if (!item) throw new HostedError("invalid_response");
+        const slot: ResponseSlot = { text: new Map() };
+        slots.set(position, slot);
+        applyOutputItem(slot, item, true);
+      }
+    }
+    const ids = new Set<string>();
+    const calls: RecordedCall[] = [];
+    let text = "";
+    for (const [, slot] of [...slots.entries()].sort(([a], [b]) => a - b)) {
+      text += [...slot.text.entries()].sort(([a], [b]) => a - b).map(([, value]) => value).join("");
+      if (slot.call) {
+        if (!slot.argumentsDone) throw new HostedError("incomplete_response");
+        const parsed = record(parse(slot.call.args));
+        if (!slot.call.id.trim() || ids.has(slot.call.id) || !slot.call.name.trim() || !parsed) {
+          throw new HostedError("invalid_response");
+        }
+        ids.add(slot.call.id);
+        calls.push({ callId: slot.call.id, name: slot.call.name, args: parsed });
+      }
+    }
+    if (!streaming && text) observe(onDelta, { text });
+    const usage = record(response.usage);
+    return {
+      text,
+      ...(calls.length && { calls }),
+      finishReason: calls.length ? "tool_calls" : "stop",
+      ...(usage && { usage }),
+      settlement: billing,
+    };
+  }
+
+  return { consume, finish };
 }
 
 function settlement(charged: unknown, balance: unknown): HostedSettlement {
@@ -280,19 +489,20 @@ export class HostedAdapter {
   private readonly url: string;
   private readonly send: typeof globalThis.fetch;
   private readonly credentials: HostedOptions["credentials"];
+  private readonly protocol: HostedProtocol;
 
-  constructor({ fetch, credentials, baseUrl = "https://platform.officecli.io" }: HostedOptions) {
+  constructor({ fetch, credentials, baseUrl = "https://platform.officecli.io", protocol = "auto" }: HostedOptions) {
     const origin = baseUrl.replace(/\/$/, "");
     if (!platformOrigins.has(origin)) throw new HostedError("invalid_request");
-    this.url = `${origin}/api/llm/v1/chat/completions`;
+    this.url = `${origin}/api/llm/v1`;
     this.send = fetch;
     this.credentials = credentials;
+    this.protocol = protocol;
   }
 
-  async complete(request: HostedRequest): Promise<HostedReply> {
-    const { requestId, messages, tools, stream = true, signal, onDelta, onSettlement } = request;
+  private async requestHeaders(requestId: string, stream: boolean, signal?: AbortSignal) {
     checkAbort(signal);
-    if (!headerValue(requestId) || !messages.length) throw new HostedError("invalid_request");
+    if (!headerValue(requestId)) throw new HostedError("invalid_request");
     let credentials: HostedCredentials;
     try { credentials = await this.credentials(signal); } catch {
       checkAbort(signal);
@@ -309,7 +519,191 @@ export class HostedAdapter {
       "X-Fingerprint-Hash": credentials.fingerprintHash, "X-Request-Id": requestId,
     });
     if (credentials.mode !== "anonymous") headers.set("Authorization", `Bearer ${credentials.token}`);
+    return headers;
+  }
 
+  async search(request: { requestId: string; query: string; maxResults: number; signal?: AbortSignal }) {
+    const { requestId, query, maxResults, signal } = request;
+    const headers = await this.requestHeaders(requestId, false, signal);
+    let response: Response;
+    try {
+      response = await this.send(`${this.url}/search`, {
+        method: "POST", headers, credentials: "omit", redirect: "error", signal,
+        body: JSON.stringify({ query, max_results: maxResults, request_id: requestId }),
+      });
+    } catch {
+      checkAbort(signal);
+      throw new HostedError("network_error");
+    }
+    if (!response.ok) {
+      const value = await readJson(response.body, errorLimit, signal).catch(() => undefined);
+      checkAbort(signal);
+      throw errorFrom(value, response.status, retryAfterHeader(response.headers));
+    }
+    const value = record(await readJson(response.body, jsonLimit, signal));
+    if (typeof value?.content !== "string" || !Array.isArray(value.sources)) throw new HostedError("invalid_response");
+    const results = value.sources.slice(0, maxResults).map((item: unknown) => {
+      const source = record(item);
+      if (typeof source?.url !== "string" || !/^https?:\/\//i.test(source.url)) throw new HostedError("invalid_response");
+      return { url: source.url, title: typeof source.title === "string" ? source.title : source.url,
+        snippet: typeof source.snippet === "string" ? source.snippet : "" };
+    });
+    return { content: value.content, results };
+  }
+
+  async complete(request: HostedRequest): Promise<HostedReply> {
+    const { requestId, messages, stream = true, signal } = request;
+    if (!messages.length) throw new HostedError("invalid_request");
+    const headers = await this.requestHeaders(requestId, stream, signal);
+    const tryResponses = this.protocol === "responses" ||
+      (this.protocol === "auto" && !isResponsesUnsupported(this.send, this.url));
+    if (tryResponses) {
+      const reply = await this.completeResponses(request, headers, this.protocol === "auto");
+      if (reply !== undefined) return reply;
+    }
+    return this.completeChat(request, headers);
+  }
+
+  private async completeResponses(
+    request: HostedRequest,
+    headers: Headers,
+    allowChatFallback: boolean,
+  ): Promise<HostedReply | undefined> {
+    const { messages, tools, stream = true, signal, onDelta, onSettlement } = request;
+    let body: string;
+    try {
+      body = JSON.stringify({
+        model: "hosted/text",
+        input: responsesInput(messages),
+        store: false,
+        stream,
+        reasoning: { summary: "auto" },
+        ...(tools?.length && { tools: tools.map(tool => ({ type: "function", ...tool, strict: false })) }),
+      });
+    } catch {
+      throw new HostedError("invalid_request");
+    }
+    let response: Response;
+    try {
+      const send = this.send;
+      response = await send(`${this.url}/responses`, { method: "POST", headers, body, signal, redirect: "error", credentials: "omit" });
+    } catch {
+      checkAbort(signal);
+      throw new HostedError("network_error");
+    }
+    if (!response.ok) {
+      if (allowChatFallback && (response.status === 404 || response.status === 501)) {
+        void response.body?.cancel().catch(() => {});
+        markResponsesUnsupported(this.send, this.url);
+        return undefined;
+      }
+      const allowed = statusCodes.get(response.status);
+      let value: unknown;
+      if (allowed?.length === 1) {
+        void response.body?.cancel().catch(() => {});
+      } else {
+        value = await readJson(response.body, errorLimit, signal).catch(() => undefined);
+      }
+      checkAbort(signal);
+      const errCode = record(record(value)?.error)?.code;
+      if (allowChatFallback && errCode === "responses_unsupported") {
+        markResponsesUnsupported(this.send, this.url);
+        return undefined;
+      }
+      throw errorFrom(value, response.status, retryAfterHeader(response.headers));
+    }
+
+    const accumulator = createResponsesAccumulator(onDelta);
+    let billing: HostedSettlement = { kind: "unavailable" };
+    try {
+      const mediaType = response.headers.get("Content-Type")?.split(";", 1)[0].trim().toLowerCase();
+      if (mediaType === "text/event-stream" && response.body) {
+        const footer = new AbortController();
+        const streamSignal = signal ? AbortSignal.any([signal, footer.signal]) : footer.signal;
+        let footerTimer: ReturnType<typeof setTimeout> | undefined;
+        let eventName = "";
+        let data: string[] = [];
+        let length = 0;
+        let completedResponse: Record<string, unknown> | undefined;
+        let done = false;
+        function dispatch() {
+          const kindHint = eventName;
+          const payload = data.join("\n").trim();
+          eventName = "";
+          data = [];
+          length = 0;
+          if (!payload) return;
+          if (payload === "[DONE]") {
+            done = true;
+            return;
+          }
+          const parsed = record(parse(payload));
+          if (!parsed) throw new HostedError("invalid_response");
+          const kind = typeof parsed.type === "string" ? parsed.type : kindHint;
+          if (kind === "response.completed") {
+            const resp = record(parsed.response);
+            if (!resp) throw new HostedError("invalid_response");
+            completedResponse = resp;
+            return;
+          }
+          accumulator.consume(kind, parsed);
+        }
+        try {
+          for await (const line of sseLines(response.body, streamSignal)) {
+            if (!completedResponse && !done) checkAbort(signal);
+            if (line.startsWith(billingComment)) {
+              if (billing.kind === "unavailable") {
+                const value = record(parse(line.slice(billingComment.length)));
+                billing = settlement(value?.credits_charged, value?.credit_balance);
+              }
+              if ((completedResponse || done) && billing.kind === "reported") break;
+            } else if (done) {
+              continue;
+            } else if (!line) {
+              dispatch();
+              if (completedResponse || done) {
+                if (billing.kind === "reported") break;
+                footerTimer ??= setTimeout(() => footer.abort(), footerWaitMs);
+              }
+            } else if (line === "event" || line.startsWith("event:")) {
+              eventName = line.slice(6).trim();
+            } else if (line === "data" || line.startsWith("data:")) {
+              const field = line.slice(5).replace(/^ /, "");
+              length += field.length + 1;
+              if (length > eventLimit) throw new HostedError("invalid_response");
+              data.push(field);
+            }
+          }
+          if (!done && data.length) dispatch();
+        } catch (error) {
+          if (!completedResponse) {
+            checkAbort(signal);
+            if (error instanceof HostedError) throw error;
+            throw new HostedError("invalid_response");
+          }
+        } finally {
+          clearTimeout(footerTimer);
+        }
+        if (!completedResponse) throw new HostedError("incomplete_response");
+        return accumulator.finish(completedResponse, true, billing);
+      } else if (mediaType === "application/json") {
+        billing = settlement(integerHeader(response.headers, "X-Officedex-Credits-Charged"),
+          integerHeader(response.headers, "X-Officedex-Credit-Balance"));
+        const value = record(await readJson(response.body, jsonLimit, signal));
+        if (!value) throw new HostedError("invalid_response");
+        return accumulator.finish(value, false, billing);
+      } else {
+        void response.body?.cancel().catch(() => {});
+        checkAbort(signal);
+        throw new HostedError("invalid_response");
+      }
+    } finally {
+      observe(onSettlement, { ...billing });
+    }
+  }
+
+  private async completeChat(request: HostedRequest, headers: Headers): Promise<HostedReply> {
+    const { messages, tools, stream = true, signal, onDelta, onSettlement } = request;
     let body: string;
     try {
       body = JSON.stringify({
@@ -323,7 +717,7 @@ export class HostedAdapter {
     let response: Response;
     try {
       const send = this.send;
-      response = await send(this.url, { method: "POST", headers, body, signal, redirect: "error", credentials: "omit" });
+      response = await send(`${this.url}/chat/completions`, { method: "POST", headers, body, signal, redirect: "error", credentials: "omit" });
     } catch {
       checkAbort(signal);
       throw new HostedError("network_error");
@@ -360,10 +754,9 @@ export class HostedAdapter {
         if (!delta) continue;
         if (delta.content != null && typeof delta.content !== "string") throw new HostedError("invalid_response");
         const content = typeof delta.content === "string" ? delta.content : undefined;
-        const reasoning = typeof delta.reasoning_content === "string" ? delta.reasoning_content : undefined;
         text += content ?? "";
         accumulateCalls(parts, delta.tool_calls, streaming);
-        if (content || reasoning) observe(onDelta, { ...(content && { text: content }), ...(reasoning && { reasoning }) });
+        if (content) observe(onDelta, { text: content });
       }
     }
 

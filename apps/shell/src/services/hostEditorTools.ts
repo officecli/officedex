@@ -1,12 +1,47 @@
 import { attachmentEditTimeoutMs, isAttachmentEditId, isEditorClientToolName, parseEditorClientTool, type EditorClientTool } from "@officedex/contracts/editor-bridge";
-import { hostStreamProtocol, maxPresentationPreviewSvgBytes, type ClientStreamMsg, type ClientToolResult, type PresentationPreviewFrame } from "@officedex/contracts/stream-protocol";
+import {
+  hostStreamProtocol,
+  isValidPreviewSlideIndex,
+  maxPresentationPreviewFrameChars,
+  maxPresentationPreviewSvgBytes,
+  parseDocStreamBlock,
+  parseSheetRegionV2,
+  validateSlidePreviewImages,
+  type ClientStreamMsg,
+  type ClientToolResult,
+  type DocStreamBlock,
+  type PresentationPreviewFrame,
+  type PresentationPreviewResetFrame,
+  type PreviewReplayCursor,
+  type SheetRegionV2,
+} from "@officedex/contracts/stream-protocol";
 import type { FileMeta } from "../shared/uiPort";
-import { checkedHostOrigin, type HostConnection } from "./hostHttp";
-import { reportHostSessionDisconnected, reportHostSessionEvent, reportHostSessionSubscribed } from "./hostSessions";
+import { beginHostConnectionLookup, checkedHostOrigin, currentHostGeneration, observeHostConnection, onHostConnectionChange, type HostConnection } from "./hostHttp";
+import {
+  clearHostSessionReasoning,
+  markHostStepEnded,
+  markHostTurnEnded,
+  markHostTurnPaused,
+  markHostTurnResumed,
+  registerHostSessionScope,
+  reportHostSessionDisconnected,
+  reportHostSessionEvent,
+  reportHostSessionReasoningDelta,
+  reportHostSessionStepProgress,
+  reportHostSessionSubscribed,
+} from "./hostSessions";
 
 type ExecuteClientTool = (targetFileId: string, callId: string, operation: EditorClientTool) => Promise<unknown>;
 export type ActiveClientEditor = Pick<FileMeta, "id" | "type"> & { execute: ExecuteClientTool };
 export type HostSlide = PresentationPreviewFrame;
+export type HostSlideReset = PresentationPreviewResetFrame;
+export type SheetRegion = Exclude<SheetRegionV2, { kind: "reset" }>;
+export type WorkbookFrame = { sessionId: string; taskId: string; attemptId: string; region: SheetRegionV2 };
+export type DocumentBlockFrame = { sessionId: string; taskId: string; attemptId?: string; op: DocStreamBlock };
+
+function sheetRegion(value: unknown): SheetRegionV2 | null {
+  return parseSheetRegionV2(value);
+}
 
 const reconnectMinMs = 250;
 const reconnectMaxMs = 4_000;
@@ -54,6 +89,9 @@ interface SubscribeOptions {
   attachmentEditor?: (id: string, callId: string, operation: EditorClientTool, stillCurrent: () => boolean) => Promise<unknown>;
   seenCalls: Map<string, number>;
   onSlide?: (slide: HostSlide) => void;
+  onSheetRegion?: (frame: WorkbookFrame) => void;
+  onDocBlock?: (frame: DocumentBlockFrame) => void;
+  onSlideReset?: (reset: HostSlideReset) => void;
   onSlideArtifact?: (taskId: string) => void;
   onSlideEnd?: (taskId: string, completed: boolean) => void;
   onArtifact?: (fileId: string) => void;
@@ -62,7 +100,7 @@ interface SubscribeOptions {
 
 /** On navigation, finish acknowledged work on its original socket before unsubscribing. */
 export function subscribeHostEditorTools({ connection, sessionId: conversationId, activeEditor, attachmentEditor, seenCalls,
-  onSlide, onSlideArtifact, onSlideEnd, onArtifact, onAttachmentChange }: SubscribeOptions): () => void {
+  onSlide, onSheetRegion, onDocBlock, onSlideReset, onSlideArtifact, onSlideEnd, onArtifact, onAttachmentChange }: SubscribeOptions): () => void {
   if (conversationId === workspaceSubscription || (conversationId !== null && !validSessionId(conversationId))) return () => {};
   const sessionId = conversationId ?? workspaceSubscription;
   let disposed = false;
@@ -71,6 +109,7 @@ export function subscribeHostEditorTools({ connection, sessionId: conversationId
   let reconnect: ReturnType<typeof setTimeout> | undefined;
   let retryMs = reconnectMinMs;
   let afterSeq = 0;
+  let previewCursor: PreviewReplayCursor | undefined;
   let previousHost: HostConnection | undefined;
   const running = new Map<string, number>();
   let retireTimer: ReturnType<typeof setTimeout> | undefined;
@@ -150,31 +189,56 @@ export function subscribeHostEditorTools({ connection, sessionId: conversationId
     try {
       while (retiring.has(sessionId)) await retiring.get(sessionId);
       if (disposed) return;
+      const lookupSeq = beginHostConnectionLookup();
       const credentials = await connection();
       if (disposed) return;
       const url = checkedHostOrigin(credentials);
+      // Share Host identity across HTTP & WebSocket so Host switches are detected even across subscription recreation.
+      const socketHostGen = observeHostConnection(credentials, lookupSeq);
+      const activeHostGen = () => socketHostGen === currentHostGeneration();
       url.protocol = "ws:";
       url.pathname = "/v1/stream";
-      if (previousHost?.origin !== credentials.origin || previousHost.token !== credentials.token) afterSeq = 0;
+      if (previousHost?.origin !== credentials.origin || previousHost.token !== credentials.token) {
+        afterSeq = 0;
+        previewCursor = undefined;
+      }
       previousHost = credentials;
       const stream = socket = new WebSocket(url, [hostStreamProtocol, credentials.token]);
+      const offHostChange = onHostConnectionChange(() => {
+        if (!activeHostGen()) {
+          offHostChange();
+          stream.close();
+        }
+      });
       let closed!: () => void;
       const closure = new Promise<void>(resolve => { closed = resolve; });
       socketClosure = closure;
       let subscribed = false;
       let confirmed = false;
       stream.onopen = () => {
-        if (disposed || !current(stream) || subscribed) return;
+        if (disposed || !current(stream) || !activeHostGen() || subscribed) {
+          if (!activeHostGen()) stream.close();
+          return;
+        }
         try {
           // Replay the last known frame on reconnect, even when nothing new happened.
-          send(stream, { type: "session.subscribe", sessionId, ...(afterSeq > 1 && { afterSeq: afterSeq - 1 }) });
+          send(stream, {
+            type: "session.subscribe",
+            sessionId,
+            ...(afterSeq > 1 && { afterSeq: afterSeq - 1 }),
+            ...(previewCursor && { previewCursor }),
+          });
           subscribed = true;
         } catch {
           stream.close();
         }
       };
       stream.onmessage = event => {
-        if (disposed || !subscribed || !current(stream) || typeof event.data !== "string") return;
+        if (disposed || !subscribed || !current(stream) || !activeHostGen() || typeof event.data !== "string") {
+          if (!activeHostGen()) stream.close();
+          return;
+        }
+        if (event.data.length > maxPresentationPreviewFrameChars) return;
         let msg: unknown;
         try { msg = JSON.parse(event.data); } catch { return; }
         if (!object(msg)) return;
@@ -188,23 +252,145 @@ export function subscribeHostEditorTools({ connection, sessionId: conversationId
           return;
         }
         if (!conversationId || msg.sessionId !== conversationId) return;
-        if (msg.type === "pptx.vibe_ops") {
-          const { taskId, slideIndex, svg, phase } = msg;
-          if (typeof taskId === "string" && taskId.trim() && taskId.length <= 128 &&
-              coordinate(slideIndex) && slideIndex < Number.MAX_SAFE_INTEGER &&
-              (phase === "draft" || phase === "ready" || phase === "repairing")) {
-            const slide = { type: "pptx.vibe_ops", sessionId, taskId, slideIndex, phase } as const;
-            if (msg.reason === "svg-too-large" && svg === undefined) {
+        if ((msg.type === "xlsx.region" || msg.type === "xlsx.sheet_region") && event.data.length <= 128 * 1024) {
+          const region = sheetRegion(msg.region);
+          if (region && typeof msg.taskId === "string" && typeof msg.attemptId === "string") {
+            onSheetRegion?.({ sessionId: conversationId, taskId: msg.taskId, attemptId: msg.attemptId, region });
+          }
+          return;
+        }
+        if (msg.type === "docx.doc_block" && event.data.length <= 128 * 1024) {
+          const op = parseDocStreamBlock(msg.op);
+          if (op && typeof msg.taskId === "string") {
+            onDocBlock?.({
+              sessionId: conversationId,
+              taskId: msg.taskId,
+              ...(typeof msg.attemptId === "string" ? { attemptId: msg.attemptId } : {}),
+              op,
+            });
+          }
+          return;
+        }
+        if (msg.type === "assistant.delta") {
+          const { turnId, stepId, attemptId, reasoningOffset, reasoningDelta } = msg;
+          const validOffset = reasoningOffset === undefined ||
+            (typeof reasoningOffset === "number" && Number.isInteger(reasoningOffset) && reasoningOffset >= 0 && reasoningOffset <= 16_384);
+          if (validOffset && typeof turnId === "string" && turnId.trim() && turnId.length <= 128 &&
+              typeof reasoningDelta === "string" && reasoningDelta.length > 0 && reasoningDelta.length <= 16_384) {
+            retryMs = reconnectMinMs;
+            reportHostSessionReasoningDelta(sessionId, stream, {
+              turnId,
+              ...(typeof stepId === "string" && stepId.trim() && stepId.length <= 160 ? { stepId } : {}),
+              ...(typeof attemptId === "string" && attemptId.trim() && attemptId.length <= 128 ? { attemptId } : {}),
+              ...(typeof reasoningOffset === "number" ? { offset: reasoningOffset } : {}),
+              delta: reasoningDelta,
+            });
+          }
+          return;
+        }
+        if (msg.type === "step.progress") {
+          const { turnId, stepId, statusText, outline } = msg;
+          if (typeof turnId === "string" && turnId.trim() && turnId.length <= 128) {
+            const validStatus = typeof statusText === "string" && statusText.trim().length > 0 && statusText.length <= 512
+              ? statusText.trim()
+              : undefined;
+            const validOutline = Array.isArray(outline) && outline.length > 0 && outline.length <= 100
+              ? outline.filter(page =>
+                page && typeof page === "object" &&
+                typeof page.slide === "number" && Number.isSafeInteger(page.slide) && page.slide >= 1 &&
+                typeof page.title === "string" && page.title.trim().length > 0 && page.title.length <= 256 &&
+                (page.state === null || ["queued", "generating", "repairing", "ready", "failed", "canceled"].includes(page.state)))
+              : undefined;
+            if (validStatus || validOutline?.length) {
               retryMs = reconnectMinMs;
-              onSlide?.({ ...slide, reason: "svg-too-large" });
+              reportHostSessionStepProgress(sessionId, stream, {
+                turnId,
+                ...(typeof stepId === "string" && stepId.trim() && stepId.length <= 160 ? { stepId } : {}),
+                ...(validStatus ? { statusText: validStatus } : {}),
+                ...(validOutline?.length ? { outline: validOutline } : {}),
+              });
+            }
+          }
+          return;
+        }
+        if (msg.type === "pptx.vibe_ops") {
+          const { taskId, attemptId, slideIndex, svg, phase, epoch, revision, reset } = msg;
+          const validEpoch = epoch === undefined || (coordinate(epoch) && epoch > 0);
+          const validRevision = revision === undefined || (coordinate(revision) && revision > 0);
+          const validAttempt =
+            attemptId === undefined || (typeof attemptId === "string" && attemptId.trim().length > 0 && attemptId.length <= 128);
+          if (typeof taskId === "string" && taskId.trim() && taskId.length <= 128 && validEpoch && validRevision && validAttempt) {
+            const updateCursor = () => {
+              if (typeof epoch === "number" && typeof revision === "number") {
+                if (!previewCursor || previewCursor.taskId !== taskId || previewCursor.epoch !== epoch) {
+                  previewCursor = { taskId, epoch, revision };
+                } else if (revision > previewCursor.revision) {
+                  previewCursor = { taskId, epoch, revision };
+                }
+              }
+              retryMs = reconnectMinMs;
+            };
+            if (reset === true) {
+              updateCursor();
+              onSlideReset?.({
+                type: "pptx.vibe_ops",
+                sessionId,
+                taskId,
+                ...(typeof attemptId === "string" && { attemptId }),
+                ...(typeof epoch === "number" && { epoch }),
+                ...(typeof revision === "number" && { revision }),
+                reset: true,
+              });
               return;
             }
-            if (typeof svg !== "string") return;
-            const oversized = svg.length > maxPresentationPreviewSvgBytes ||
-              encoder.encode(svg).byteLength > maxPresentationPreviewSvgBytes;
-            if (!oversized && !svg.trim()) return;
-            retryMs = reconnectMinMs;
-            onSlide?.(oversized ? { ...slide, reason: "svg-too-large" } : { ...slide, svg });
+            if (isValidPreviewSlideIndex(slideIndex) && (phase === "draft" || phase === "ready" || phase === "repairing")) {
+              const slide = {
+                type: "pptx.vibe_ops",
+                sessionId,
+                taskId,
+                ...(typeof attemptId === "string" && { attemptId }),
+                slideIndex,
+                phase,
+                ...(typeof epoch === "number" && { epoch }),
+                ...(typeof revision === "number" && { revision }),
+              } as const;
+              const acceptSlide = (frame: HostSlide) => {
+                updateCursor();
+                onSlide?.(frame);
+              };
+              if (
+                (msg.reason === "svg-too-large" || msg.reason === "preview-budget-exceeded" || msg.reason === "invalid-assets") &&
+                svg === undefined
+              ) {
+                acceptSlide({ ...slide, reason: msg.reason });
+                return;
+              }
+              if (typeof svg !== "string") return;
+              const oversized = svg.length > maxPresentationPreviewSvgBytes ||
+                encoder.encode(svg).byteLength > maxPresentationPreviewSvgBytes;
+              if (!oversized && !svg.trim()) return;
+              if (oversized) {
+                acceptSlide({ ...slide, reason: "svg-too-large" });
+                return;
+              }
+              const validatedImages = validateSlidePreviewImages(svg, msg.assets);
+              if (!validatedImages.ok) {
+                acceptSlide({
+                  ...slide,
+                  reason: validatedImages.reason === "asset-too-large" ? "svg-too-large" : "invalid-assets",
+                });
+                return;
+              }
+              const normalizedSvg = validatedImages.svg;
+              if (
+                normalizedSvg.length > maxPresentationPreviewSvgBytes ||
+                encoder.encode(normalizedSvg).byteLength > maxPresentationPreviewSvgBytes
+              ) {
+                acceptSlide({ ...slide, reason: "svg-too-large" });
+                return;
+              }
+              acceptSlide({ ...slide, svg: normalizedSvg, ...(validatedImages.assets && { assets: validatedImages.assets }) });
+            }
           }
           return;
         }
@@ -218,7 +404,22 @@ export function subscribeHostEditorTools({ connection, sessionId: conversationId
             if (msg.event.type === "artifact.changed" && typeof payload.fileId === "string" && payload.fileId.trim() &&
                 typeof payload.name === "string" && /\.pptx$/i.test(payload.name)) {
               onSlideArtifact?.(payload.turnId);
+            } else if (msg.event.type === "step.end" && typeof payload.stepId === "string") {
+              markHostStepEnded(sessionId, payload.turnId, payload.stepId);
+            } else if (msg.event.type === "turn.intervene") {
+              clearHostSessionReasoning(sessionId, payload.turnId);
+            } else if (msg.event.type === "turn.paused") {
+              markHostTurnPaused(sessionId, payload.turnId, msg.event.seq);
+            } else if (msg.event.type === "turn.resumed") {
+              markHostTurnResumed(sessionId, payload.turnId, msg.event.seq);
             } else if (msg.event.type === "turn.end") {
+              const outcome = payload.outcome === "completed" || payload.outcome === "failed" ||
+                payload.outcome === "stopped" || payload.outcome === "rejected"
+                ? payload.outcome
+                : undefined;
+              const at = typeof msg.event.at === "number" ? msg.event.at : undefined;
+              markHostTurnEnded(sessionId, payload.turnId, msg.event.seq, outcome, at);
+              if (previewCursor?.taskId === payload.turnId) previewCursor = undefined;
               onSlideEnd?.(payload.turnId, payload.outcome === "completed");
               if (object(payload.edit) && payload.edit.status === "saved" && object(payload.edit.suggestion) &&
                   payload.edit.suggestion.undoable === true && typeof payload.edit.suggestion.targetFileId === "string") {
@@ -229,10 +430,10 @@ export function subscribeHostEditorTools({ connection, sessionId: conversationId
               onAttachmentChange?.(payload.fileId);
             }
           }
-          if (confirmed) reportHostSessionEvent(sessionId, stream);
+          if (confirmed) reportHostSessionEvent(sessionId, stream, msg.event.seq);
           else {
             confirmed = true;
-            reportHostSessionSubscribed(sessionId, stream);
+            reportHostSessionSubscribed(sessionId, stream, socketHostGen, msg.event.seq);
           }
         } else if (msg.type === "client_tool.request") {
           retryMs = reconnectMinMs;
@@ -240,6 +441,7 @@ export function subscribeHostEditorTools({ connection, sessionId: conversationId
         }
       };
       stream.onclose = () => {
+        offHostChange();
         reportHostSessionDisconnected(sessionId, stream);
         closed();
         if (socket !== stream) return;
@@ -262,10 +464,12 @@ export function subscribeHostEditorTools({ connection, sessionId: conversationId
     socket = undefined;
     stream?.close();
   }
+  const releaseScope = conversationId ? registerHostSessionScope(sessionId) : undefined;
   void connect();
   return () => {
     if (disposed) return;
     disposed = true;
+    releaseScope?.();
     clearTimeout(reconnect);
     if (socket && socketClosure) {
       reportHostSessionDisconnected(sessionId, socket);

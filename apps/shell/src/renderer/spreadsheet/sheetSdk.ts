@@ -1,4 +1,4 @@
-import { translate as t, getCurrentLocale, type Locale } from "@officedex/ui-shared/i18n";
+import { translate as t, getCurrentLocale, localeTags, type Locale } from "@officedex/ui-shared/i18n";
 import "@shimo/sdk-sheet/lib/index.css";
 import type {
   AbstractedEditorFileUploader,
@@ -397,7 +397,7 @@ export async function createOfflineSheetEditor(
     return getS18n(namespace);
   } };
 
-  const sdkLocale = locale === "zh" ? "zh-CN" : "en-US";
+  const sdkLocale = localeTags[locale];
   // The SDK's getRealLocale() reads <html lang> once and caches it. Spreadsheet
   // canvas mounts in useLayoutEffect, before the shell's useEffect stamps lang,
   // and an empty lang falls through to zh-CN. Set it here, before the import.

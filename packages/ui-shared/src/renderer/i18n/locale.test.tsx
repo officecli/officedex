@@ -73,22 +73,25 @@ describe("LocaleProvider runtime switching", () => {
   });
 
   it("ignores invalid stored values and falls back to English", () => {
-    localStorage.setItem(LOCALE_STORAGE_KEY, "fr");
+    localStorage.setItem(LOCALE_STORAGE_KEY, "xx");
 
     const { result } = renderHook(() => useLocale(), { wrapper: wrapper() });
     expect(result.current).toBe("en");
   });
 
-  it("defaults to English even when the operating system is Chinese", () => {
-    const original = navigator.language;
-    Object.defineProperty(navigator, "language", { value: "zh-CN", configurable: true });
-    try {
-      expect(detectLocale()).toBe("en");
-      const { result } = renderHook(() => useLocale(), { wrapper: wrapper() });
-      expect(result.current).toBe("en");
-    } finally {
-      Object.defineProperty(navigator, "language", { value: original, configurable: true });
-    }
+  it.each([
+    [["ko", "zh-Hant-TW"], "zh"], [["ja-JP"], "ja"], [["es-MX"], "es"],
+    [["de-AT"], "de"], [["fr-CA"], "fr"], [["ar-SA"], "en"],
+  ] as const)("matches preferred system languages %j", (tags, expected) => {
+    expect(detectLocale([...tags])).toBe(expected);
+  });
+  it("applies another window's persisted choice without remounting", () => {
+    const { result } = renderHook(() => useLocale(), { wrapper: wrapper() });
+    act(() => {
+      localStorage.setItem(LOCALE_STORAGE_KEY, "fr");
+      window.dispatchEvent(new StorageEvent("storage", { key: LOCALE_STORAGE_KEY }));
+    });
+    expect(result.current).toBe("fr");
   });
 
   it("value prop forces a fixed locale and disables switching", () => {

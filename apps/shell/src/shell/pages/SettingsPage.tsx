@@ -1,7 +1,7 @@
 import { resetSetup, SETUP_OPEN } from "../onboarding/SetupHost";
 import { useCallback, useEffect, useState } from "react";
 
-import { useLocale, useSetLocale, useT } from "@officedex/ui-shared/i18n";
+import { isLocale, localeNames, useLocale, useSetLocale, useT } from "@officedex/ui-shared/i18n";
 import {
   readNotificationsEnabled,
   setNotificationsEnabled as persistNotificationsEnabled,
@@ -260,10 +260,9 @@ function General({ settings, save }: { settings: UserSettings; save: (patch: Par
           aria-label={t("dx.settings.language")}
           data-pref="language"
           value={locale}
-          onChange={(event) => setLocale(event.target.value === "zh" ? "zh" : "en")}
+          onChange={({ target }) => { if (isLocale(target.value)) setLocale(target.value); }}
         >
-          <option value="zh">{t("settings.option.language.zh")}</option>
-          <option value="en">{t("settings.option.language.en")}</option>
+          {Object.entries(localeNames).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
         </Select>
       </Row>
       <Row title={t("dx.settings.reduceMotion")} desc={t("dx.settings.reduceMotionDesc")}>

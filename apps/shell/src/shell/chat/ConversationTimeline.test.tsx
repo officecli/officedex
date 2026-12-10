@@ -235,6 +235,8 @@ describe("ConversationTimeline integration", () => {
 
     const u1 = scroller.querySelector<HTMLElement>('[data-turn-id="u-1"]')!;
     const u3 = scroller.querySelector<HTMLElement>('[data-turn-id="u-3"]')!;
+    expect(u1).toHaveClass("dx-turn");
+    expect(u1.querySelector(".dx-message.dx-user")).not.toHaveAttribute("data-turn-id");
     vi.spyOn(scroller, "getBoundingClientRect").mockReturnValue({
       top: 40,
       bottom: 440,

@@ -1,9 +1,12 @@
 import { spawnSync } from "node:child_process";
-import { statSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL(".", import.meta.url));
+const localEnv = join(root, ".env.desktop.local");
+if (existsSync(localEnv)) process.loadEnvFile(localEnv);
+
 for (const [name, kind] of [
   ["OFFICEDEX_ELECTRON_BINARY", "file"],
   ["OFFICEDEX_KIT_BINARY", "file"],
@@ -14,7 +17,7 @@ for (const [name, kind] of [
   const info = value && isAbsolute(value) && statSync(value, { throwIfNoEntry: false });
   if (!value || !isAbsolute(value) || (kind === "file" && !info?.isFile()) ||
       (kind === "directory" && !info?.isDirectory()) || (kind === "profile" && info && !info.isDirectory())) {
-    throw new Error(`Set ${name} to an absolute ${kind} path before launching the desktop.`);
+    throw new Error(`Set ${name} to an absolute ${kind} path in .env.desktop.local or your shell before launching the desktop.`);
   }
 }
 

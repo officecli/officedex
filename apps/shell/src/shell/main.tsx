@@ -30,7 +30,7 @@ import { readCanvasLocale } from "./editor/canvasLocale";
 import { UpdateGate } from "./chrome/UpdateGate";
 import { hasDesktopBackend } from "../renderer/bridge/select";
 import { desktopPreload } from "./port/nativeWindow";
-import { LocaleProvider } from "@officedex/ui-shared/i18n";
+import { LocaleProvider, useLocale } from "@officedex/ui-shared/i18n";
 import { ForceUpdateOverlay } from "../renderer/components/ForceUpdateOverlay";
 import { ShellProvider } from "./state/ShellContext";
 import { readDevFixture } from "./dev/fixture";
@@ -74,6 +74,8 @@ const updates = preload || hasDesktopBackend() ? port.update : null;
 const hostConnection = !fixture?.port && preload ? () => preload.connection() : undefined;
 
 function StartupMarker() {
+  const language = useLocale();
+  useEffect(() => { preload?.window.setLanguage?.(language); }, [language]);
   useEffect(() => {
     if (!preload || performance.getEntriesByName("officedex:shell-interactive").length) return;
     let frame: number;

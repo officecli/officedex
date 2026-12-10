@@ -29,6 +29,8 @@ if (process.isMainFrame && location.origin === origin) {
     restoreDraft: id => ipcRenderer.invoke("editor:restoreDraft", id),
     editor: {
       openDemo: () => ipcRenderer.invoke("editor:openDemo"),
+      openLiveStage: requestId => ipcRenderer.invoke("editor:openLiveStage", requestId),
+      cancelLiveStageOpen: requestId => ipcRenderer.invoke("editor:cancelLiveStageOpen", requestId),
       openAttachmentEdit: id => ipcRenderer.invoke("editor:openAttachmentEdit", id),
       open: (id, options) => ipcRenderer.invoke("editor:open", id, options),
       popOut: id => ipcRenderer.invoke("editor:popOut", id),
@@ -51,6 +53,7 @@ if (process.isMainFrame && location.origin === origin) {
       onSaveRequested: listener => subscribe("desktop:save-active", listener),
       onCloseTabRequested: listener => subscribe("desktop:close-active-tab", listener),
       setTheme: theme => ipcRenderer.send("desktop:theme", theme),
+      setLanguage: language => ipcRenderer.send("desktop:language", language),
       printActive: () => ipcRenderer.send("desktop:print-active"),
     },
     droppedPath: file => {

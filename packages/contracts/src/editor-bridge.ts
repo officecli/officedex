@@ -1,5 +1,15 @@
 import { parseWorkbookTool, workbookToolAccess, type WorkbookTool, type WorkbookToolName } from "./sheet-workbook-tools.ts";
 import type { DocumentReviewLocation } from "./document-review";
+import {
+  maxPresentationPreviewSlides,
+  maxPresentationPreviewSvgBytes,
+  parseDocStreamBlock,
+  parseSheetRegionV2,
+  validateSlidePreviewImages,
+  type DocStreamBlock,
+  type PreviewImageAsset,
+  type SheetRegionV2,
+} from "./stream-protocol.ts";
 
 export type ToolbarMode = "compact" | "full";
 export const editorCommandTimeoutMs = 30_000;
@@ -29,11 +39,18 @@ export interface KitViewSession {
 export type KitViewEvent =
   | { sessionId: string; type: "state"; dirty: boolean; zoom?: number }
   | { sessionId: string; type: "selection"; hasSelection: boolean; summary: string; revision: number }
+  | { sessionId: string; type: "stageProgress"; drawId: string; slide: number; phase?: "preparing" | "selected" | "firstChunk" }
   | { sessionId: string; type: "failure"; detail: string };
+
+export type LiveStageSuite = "presentation" | "sheet" | "document";
+
+export type OpenLiveStageRequest = string | { requestId?: string; suite?: LiveStageSuite };
 
 /** Trusted workspace controls. Each operation targets a library record or an opened Kit session. */
 export interface KitViewPort {
   openDemo?(): Promise<KitViewSession>;
+  openLiveStage?(request?: OpenLiveStageRequest): Promise<KitViewSession>;
+  cancelLiveStageOpen?(requestId: string): Promise<void>;
   openAttachmentEdit?(id: string): Promise<KitViewSession>;
   open(fileId: string, options: { toolbar?: ToolbarMode; zoom?: number }): Promise<KitViewSession>;
   popOut?(sessionId: string): Promise<void>;
@@ -73,6 +90,7 @@ type SheetImage = CellAddress & { mime: "image/png" | "image/jpeg" | "image/gif"
 
 interface EditorToolArgs {
   "word.readSelection": EmptyArgs;
+  "word.readContext": EmptyArgs;
   "word.replaceSelection": { text: string; expectedText?: string };
   "word.replaceExact": { find: string; text: string };
   "presentation.addTextBox": TextBox;
@@ -107,6 +125,7 @@ export function editorToolAccess(tool: EditorClientToolName): "read" | "edit" | 
   if (workbookAccess) return workbookAccess;
   switch (tool) {
     case "word.readSelection":
+    case "word.readContext":
     case "presentation.snapshot":
     case "presentation.inspect":
     case "sheet.readSelection":
@@ -204,6 +223,7 @@ const imageData: Check = value => {
 
 const editorToolChecks: Record<keyof EditorToolArgs, Check> = {
   "word.readSelection": value => fields(value, {}),
+  "word.readContext": value => fields(value, {}),
   "word.replaceSelection": value => fields(value, { text: text(maxText) }, { expectedText: text(maxText, 1) }),
   "word.replaceExact": value => fields(value, { find: text(255, 1), text: text(maxText) }),
   "presentation.addTextBox": value => fields(value, textBox),
@@ -251,12 +271,242 @@ export function parseEditorClientTool(tool: unknown, args: unknown): EditorClien
       !editorToolChecks[tool as keyof EditorToolArgs](args)) return undefined;
   return { tool, args } as EditorClientTool;
 }
+export const liveStageChunkSize = 3;
+export const liveStageBeatMs = 45;
+export const liveStageMaxObjects = 250;
+
+export const liveStageErrorCodes = {
+  unsupported: "LIVE_STAGE_UNSUPPORTED",
+  sessionClosed: "LIVE_STAGE_SESSION_CLOSED",
+  quotaExceeded: "LIVE_STAGE_QUOTA_EXCEEDED",
+  timeout: "LIVE_STAGE_TIMEOUT",
+  slideError: "LIVE_STAGE_SLIDE_ERROR",
+  cancelled: "LIVE_STAGE_CANCELLED",
+} as const;
+export type LiveStageErrorCode = (typeof liveStageErrorCodes)[keyof typeof liveStageErrorCodes];
+
+export type LiveStageDrawResult = {
+  slide: number;
+  selectedSlide?: number;
+  selectedSlideBlank?: boolean;
+  objects: number;
+  nativeShapes?: number;
+  nativeImages?: number;
+  partial?: boolean;
+  missingAssets?: string[];
+  canceled?: boolean;
+  cleared?: boolean;
+};
+
+export type LiveStageCancelResult = {
+  status: "stopped" | "cancel_dispatched" | "destroyed";
+  generation?: number;
+};
+
+export type LiveStageCommandError = {
+  code: LiveStageErrorCode;
+  message: string;
+  selectedSlide?: number;
+  selectedSlideBlank?: boolean;
+  slideCleared?: boolean;
+  untouched?: boolean;
+};
+
+export type LiveStageCommandEnvelope<T = unknown> =
+  | { ok: true; result: T }
+  | { ok: false; error: LiveStageCommandError };
+
+export function isLiveStageErrorCode(value: unknown): value is LiveStageErrorCode {
+  return typeof value === "string" && (Object.values(liveStageErrorCodes) as string[]).includes(value);
+}
+
+export type LiveStageDrawCommand = {
+  method: "stage.drawSlide";
+  slide: number;
+  drawId: string;
+  svg: string;
+  assets?: Record<string, PreviewImageAsset>;
+  generation?: number;
+};
+
+export type LiveStageCancelCommand = {
+  method: "stage.cancel";
+  generation?: number;
+};
+
+export type LiveStageClearSlideCommand = {
+  method: "stage.clearSlide";
+  slide: number;
+  fallbackSlide?: number;
+  generation?: number;
+};
+
+export type LiveStageAckCoverCommand = {
+  method: "stage.ackCover";
+  drawId: string;
+};
+
+export type LiveStageSheetApplyCommand = {
+  method: "stage.applySheetRegion";
+  region: SheetRegionV2;
+  generation?: number;
+};
+
+export type LiveStageDocApplyCommand = {
+  method: "stage.applyDocBlock";
+  op: DocStreamBlock;
+  generation?: number;
+};
+
+const utf8ByteLength = (value: string) => new TextEncoder().encode(value).byteLength;
+
+/** Validate and rebuild a `stage.drawSlide` command DTO at the Main IPC boundary. */
+export function parseLiveStageDrawCommand(raw: unknown): LiveStageDrawCommand | undefined {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const record = raw as Record<string, unknown>;
+  if (record.method !== "stage.drawSlide") return undefined;
+  const slide = record.slide;
+  if (typeof slide !== "number" || !Number.isSafeInteger(slide) || slide < 1 || slide > maxPresentationPreviewSlides) {
+    return undefined;
+  }
+  const svg = record.svg;
+  if (typeof svg !== "string" || !svg.trim() || svg.length > maxPresentationPreviewSvgBytes || utf8ByteLength(svg) > maxPresentationPreviewSvgBytes) {
+    return undefined;
+  }
+  const parsedAssets = validateSlidePreviewImages(svg, record.assets);
+  if (!parsedAssets.ok) return undefined;
+  const normalizedSvg = parsedAssets.svg;
+  if (normalizedSvg.length > maxPresentationPreviewSvgBytes || utf8ByteLength(normalizedSvg) > maxPresentationPreviewSvgBytes) {
+    return undefined;
+  }
+  const drawId = record.drawId;
+  if (
+    typeof drawId !== "string" ||
+    !drawId.trim() ||
+    drawId.length > 128 ||
+    /[\u0000-\u001f\u007f]/.test(drawId)
+  ) {
+    return undefined;
+  }
+  const generation = record.generation;
+  if (generation !== undefined && (typeof generation !== "number" || !Number.isSafeInteger(generation) || generation < 0)) {
+    return undefined;
+  }
+  return {
+    method: "stage.drawSlide",
+    slide,
+    drawId,
+    svg: normalizedSvg,
+    ...(parsedAssets.assets ? { assets: parsedAssets.assets } : {}),
+    ...(generation !== undefined ? { generation } : {}),
+  };
+}
+
+/** Validate and rebuild a `stage.cancel` control command DTO at the Main IPC boundary. */
+export function parseLiveStageCancelCommand(raw: unknown): LiveStageCancelCommand | undefined {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const record = raw as Record<string, unknown>;
+  if (record.method !== "stage.cancel") return undefined;
+  const generation = record.generation;
+  if (generation !== undefined && (typeof generation !== "number" || !Number.isSafeInteger(generation) || generation < 0)) {
+    return undefined;
+  }
+  return { method: "stage.cancel", ...(generation !== undefined ? { generation } : {}) };
+}
+
+/** Validate and rebuild a `stage.clearSlide` command DTO at the Main IPC boundary. */
+export function parseLiveStageClearSlideCommand(raw: unknown): LiveStageClearSlideCommand | undefined {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const record = raw as Record<string, unknown>;
+  if (record.method !== "stage.clearSlide") return undefined;
+  const slide = record.slide;
+  if (typeof slide !== "number" || !Number.isSafeInteger(slide) || slide < 1 || slide > maxPresentationPreviewSlides) {
+    return undefined;
+  }
+  const fallbackSlide = record.fallbackSlide;
+  if (
+    fallbackSlide !== undefined &&
+    (typeof fallbackSlide !== "number" ||
+      !Number.isSafeInteger(fallbackSlide) ||
+      fallbackSlide < 1 ||
+      fallbackSlide > maxPresentationPreviewSlides ||
+      fallbackSlide === slide)
+  ) {
+    return undefined;
+  }
+  const generation = record.generation;
+  if (generation !== undefined && (typeof generation !== "number" || !Number.isSafeInteger(generation) || generation < 0)) {
+    return undefined;
+  }
+  return {
+    method: "stage.clearSlide",
+    slide,
+    ...(fallbackSlide !== undefined ? { fallbackSlide } : {}),
+    ...(generation !== undefined ? { generation } : {}),
+  };
+}
+
+/** Validate and rebuild a `stage.ackCover` command DTO at the Main IPC boundary. */
+export function parseLiveStageAckCoverCommand(raw: unknown): LiveStageAckCoverCommand | undefined {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const record = raw as Record<string, unknown>;
+  if (record.method !== "stage.ackCover") return undefined;
+  const drawId = record.drawId;
+  if (typeof drawId !== "string" || !drawId.trim() || drawId.length > 128 || /[\u0000-\u001f\u007f]/.test(drawId)) {
+    return undefined;
+  }
+  return { method: "stage.ackCover", drawId };
+}
+
+/** Validate and rebuild a `stage.applySheetRegion` command DTO at the Main IPC boundary. */
+export function parseLiveStageSheetApplyCommand(raw: unknown): LiveStageSheetApplyCommand | undefined {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const record = raw as Record<string, unknown>;
+  if (record.method !== "stage.applySheetRegion") return undefined;
+  const region = parseSheetRegionV2(record.region);
+  if (!region) return undefined;
+  const generation = record.generation;
+  if (generation !== undefined && (typeof generation !== "number" || !Number.isSafeInteger(generation) || generation < 0)) {
+    return undefined;
+  }
+  return {
+    method: "stage.applySheetRegion",
+    region,
+    ...(generation !== undefined ? { generation } : {}),
+  };
+}
+
+/** Validate and rebuild a `stage.applyDocBlock` command DTO at the Main IPC boundary. */
+export function parseLiveStageDocApplyCommand(raw: unknown): LiveStageDocApplyCommand | undefined {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const record = raw as Record<string, unknown>;
+  if (record.method !== "stage.applyDocBlock") return undefined;
+  const op = parseDocStreamBlock(record.op);
+  if (!op) return undefined;
+  const generation = record.generation;
+  if (generation !== undefined && (typeof generation !== "number" || !Number.isSafeInteger(generation) || generation < 0)) {
+    return undefined;
+  }
+  return {
+    method: "stage.applyDocBlock",
+    op,
+    ...(generation !== undefined ? { generation } : {}),
+  };
+}
+
 export type HostToEditorCommand =
   | { id: string; method: "review.locate"; location: DocumentReviewLocation; text: string }
   | { id: string; method: "demo.step"; slide: number; seq: number; background?: string; shape?: unknown; image?: string }
+  | ({ id: string } & LiveStageDrawCommand)
+  | ({ id: string } & LiveStageCancelCommand)
+  | ({ id: string } & LiveStageClearSlideCommand)
+  | ({ id: string } & LiveStageAckCoverCommand)
+  | ({ id: string } & LiveStageSheetApplyCommand)
+  | ({ id: string } & LiveStageDocApplyCommand)
   | { id: string; method: "exportCopy"; copyToken: string }
   | { id: string; method: "reload"; content: string; nextChangeSetRevision?: number }
   | { id: string; method: "setToolbar"; mode: ToolbarMode }
+  | { id: string; method: "setLanguage"; language: string }
   | { id: string; method: "setZoom"; zoom: number }
   | { id: string; method: "resolveSelection" | "undo" | "redo" | "saveIntent" }
   | ({ id: string; method: "agent.exec"; callId: string } & EditorClientTool);
@@ -271,4 +521,5 @@ export type KitPortRequest =
   | { id: string; method: "clipboardResolve"; references: string[]; copyId?: string; sourceDocumentId?: string }
   | { id: string; method: "save"; target?: string; overwrite?: boolean }
   | { id: string; method: "reportState"; dirty: boolean; undoable: boolean; redoable: boolean; zoom?: number }
-  | { id: string; method: "reportSelection"; summary: string; hasSelection: boolean; revision: number };
+  | { id: string; method: "reportSelection"; summary: string; hasSelection: boolean; revision: number }
+  | { id: string; method: "reportStageProgress"; drawId: string; slide: number; phase?: "preparing" | "selected" | "firstChunk" };

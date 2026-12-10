@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { DesktopAPI, DesktopTask } from "../shared/types";
 import { liveRunOfType } from "./liveRun";
@@ -66,20 +66,96 @@ const LIVE_STATUSES = ["starting", "running", "question", "plan_review"];
 const inlineAssets = { async readDrawingAsset(): Promise<never> { throw new Error("Streamed slide requires embedded images"); } };
 const ignoreStreamError = () => {}; // StreamingSlide already renders the failure on the stage.
 
-export function PresentationStage(props: PresentationStageProps | { streamedSlide: HostSlide | undefined }) {
-  if ("streamedSlide" in props) return <HostSlidePreview frame={props.streamedSlide} />;
+export function PresentationStage(
+  props: PresentationStageProps | {
+    streamedSlide: HostSlide | undefined;
+    warningText?: string;
+    renderKey?: string;
+    onImageReady?: (key: string) => void;
+    onImageError?: (key: string, message: string) => void;
+  },
+) {
+  if ("streamedSlide" in props) {
+    return (
+      <HostSlidePreview
+        frame={props.streamedSlide}
+        warningText={props.warningText}
+        renderKey={props.renderKey}
+        onImageReady={props.onImageReady}
+        onImageError={props.onImageError}
+      />
+    );
+  }
   return <LegacyPresentationStage {...props} />;
 }
 
-function HostSlidePreview({ frame }: { frame?: HostSlide }) {
+function HostSlidePreview({ frame, warningText, renderKey, onImageReady, onImageError }: {
+  frame?: HostSlide;
+  warningText?: string;
+  renderKey?: string;
+  onImageReady?: (key: string) => void;
+  onImageError?: (key: string, message: string) => void;
+}) {
   const t = useT();
+  const drawableFrame = frame && "svg" in frame ? frame : undefined;
+  const slide = frame ? frame.slideIndex + 1 : 1;
+  const assets = drawableFrame?.assets;
+  const assetApi = useMemo(() => {
+    if (!assets) return inlineAssets;
+    return {
+      async readDrawingAsset(_dir: string, digest: string) {
+        const entry = assets[digest];
+        if (!entry) throw new Error(`Missing slide image: ${digest}`);
+        return { digest, contentType: entry.mimeType, base64: entry.data };
+      },
+    };
+  }, [assets]);
+  const page = useMemo(() => {
+    if (!drawableFrame) return undefined;
+    const assetRefs = drawableFrame.assets
+      ? Object.keys(drawableFrame.assets).map(name => ({ name, digest: name }))
+      : undefined;
+    return {
+      slide,
+      assetsDir: drawableFrame.assets ? "inline" : "",
+      op: {
+        seq: slide,
+        op: "slide.svg" as const,
+        svg: drawableFrame.svg,
+        slide,
+        ...(assetRefs && { assets: assetRefs }),
+      },
+    };
+  }, [drawableFrame, slide]);
+
+  const onImageErrorRef = useRef(onImageError);
+  onImageErrorRef.current = onImageError;
+  const handleStreamError = useCallback(
+    (message: string) => {
+      if (renderKey) onImageErrorRef.current?.(renderKey, message);
+    },
+    [renderKey],
+  );
   if (!frame) return <CanvasPlaceholder type="slides" />;
-  const slide = frame.slideIndex + 1;
   if ("reason" in frame) {
-    return <div className="shell-live-deck"><p role="alert">{t("pptx.stage.previewTooLarge", { slide })}</p></div>;
+    const fallbackAlert = frame.reason === "invalid-assets"
+      ? `${t("pptx.stage.slideNumber", { slide })}: Preview contains invalid image assets and was not updated.`
+      : t("pptx.stage.previewTooLarge", { slide });
+    return <div className="shell-live-deck"><p role="alert">{warningText ?? fallbackAlert}</p></div>;
   }
-  return <StreamingSlide page={{ slide, assetsDir: "", op: { seq: slide, op: "slide.svg", svg: frame.svg, slide } }}
-    api={inlineAssets} onError={ignoreStreamError} />;
+  return (
+    <>
+      {warningText && <p role="alert" className="shell-live-deck-note" data-testid="shell-static-deck-warning">{warningText}</p>}
+      <StreamingSlide
+        page={page!}
+        api={assetApi}
+        onError={onImageError ? handleStreamError : ignoreStreamError}
+        placeholderOnMissingAsset
+        renderKey={renderKey}
+        onImageReady={onImageReady}
+      />
+    </>
+  );
 }
 
 function LegacyPresentationStage({ api, task, onError, demo }: PresentationStageProps) {

@@ -85,14 +85,33 @@ test("stages a relocatable app that boots the Host with TypeScript stripping dis
   assert.equal(pkg.version, "2.0.0-rc.1");
   await Promise.all([
     pkg.main, "apps/desktop/preload.cjs", "apps/host/main.mjs",
-    "apps/editor/index.html", "apps/editor/mount.mjs", "apps/editor/print.css",
+    "apps/editor/index.html", "apps/editor/mount.mjs", "apps/editor/svg-slide-host.mjs", "apps/editor/print.css",
     "scripts/embedded-frame-clock.mjs", "apps/host/assets/blank.pptx",
     "apps/shell/dist/officedex-logo.png", "apps/shell/dist/sdk-sheet/index.js",
-    "packages/contracts/src/editor-bridge.mjs", workerPath, `vendor/ripgrep/${rg}`,
+    "packages/contracts/src/editor-bridge.mjs",
+    "packages/contracts/src/preview-image-validator.mjs",
+    "packages/harness-tools/src/officecli-asset-reader.mjs",
+    workerPath, `vendor/ripgrep/${rg}`,
   ].map(file => access(join(app, file))));
   const blank = await readFile(join(app, "apps/host/assets/blank.pptx"));
   assert.equal(createHash("sha256").update(blank).digest("hex"),
     "e71d4384c481aeb8fc7ff63cd81ba30fc31f0757dc50aed741ccf3763ff1b8a1");
+  for (const browserModule of [
+    "apps/editor/mount.mjs",
+    "apps/editor/svg-slide-host.mjs",
+    "apps/editor/sheet-workbook-executor.mjs",
+    "apps/editor/print-pages.mjs",
+    "apps/editor/frame-clock.mjs",
+    "scripts/embedded-frame-clock.mjs",
+    "packages/contracts/src/preview-image-validator.mjs",
+  ]) {
+    const content = await readFile(join(app, browserModule), "utf8");
+    assert.doesNotMatch(
+      content,
+      /from\s*["']node:|__officedexCreateRequire/,
+      `staged browser module ${browserModule} must not contain Node banners or node: imports`,
+    );
+  }
   const index = await readFile(join(app, "apps/shell/dist/index.html"), "utf8");
   const entry = /src="(\.\/assets\/[^"]+\.js)"/.exec(index)?.[1];
   assert.ok(entry);

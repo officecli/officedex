@@ -287,7 +287,7 @@ export interface ComposerProps {
  * Home, the project conversation and the Dex panel over a document are the
  * same component at three widths. Top to bottom: what the message refers to
  * (when anything), the text, then one row of tools — a single "add" on the
- * left; Model, voice and the round send on the right. Nothing in that row
+ * left; Model and the round send on the right. Nothing in that row
  * changes size or place between empty, typing, sending and running: an empty
  * input beside a running task turns Send into Stop in the same 32px circle.
  *
@@ -543,7 +543,7 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
     : undefined;
   const queue = task && queueControls ? <ComposerQueue key={task.conversationId ?? task.id} task={task} controls={queueControls} running={running} /> : null;
   const intentControl = running && queueControls ? (
-    <div className="dx-compose-intent">
+    <label className="dx-compose-intent">
       <select
         data-act="running-input-intent"
         aria-label={t("shell.cx.runningDefault")}
@@ -555,7 +555,8 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
         <option value="steer" disabled={!canSteer}>{t("shell.cx.steer")}</option>
         <option value="queue">{t(canSteer ? "shell.cx.queue" : "shell.cx.queueOnly")}</option>
       </select>
-    </div>
+      <Icon name="ChevronDown" size={12} />
+    </label>
   ) : null;
   /**
    * The send button doubles as Stop — but never on Home.
@@ -1189,7 +1190,7 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
       })),
       "-",
       { label: t("dx.composer.manageModels"), onSelect: () => dispatch({ type: "go", page: "settings", section: "models" }) },
-    ], { side: "above" });
+    ], { side: "above", heading: t("dx.composer.model") });
   }
 
   /** "@" at the caret, and the mention menu open on it — the @ tool's job. */
@@ -1359,7 +1360,6 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
 
         <ImageSummary draft={image} onChange={setImage} disabled={busy && placement !== "home"} />
 
-        {intentControl}
         <div className="shell-cx-toolbar">
           <div className="shell-cx-left">
             <ImageTools
@@ -1371,6 +1371,7 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
               disabled={busy && placement !== "home"}
               compact={compactImage}
             />
+            {intentControl}
           </div>
           <div className="shell-cx-right">{canStop && canSend && onStop ? (
             <button type="button" className="dx-ib dx-stop-inline" data-act="task-stop"
@@ -1558,7 +1559,6 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
           input
         )}
 
-        {intentControl}
         <div className="dx-composer-tools">
           <div className="dx-composer-tools-start">
             <button
@@ -1572,6 +1572,7 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
               <Icon name="Plus" />
               <span>{t("dx.composer.contextShort")}</span>
             </button>
+            {intentControl}
           </div>
           <div className="dx-composer-tools-end">
             {hostEditorSessions(port.agent) && (
@@ -1586,7 +1587,7 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
                 onClick={event => openMenu(event.currentTarget, approvalOptions.map(option => ({
                   label: option.label, description: option.detail, leading: <option.icon size={16} />,
                   checked: approvalMode === option.value, onSelect: () => setApprovalMode(option.value),
-                })), { side: "above" })}
+                })), { side: "above", heading: t("dx.composer.approvalHeading"), className: "dx-approval-menu" })}
               >
                 {intent === "steer" ? (
                   <><ShieldCheck size={15} /><span className="dx-ellipsis">{steeringApproval?.label ?? t("shell.cx.steerPermission")}</span></>
@@ -1605,17 +1606,19 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
               <span className="dx-ellipsis">{modelDisplayLabel}</span>
               <Icon name="ChevronDown" />
             </button>
-            <button
-              type="button"
-              className="dx-ib"
-              data-act="voice"
-              aria-label={listening ? t("shell.cx.dictateStop") : t("dx.composer.voice")}
-              aria-pressed={listening}
-              title={listening ? t("shell.cx.dictateListening") : t("dx.composer.voice")}
-              onClick={dictate}
-            >
-              <Icon name="Mic" />
-            </button>
+            {import.meta.env.VITE_COMPOSER_DICTATION === "true" && (
+              <button
+                type="button"
+                className="dx-ib"
+                data-act="voice"
+                aria-label={listening ? t("shell.cx.dictateStop") : t("dx.composer.voice")}
+                aria-pressed={listening}
+                title={listening ? t("shell.cx.dictateListening") : t("dx.composer.voice")}
+                onClick={dictate}
+              >
+                <Icon name="Mic" />
+              </button>
+            )}
             {placement !== "home" && canStop && canSend && onStop ? (
               <button
                 type="button"

@@ -257,6 +257,7 @@ input:where([data-ui-scope="officedex"], [data-ui-scope="officedex"] *)[aria-inv
 .dx-avatar {
   height: 28px;
   width: 28px;
+  flex: none;
   object-fit: cover;
   border-radius: 50%;
   background: var(--dx-selected);
@@ -819,6 +820,8 @@ input:where([data-ui-scope="officedex"], [data-ui-scope="officedex"] *)[aria-inv
 
 .dx-spinner {
   display: inline-block;
+  flex: none;
+  box-sizing: border-box;
   width: 16px;
   height: 16px;
   border: 2px solid var(--dx-line);
@@ -1835,7 +1838,7 @@ td.dx-name-col {
   border-left: 3px solid var(--dx-warning);
 }
 
-#shell.dx-reduced [data-ui-scope="officedex"] * {
+#shell.dx-reduced [data-ui-scope="officedex"] *:not(.dx-spinner) {
   animation: none!important;
   transition: none!important;
 }
@@ -1957,9 +1960,12 @@ td.dx-name-col {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  [data-ui-scope="officedex"] * {
+  [data-ui-scope="officedex"] *:not(.dx-spinner) {
     animation: none!important;
     transition: none!important;
+  }
+  .dx-spinner {
+    animation: spin 2.4s linear infinite;
   }
 }
 

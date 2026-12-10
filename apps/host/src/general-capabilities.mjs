@@ -17,9 +17,10 @@ export function createGeneralCapabilities({
   createFsTools,
   skillRoots = [defaultSkillsRoot],
   fetchImpl,
+  hostedSearch,
   customInstructions = "",
 } = {}) {
-  const webTools = createWebTools(fetchImpl ? { fetchImpl } : undefined);
+  const webTools = createWebTools({ fetchImpl, hostedSearch });
   const skills = createSkillTools({
     skillRoots: [...skillRoots, ...(userData ? [path.join(userData, "skills")] : [])],
   });

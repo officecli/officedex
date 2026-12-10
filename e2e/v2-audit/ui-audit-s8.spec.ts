@@ -26,15 +26,11 @@ test("informational highlights are named and their images load", async ({ page }
     await expect.poll(() => image.evaluate(node => (node as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
   }
 });
-test("dictation without a speech recognizer explains its availability", async ({ page }) => {
-  await page.addInitScript(() => {
-    Reflect.deleteProperty(window, "SpeechRecognition");
-    Reflect.deleteProperty(window, "webkitSpeechRecognition");
-  });
+test("dictation is hidden and typed messages can be composed", async ({ page }) => {
   await open(page, "C1", session);
-  await act(page, "voice").click();
-  await expect(page.locator(".od-toast").filter({ hasText: /dictat|speech|voice/i }).first()).toBeVisible();
-  await expect(page.locator(".dx-home textarea")).toBeEmpty();
+  await page.locator(".dx-home textarea").fill("Create a spreadsheet");
+  await expect(act(page, "voice")).toHaveCount(0);
+  await expect(page.locator('.dx-home [data-act="send"]')).toBeEnabled();
 });
 test("permissions can be reviewed without editing or publishing a document", async ({ page }) => {
   await open(page, "C10", { ...session, params: { section: "permissions" } });

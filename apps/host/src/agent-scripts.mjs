@@ -9,6 +9,35 @@ const normalTool = "script_run";
 const fileTool = "script_run_with_file";
 const networkTool = "script_run_with_network";
 const scriptApprovalPrefix = "run-script-once-";
+const allowedArgs = new Map([
+  [normalTool, ["runtime", "script"]],
+  [fileTool, ["runtime", "script", "fileId", "access"]],
+  [networkTool, ["runtime", "script", "purpose"]],
+]);
+
+function isPlainObject(value) {
+  if (!value || typeof value !== "object") return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+function recoverableArgError({ name, args }) {
+  if (!allowedArgs.has(name)) return;
+  if (!isPlainObject(args) || Object.keys(args).length === 0) {
+    return `Invalid arguments for ${name}. Expected an object with runtime and script fields.`;
+  }
+  if (!Object.hasOwn(args, "runtime") || !["shell", "node", "python"].includes(args.runtime)) {
+    return `Invalid runtime for ${name}. Expected one of: "shell", "node", "python".`;
+  }
+  const { script, purpose } = args;
+  if (!Object.hasOwn(args, "script") || typeof script !== "string" || !script.trim() ||
+      !script.isWellFormed() || script.includes("\0") || Buffer.byteLength(script) > 8192) {
+    return `Invalid script for ${name}. Expected a non-empty string, at most 8192 UTF-8 bytes, with valid Unicode and no NUL characters.`;
+  }
+  if (name === networkTool && (typeof purpose !== "string" || !purpose.trim() || purpose.length > 240)) {
+    return "Expected a non-empty purpose string (at most 240 characters) describing the network request.";
+  }
+}
 
 export function isScriptReview({ kind, question }) {
   return kind === "sandbox_escalation" || (kind === "edit_review" &&
@@ -67,26 +96,35 @@ export function createAgentScripts({ resolveFsGrant, resolveScriptFile, scriptTo
     return !readOnly && !copyOnly;
   }
 
-  async function prepare(call, turn, context) {
+  function checkScope(call, turn, context) {
+    context.signal.throwIfAborted();
     const grant = canRun(turn.input) && grantFor(turn.folderId);
     if (!grant) throw new Error(unavailable);
-    let exception;
-    let request = call;
     let selected;
+    let access;
     if (call.name === fileTool) {
-      const { fileId, access = "read", ...args } = call.args ?? {};
+      const { fileId, access: requestedAccess = "read" } = call.args ?? {};
+      access = requestedAccess;
       if (!["read", "write"].includes(access)) throw new Error("Unknown file access.");
       selected = attachedFile(fileId, turn);
       if (!selected) throw new Error("Attach the external project file to this message.");
+    }
+    const allowed = allowedArgs.get(call.name);
+    if (allowed && isPlainObject(call.args) && Object.keys(call.args).some(key => !allowed.includes(key))) {
+      throw new Error("Invalid arguments for script_run.");
+    }
+    return { grant, selected, access };
+  }
+
+  async function prepare(call, turn, context, { grant, selected, access }) {
+    let exception;
+    let request = call;
+    if (call.name === fileTool) {
       exception = access === "write" ? { writePaths: [selected.path] } : { readPaths: [selected.path] };
-      request = { ...call, name: normalTool, args };
+      request = { ...call, name: normalTool, args: { runtime: call.args.runtime, script: call.args.script } };
     } else if (call.name === networkTool) {
       exception = { network: true };
-      const { purpose, ...args } = call.args;
-      if (purpose !== undefined && (typeof purpose !== "string" || !purpose.trim() || purpose.length > 240)) {
-        throw new Error("Expected a short description of the network request.");
-      }
-      request = { ...call, args, name: normalTool };
+      request = { ...call, name: normalTool, args: { runtime: call.args.runtime, script: call.args.script } };
     }
     const snapshot = JSON.stringify(grant);
     function validateGrant() {
@@ -151,7 +189,9 @@ export function createAgentScripts({ resolveFsGrant, resolveScriptFile, scriptTo
       };
     },
     async review(call, turn, context) {
-      const { action, snapshot, automatic } = await prepare(call, turn, context);
+      const scope = checkScope(call, turn, context);
+      if (recoverableArgError(call)) return;
+      const { action, snapshot, automatic } = await prepare(call, turn, context, scope);
       if (automatic) return;
       const { kind, approveOption, text, details } = reviewBinding(call, turn, context, action, snapshot);
       const approvalScope = action.escalation?.approvalScope ?? {
@@ -170,7 +210,10 @@ export function createAgentScripts({ resolveFsGrant, resolveScriptFile, scriptTo
       };
     },
     async execute(call, turn, context) {
-      const { action, tools, snapshot, validateGrant, automatic } = await prepare(call, turn, context);
+      const scope = checkScope(call, turn, context);
+      const argError = recoverableArgError(call);
+      if (argError) return { failed: true, text: argError };
+      const { action, tools, snapshot, validateGrant, automatic } = await prepare(call, turn, context, scope);
       if (!automatic && !reviewBinding(call, turn, context, action, snapshot).authorized) {
         throw new Error("Explicit approval is required for this script action.");
       }

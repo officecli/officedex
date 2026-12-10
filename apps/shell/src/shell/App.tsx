@@ -6,7 +6,7 @@ import { AccountPage } from "./account/AccountPage";
 import { useAccount } from "./account/useAccount";
 import { AgentProvider, useAgent } from "./agent/AgentContext";
 import { AttentionBorder } from "./agent/AttentionBorder";
-import { useHostEditorTools } from "./agent/useHostEditorTools";
+import { useHostEditorSession } from "./agent/useHostEditorTools";
 import type { HostConnection } from "../services/hostHttp";
 import { useCanvas } from "./canvas/CanvasContext";
 import { useCanvasSelection } from "./canvas/SelectionContext";
@@ -26,7 +26,7 @@ import { Dex } from "./dex/Dex";
 import { dexFaceSettings } from "./dex/faceRenderer";
 import { EditorCanvasHost } from "./editor/EditorCanvasHost";
 import { useCanvasSurface } from "./editor/canvasSurface";
-import { WordDraftPane } from "./editor/WordDraftPane";
+import { wordDraftToDocBlocks } from "./editor/wordDraftBlocks";
 import { ImageWorkspace } from "./image/ImageWorkspace";
 import { Icon } from "./kit/Icon";
 import { Layers, menuIsOpen, popoverIsOpen } from "./kit/layers";
@@ -124,7 +124,14 @@ function Workspace({ hostConnection }: { hostConnection?: () => Promise<HostConn
   const previewed = useRef<string | null>(null);
   useEffect(() => {
     const task = agent.task;
-    if (!hostSessionId || task?.conversationId !== hostSessionId || !task.wordDraft?.paragraphs.length ||
+    const autoStage = Boolean(
+      task &&
+      (task.wordStage ||
+        task.wordDraft?.paragraphs.length ||
+        task.documentType === "docx" ||
+        task.documentType === "xlsx"),
+    );
+    if (!hostSessionId || task?.conversationId !== hostSessionId || !autoStage ||
         task.artifact || task.finishedAt !== undefined || state.page !== "editor" || state.activeFileId || previewed.current === task.id) return;
     previewed.current = task.id;
     if (!state.stage) dispatch({ type: "enter-stage" });
@@ -134,7 +141,8 @@ function Workspace({ hostConnection }: { hostConnection?: () => Promise<HostConn
   const importFailed = failedPreviewImport?.sessionId === hostSessionId && failedPreviewImport.taskId === stageTaskId;
   const watchedStageTaskId = state.page === "editor" && state.stage && !state.activeFileId &&
     !workspaceClosed(state) && !state.demo && !importFailed ? stageTaskId : undefined;
-  const stageSlide = useHostEditorTools(hostConnection, hostSessionId,
+  const [dismissedStage, dismissStage] = useState<string>();
+  const { book, doc, slide: stageSlide, slides: stageSlides, epoch: stageEpoch, attemptId: stageAttemptId } = useHostEditorSession(hostConnection, hostSessionId,
     workspaceClosed(state) || state.demo ? null : activeFile, canvas, stageTaskId, watchedStageTaskId);
   useCanvasDirty(canvas, activeFile?.id ?? null);
   useDocumentDraft(canvas, agent.task, activeFile?.id ?? null, agent.applySuggestion);
@@ -218,6 +226,73 @@ function Workspace({ hostConnection }: { hostConnection?: () => Promise<HostConn
   const running = isRunning(runStateOf(agent.task));
 
   const onEditor = state.page === "editor";
+  const taskRunState = runStateOf(agent.task);
+  const taskFailureText = taskRunState === "failed"
+    ? agent.task?.steps.find(step => step.calls?.some(call => call.status === "failed"))?.label ||
+      agent.task?.error || t("shell.canvas.live.failed")
+    : undefined;
+
+  const bookStageKey = book ? `sheet|${book.taskId}|${book.attemptId}` : undefined;
+  const hostWorkbookStage = useMemo(() => {
+    if (!onEditor || state.demo || activeFile || !book || !bookStageKey ||
+        agent.task?.id !== book.taskId || dismissedStage === bookStageKey ||
+        (!running && taskRunState !== "failed")) {
+      return undefined;
+    }
+    const lastRegion = book.all.at(-1)?.region;
+    const sheetName = lastRegion && "sheet" in lastRegion ? lastRegion.sheet : undefined;
+    const statusBase = t("shell.canvas.live.sheet");
+    return {
+      taskId: book.taskId,
+      attemptId: book.attemptId,
+      regions: book.all,
+      statusText: sheetName ? `${statusBase} · ${sheetName}` : statusBase,
+      ...(taskFailureText ? { failureText: taskFailureText } : {}),
+      onRetry: () => void agent.retry(book.taskId),
+      onClose: () => dismissStage(bookStageKey),
+    };
+  }, [activeFile, agent, book, bookStageKey, dismissedStage, onEditor, running, state.demo, t, taskFailureText, taskRunState]);
+
+  const draftDocBlocks = useMemo(
+    () => (agent.task?.wordDraft ? wordDraftToDocBlocks(agent.task.wordDraft) : []),
+    [agent.task?.wordDraft],
+  );
+  const docStageBlocks = doc && agent.task?.id === doc.taskId && doc.blocks.length > 0 ? doc.blocks : draftDocBlocks;
+  const docStageKey = agent.task ? `doc|${agent.task.id}|${doc?.attemptId ?? ""}` : undefined;
+  const hostDocumentStage = useMemo(() => {
+    if (!onEditor || state.demo || activeFile || !agent.task || !docStageKey ||
+        agent.task.conversationId !== hostSessionId || docStageBlocks.length === 0 ||
+        dismissedStage === docStageKey || (!running && taskRunState !== "failed")) {
+      return undefined;
+    }
+    const lastBlock = [...docStageBlocks].reverse().find(item => item.op.kind === "block");
+    const section = lastBlock?.op.kind === "block"
+      ? (lastBlock.op.section || (lastBlock.op.block.type === "heading" ? lastBlock.op.block.text : undefined))
+      : undefined;
+    const statusBase = t("shell.canvas.live.doc");
+    return {
+      taskId: agent.task.id,
+      ...(doc?.attemptId ? { attemptId: doc.attemptId } : {}),
+      blocks: docStageBlocks,
+      statusText: section ? `${statusBase} · ${section}` : statusBase,
+      ...(taskFailureText ? { failureText: taskFailureText } : {}),
+      onRetry: () => void agent.retry(agent.task!.id),
+      onClose: () => dismissStage(docStageKey),
+    };
+  }, [activeFile, agent, dismissedStage, doc?.attemptId, docStageBlocks, docStageKey, hostSessionId, onEditor, running, state.demo, t, taskFailureText, taskRunState]);
+
+  const focusedBook = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!book || !onEditor || book.taskId !== agent.task?.id || activeFile?.type !== "sheet" ||
+        activeFile.id !== agent.task?.artifact?.fileId || taskRunState !== "complete" ||
+        focusedBook.current === book.attemptId || !canvas?.locateReview) return;
+    const sheets = Object.values(book.headers).sort((a, b) => a.index - b.index);
+    const target = sheets.find(sheet => /summary|overview|dashboard|汇总|总览/i.test(sheet.sheet)) ?? sheets[0];
+    if (!target) return;
+    focusedBook.current = book.attemptId;
+    void canvas.locateReview(activeFile.id, { kind: "sheet", sheet: target.sheet, address: "A1" }, target.sheet)
+      .catch(() => { focusedBook.current = undefined; });
+  }, [book, onEditor, taskRunState, agent.task?.id, agent.task?.artifact?.fileId, activeFile, canvas]);
   // A conversation resumed with no file it can show (1.0.12 §四).
   const chatEmpty = onEditor && state.chat !== null && state.activeFileId === null && !state.stage && !state.demo;
   /*
@@ -227,13 +302,8 @@ function Workspace({ hostConnection }: { hostConnection?: () => Promise<HostConn
    */
   const spokenIn = agent.task !== null && (agent.task.messages.length > 0 || agent.task.status !== "idle");
   const hasWorkspaceToggle = state.chat !== null && (spokenIn || (onEditor && (activeFile !== null || state.stage)));
-  const liveWord = onEditor && state.stage && !activeFile && !agent.task?.artifact && agent.task?.conversationId === hostSessionId &&
-    agent.task?.wordDraft?.paragraphs.length ? agent.task : null;
-  const awaitingDraft = Boolean(hostConnection && state.stage && !state.demo && !activeFile && !liveWord &&
-    agent.task?.conversationId === hostSessionId && ["docx", "xlsx", "pptx"].includes(agent.task?.documentType ?? "") &&
-    !stageSlide && !importFailed);
-  const closed = workspaceClosed(state) || awaitingDraft;
-  const editorKind = activeFile?.type === "sheet" ? "sheet" : "other";
+  const closed = workspaceClosed(state);
+  const editorKind = activeFile?.type === "sheet" || hostWorkbookStage ? "sheet" : "other";
   /*
    * The attention border shows while the agent is touching the document on
    * screen, and only then. Waiting for review does not light it: nothing is
@@ -241,7 +311,7 @@ function Workspace({ hostConnection }: { hostConnection?: () => Promise<HostConn
    */
   const attentionActive = running && onEditor && (activeFile !== null || surface.chrome !== null);
 
-  const classes = workspaceClasses(awaitingDraft ? { ...state, workspaceOpen: false } : state, { peek, hasWorkspaceToggle }).join(" ");
+  const classes = workspaceClasses(state, { peek, hasWorkspaceToggle }).join(" ");
 
   return (
     <div
@@ -292,7 +362,6 @@ function Workspace({ hostConnection }: { hostConnection?: () => Promise<HostConn
           {state.page === "skills" ? <SkillsPage /> : null}
           {state.page === "settings" ? <SettingsPage onOpenAccount={() => setAccountOpen(true)} /> : null}
           {chatEmpty ? <ChatEmpty /> : null}
-          {liveWord && <WordDraftPane key={liveWord.id} task={liveWord} />}
 
           {/* Hidden rather than unmounted: see the note at the top of this file. */}
           <section
@@ -301,11 +370,11 @@ function Workspace({ hostConnection }: { hostConnection?: () => Promise<HostConn
             data-file-editor={activeFile?.id ?? ""}
             data-editor-mode={state.chat ? "agent" : "editor"}
             data-editor-kind={editorKind}
-            hidden={!onEditor || chatEmpty || !!liveWord}
+            hidden={!onEditor || chatEmpty}
           >
             <EditorCanvasHost
               file={activeFile}
-              visible={onEditor && !chatEmpty && !liveWord}
+              visible={onEditor && !chatEmpty}
               adapter={canvas}
               // A document beside a conversation gets Writer's single-line
               // toolbar; one opened from Local keeps the full ribbon. The tab
@@ -313,7 +382,20 @@ function Workspace({ hostConnection }: { hostConnection?: () => Promise<HostConn
               toolbarProfile={activeFile && tabIsChat(state, activeFile.id) ? "compact" : "full"}
               fileless={state.demo}
               stage={state.stage}
-              hostStage={hostConnection && stageTaskId ? { taskId: stageTaskId, slide: stageSlide } : undefined}
+              hostStage={hostConnection && stageTaskId && !closed
+                ? {
+                    taskId: stageTaskId,
+                    slide: stageSlide,
+                    slides: stageSlides,
+                    ...(stageEpoch !== undefined && { epoch: stageEpoch }),
+                    ...(stageAttemptId !== undefined && { attemptId: stageAttemptId }),
+                  }
+                : undefined}
+              hostWorkbookStage={hostConnection && !closed ? hostWorkbookStage : undefined}
+              hostDocumentStage={hostConnection && !closed ? hostDocumentStage : undefined}
+              stageTask={hostConnection && agent.task?.conversationId === hostSessionId && !activeFile && !state.demo
+                ? agent.task
+                : null}
               demoStartedAt={state.demoStartedAt}
               onDemoSuperseded={() => dispatch({ type: "leave-demo" })}
             />

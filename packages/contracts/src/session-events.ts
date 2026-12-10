@@ -12,11 +12,13 @@ export type SessionEditResult =
   | { status: "saved"; suggestion: AgentSuggestion }
   | { status: "unsaved"; editorChanged: boolean; reason: string };
 export interface SessionPayloads {
-  "session.created": { title: string; folderId: string; origin?: "legacy-v1"; documentType?: DocumentType };
-  "turn.start": { turnId: string; messageId: string; documentType?: DocumentType; retryOf?: string; resumeDraftOf?: string;
+  "session.created": { title: string; folderId: string; origin?: "legacy-v1"; documentType?: DocumentType; titleMode?: "auto" | "fixed" };
+  "session.titled": { title: string };
+  "turn.start": { turnId: string; messageId: string; documentType?: DocumentType; retryOf?: string; resumeDraftOf?: string; wordStage?: boolean;
     sourceFile?: string; template?: string; resume_images?: boolean; resume_checkpoint?: string; baseTaskId?: string; batch?: SessionBatchFile[] };
   "step.start": { turnId: string; stepId: string; label: string; fileId?: string };
-  "step.end": { turnId: string; stepId: string; outline?: AgentOutlinePage[]; checkpoint?: SessionCheckpoint;
+  "step.end": { turnId: string; stepId: string; label?: string; reasoning?: string; failed?: boolean;
+    outline?: AgentOutlinePage[]; checkpoint?: SessionCheckpoint;
     item?: { fileId: string; status: "completed" | "failed" | "stopped"; error?: string; suggestion?: AgentSuggestion } };
   "turn.end": { turnId: string; outcome: SessionOutcome; error?: string; checkpoint?: SessionCheckpoint | null; edit?: SessionEditResult };
   "edit.reviewed": { turnId: string; suggestionId: string; fileId: string; action: "apply" | "undo" | "reject" };
@@ -25,7 +27,7 @@ export interface SessionPayloads {
   "queue.edited": { messageId: string; text: string; operationId: string };
   "queue.moved": { messageId: string; beforeId: string | null; operationId: string };
   "queue.removed": { messageId: string };
-  "assistant.message": { turnId: string; text: string; calls?: RecordedCall[] };
+  "assistant.message": { turnId: string; text: string; calls?: RecordedCall[]; reasoning?: string };
   "assistant.attempt": { turnId: string; outcome: "failed" | "retry" | "cancelled"; reason: string };
   "tool.call": RecordedCall & { turnId: string };
   "tool.result": { turnId: string; callId: string; text: string; spill?: string; failed?: boolean; superseded?: boolean };

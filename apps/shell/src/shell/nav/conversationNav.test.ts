@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { FileMeta } from "../../shared/uiPort";
 import type { Chat } from "../state/ShellContext";
 import {
+  chatSidebarStatus,
   chatStatusKey,
   recentChats,
   relativeChatTime,
@@ -78,9 +79,31 @@ describe("conversation navigation", () => {
   it("uses pending states and renders relative time in both locales", () => {
     const updatedAt = 60_000;
     expect(chatStatusKey({ ...chat("x", "X"), started: false })).toBe("dx.sidebar.draft");
+    expect(chatSidebarStatus({ ...chat("x", "X"), started: false, running: true })).toEqual({
+      kind: "draft",
+      key: "dx.sidebar.draft",
+    });
+
     const review = chat("review", "Review", updatedAt);
     review.summary.status = "awaiting-review";
+    review.running = true;
     expect(chatStatusKey(review)).toBe("dx.sidebar.review");
+    expect(chatSidebarStatus(review)).toEqual({ kind: "awaiting-review", key: "dx.sidebar.review" });
+
+    const paused = chat("paused", "Paused", updatedAt);
+    paused.summary.status = "paused";
+    expect(chatSidebarStatus(paused)).toEqual({ kind: "paused", key: "dx.sidebar.paused" });
+
+    const running = { ...chat("running", "Running", updatedAt), running: true };
+    running.summary.status = "working";
+    running.summary.outcome = "failed";
+    expect(chatSidebarStatus(running)).toEqual({ kind: "running", key: "dx.sidebar.running" });
+
+    const failed = chat("failed", "Failed", updatedAt);
+    failed.summary.outcome = "failed";
+    expect(chatSidebarStatus(failed)).toEqual({ kind: "failed", key: "dx.sidebar.failed" });
+
+    expect(chatSidebarStatus(chat("done", "Done", updatedAt))).toBeUndefined();
     expect(relativeChatTime(updatedAt, 180_000, "en")).toBe("2m ago");
     expect(relativeChatTime(updatedAt, 180_000, "zh")).toBe("2分钟前");
     expect(relativeChatTime(undefined, 180_000, "en")).toBeNull();

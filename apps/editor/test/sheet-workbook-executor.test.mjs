@@ -120,13 +120,57 @@ test("writes go to the approved worksheet and extend its grid without touching t
   assert.equal(target.rowCount, 5);
   assert.equal(target.columnCount, 6);
   assert.deepEqual([target.read(4, 4).text, target.read(4, 5).text], ["0", "false"]);
-  assert.deepEqual(target.writes[0], [[{ value: "0", formatCategory: "text" }, { value: "false", formatCategory: "text" }]]);
+  assert.deepEqual(target.writes[0], [[{ value: 0 }, { value: false }]]);
   assert.equal((await call("write_cells", args)).noChanges, true);
   target.seed(1, 2, { text: "2", formula: "=1+1" });
   await call("write_cells", { ...args, start_row: 1, start_column: 1, values: [["new", "2", "also new"]] });
   assert.equal(target.read(1, 2).formula, "=1+1");
   await assert.rejects(call("write_cells", { ...args, sheet_id: "stale" }), /no longer available/);
   assert.deepEqual(control.writes, []);
+});
+
+test("writing typed values repairs numeric text, preserves number formats and keeps identifiers literal", async () => {
+  const { addWorksheet, call } = createWorkbook();
+  const sheet = addWorksheet("Sales");
+  sheet.seed(0, 0, { text: "20", value: { type: "primitive", value: "20" }, formatCategory: "text" });
+  sheet.seed(0, 1, { text: "10%", value: { type: "primitive", value: 0.1 }, formatCategory: "percent", precision: 2 });
+  await call("write_cells", { sheet_id: sheet.id, start_row: 0, start_column: 0, values: [[20, 0.2, "00020"]] });
+  assert.equal(sheet.read(0, 0).value.value, 20);
+  assert.equal(sheet.read(0, 1).formatCategory, "percent");
+  assert.equal(sheet.read(0, 1).precision, 2);
+  assert.equal(sheet.read(0, 2).value.value, "00020");
+});
+
+test("reviewed writes skip only conflicting cells; replacing a formula requires explicit intent", async () => {
+  const { addWorksheet, call } = createWorkbook();
+  const sheet = addWorksheet("Sales");
+  const args = { sheet_id: sheet.id, start_row: 0, start_column: 0, values: [[20, 30]], review_id: "approval" };
+  assert.equal((await call("review_write", args)).target, "Sales!A1:B1");
+  sheet.seed(0, 0, { text: "18", value: { type: "primitive", value: 18 } });
+  assert.deepEqual((await call("write_cells", args)).skippedConflicts, ["A1"]);
+  assert.equal(sheet.read(0, 0).value.value, 18);
+  assert.equal(sheet.read(0, 1).value.value, 30);
+  await assert.rejects(call("write_cells", args), /expired/);
+  sheet.seed(0, 1, { formula: "=A1*2" });
+  const next = { sheet_id: sheet.id, start_row: 0, start_column: 1, values: [[36]] };
+  await assert.rejects(call("write_cells", next), /replace a formula/);
+  assert.equal((await call("write_cells", { ...next, replace_formulas: true })).written, 1);
+});
+
+test("bulk conversions default to ordinary cells and preserve identifiers and formulas", async () => {
+  const { addWorksheet, call } = createWorkbook();
+  const sheet = addWorksheet("Sales");
+  sheet.seed(0, 0, { text: "0012", value: { type: "primitive", value: "0012" } });
+  sheet.seed(0, 1, { text: "12", formula: "=6*2" });
+  const args = { sheet_id: sheet.id, start_row: 0, start_column: 0, values: [[12, 12, 12]] };
+  const review = await call("review_write", { ...args, review_id: "bulk" });
+  assert.equal(review.identifiers, 1);
+  assert.equal(review.formulas, 1);
+  const result = await call("write_cells", { ...args, review_id: "bulk" });
+  assert.equal(result.written, 1);
+  assert.deepEqual(result.skippedProtected, ["A1", "B1"]);
+  assert.equal(sheet.read(0, 0).value.value, "0012");
+  assert.equal(sheet.read(0, 1).formula, "=6*2");
 });
 
 test("multi-range formatting clips to existing cells and retains formulas, typed values, and other styles", async () => {

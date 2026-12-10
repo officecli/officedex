@@ -33,13 +33,17 @@ async function fixture(t, { native = false } = {}) {
     scriptToolDefinitions: native ? scriptToolDefinitions : definitions,
     resolveFsGrant: library.resolveFsGrant,
     resolveScriptFile: native ? library.resolveScriptFile : undefined,
-    createScriptTools: native ? createScriptTools : function ({ grant }) {
+    createScriptTools: native ? createScriptTools : function ({ grant, exception }) {
       return {
         prepare(call) {
           if (Object.keys(call.args).some(key => !["runtime", "script", "target"].includes(key))) throw new Error("Invalid script arguments");
           return {
             call,
-            ...(call.name === escalationName ? { escalation: {
+            ...(exception?.network ? { escalation: {
+              identity: "network-for-test",
+              text: "Allow network access for this report?",
+              details: [{ label: "Script", value: call.args.script }],
+            } } : call.name === escalationName ? { escalation: {
               identity: targetIdentity,
               text: "Publish this project report?",
               details: [{ label: "Target", value: call.args.target }, { label: "Script", value: call.args.script }],
@@ -188,6 +192,95 @@ test("a failed script stops later calls in the same model reply before review", 
   assert.match(outcome.error, /batch failed/);
   assert.equal(host.executions.length, 1);
   assert.deepEqual(host.events(id).filter(event => event.type === "gate.requested").map(event => event.payload.gateId), [first.gateId]);
+});
+
+test("script authoring errors produce recoverable receipts without approvals or sandbox dispatch", async t => {
+  const host = await fixture(t);
+  const network = "script_run_with_network";
+  const valid = { runtime: "shell", script: "echo hi" };
+  const cases = [
+    [normalName, undefined, /runtime and script fields/],
+    [normalName, [], /runtime and script fields/],
+    [normalName, { ...valid, runtime: "bash" }, /Invalid runtime.*"shell", "node", "python"/],
+    ...[undefined, 123, " ", "\0", "\ud800", "测".repeat(2731)].map(script =>
+      [normalName, { runtime: "shell", script }, /non-empty string, at most 8192 UTF-8 bytes/]),
+    ...[undefined, 123, " ", "p".repeat(241)].map(purpose => [network, { ...valid, purpose }, /non-empty purpose string/]),
+  ];
+  for (const [index, [name, args, message]] of cases.entries()) {
+    const id = await host.begin(`Calculate report ${index}`, [
+      { name, args, callId: "invalid" }, { ...normalCall, args: valid, callId: "corrected" },
+    ], undefined, undefined, "auto");
+    const end = await host.wait(id, "turn.end");
+    assert.equal(end.outcome, "completed", end.error);
+    const invalid = await host.wait(id, "tool.result", result => result.callId === "invalid");
+    assert.equal(invalid.failed, true);
+    assert.match(invalid.text, message);
+    assert.ok(host.modelRequests.some(request => request.messages.some(m =>
+      m.role === "tool" && m.callId === "invalid" && m.content === invalid.text)));
+    assert.ok(!host.events(id).some(event => event.type === "gate.requested"));
+    assert.equal(host.executions.length, index + 1);
+    assert.equal(host.executions.at(-1).call.callId, "corrected");
+  }
+});
+
+test("a corrected network purpose still requires approval before sandbox dispatch", async t => {
+  const host = await fixture(t);
+  const call = { name: "script_run_with_network", callId: "invalid-purpose", args: { runtime: "shell", script: "echo data" } };
+  const purpose = "Check the official report";
+  const id = await host.begin("Check the published report", [
+    call, { ...call, callId: "valid-purpose", args: { ...call.args, purpose } },
+  ]);
+  const gate = await host.wait(id, "gate.requested");
+  assert.equal(gate.kind, "sandbox_escalation");
+  assert.ok(gate.question.details.some(detail => detail.label === "Purpose" && detail.value === purpose));
+  const result = await host.wait(id, "tool.result", result => result.callId === call.callId);
+  assert.equal(result.failed, true);
+  assert.match(result.text, /Expected a non-empty purpose string/);
+  assert.deepEqual(host.executions, []);
+  assert.equal(host.events(id).filter(event => event.type === "gate.requested").length, 1);
+  await host.answer(id, gate);
+  const end = await host.wait(id, "turn.end");
+  assert.equal(end.outcome, "completed", end.error);
+  assert.deepEqual(host.executions.map(execution => [execution.call.callId, execution.scoped]), [["valid-purpose", true]]);
+});
+
+for (const failures of [4, 5]) {
+  test(`the script breaker ${failures === 5 ? "trips on five failures" : "allows four failures and recovery"}`, async t => {
+    const host = await fixture(t);
+    const calls = Array.from({ length: failures }, (_, i) => ({
+      ...normalCall, callId: `failed-${i}`, args: { ...normalCall.args, script: "bounded failure" },
+    }));
+    const id = await host.begin("Calculate the project report", [...calls, normalCall], undefined, undefined, "auto");
+    const end = await host.wait(id, "turn.end");
+    assert.equal(end.outcome, failures === 5 ? "failed" : "completed", end.error);
+    if (failures === 5) assert.match(end.error, /Tool script_run failed 5 consecutive times/);
+    assert.deepEqual(host.executions.map(execution => execution.call.callId),
+      [...calls.map(call => call.callId), ...(failures === 4 ? [normalCall.callId] : [])]);
+  });
+}
+
+test("malformed scripts do not bypass scope, access, or extra-field checks", async () => {
+  const scripts = createAgentScripts({
+    scriptToolDefinitions,
+    resolveFsGrant: folder => folder === "local" ? { root: "/project" } : undefined,
+    resolveScriptFile: id => ({ id, path: "/source/input", name: "input" }),
+    createScriptTools: () => assert.fail("Invalid scripts must not create a sandbox action"),
+  });
+  const context = { signal: new AbortController().signal };
+  const turn = { folderId: "local", input: { text: "Update notes", attachments: [{ fileId: "selected" }] } };
+  const malformed = { runtime: "bash", script: "" };
+  const file = { name: "script_run_with_file", callId: "file", args: { ...malformed, fileId: "selected" } };
+  const network = { name: "script_run_with_network", callId: "net", args: { ...malformed } };
+  for (const method of ["review", "execute"]) {
+    await assert.rejects(scripts[method](network, { ...turn, folderId: "missing" }, context), /unavailable/);
+    for (const field of ["root", "grant", "exception", "workspace", "mode", "fullAccess"]) {
+      await assert.rejects(scripts[method]({ ...network, args: { ...network.args, [field]: "/tmp" } }, turn, context), /Invalid arguments/);
+    }
+    await assert.rejects(scripts[method]({ ...file, args: { ...file.args, fileId: "unattached" } }, turn, context), /Attach the external project file/);
+    await assert.rejects(scripts[method]({ ...file, args: { ...file.args, access: "admin" } }, turn, context), /Unknown file access/);
+  }
+  assert.equal(await scripts.review(file, turn, context), undefined);
+  assert.equal((await scripts.execute(file, turn, context)).failed, true);
 });
 
 for (const change of ["target", "root", "cancel"]) {

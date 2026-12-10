@@ -137,13 +137,30 @@
   background: #1f1f1f;
 }
 
-.shell-live-deck-lock {
+.shell-live-deck-lock,
+.shell-live-stage-lock {
   position: absolute;
   inset: 0;
   cursor: not-allowed;
 }
 
-.shell-live-deck-note {
+.shell-live-deck[data-stage-kind="slides"] {
+  --shell-accent: var(--shell-slides-accent);
+  --shell-tint: color-mix(in srgb, var(--shell-slides-accent) 10%, var(--dx-surface, var(--shell-paper)));
+}
+
+.shell-live-deck[data-stage-kind="doc"] {
+  --shell-accent: var(--shell-doc-accent);
+  --shell-tint: color-mix(in srgb, var(--shell-doc-accent) 10%, var(--dx-surface, var(--shell-paper)));
+}
+
+.shell-live-deck[data-stage-kind="sheet"] {
+  --shell-accent: var(--shell-sheet-accent);
+  --shell-tint: color-mix(in srgb, var(--shell-sheet-accent) 10%, var(--dx-surface, var(--shell-paper)));
+}
+
+.shell-live-deck-note,
+.shell-live-stage-note {
   flex: none;
   display: flex;
   align-items: center;
@@ -159,20 +176,57 @@
 
 /* The same spinner the task panel uses for a page in progress. One vocabulary:
    whatever is turning is being written right now. */
-.shell-live-deck-note::before {
+.shell-live-deck-note::before,
+.shell-live-stage-note::before {
   content: "";
   flex: none;
   width: 11px;
   height: 11px;
-  border: 2px solid #ffffff99;
+  border: 2px solid color-mix(in srgb, var(--shell-accent) 28%, transparent);
   border-top-color: var(--shell-accent);
   border-radius: 50%;
   animation: shell-spin 800ms linear infinite;
 }
 
+.dx-reduced .shell-live-deck-note::before,
+.dx-reduced .shell-live-stage-note::before {
+  animation: none;
+  border-color: var(--shell-accent);
+  background: var(--shell-accent);
+}
+
+.shell-live-stage-note--error {
+  background: color-mix(in srgb, var(--dx-danger, var(--shell-accent)) 12%, var(--dx-surface, var(--shell-paper)));
+  border-bottom-color: color-mix(in srgb, var(--dx-danger, var(--shell-accent)) 35%, var(--shell-line));
+}
+
+.shell-live-stage-note--error::before {
+  animation: none;
+  border-color: var(--dx-danger, var(--shell-accent));
+  background: var(--dx-danger, var(--shell-accent));
+}
+
+.shell-live-stage-note-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.shell-live-stage-note-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .shell-live-deck-note::before {
+  .shell-live-deck-note::before,
+  .shell-live-stage-note::before {
     animation: none;
+    border-color: var(--shell-accent);
+    background: var(--shell-accent);
   }
 }
 

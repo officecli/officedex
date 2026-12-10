@@ -115,12 +115,12 @@ export function inferHomeTaskRoute(input: HomeTaskIntake, fallback: DocumentType
   if (requestedType) return { kind: "generate", documentType: requestedType === "word" ? "docx" : requestedType === "powerpoint" ? "pptx" : requestedType as DocumentType, sourceFile };
 
   if (/(gif|动图|动画图)/i.test(prompt)) return { kind: "generate", documentType: "gif", sourceFile };
-  if (/(slides?|pptx?|presentation|deck|演示|幻灯片|路演)/i.test(prompt)) return { kind: "generate", documentType: "pptx", sourceFile };
+  if (/(slides?|pptx?|presentation|présentation|präsentation|presentación|diapositiv|スライド|プレゼン|deck|演示|幻灯片|路演)/i.test(prompt)) return { kind: "generate", documentType: "pptx", sourceFile };
   if (/(image|poster|banner|illustration|图片|海报|封面|配图)/i.test(prompt)) return { kind: "generate", documentType: "img", sourceFile };
-  if (/(report|analysis|研究报告|分析报告|调研报告)/i.test(prompt)) {
+  if (/(report|analysis|bericht|informe|rapport|レポート|報告書|研究报告|分析报告|调研报告)/i.test(prompt)) {
     return { kind: "generate", documentType: extension === "xlsx" ? "report" : "docx", sourceFile };
   }
-  if (/(spreadsheet|workbook|excel|xlsx|csv|table|表格|工作簿|数据表)/i.test(prompt) || extension === "csv") {
+  if (/(spreadsheet|workbook|excel|xlsx|csv|table|tabelle|arbeitsmappe|hoja de cálculo|classeur|feuille de calcul|ワークブック|スプレッドシート|予算の表|表格|工作簿|数据表)/i.test(prompt) || extension === "csv") {
     return { kind: "generate", documentType: "xlsx", sourceFile };
   }
   if (/(word|docx|document|proposal|memo|文档|方案|合同|纪要)/i.test(prompt)) {
@@ -245,14 +245,41 @@ export function outputFileStem(requested: string | null): string | null {
 function positiveFormatIntent(prompt: string): string {
   // `\b` never holds between two CJK characters, so 「不要新建文档」 used to keep
   // its 新建…文档 and route a review request to a brand-new document.
-  return instructionText(prompt).replace(/(?:do not|don't|never|不要|不需要|无需|不用|不必|禁止|别)\s*(?:再|也|直接|另外)?\s*(?:create|generate|make|创建|生成|新建|另做|另存为|保存为|输出为)(?![a-z])[^\n;；。.!?]*(?=[\n;；。.!?]|$)/gi, "").replace(/(?:不要|不需要|禁止|无需|别|do not|don't|without|no)\s*(?:生成|创建|新建|制作|输出|generate|create|make)?\s*(?:(?:a|an|any)\s+)?(?:pptx?|powerpoint|slides?|presentations?|decks?|演示文稿|幻灯片|docx?|word|xlsx?|excel|pdf|txt)(?=$|[\s,，。.;；!！?？])/gi, "");
+  return instructionText(prompt).replace(/(?:do not|don't|never|不要|不需要|无需|不用|不必|禁止|别)\s*(?:再|也|直接|另外)?\s*(?:create|generate|make|创建|生成|新建|制作|完成|另做|另存为|保存为|输出为|做|写)(?![a-z])[^\n;；。.!?]*(?=[\n;；。.!?]|$)/gi, "").replace(/(?:不要|不需要|禁止|无需|别|do not|don't|without|no)\s*(?:生成|创建|新建|制作|完成|输出|做|写|generate|create|make)?\s*(?:(?:a|an|any)\s+)?(?:pptx?|powerpoint|slides?|presentations?|decks?|演示文稿|幻灯片|docx?|word|xlsx?|excel|pdf|txt)(?=$|[\s,，。.;；!！?？])/gi, "");
 }
+
+const EXISTING_FILE_REF = /(?:当前|这个|该|此|这篇|这份|这张|原有?|附件|打开的|选中的)\s*(?:word|docx?|excel|xlsx?|pptx?|powerpoint|文档|文件|表格|工作簿|演示文稿|幻灯片)/i;
+const FORMAT_HELP_QUESTION = /(?:怎么|如何|为什么|是什么|啥意思|有什么区别|哪里设置|快捷键|打不开|报错|能不能|是否支持)|^\s*(?:how\s+(?:do|to|can|should)|what\s+(?:is|are)|why\s+(?:is|does|do)|difference\s+between|explain\b|help\s+me\s+understand\b)/i;
 
 /** A new deliverable must not silently mutate the file left open from the last run. */
 export function requestsNewFile(prompt: string): boolean {
   const positive = positiveFormatIntent(prompt);
+  if (/(?:创建|新建|生成|制作)\s*(?:一[个份张]|个|份|张)?[^。！？；，,\n]{0,80}?(?<![a-z])excel(?=$|[\s。！？；，,.!?;])/i.test(positive)) return true;
+  if (/(?:制作|完成|做|写)\s*一?(?:份|个|套)[^。！？\n]{0,80}(?:pptx?\b|powerpoint\b|演示文稿|幻灯片)/i.test(positive)) return true;
   if (/\b(?:create|generate|make|write)\s+(?:a|an|another)\s+(?:(?:new|short|editable|separate|fresh)\s+)*word draft\b/i.test(positive)) return true;
   if (/\b(?:new|separate|fresh)\s+(?:[\w-]+\s+){0,3}(?:powerpoint|presentation|word|document|deck|file|slides?|workbook|spreadsheet)\b/i.test(positive)
     || /\b(?:new|separate)\s+["“']?[^\s"”']+\.(?:pptx|docx|xlsx)\b/i.test(positive)) return true;
-  return /(?:新建|创建|生成|另做|另外做|再做|另存为|保存为|输出为)[^。\n]{0,80}(?:文档|文件|报告|演示|幻灯片|表格|工作簿|docx?|pptx?|xlsx?|txt|markdown|pdf|html|rtf)|(?:create|generate|make|write)\s+(?:(?:me|a|an|another|new|separate|fresh)\s+)+(?:[^.\n]{0,70}\s)?(?:document|file|report|deck|slides?|presentation|spreadsheet|workbook|docx?|pptx?|xlsx?|txt|markdown|pdf|html|rtf)\b|\b(?:new|another|separate)\s+(?:docx?|pptx?|xlsx?|document|file|deck|spreadsheet)\b/i.test(positiveFormatIntent(prompt));
+  if (/(?:新建|创建|生成|另做|另外做|再做|另存为|保存为|输出为)[^。\n]{0,80}(?:文档|文件|报告|演示|幻灯片|表格|工作簿|docx?|pptx?|xlsx?|txt|markdown|pdf|html|rtf)|(?:create|generate|make|write)\s+(?:(?:me|a|an|another|new|separate|fresh)\s+)+(?:[^.\n]{0,70}\s)?(?:document|file|report|deck|slides?|presentation|spreadsheet|workbook|docx?|pptx?|xlsx?|txt|markdown|pdf|html|rtf)\b|\b(?:new|another|separate)\s+(?:docx?|pptx?|xlsx?|document|file|deck|spreadsheet)\b/i.test(positive)) {
+    return true;
+  }
+  if (EXISTING_FILE_REF.test(positive) || FORMAT_HELP_QUESTION.test(positive)) return false;
+  // Natural deliverable verbs across Word, Excel, and PowerPoint (e.g. 「总结一下…的 word 文档」, 「整理一份…excel 表」, 「做个…ppt」).
+  if (/(?:写|做|制作|完成|整理|总结|汇总|输出|出|起草|撰写|编写)\s*(?:一下|一[份个张套篇页]|个|份|张|套|篇)?[^。！？；\n]{0,80}(?:word(?:\s*文档)?|docx?\b|excel(?:\s*(?:表|表格|文件|工作簿))?|xlsx?\b|pptx?\b|powerpoint\b|演示文稿|幻灯片|工作簿|数据表)/i.test(positive)) {
+    return true;
+  }
+  return /\b(?:summarize|compile|draft|prepare|outline|build|put together)\b[^.\n]{0,80}\b(?:into|as|in)\s+(?:a|an)\s+(?:word|docx?|excel|xlsx?|spreadsheet|workbook|powerpoint|pptx?|slides?|deck|presentation|document)\b/i.test(positive);
+}
+
+/**
+ * Fallback for prompts with no open or attached file that explicitly name a
+ * supported deliverable format (e.g. 「俄乌战争最新进展 word 文档，2页」) while
+ * excluding how-to / conceptual questions and negated requests.
+ */
+export function requestsDeliverableWithoutOpenFile(prompt: string): boolean {
+  const positive = positiveFormatIntent(prompt).trim();
+  if (!positive || EXISTING_FILE_REF.test(positive) || FORMAT_HELP_QUESTION.test(positive)) return false;
+  if (/[?？]\s*$/.test(positive)) return false;
+  if (outputTypeIsUnstated({ prompt: positive })) return false;
+  const route = inferHomeTaskRoute({ prompt: positive });
+  return route.kind === "generate" && (route.documentType === "docx" || route.documentType === "xlsx" || route.documentType === "pptx");
 }

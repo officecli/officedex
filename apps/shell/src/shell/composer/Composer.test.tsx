@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { toast } from "@officedex/ui-shared/ui";
 import { NotImplementedError } from "../../shared/notImplemented";
@@ -252,14 +252,13 @@ describe("Home's composer", () => {
    * design gives it and nothing more. Scope, permission and the output-type
    * menu are gone from every placement; output type moved into Task context.
    */
-  it("offers only the four r10 tools", async () => {
+  it("offers context, model selection and send while dictation is disabled", async () => {
     const shell = await renderShell({ fastAgent: true });
     const composer = shell.view.container.querySelector<HTMLElement>(".dx-home-composer .dx-composer")!;
 
     expect([...composer.querySelectorAll("[data-act]")].map((control) => control.getAttribute("data-act"))).toEqual([
       "context",
       "model-picker",
-      "voice",
       "send",
     ]);
     expect(within(composer).queryByTitle(/^Scope: /)).toBeNull();
@@ -498,6 +497,7 @@ describe("model choice", () => {
 
     await press(modelButton(shell));
     const menu = shell.view.getByRole("menu");
+    expect(menu.querySelector(".dx-menu-heading")?.textContent).toBe("Model");
     expect(within(menu).getAllByRole("menuitemradio")).toHaveLength(4);
     expect(within(menu).getByRole("menuitemradio", { name: /GPT-6 Astra/ })).toHaveAttribute(
       "aria-checked",
@@ -784,9 +784,11 @@ describe("dictation", () => {
   }
 
   const install = () => {
+    vi.stubEnv("VITE_COMPOSER_DICTATION", "true");
     StubRecognition.live = null;
     (window as unknown as { SpeechRecognition?: unknown }).SpeechRecognition = StubRecognition;
     return () => {
+      vi.unstubAllEnvs();
       delete (window as unknown as { SpeechRecognition?: unknown }).SpeechRecognition;
     };
   };

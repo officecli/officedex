@@ -122,6 +122,7 @@ interface ShellContextValue {
   /** The file the canvas is showing, or null when the page is not a document. */
   activeFile: FileMeta | null;
   failedPreviewImport: { sessionId: string; taskId: string } | null;
+  readingWordTask: { current: string | null };
   /** Where unfiled conversations and Local files live. */
   defaultFolderId: string;
   /** The folder a message or a new file lands in. Never empty once loaded. */
@@ -176,6 +177,7 @@ export function ShellProvider({
   const [failedPreviewImport, setFailedPreviewImport] = useState<ShellContextValue["failedPreviewImport"]>(null);
   /** Read inside the agent subscription, which must not resubscribe on every navigation. */
   const stateRef = useRef(state);
+  const readingWordTask = useRef<string | null>(null);
   stateRef.current = state;
 
   const load = useCallback(async () => {
@@ -261,7 +263,8 @@ export function ShellProvider({
         : null;
       const watching = () => {
         const current = stateRef.current;
-        return current.page === "editor" && current.stage && !workspaceClosed(current) && sameChat(current.chat, origin);
+        return current.page === "editor" && current.stage && !workspaceClosed(current) && sameChat(current.chat, origin) &&
+          readingWordTask.current !== taskId;
       };
       const failPreviewImport = () => {
         if (!cancelled && task.documentType === "pptx" && task.outcome === "completed" &&
@@ -278,7 +281,8 @@ export function ShellProvider({
           if (delay) await new Promise((resolve) => window.setTimeout(resolve, delay));
           if (cancelled) return;
           const next = await load();
-          const artifact = next.files.find((file) => file.artifactTaskId === taskId);
+          const artifact = next.files.find((file) => file.artifactTaskId === taskId ||
+            file.id === task.artifact?.fileId && file.folderId === task.folderId);
           if (!artifact) continue;
           /*
            * A finished run does not take the screen (§10): its result becomes a
@@ -389,7 +393,7 @@ export function ShellProvider({
       return {
         id,
         folderId: summary.folderId,
-        name: own?.name?.trim() || summary.title,
+        name: own?.name?.trim() || own?.localPromptTitle || summary.title,
         pinned: own?.pinned === true,
         archived: own?.archived === true,
         deleted: own?.deleted === true,
@@ -476,6 +480,7 @@ export function ShellProvider({
       chatMeta: meta.chats,
       activeFile,
       failedPreviewImport,
+      readingWordTask,
       defaultFolderId,
       scopeFolderId,
       scope,

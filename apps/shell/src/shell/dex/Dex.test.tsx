@@ -144,6 +144,26 @@ describe("opening and closing the panel", () => {
     fireEvent.click(view.bubble()!);
     expect(view.panel()?.hasAttribute("inert")).toBe(false);
   });
+
+  it("opens a long transcript at its latest content without focusing a turn", async () => {
+    const view = await shell("review");
+    await openChat(view);
+    await view.dispatch({ type: "open-file", fileId: "readme" });
+    const log = view.find(".dx-dex-log")!;
+    let top = 0;
+    Object.defineProperties(log, {
+      clientHeight: { value: 320 },
+      scrollHeight: { value: 640 },
+      scrollTop: {
+        get: () => top,
+        set: (value: number) => { top = Math.min(value, log.scrollHeight - log.clientHeight); },
+      },
+    });
+    fireEvent.click(view.bubble()!);
+
+    expect(log.scrollTop).toBe(320);
+    expect(log.contains(document.activeElement)).toBe(false);
+  });
 });
 
 describe("what the panel shows", () => {
@@ -243,5 +263,5 @@ it("renders the agent answer and earlier turns in the document's Dex log", async
   await view.dispatch({ type: "open-file", fileId: "readme" });
   fireEvent.click(view.view.container.querySelector('button.dx-dex[data-act=dex]')!);
   await waitFor(() => expect(view.view.container.querySelector('.dx-dex-log')?.textContent).toContain("LOCAL-A-19"));
-  expect(view.view.container.querySelector('.dx-dex-log .dx-agent')?.textContent).toContain("LOCAL-A-19");
+  expect(view.view.container.querySelector('.dx-dex-log .dx-turn [data-task] .dx-message')?.textContent).toContain("LOCAL-A-19");
 });

@@ -285,6 +285,7 @@
 }
 
 .dx-skill-step-number {
+  flex: none;
   width: 14px;
   height: 14px;
   display: inline-flex;

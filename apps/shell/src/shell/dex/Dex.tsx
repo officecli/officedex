@@ -2,6 +2,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type KeyboardEvent,
@@ -12,7 +13,8 @@ import {
 import { useT } from "@officedex/ui-shared/i18n";
 import { useAgent } from "../agent/AgentContext";
 import { selectionForFile, useCanvasSelection } from "../canvas/SelectionContext";
-import { AgentRun } from "../chat/AgentRun";
+import { AgentTurn } from "../chat/AgentTurn";
+import { buildTaskTurns } from "../chat/buildTurns";
 import { dexStateFor, runStateOf } from "../chat/runState";
 import { Composer } from "../composer/Composer";
 import { useReduceMotion } from "../composer/useComposerSettings";
@@ -138,6 +140,7 @@ export function Dex({ host, editorKind }: { host: RefObject<HTMLElement | null>;
   const reference = mode === "local" ? selectionForFile(selection, state.activeFileId) : null;
   // A conversation that has not been spoken in has nothing to show yet.
   const task = taskForFile(agent.task, activeFile, mode === "local");
+  const turns = useMemo(() => buildTaskTurns(task, Boolean(agent.hostQueue)), [task, agent.hostQueue]);
   const panelSize = task ? "conversation" : reference ? "reference" : "default";
 
   /** Places the bubble and, when it is open, the panel beside it. */
@@ -251,6 +254,12 @@ export function Dex({ host, editorKind }: { host: RefObject<HTMLElement | null>;
   /* ---- the panel grows out of the bubble ---------------------------------- */
   const wasOpen = useRef(false);
   const composer = useRef<HTMLDivElement>(null);
+  const log = useRef<HTMLDivElement>(null);
+  const following = useRef(true);
+  useLayoutEffect(() => {
+    if (open && log.current && following.current) log.current.scrollTop = log.current.scrollHeight;
+  }, [open, turns]);
+  useEffect(() => { following.current = true; }, [activeFile?.id]);
   useLayoutEffect(() => {
     const sheet = panel.current;
     const frame = host.current;
@@ -445,20 +454,14 @@ export function Dex({ host, editorKind }: { host: RefObject<HTMLElement | null>;
               <Icon name="X" />
             </button>
           </header>
-          <div className="dx-dex-log" role="log" aria-live="polite">
+          <div className="dx-dex-log" ref={log} role="log" aria-live="polite"
+            onScroll={event => {
+              const element = event.currentTarget;
+              following.current = element.scrollHeight - element.scrollTop - element.clientHeight < 64;
+            }}>
             {task ? (
-              <>
-                {task.messages
-                  .map((message) => (
-                    <div key={message.id} className={`dx-message ${message.role === "user" ? "dx-user" : "dx-agent"}`}>
-                      {message.reference?.text ? <blockquote>{message.reference.text}</blockquote> : null}
-                      {message.text}
-                    </div>
-                  ))}
-                {task.history?.map(run => <AgentRun key={run.id} task={run} agent={agent} />)}
-            <AgentRun task={agent.hostQueue ? { ...task, queued: undefined } : task} agent={agent}
-                  onPasteSource={() => composer.current?.querySelector<HTMLTextAreaElement>("textarea[data-draft]")?.focus()} />
-              </>
+              turns.map(turn => <AgentTurn key={turn.id} turn={turn} agent={agent}
+                onPasteSource={() => composer.current?.querySelector<HTMLTextAreaElement>("textarea[data-draft]")?.focus()} />)
             ) : (
               <div className="dx-dex-empty">
                 {t("dx.dex.empty")}

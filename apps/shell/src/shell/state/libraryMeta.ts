@@ -44,6 +44,7 @@ export interface ChatMeta {
   assetIds?: string[];
   excludedAssetIds?: string[];
   name?: string;
+  localPromptTitle?: string;
   pinned?: boolean;
   archived?: boolean;
   /**

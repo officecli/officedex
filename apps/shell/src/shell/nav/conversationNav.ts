@@ -30,13 +30,24 @@ export function sidebarChatLabel(chat: Chat, meta?: ChatMeta): { name: string; q
   return { name: split[1], qualifier: split[2] };
 }
 
-export function chatStatusKey(chat: Chat) {
-  if (!chat.started) return "dx.sidebar.draft";
-  if (chat.summary.status === "awaiting-review") return "dx.sidebar.review";
-  if (chat.summary.status === "paused") return "dx.sidebar.paused";
-  if (chat.running) return "dx.sidebar.running";
-  if (chat.summary.outcome === "failed") return "dx.sidebar.failed";
+export type SidebarChatStatusKind = "draft" | "awaiting-review" | "paused" | "running" | "failed";
+
+export interface SidebarChatStatus {
+  kind: SidebarChatStatusKind;
+  key: "dx.sidebar.draft" | "dx.sidebar.review" | "dx.sidebar.paused" | "dx.sidebar.running" | "dx.sidebar.failed";
+}
+
+export function chatSidebarStatus(chat: Chat): SidebarChatStatus | undefined {
+  if (!chat.started) return { kind: "draft", key: "dx.sidebar.draft" };
+  if (chat.summary.status === "awaiting-review") return { kind: "awaiting-review", key: "dx.sidebar.review" };
+  if (chat.summary.status === "paused") return { kind: "paused", key: "dx.sidebar.paused" };
+  if (chat.running) return { kind: "running", key: "dx.sidebar.running" };
+  if (chat.summary.outcome === "failed") return { kind: "failed", key: "dx.sidebar.failed" };
   return undefined;
+}
+
+export function chatStatusKey(chat: Chat) {
+  return chatSidebarStatus(chat)?.key;
 }
 
 export function relativeChatTime(at: number | undefined, now: number, locale: Locale): string | null {

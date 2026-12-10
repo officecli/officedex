@@ -11,10 +11,17 @@ const host = "apps/host/main.mjs";
 const shell = "apps/shell/dist";
 const ripgrep = "vendor/ripgrep";
 const fsWorker = "packages/harness-tools/src/authorized-fs.mjs";
-const assetFiles = [
+const assetReaderWorker = "packages/harness-tools/src/officecli-asset-reader.mjs";
+const unpackedWorkers = new Set([join(root, fsWorker), join(root, assetReaderWorker)]);
+// Pure zero-dependency universal ESM modules served directly to Chromium editor iframes AND
+// imported by Node runtime modules. Copy them verbatim without esbuild's Node `createRequire` banner.
+const browserSharedModules = new Set([join(root, "packages/contracts/src/preview-image-validator.mjs")]);
+export const assetFiles = [
   "apps/desktop/preload.cjs", "apps/desktop/tabs.html", "apps/desktop/tabs.mjs",
   "apps/editor/index.html", "apps/editor/mount.mjs", "apps/editor/frame-clock.mjs",
-  "apps/editor/sheet-workbook-executor.mjs", "apps/editor/print-pages.mjs", "apps/editor/print.css",
+  ...["document", "presentation"].flatMap(suite => ["de", "es", "fr", "ja"].map(lang => `apps/editor/locales/${suite}-${lang}.json`)),
+  "apps/editor/sheet-workbook-executor.mjs", "apps/editor/svg-slide-host.mjs", "apps/editor/print-pages.mjs", "apps/editor/print.css",
+  "packages/contracts/src/preview-image-validator.mjs",
   "scripts/embedded-frame-clock.mjs", "apps/host/assets/blank.pptx",
   "LICENSE", "THIRD_PARTY_NOTICES.md",
 ];
@@ -83,9 +90,9 @@ async function stageRipgrep(directory, platform, arch) {
   return source;
 }
 
-async function stageModules(directory) {
+export async function stageModules(directory, { roots = [join(root, main), join(root, host)] } = {}) {
   const build = bundler();
-  const pending = new Set([join(root, main), join(root, host)]);
+  const pending = new Set(roots);
   const seen = new Set(pending);
   const targets = new Set();
   const dependencies = new Set();
@@ -119,7 +126,7 @@ async function stageModules(directory) {
         setup(context) {
           context.onResolve({ filter: /^electron-updater$/ }, () => ({ path: packaging.resolve("electron-updater") }));
           context.onResolve({ filter: /^node:url$/ }, args => {
-            if (args.importer === join(root, fsWorker)) return { namespace: "unpacked-url", path: "node:url" };
+            if (unpackedWorkers.has(args.importer)) return { namespace: "unpacked-url", path: "node:url" };
           });
           context.onLoad({ filter: /.*/, namespace: "unpacked-url" }, () => ({
             contents: `${unpackedFileURL}export { fileURLToPath };`,
@@ -135,7 +142,7 @@ async function stageModules(directory) {
             if (!localModule(input) || await realpath(input) !== input) {
               return { errors: [{ text: `Missing or unsupported runtime module: ${args.path}` }] };
             }
-            if (!seen.has(input)) {
+            if (!browserSharedModules.has(input) && !seen.has(input)) {
               seen.add(input);
               pending.add(input);
             }

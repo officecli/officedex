@@ -24,7 +24,7 @@ import {
 } from "../port/fake/prototypeSeed";
 import { CHAT_DEFAULT_WIDTH, CHAT_MAX_WIDTH, CHAT_MIN_WIDTH } from "../state/shellReducer";
 import { renderShell } from "../test/renderShell";
-import type { FileMeta } from "../../shared/uiPort";
+import type { AgentTask, FileMeta } from "../../shared/uiPort";
 
 afterEach(() => {
   resetLayers();
@@ -160,6 +160,104 @@ describe("the sidebar's project tree", () => {
       chat: { folderId: PROTOTYPE_FOLDER_IDS.launch, conversationId: null },
     });
     expect(view.all("#dx-sidebar .dx-chat-tree")[0].textContent).toContain("New chat");
+  });
+
+  it("renders icons with custom tooltips for active/error states while keeping Draft text and relative times", async () => {
+    const now = Date.now();
+    const threeHoursAgo = now - 3 * 3_600_000;
+    const makeTask = (id: string, title: string, overrides: Partial<AgentTask>): AgentTask => ({
+      id,
+      conversationId: id,
+      title,
+      folderId: PROTOTYPE_FOLDER_IDS.launch,
+      status: "done",
+      phase: "",
+      steps: [],
+      messages: [],
+      suggestion: null,
+      question: null,
+      ...overrides,
+    });
+    const harness = await renderShell({
+      folders: prototypeFolders(),
+      files: prototypeFiles(now),
+      tasks: [
+        makeTask("run-chat", "Alpha chat", { status: "working", startedAt: now - 60_000 }),
+        makeTask("fail-chat", "Beta chat", { status: "done", outcome: "failed", finishedAt: threeHoursAgo }),
+        makeTask("fail-no-time", "Gamma chat", { status: "done", outcome: "failed" }),
+        makeTask("review-chat", "Delta chat", { status: "awaiting-review", finishedAt: threeHoursAgo }),
+        makeTask("paused-chat", "Epsilon chat", { status: "paused", startedAt: threeHoursAgo }),
+        makeTask("done-chat", "Zeta chat", { status: "done", outcome: "completed", finishedAt: threeHoursAgo }),
+      ],
+    });
+    const find = <T extends HTMLElement>(selector: string) => harness.view.container.querySelector<T>(selector);
+    await waitFor(() => {
+      if (!find("#dx-sidebar [data-act=toggle-project]")) throw new Error("the project tree is still loading");
+    });
+
+    fireEvent.click(find("#dx-sidebar [data-act=toggle-project][data-id=launch]")!);
+    await harness.dispatch({
+      type: "open-chat",
+      chat: { folderId: PROTOTYPE_FOLDER_IDS.launch, conversationId: null },
+      name: "Untitled notes",
+    });
+
+    const assertIconRow = (selector: string, kind: string, label: string, tooltip: string, isSpinner = false) => {
+      const button = find(selector)!;
+      expect(button).not.toBeNull();
+      const status = button.querySelector<HTMLElement>(".dx-sidebar-status-icon");
+      expect(status).not.toBeNull();
+      expect(status?.dataset.status).toBe(kind);
+      expect(status?.getAttribute("role")).toBe("img");
+      expect(status?.getAttribute("aria-label")).toBe(label);
+      expect(status?.dataset.tooltip).toBe(tooltip);
+      expect(status?.getAttribute("title")).toBe("");
+      expect(status?.textContent).toBe("");
+      expect(button.textContent).not.toContain(label);
+      if (isSpinner) {
+        expect(status?.querySelector(".dx-spinner")).not.toBeNull();
+      } else {
+        expect(status?.querySelector("svg.dx-icon")).not.toBeNull();
+      }
+    };
+
+    // Projects tree rows
+    assertIconRow('#dx-sidebar [data-act="open-chat"][data-id="run-chat"]', "running", "Running", "Running", true);
+    assertIconRow('#dx-sidebar [data-act="open-chat"][data-id="fail-chat"]', "failed", "Failed", "Failed · 3h ago");
+    assertIconRow('#dx-sidebar [data-act="open-chat"][data-id="fail-no-time"]', "failed", "Failed", "Failed");
+    assertIconRow('#dx-sidebar [data-act="open-chat"][data-id="review-chat"]', "awaiting-review", "Needs attention", "Needs attention · 3h ago");
+    assertIconRow('#dx-sidebar [data-act="open-chat"][data-id="paused-chat"]', "paused", "Paused", "Paused · 3h ago");
+
+    // Recent conversations use the same icon & tooltip treatment
+    assertIconRow('#dx-recent-conversations [data-act="open-recent-chat"][data-id="run-chat"]', "running", "Running", "Running", true);
+    assertIconRow('#dx-recent-conversations [data-act="open-recent-chat"][data-id="fail-chat"]', "failed", "Failed", "Failed · 3h ago");
+
+    // Hovering a status icon displays the custom tooltip without falling back to the button's native title
+    const failedIcon = find<HTMLElement>('#dx-sidebar [data-act="open-chat"][data-id="fail-chat"] .dx-sidebar-status-icon')!;
+    const realMatches = failedIcon.matches.bind(failedIcon);
+    failedIcon.matches = (sel: string) => (sel === ":hover" ? true : realMatches(sel));
+    vi.useFakeTimers();
+    try {
+      fireEvent.pointerOver(failedIcon);
+      vi.advanceTimersByTime(500);
+      expect(document.getElementById("dx-control-tooltip")?.textContent).toBe("Failed · 3h ago");
+      fireEvent.pointerOut(failedIcon);
+      expect(document.getElementById("dx-control-tooltip")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+
+    // Completed conversation keeps relative time
+    const doneRow = find('#dx-sidebar [data-act="open-chat"][data-id="done-chat"]')!;
+    expect(doneRow.querySelector("time.dx-sidebar-status")?.textContent).toBe("3h ago");
+    expect(doneRow.querySelector(".dx-sidebar-status-icon")).toBeNull();
+
+    // Draft keeps text label
+    const draftRow = find('#dx-sidebar [data-act="open-chat"][data-id=""]')!;
+    const draftStatus = draftRow.querySelector<HTMLElement>(".dx-sidebar-status");
+    expect(draftStatus?.dataset.status).toBe("draft");
+    expect(draftStatus?.textContent).toBe("Draft");
+    expect(draftStatus?.classList.contains("dx-sidebar-status-icon")).toBe(false);
   });
 });
 
@@ -517,8 +615,13 @@ describe("the keyboard shortcuts", () => {
     const create = vi.spyOn(view.port.files, "create");
     fireEvent.click(view.find(".dx-local-page [data-act=new-file]")!);
     const picker = view.find("#dx-new-popover")!;
+    expect(picker.hasAttribute("data-keyboard-nav")).toBe(false);
     expect(Array.from(picker.querySelectorAll<HTMLButtonElement>("[data-act=create-local]"), button => button.dataset.id))
       .toEqual(["docx", "xlsx", "pptx", "png"]);
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowRight" });
+    expect(picker.getAttribute("data-keyboard-nav")).toBe("true");
+    fireEvent.pointerMove(picker);
+    expect(picker.hasAttribute("data-keyboard-nav")).toBe(false);
     fireEvent.click(picker.querySelector("[data-id=docx]")!);
     await waitFor(() => expect(view.state().page).toBe("editor"));
     expect(view.state().chat).toBeNull();

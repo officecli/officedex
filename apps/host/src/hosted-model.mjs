@@ -33,86 +33,139 @@ export async function readHostOfficeCliProvider(configPath) {
   return { mode: "hosted", licenseApiKey, sessionToken: licenseApiKey ? undefined : token(license?.session_token) };
 }
 
-async function platformData(fetch, baseUrl, endpoint, bearer, body, signal) {
-  signal?.throwIfAborted();
-  const timeout = AbortSignal.timeout(20_000);
-  let response;
-  try {
-    response = await fetch(`${baseUrl}${endpoint}`, {
-      method: body ? "POST" : "GET",
-      headers: { Accept: "application/json", ...(body && { "Content-Type": "application/json" }),
-        ...(bearer && { Authorization: `Bearer ${bearer}` }) },
-      body: body && JSON.stringify(body), redirect: "error", credentials: "omit",
-      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-    });
-    if (response.ok) return (await response.json())?.data;
-  } catch {
-    if (signal?.aborted) throw new HostedError("aborted");
-    throw new HostedError("credential_unavailable");
-  }
-  await response.body?.cancel().catch(() => {});
-  if (response.status === 429) throw new HostedError("rate_limited", 429);
-  throw new HostedError("credential_unavailable", response.status);
+function diagnosticCause(error) {
+  const code = error?.cause?.code ?? error?.code;
+  return typeof code === "string" && /^[A-Z][A-Z0-9_]{1,63}$/.test(code) ? code : undefined;
 }
 
-function hostedModel({ binary, configPath, licenseStatePath, baseUrl, cliEnv, fetch }) {
+async function platformData(fetch, baseUrl, endpoint, bearer, body, signal, report) {
+  signal?.throwIfAborted();
+  const timeout = AbortSignal.timeout(20_000);
+  const options = {
+    method: body ? "POST" : "GET",
+    headers: { Accept: "application/json", ...(body && { "Content-Type": "application/json" }),
+      ...(bearer && { Authorization: `Bearer ${bearer}` }) },
+    body: body && JSON.stringify(body), redirect: "error", credentials: "omit",
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+  };
+  // Both callers only query status. Keep both attempts within the original deadline.
+  for (let attempt = 0; ; attempt++) {
+    let response;
+    const started = performance.now();
+    const logAttempt = (event, fields = {}) => report(event, {
+      endpoint, attempt: attempt + 1, elapsedMs: Math.round(performance.now() - started), status: response?.status, ...fields,
+    });
+    try {
+      response = await fetch(`${baseUrl}${endpoint}`, options);
+      if (response.ok) {
+        const data = (await response.json())?.data;
+        if (attempt > 0) logAttempt("retry_response");
+        return data;
+      }
+    } catch (error) {
+      logAttempt("attempt_error", { cause: diagnosticCause(error), timedOut: timeout.aborted,
+        invalidJson: error instanceof SyntaxError });
+      if (signal?.aborted) throw new HostedError("aborted");
+      if (timeout.aborted) throw new HostedError("upstream_timeout");
+      if (error instanceof SyntaxError) throw new HostedError("invalid_response");
+      if (attempt === 0) continue;
+      throw new HostedError("network_error");
+    }
+    await response.body?.cancel().catch(() => {});
+    const { status } = response;
+    logAttempt("http_error");
+    if (attempt === 0 && [502, 503, 504].includes(status)) continue;
+    if (status === 401 || status === 403) throw new HostedError("unauthorized", status);
+    if (status === 429) throw new HostedError("rate_limited", status);
+    if (status === 504) throw new HostedError("upstream_timeout", status);
+    if (status >= 500) throw new HostedError("upstream_unavailable", status);
+    throw new HostedError("invalid_request", status);
+  }
+}
+
+function hostedModel({ binary, configPath, licenseStatePath, baseUrl, cliEnv, fetch, log }) {
   const launch = officeCliRunner(binary, { ...cliEnv, OFFICE_CLI_CONFIG: configPath, OFFICE_CLI_LICENSE_BASE_URL: baseUrl });
   let initializingFingerprint;
 
-  async function fingerprint(signal) {
+  async function fingerprint(signal, report) {
     let state = await readJson(licenseStatePath);
     if (!state) {
       // The released CLI writes this JSON file even when auth status prints prose.
       initializingFingerprint ??= launch(["auth", "status"]).finally(() => { initializingFingerprint = undefined; });
       const status = await initializingFingerprint;
       signal?.throwIfAborted();
-      if (status.code !== 0) throw new HostedError("credential_unavailable");
+      if (status.code !== 0) {
+        report("cli_status_failed", { exitCode: status.code });
+        throw new HostedError("credential_unavailable");
+      }
       state = await readJson(licenseStatePath);
     }
     if (typeof state?.fingerprint_hash !== "string" || !/^[a-f\d]{64}$/.test(state.fingerprint_hash)) {
+      report(state ? "invalid_fingerprint" : "missing_license_state");
       throw new HostedError("credential_unavailable");
     }
     return state.fingerprint_hash;
   }
 
-  return async request => {
+  async function adapter(request, signedInOnly = false) {
     let credentials;
+    let stage = "config";
+    let mode;
+    const trace = /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}(?::\d+)?$/i.test(request.requestId)
+      ? request.requestId : randomUUID();
+    const report = (event, fields = {}) => log({ event, trace, stage, mode, ...fields });
     try {
       request.signal?.throwIfAborted();
       const { licenseApiKey: apiKey, sessionToken: session } = await readHostOfficeCliProvider(configPath);
+      mode = apiKey ? "api_key" : session ? "logged_in" : "anonymous";
+      if (signedInOnly && mode === "anonymous") return;
       let userId;
       if (session) {
-        const identity = await platformData(fetch, baseUrl, "/api/cli/session", session, undefined, request.signal);
+        stage = "session";
+        const identity = await platformData(fetch, baseUrl, "/api/cli/session", session, undefined, request.signal, report);
         if (identity?.authenticated !== true || !Number.isSafeInteger(identity.user_id) || identity.user_id <= 0) {
           throw new HostedError("unauthorized");
         }
         userId = identity.user_id;
       }
 
-      const fingerprintHash = await fingerprint(request.signal);
+      stage = "fingerprint";
+      const fingerprintHash = await fingerprint(request.signal, report);
       const bearer = apiKey || session;
+      stage = "quota";
       const quota = await platformData(fetch, baseUrl, "/api/license/check", bearer, {
         fingerprint_hash: fingerprintHash, runtime_mode: "hosted", action: "status",
         request_nonce: randomUUID(), ...(apiKey && { api_key: apiKey }),
-      }, request.signal);
+      }, request.signal, report);
       // The status endpoint may fall back to an anonymous scope if a session expires mid-check.
       if (userId !== undefined && quota?.commit_token?.user_id !== userId) {
+        report("quota_identity_mismatch");
         throw new HostedError("credential_unavailable");
       }
       if (quota?.allowed === false && quota.reason_code === "hosted_credit_exhausted") {
         throw new HostedError("insufficient_credits", 402);
       }
       if (quota?.allowed !== true || quota.access_mode !== "hosted") {
+        const reason = quota?.reason_code;
+        report("quota_rejected", { allowed: typeof quota?.allowed === "boolean" ? quota.allowed : undefined,
+          reason: ["hosted_not_enabled", "invalid_api_key", "disabled_api_key", "expired_api_key",
+            "invalid_runtime_mode", "paid_quota_exhausted"].includes(reason) ? reason : "unknown" });
         throw new HostedError("credential_unavailable");
       }
       credentials = bearer ? { mode: apiKey ? "api_key" : "logged_in", token: bearer, fingerprintHash } :
         { mode: "anonymous", fingerprintHash };
     } catch (error) {
+      report("failed", { code: error instanceof HostedError ? error.code : "credential_unavailable",
+        cause: error instanceof SyntaxError ? "INVALID_JSON" : diagnosticCause(error) });
       if (request.signal?.aborted) throw new HostedError("aborted");
       if (error instanceof HostedError) throw error;
       throw new HostedError("credential_unavailable");
     }
-    return new HostedAdapter({ fetch, baseUrl, credentials: () => credentials }).complete(request);
+    return new HostedAdapter({ fetch, baseUrl, credentials: () => credentials });
+  }
+  return {
+    async complete(request) { return (await adapter(request)).complete(request); },
+    async search(request) { return (await adapter(request, true))?.search(request); },
   };
 }
 
@@ -190,16 +243,25 @@ export function resolveHostOfficeCli(env, { platform = process.platform, arch = 
   };
 }
 
-export function createHostModel(env = process.env, fetch = globalThis.fetch) {
+export function createHostedServices(env = process.env, fetch = globalThis.fetch,
+  log = record => console.warn("[officedex:hosted]", JSON.stringify({ at: new Date().toISOString(), ...record }))) {
   let runtime;
   let identity;
-  return async request => {
+  function current() {
     const location = resolveHostOfficeCli(env);
     const nextIdentity = JSON.stringify([location.binary, location.configPath, location.licenseStatePath, location.baseUrl]);
     if (nextIdentity !== identity) {
-      runtime = hostedModel({ ...location, fetch });
+      runtime = hostedModel({ ...location, fetch, log });
       identity = nextIdentity;
     }
-    return runtime(request);
+    return runtime;
+  }
+  return {
+    complete: request => current().complete(request),
+    search: request => current().search(request),
   };
+}
+
+export function createHostModel(...options) {
+  return createHostedServices(...options).complete;
 }

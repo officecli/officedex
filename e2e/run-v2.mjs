@@ -34,17 +34,23 @@ const directory = path.join(root, "test-results", `desktop-${Date.now()}-${proce
 const report = path.join(directory, "report.json");
 
 if (!list) {
-  for (const [key, isDirectory] of [
-    ["OFFICEDEX_ELECTRON_BINARY", false], ["OFFICEDEX_KIT_BINARY", false], ["OFFICEDEX_EDITOR_DIST", true],
-  ]) {
-    const artifact = process.env[key] ?? "";
-    const info = path.isAbsolute(artifact) && statSync(artifact, { throwIfNoEntry: false });
-    if (!(isDirectory ? info?.isDirectory() : info?.isFile())) throw new Error(`Set ${key} to a local artifact path.`);
+  const packaged = process.env.OFFICEDEX_PACKAGED_EXECUTABLE ?? "";
+  if (packaged) {
+    const info = path.isAbsolute(packaged) && statSync(packaged, { throwIfNoEntry: false });
+    if (!info?.isFile()) throw new Error("Set OFFICEDEX_PACKAGED_EXECUTABLE to an absolute packaged executable path.");
+  } else {
+    for (const [key, isDirectory] of [
+      ["OFFICEDEX_ELECTRON_BINARY", false], ["OFFICEDEX_KIT_BINARY", false], ["OFFICEDEX_EDITOR_DIST", true],
+    ]) {
+      const artifact = process.env[key] ?? "";
+      const info = path.isAbsolute(artifact) && statSync(artifact, { throwIfNoEntry: false });
+      if (!(isDirectory ? info?.isDirectory() : info?.isFile())) throw new Error(`Set ${key} to a local artifact path.`);
+    }
+    const vite = path.join(path.dirname(require.resolve("vite/package.json")), "bin", "vite.js");
+    const build = spawnSync(process.execPath, [vite, "build", "apps/shell"], { cwd: root, stdio: "inherit" });
+    if (build.error) throw build.error;
+    if (build.status !== 0) process.exit(build.status ?? 1);
   }
-  const vite = path.join(path.dirname(require.resolve("vite/package.json")), "bin", "vite.js");
-  const build = spawnSync(process.execPath, [vite, "build", "apps/shell"], { cwd: root, stdio: "inherit" });
-  if (build.error) throw build.error;
-  if (build.status !== 0) process.exit(build.status ?? 1);
   mkdirSync(directory, { recursive: true });
 }
 const run = spawnSync(process.execPath, [require.resolve("@playwright/test/cli"), "test", ...args], {

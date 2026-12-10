@@ -14,7 +14,7 @@ export interface SessionDisk {
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true });
 const fields = {
-  "session.created": ["title", "folderId"], "turn.start": ["turnId", "messageId"],
+  "session.created": ["title", "folderId"], "session.titled": ["title"], "turn.start": ["turnId", "messageId"],
   "step.start": ["turnId", "stepId", "label"], "step.end": ["turnId", "stepId"],
   "turn.end": ["turnId", "outcome"], "system.message": ["text"],
   "edit.reviewed": ["turnId", "suggestionId", "fileId", "action"],
@@ -101,8 +101,10 @@ function validDetails(input: SessionInput, seq: number): boolean {
     case "queue.moved": return input.payload.beforeId === null || typeof input.payload.beforeId === "string";
     case "turn.intervene": return (input.payload.messageId === undefined || typeof input.payload.messageId === "string") &&
       (input.payload.fromQueue === undefined || (input.payload.fromQueue === true && typeof input.payload.messageId === "string"));
-    case "assistant.message": return input.payload.calls === undefined ||
-      (Array.isArray(input.payload.calls) && input.payload.calls.every(call));
+    case "assistant.message": return (input.payload.calls === undefined ||
+      (Array.isArray(input.payload.calls) && input.payload.calls.every(call))) &&
+      (input.payload.reasoning === undefined ||
+        (typeof input.payload.reasoning === "string" && input.payload.reasoning.length <= 16_384));
     case "gate.requested":
       return ["pptx_brief", "pptx_outline_gate", "edit_review", "sandbox_escalation", "mcp_approval", "question"]
         .includes(input.payload.kind) && outline(input.payload.outline) && object(input.payload.question) &&

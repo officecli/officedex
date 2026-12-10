@@ -1,4 +1,4 @@
-import { getCurrentLocale } from "@officedex/ui-shared/i18n";
+import { getCurrentLocale, localeTags } from "@officedex/ui-shared/i18n";
 
 /**
  * "30 Sept, 01:40" — day, short month, 24-hour time, as the prototype formats
@@ -7,7 +7,8 @@ import { getCurrentLocale } from "@officedex/ui-shared/i18n";
  */
 export function formatDateTime(epochMs: number | null | undefined): string {
   if (!epochMs) return "";
-  const locale = getCurrentLocale() === "zh" ? "zh-CN" : "en-GB";
+  const selected = getCurrentLocale();
+  const locale = selected === "en" ? "en-GB" : localeTags[selected];
   return new Intl.DateTimeFormat(locale, {
     day: "numeric",
     month: "short",

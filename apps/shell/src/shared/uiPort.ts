@@ -194,8 +194,11 @@ export interface AgentPlanStep {
 export interface AgentStep {
   id: string;
   label: string;
+  detail?: string;
   state: "done" | "active" | "pending";
+  startedAt?: number;
   durationMs?: number;
+  reasoning?: string;
   calls?: AgentStepCall[];
 }
 
@@ -213,6 +216,7 @@ export interface AgentMessage {
   text: string;
   reference?: AgentReference;
   createdAt: number;
+  phase?: "preamble" | "reply";
 }
 
 /**
@@ -281,6 +285,52 @@ export interface AgentQuestion {
     writePaths?: string[];
     runtime?: string;
     toolName?: string;
+    /** Target file display name for document/file edit approvals. */
+    fileName?: string;
+    /** Human-readable target location, e.g. "Sales!A29:H29" or "G29". */
+    target?: string;
+    /** Whether this edit was flagged as high-risk (delete rows/cols, formula overwrite, bulk write/clear, file overwrite). */
+    highRisk?: boolean;
+    /** Structured summary facts for localized rendering in the approval card. */
+    editSummary?: {
+      action:
+        | "format_cells"
+        | "write_cells"
+        | "clear_cells"
+        | "replace_formulas"
+        | "delete_rows"
+        | "insert_rows"
+        | "delete_columns"
+        | "insert_columns"
+        | "add_worksheet"
+        | "rename_worksheet"
+        | "add_chart"
+        | "insert_image"
+        | "set_column_width"
+        | "set_frozen_rows"
+        | "catalog_cleanup"
+        | "replace_text"
+        | "edit_slides"
+        | "write_file"
+        | "edit_document";
+      cells?: number;
+      formulas?: number;
+      count?: number;
+      startIndex?: number;
+      sheetName?: string;
+      styleKeys?: string[];
+      styleDetails?: {
+        numberFormat?: string;
+        precision?: number;
+        align?: string;
+        bold?: boolean;
+        italic?: boolean;
+        background?: string;
+        color?: string;
+      };
+      examples?: string[];
+      overwrite?: boolean;
+    };
   };
   options: AgentQuestionOption[];
   /** The runtime accepts typed text as well as one of the options. */
@@ -326,13 +376,15 @@ export interface AgentOutlinePage {
 export type AgentOutcome = "completed" | "failed" | "stopped" | "partial" | "interrupted" | "rejected";
 
 export interface AgentTask {
+  legacyPromptTitle?: boolean;
   updatedRequirement?: string;
+  wordStage?: boolean;
   wordDraft?: import("../../../../packages/contracts/src/word-draft").WordDraft;
   networkDeclined?: boolean;
   sourceLookup?: AgentStepCall["sourceLookup"];
   toolResults?: Array<{ callId: string; kind: "script" | "mcp"; name?: string; purpose?: string; text: string; failed?: boolean; truncated?: boolean }>;
   /** Worker artifact, independent of whether the current library page lists it. */
-  artifact?: { path: string; name?: string } | null;
+  artifact?: { path: string; name?: string; fileId?: string } | null;
   /** Earlier result cards in this conversation, retaining task-specific recovery actions. */
   history?: AgentTask[];
   noChanges?: boolean;
@@ -357,6 +409,8 @@ export interface AgentTask {
    * its own conversation".
    */
   conversationId?: string;
+  /** Highest Host journal event seq reflected in this projection, for stale-read ordering. */
+  journalSeq?: number;
   /** Decision 2: a task is scoped to a folder, not to a single file. */
   folderId: string;
   /** The runtime document kind, when known. Used to expose type-specific controls. */
@@ -482,7 +536,7 @@ export type AgentEvent =
       fileChanged?: string;
     }
   /** The folder's panel was reset to an empty, new conversation. */
-  | { kind: "cleared"; folderId: string }
+  | { kind: "cleared"; folderId: string; conversationId?: string; keepBinding?: boolean }
   | { kind: "error"; message: string }
   /**
    * A limitation worth saying out loud — not a failure. The run went ahead;

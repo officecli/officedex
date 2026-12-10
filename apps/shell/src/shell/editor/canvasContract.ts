@@ -15,6 +15,7 @@
 import type { FileFailure } from "@officedex/contracts/fileFailure";
 import type { EditorClientTool } from "@officedex/contracts/editor-bridge";
 import type { DocumentReviewLocation } from "@officedex/contracts/document-review";
+import type { PreviewImageAsset } from "@officedex/contracts/stream-protocol";
 import type { FileMeta } from "../../shared/uiPort";
 
 /** A span the user selected inside the document, offered to the agent as a reference. */
@@ -229,11 +230,124 @@ export interface CanvasShowOptions {
   zoom?: CanvasZoom;
 }
 
+export interface CanvasLivePresentationSlide {
+  slideIndex: number;
+  svg: string;
+  assets?: Record<string, PreviewImageAsset>;
+  epoch?: number;
+  revision?: number;
+  /** Canonical frame identity computed by the host so cover ACK handshakes bind strictly to the initiating frame. */
+  frameId?: string;
+}
+
+export interface CanvasLiveDisplayState {
+  /** Zero-based slide index Kit is currently displaying, or `null` before Kit has ever selected a slide. */
+  selectedSlideIndex: number | null;
+  /** True when the slide currently selected in Kit is blank or incomplete. */
+  blank: boolean;
+  /** True during pre-clear preparation while Kit is still showing the previous intact slide. */
+  preparing?: boolean;
+  /** Optional handshake ID requiring `CanvasAdapter.ackLiveStageCover(ackId)` once the cover image is ready in DOM. */
+  ackId?: string;
+  /** Frame identity that initiated `ackId`, preventing a newer revision's cover from acknowledging an older draw. */
+  ackFrameId?: string;
+  /** Draw ID confirmed by Kit's real `selected` or `firstChunk` progress event (absent on fallback/timeout syncs). */
+  drawId?: string;
+  /**
+   * True when Kit physically still displays an intact older native revision of `selectedSlideIndex`
+   * (not cleared/blank), so Shell should only reveal the newer static cover once it decodes and
+   * never cover the healthy older native slide with a decode error alert (R58 P2).
+   */
+  staleOnly?: boolean;
+}
+
+export interface CanvasLiveSlideFailureMeta {
+  /** Zero-based slide index Kit actually had selected when this draw failed. */
+  selectedSlideIndex?: number;
+  /** True when the slide currently selected in Kit is blank or incomplete. */
+  selectedSlideBlank?: boolean;
+  /** True when the failure happened before reaching Kit (so Kit selection did not change). */
+  untouched?: boolean;
+  /** True when Main rejected the draw solely because the static cover ACK timed out before Kit was touched. */
+  coverAckTimeout?: boolean;
+  /**
+   * True when a valid SVG slide failed only due to a native compiler capability gap (e.g.
+   * `filter.unsupported` for `<feImage>`), so Shell should show this slide's static preview
+   * overlay individually without closing the native live-stage session.
+   */
+  staticPreviewFallback?: boolean;
+}
+
+export interface CanvasLivePresentationStage {
+  taskId: string;
+  epoch?: number;
+  attemptId?: string;
+  slides: readonly CanvasLivePresentationSlide[];
+  statusText: string;
+  warningText?: string;
+  onSessionFallback?: (info?: { recoverable?: boolean }) => void;
+  onSessionRecovered?: () => void;
+  onDisplayChange?: (state: CanvasLiveDisplayState) => void;
+  /** Called once the in-flight draw associated with `ackId` settles (completed, failed, or cancelled). */
+  onCoverAckSettled?: (ackId: string) => void;
+  /** When true, host acknowledges `display.ackId` via `ackLiveStageCover` after DOM commit. */
+  deferCoverAck?: boolean;
+  onSlideFailure?: (slideIndex: number, reason: string, revision?: number, meta?: CanvasLiveSlideFailureMeta) => void;
+  onSlideWarning?: (slideIndex: number, missingAssets: readonly string[], revision?: number) => void;
+  onSlideSuccess?: (slideIndex: number, revision?: number) => void;
+}
+
+export interface CanvasLiveWorkbookStage {
+  taskId: string;
+  attemptId?: string;
+  regions: ReadonlyArray<{
+    sequence: number;
+    region: import("@officedex/contracts/stream-protocol").SheetRegionV2;
+  }>;
+  statusText: string;
+  openingFinalText?: string;
+  failureText?: string;
+  retryLabel?: string;
+  closeLabel?: string;
+  onRetry?: () => void;
+  onClose?: () => void;
+  onSessionFallback?: (info?: { recoverable?: boolean }) => void;
+}
+
+export interface CanvasLiveDocumentStage {
+  taskId: string;
+  attemptId?: string;
+  blocks: ReadonlyArray<{
+    sequence: number;
+    op: import("@officedex/contracts/stream-protocol").DocStreamBlock;
+  }>;
+  statusText: string;
+  openingFinalText?: string;
+  failureText?: string;
+  retryLabel?: string;
+  closeLabel?: string;
+  onRetry?: () => void;
+  onClose?: () => void;
+  onSessionFallback?: (info?: { recoverable?: boolean }) => void;
+}
+
 export interface CanvasAdapter {
   executeClientTool?(
     targetFileId: string, callId: string, operation: import("@officedex/contracts/editor-bridge").EditorClientTool,
   ): Promise<unknown>;
   executeAttachmentEdit?(id: string, callId: string, operation: EditorClientTool, stillCurrent: () => boolean): Promise<unknown>;
+  /** True when the adapter can draw streamed `slide.svg` pages natively via `__presentationSvgSlide`. */
+  supportsLiveStage?: boolean;
+  /** Opens, feeds, or closes the native live-drawing presentation stage. */
+  showLiveStage?(stage: CanvasLivePresentationStage | null): void;
+  /** Opens, feeds, or closes the native live-writing Kit Sheet workbook stage. */
+  showLiveWorkbookStage?(stage: CanvasLiveWorkbookStage | null): void;
+  /** Opens, feeds, or closes the native live-writing Kit Writer document stage. */
+  showLiveDocumentStage?(stage: CanvasLiveDocumentStage | null): void;
+  /** Acknowledges that the static cover for `ackId` has committed to the DOM before Kit clears a slide. */
+  ackLiveStageCover?(ackId: string): void;
+  /** Re-enqueues a slide whose prior draw failed solely on a cover-ACK decode timeout once its cover finishes decoding. */
+  retryLiveStageSlide?(slideIndex: number, frameId?: string): void;
   /** Called once, with the persistent host element. */
   mount(host: HTMLElement): void | Promise<void>;
   /** The visible file changed, or became visible again after Home. */

@@ -12,6 +12,7 @@ interface NativeWindow {
   onSaveRequested(listener: () => void): () => void;
   onCloseTabRequested?(listener: () => void): () => void;
   setTheme?(theme: "light" | "dark"): void;
+  setLanguage?(language: string): void;
   printActive?(): void;
 }
 

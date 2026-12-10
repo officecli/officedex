@@ -149,7 +149,7 @@ function HomeProjectPicker({ project }: { project: Project | null }) {
               "-",
               { label: t("dx.project.new"), onSelect: menus.newProject },
             ],
-            { className: "dx-home-context-menu", label: t("dx.home.chooseProject") },
+            { className: "dx-home-context-menu", label: t("dx.home.chooseProject"), heading: t("dx.home.projectHeading") },
           )
         }
       >

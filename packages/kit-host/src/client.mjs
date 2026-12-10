@@ -19,6 +19,8 @@ export class KitClient {
   #closed;
   #handshake;
   #timer;
+  #killTimer;
+  #forceKillMs;
   #tail = Promise.resolve();
   #active;
   #failure;
@@ -29,10 +31,14 @@ export class KitClient {
     return new KitClient(spawn(binary, ["serve", "--work", workDir], { stdio, windowsHide: true }), options);
   }
 
-  constructor(child, { timeoutMs = 60000 } = {}) {
+  constructor(child, { timeoutMs = 60000, forceKillMs = 1500 } = {}) {
     this.#child = child;
-    this.#closed = new Promise(resolve => child.once("close", () => resolve()));
+    this.#closed = new Promise(resolve => child.once("close", () => {
+      clearTimeout(this.#killTimer);
+      resolve();
+    }));
     this.#timeout = timeoutMs;
+    this.#forceKillMs = forceKillMs;
     this.#output = child.stdio[3];
     const input = child.stdio[4] ?? this.#output;
     const bind = (pipe, parse) => {
@@ -74,6 +80,21 @@ export class KitClient {
     this.#active = undefined;
     this.#child.kill();
     for (const pipe of this.#child.stdio) pipe?.destroy();
+    // Escalate to SIGKILL if a wedged Kit child ignores SIGTERM so `#connect()` can
+    // safely launch a replacement Kit on the same workDir without hanging indefinitely.
+    if (
+      this.#child.exitCode === null &&
+      this.#child.signalCode === null &&
+      Number.isFinite(this.#forceKillMs) &&
+      this.#forceKillMs >= 0
+    ) {
+      this.#killTimer = setTimeout(() => {
+        if (this.#child.exitCode === null && this.#child.signalCode === null) {
+          try { this.#child.kill("SIGKILL"); } catch {}
+        }
+      }, this.#forceKillMs);
+      this.#killTimer.unref?.();
+    }
   }
 
   close() {

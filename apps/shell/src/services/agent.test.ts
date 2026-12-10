@@ -10,11 +10,74 @@
  */
 import { strToU8, zipSync } from "fflate";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { LOCALE_STORAGE_KEY, translate } from "@officedex/ui-shared/i18n";
 
 import type { BridgeEvent, DesktopAPI, DocumentRecord, GenerateInput, ModifyInput } from "../shared/types";
 import type { AgentEvent, AgentTask, SendInput } from "../shared/uiPort";
 import { createAgentService, inputFileOf, referencedFileIds, replaceInputFile, requestsFormatChoice, reviewRequestedBy } from "./agent";
 import { OUTPUT_TYPE_TIMEOUT_MS } from "./outputTypeClassifier";
+import { agentErrorSummary } from "../renderer/agentError";
+import { createHostSessionReader, formatHostTaskErrors } from "./hostSessions";
+
+describe("friendly Host errors", () => {
+  const sourceFailure = "Error: Tool web_fetch failed 3 consecutive times: Fetch failed with HTTP 403 for https://www.ohchr.org/report";
+  const scriptFailure = "Tool script_run failed 5 consecutive times: exit code 126";
+  const stepLimit = "Agent step limit reached";
+  const emptyDraft = "No source text was available to create the Word draft.";
+  const provider = "OfficeCLI needs a configured generation provider.";
+  afterEach(() => localStorage.removeItem(LOCALE_STORAGE_KEY));
+
+  it.each(["en", "zh"] as const)("summarizes source, tool and step failures in %s without leaking diagnostics", locale => {
+    localStorage.setItem(LOCALE_STORAGE_KEY, locale);
+    for (const [raw, type] of [
+      [sourceFailure, "sourceLookup"], [scriptFailure, "toolFailure"], [stepLimit, "stepLimit"], [emptyDraft, "sourceLookup"],
+    ]) {
+      const summary = agentErrorSummary(raw);
+      expect(summary).toBe(translate(`shell.agent.error.${type}`, undefined, locale));
+      expect(summary).not.toBe(raw);
+      expect(summary).not.toBe(`shell.agent.error.${type}`);
+    }
+    expect(agentErrorSummary(`Error: ${provider}`)).toBe(provider);
+  });
+
+  it.each(["de", "es", "fr", "ja"] as const)("provides all three error translations in %s", locale => {
+    for (const type of ["sourceLookup", "toolFailure", "stepLimit"]) {
+      const key = `shell.agent.error.${type}`;
+      expect(translate(key, undefined, locale)).not.toBe(key);
+      expect(translate(key, undefined, locale)).not.toBe(translate(key, undefined, "en"));
+    }
+  });
+
+  it("formats Host projections recursively and idempotently, keeping raw Details", async () => {
+    localStorage.setItem(LOCALE_STORAGE_KEY, "zh");
+    const past: AgentTask = {
+      id: "past", folderId: "local", status: "done", title: "Past", phase: "", messages: [], steps: [], suggestion: null, question: null,
+      error: scriptFailure,
+    };
+    const raw: AgentTask = {
+      ...past, id: "current", conversationId: "conversation", title: "Current", error: ` ${sourceFailure} `,
+      history: [{ ...past, history: [{ ...past, id: "earlier", error: stepLimit }] }],
+      batch: [{ fileId: "report", name: "Report", status: "failed", suggestion: null, error: emptyDraft }],
+      image: { runs: [{ taskId: "image", status: "failed", prompt: "Create an image", error: stepLimit }] },
+    };
+    const formatted = formatHostTaskErrors(raw);
+    expect(formatted).toMatchObject({
+      error: translate("shell.agent.error.sourceLookup"), errorDetail: sourceFailure,
+      history: [{
+        error: translate("shell.agent.error.toolFailure"), errorDetail: scriptFailure,
+        history: [{ error: translate("shell.agent.error.stepLimit"), errorDetail: stepLimit }],
+      }],
+      batch: [{ error: translate("shell.agent.error.sourceLookup"), errorDetail: emptyDraft }],
+      image: { runs: [{ error: translate("shell.agent.error.stepLimit") }] },
+    });
+    expect(formatHostTaskErrors(formatted)).toEqual(formatted);
+    expect(raw.error).toBe(` ${sourceFailure} `);
+    expect(raw.history?.[0].error).toBe(scriptFailure);
+    const reader = createHostSessionReader(async <T,>() => raw as T);
+    expect(await reader.openConversation("local", "conversation")).toEqual(formatted);
+    await expect(reader.openConversation("other", "conversation")).rejects.toThrow("another conversation");
+  });
+});
 
 interface Scripted {
   api: DesktopAPI;

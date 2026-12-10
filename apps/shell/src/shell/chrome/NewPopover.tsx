@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 
 import { useT } from "@officedex/ui-shared/i18n";
@@ -16,6 +16,14 @@ import { NEW_GROUPS, type NewType } from "../pages/fileRows";
  * the picker, not "outside".
  *
  */
+function anchorKeyboardFocused(anchor: HTMLElement): boolean {
+  try {
+    return anchor.matches(":focus-visible");
+  } catch {
+    return false;
+  }
+}
+
 export function NewPopover({
   anchor,
   onClose,
@@ -27,6 +35,7 @@ export function NewPopover({
 }) {
   const t = useT();
   const panel = useRef<HTMLElement>(null);
+  const [keyboardNav, setKeyboardNav] = useState(() => anchorKeyboardFocused(anchor));
 
   useLayoutEffect(() => {
     const element = panel.current;
@@ -73,12 +82,17 @@ export function NewPopover({
   }, [anchor, onClose]);
 
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.key === "Tab") {
+      setKeyboardNav(true);
+      return;
+    }
     const step = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: 3, ArrowUp: -3 }[event.key];
     if (step === undefined && event.key !== "Home" && event.key !== "End") return;
     const buttons = [...(panel.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? [])];
     const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
     if (index < 0) return;
     event.preventDefault();
+    setKeyboardNav(true);
     const next = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1 : index + (step ?? 0);
     buttons[Math.max(0, Math.min(buttons.length - 1, next))]?.focus();
   };
@@ -94,7 +108,11 @@ export function NewPopover({
       role="dialog"
       aria-modal="false"
       aria-label={t("dx.sidebar.createFile")}
+      data-keyboard-nav={keyboardNav ? "true" : undefined}
       onKeyDown={onKeyDown}
+      onPointerMove={() => {
+        if (keyboardNav) setKeyboardNav(false);
+      }}
     >
       <div>
         {NEW_GROUPS.map((group, index) => (

@@ -66,11 +66,30 @@ npm run dev          # Electron desktop
 npm --prefix apps/shell run dev  # Shell UI in Vite
 ```
 
-For desktop development, set `OFFICEDEX_ELECTRON_BINARY`, `OFFICEDEX_KIT_BINARY`
-and `OFFICEDEX_EDITOR_DIST` to absolute artifact paths. Set
-`OFFICEDEX_DEV_USER_DATA_DIR` and `OFFICEDEX_DEV_OFFICECLI_HOME` to isolated
-development directories. For a production build, pass the target resources
-and an output directory:
+For desktop development, put the absolute paths to your local artifacts and
+development profile in `.env.desktop.local` at the repository root. The launcher
+also accepts these variables from your shell. Exported values take precedence.
+
+```dotenv
+OFFICEDEX_ELECTRON_BINARY=/absolute/path/to/Electron.app/Contents/MacOS/Electron
+OFFICEDEX_KIT_BINARY=/absolute/path/to/kit/offline-kit-runtime
+OFFICEDEX_EDITOR_DIST=/absolute/path/to/editor/dist
+OFFICEDEX_DEV_USER_DATA_DIR=/absolute/path/to/dev/profile
+OFFICEDEX_DEV_OFFICECLI_HOME=/absolute/path/to/dev/cli-home
+```
+
+For SDK staging, keep the following settings in a local, untracked
+`.env.sdk.local` file. Run the staging or download script from the repo root
+with `node --env-file=.env.sdk.local <script> ...`.
+
+- `OFFICEDEX_EDITOR_PACKAGE`: expected editor package name in release.json.
+- `OFFICEDEX_EDITOR_RESOURCES_URL`: HTTPS directory containing the pinned
+  resource archive named by its SHA-256. Omit it when passing a local archive.
+- `OFFLINE_KIT_RELEASE_URL`: base URL for versioned Kit releases, or set
+  `OFFLINE_KIT_DIST_URL` for the distribution layout. A verified cache hit
+  does not require either URL.
+
+For a production build, pass the target resources and an output directory:
 
 ```bash
 npm run build -- --version 2.0.0 --arch arm64 --output "$OUTPUT_DIR" \
@@ -314,6 +333,8 @@ The update chain is designed so that someone who can write to the OBS bucket or 
 Allow clients to download signed manifests and release artifacts by URL. Keep
 bucket listing restricted. When migrating storage, keep the old manifest URL
 available until installed clients can update to a build using the new URL.
+
+</details>
 
 ## Reporting bugs / security issues
 

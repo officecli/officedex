@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
   closeSync, constants, fstatSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, readSync, readdirSync,
-  realpathSync, rmSync, rmdirSync, unlinkSync, writeFileSync, writeSync,
+  realpathSync, renameSync, rmSync, rmdirSync, unlinkSync, writeFileSync, writeSync, readFileSync,
 } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -662,7 +662,7 @@ export function createLibrary(root, { authorizeSource = () => false, pickSource 
     return snapshot;
   }
 
-  function stageGeneration(folderId, turnId, baseFileId) {
+  function stageGeneration(folderId, turnId, baseFileId, appendId) {
     const project = folder(folderId);
     const artifactTaskId = recordId(turnId);
     confined(project.path, "directory");
@@ -674,8 +674,18 @@ export function createLibrary(root, { authorizeSource = () => false, pickSource 
       mkdirSync(directory, { mode: 0o700 });
       return snapshotBaseImage(baseFileId, project, stagingRoot);
     }, close);
+    const workbook = appendId === undefined ? undefined : compensate(() => {
+      const { row, source } = authorizedBaseImage(appendId, project);
+      if (row.type !== "sheet" || path.extname(source).toLowerCase() !== ".xlsx") throw failure(415, "Choose an XLSX workbook");
+      if (dirty.has(appendId)) throw failure(409, "Save the workbook before adding a worksheet");
+      const snapshot = path.join(stagingRoot, "base.xlsx");
+      const hash = createHash("sha256");
+      const fd = openSync(snapshot, "wx", 0o600);
+      try { copyContents(source, regularFile(source), fd, hash); } finally { closeSync(fd); }
+      return { source, snapshot, digest: hash.digest("hex") };
+    }, close);
     return {
-      directory, referenceImage,
+      directory, referenceImage, appendWorkbook: workbook?.snapshot,
       register(filePath, documentType) {
         const source = absoluteFilePath(filePath);
         const relative = path.relative(directory, source);
@@ -691,6 +701,22 @@ export function createLibrary(root, { authorizeSource = () => false, pickSource 
           throw failure(415, "Generated output has the wrong file type");
         }
         const hash = createHash("sha256");
+        if (workbook) {
+          const { row, source: current } = authorizedBaseImage(appendId, project);
+          if (current !== workbook.source || dirty.has(appendId) || documentType !== "xlsx" || source === workbook.snapshot) {
+            throw failure(409, "The original workbook changed during generation");
+          }
+          const temporary = path.join(path.dirname(current), `.officedex-${randomUUID()}.xlsx`);
+          const fd = openSync(temporary, "wx", regularFile(current).mode & 0o777);
+          try {
+            try { copyContents(source, expected, fd, hash); } finally { closeSync(fd); }
+            if (createHash("sha256").update(readFileSync(current)).digest("hex") !== workbook.digest) {
+              throw failure(409, "The original workbook changed during generation");
+            }
+            renameSync(temporary, current);
+          } finally { rmSync(temporary, { force: true }); }
+          return { artifact: fileBody(row), sha256: hash.digest("hex") };
+        }
         const artifact = createFile(() => ({
           directory: confined(folder(project.id).path, "directory"), name, type, folderId: project.id, unique: true, artifactTaskId,
           write: descriptor => copyContents(source, expected, descriptor, hash),

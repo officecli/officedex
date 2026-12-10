@@ -37,6 +37,8 @@ const sheetName: Schema = { ...text(31, 1), pattern: "^[^'\\\\/:?*\\[\\]\\x00-\\
 const sheet = { sheet_id: sheetId, sheet_name: sheetName };
 const cellRange = object({ start_row: row, start_column: column, row_count: integer(1, rows), column_count: integer(1, columns) });
 const cellValue: Schema = { anyOf: [text(), { type: "number" }, bool, { type: "null" }] };
+const writeMatrix = { start_row: row, start_column: column, values: list(list(cellValue, maxWriteCells, 1), maxWriteCells, 1) };
+const writeOptions = { ...sheet, replace_formulas: bool, convert_identifiers: bool };
 const imageSource = {
   file_id: { ...text(192, 1), pattern: "^[A-Za-z0-9_-]+$" },
   data_base64: { ...text(Math.ceil(maxImageBytes / 3) * 4, 16), pattern: "^[A-Za-z0-9+/]+={0,2}$" },
@@ -77,8 +79,12 @@ const definitions = {
     parameters: object({}),
   },
   "workbook.write_cells": {
-    access: "edit", description: "Write a rectangular matrix of cell text to one worksheet by ID or name. Use zero-based indices.",
-    parameters: object({ start_row: row, start_column: column, values: list(list(cellValue, maxWriteCells, 1), maxWriteCells, 1) }, sheet),
+    access: "edit", description: "Write typed cell values (number, boolean, literal string, or null to clear) to one worksheet. Use zero-based indices. Set replace_formulas only after the user explicitly agrees to replace formulas with fixed values.",
+    parameters: object(writeMatrix, writeOptions),
+  },
+  "workbook.review_write": {
+    access: "read", description: "Inspect the target cells before presenting a write for approval.",
+    parameters: object({ ...writeMatrix, review_id: text(512, 1) }, writeOptions),
   },
   "workbook.format_cells": {
     access: "edit", description: "Apply styles to one or more ranges on one worksheet without replacing their values or formulas.",
@@ -131,7 +137,7 @@ const definitions = {
 export type WorkbookToolName = keyof typeof definitions;
 export type WorkbookTool = { tool: WorkbookToolName; args: Record<string, unknown> };
 
-export const workbookToolDefinitions = (Object.keys(definitions) as WorkbookToolName[]).map(tool => ({
+export const workbookToolDefinitions = (Object.keys(definitions) as WorkbookToolName[]).filter(tool => tool !== "workbook.review_write").map(tool => ({
   tool, access: definitions[tool].access,
   definition: { name: tool.replaceAll(".", "_"), description: definitions[tool].description, parameters: definitions[tool].parameters },
 }));
@@ -181,13 +187,14 @@ const distinct = (values: unknown[]) => new Set(values).size === values.length;
 export function parseWorkbookTool(name: unknown, input: unknown): WorkbookTool | undefined {
   if (!workbookToolAccess(name)) return;
   const tool = name as WorkbookToolName;
-  if (!matches(definitions[tool].parameters, input)) return;
+  const parameters = tool === "workbook.write_cells" ? object(writeMatrix, { ...writeOptions, review_id: text(512, 1) }) : definitions[tool].parameters;
+  if (!matches(parameters, input)) return;
   const args = input as Record<string, unknown>;
 
-  if (["workbook.write_cells", "workbook.format_cells", "workbook.stage_media", "workbook.add_chart"].includes(tool)) {
+  if (["workbook.write_cells", "workbook.review_write", "workbook.format_cells", "workbook.stage_media", "workbook.add_chart"].includes(tool)) {
     if (Boolean(args.sheet_id) === Boolean(args.sheet_name) || (typeof args.sheet_name === "string" && !args.sheet_name.trim())) return;
   }
-  if (tool === "workbook.write_cells") {
+  if (tool === "workbook.write_cells" || tool === "workbook.review_write") {
     const values = args.values as unknown[][];
     if (values.length * values[0].length > maxWriteCells || values.some(line => line.length !== values[0].length) ||
         !withinSheet({ start_row: args.start_row as number, start_column: args.start_column as number,

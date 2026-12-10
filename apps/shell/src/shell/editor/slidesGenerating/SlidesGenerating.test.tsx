@@ -2,14 +2,14 @@ import { cleanup, render } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { DesktopTask } from "../../../shared/types";
-import { SlidesGenerating } from "./SlidesGenerating";
+import { GeneratingStage, SlidesGenerating } from "./SlidesGenerating";
 
 afterEach(cleanup);
 
-const task = (status: DesktopTask["status"]): DesktopTask => ({
+const task = (status: DesktopTask["status"], documentType: DesktopTask["documentType"] = "pptx"): DesktopTask => ({
   id: "run",
   conversationId: "run",
-  documentType: "pptx",
+  documentType,
   topic: "Deck",
   status,
   events: [],
@@ -36,5 +36,23 @@ describe("the generating canvas while a run waits", () => {
     const root = view.container.querySelector<HTMLElement>(".shell-gen")!;
     expect(root.dataset.waiting).toBeUndefined();
     expect(view.container.querySelector("[role=status]")?.textContent).not.toBe("Waiting for you to confirm");
+  });
+
+  it("renders dedicated doc and sheet skeletons with type-specific stage kinds", () => {
+    const docView = render(<GeneratingStage task={task("running", "docx")} />);
+    const docRoot = docView.container.querySelector<HTMLElement>(".shell-gen")!;
+    expect(docRoot.dataset.stageKind).toBe("doc");
+    expect(docView.container.querySelector(".shell-gen-doc-outline")).not.toBeNull();
+    expect(docView.container.querySelector(".shell-gen-doc-paper")).not.toBeNull();
+    expect(docView.container.querySelector("[role=status]")?.textContent).toBe("Structuring the document");
+    docView.unmount();
+
+    const sheetView = render(<GeneratingStage task={task("running", "xlsx")} />);
+    const sheetRoot = sheetView.container.querySelector<HTMLElement>(".shell-gen")!;
+    expect(sheetRoot.dataset.stageKind).toBe("sheet");
+    expect(sheetView.container.querySelector(".shell-gen-sheet-paper")).not.toBeNull();
+    expect(sheetView.container.querySelector(".shell-gen-sheet-tabs")).not.toBeNull();
+    expect(sheetView.container.querySelector("[role=status]")?.textContent).toBe("Designing the workbook");
+    sheetView.unmount();
   });
 });

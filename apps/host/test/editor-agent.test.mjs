@@ -5,12 +5,61 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { WebSocket } from "ws";
+import { createGeneralCapabilities } from "../src/general-capabilities.mjs";
 import { startGateway } from "../src/gateway.mjs";
 import { createSessions } from "../src/sessions.mjs";
 
 const token = "a".repeat(64);
 const file = { id: "file", folderId: "local", name: "Notes.docx", type: "doc" };
 const replacement = { callId: "provider-call", name: "word_replaceSelection", args: { text: "Updated" } };
+
+test("a Word turn publishes a disclaimed draft when all web sources are unavailable", { timeout: 5_000 }, async t => {
+  const userData = await mkdtemp(path.join(tmpdir(), "officedex-unverified-draft-"));
+  const ended = Promise.withResolvers();
+  const events = [];
+  const text = "Historical context only. Live sources were unavailable.";
+  const drafts = [];
+  const sessions = createSessions(userData, {
+    agentCapabilities: createGeneralCapabilities({ fetchImpl: async () => new Response(null, { status: 403 }) }),
+    async complete({ messages, requestId }) {
+      if (requestId.endsWith(":language")) return { text: "en en" };
+      assert.match(messages[0].content, /unverified=true/);
+      const tool = messages.findLast(message => message.role === "tool");
+      if (!tool) return { text: "", calls: [
+        { callId: "source", name: "web_fetch", args: { url: "https://93.184.216.34/announcement" } },
+      ] };
+      if (tool.callId === "source") {
+        assert.equal(JSON.parse(tool.content).unavailable, true);
+        return { text: "", calls: [{ callId: "draft", name: "write_draft_paragraph", args: {
+          id: "context", title: "Update", section: "Background", text, unverified: true,
+        } }] };
+      }
+      assert.equal(tool.content, "Saved");
+      return { text: "Draft ready." };
+    },
+    generate: Object.assign(async ({ draftPayload, validateDraft }) => {
+      validateDraft();
+      drafts.push(draftPayload);
+      return { artifact: { id: "doc", name: "Update.docx", path: "/draft.docx" }, announce() {} };
+    }, { supportsWordDraft: true }),
+    onEvent(event) {
+      events.push(event);
+      if (event.type === "turn.end") ended.resolve(event.payload);
+    },
+  });
+  t.after(async () => {
+    await sessions.close();
+    await rm(userData, { recursive: true, force: true });
+  });
+  const { body } = await sessions.route({ method: "POST", pathname: "/v1/sessions", body: { title: "Update", folderId: "local" } });
+  await sessions.route({ method: "POST", pathname: `/v1/sessions/${body.id}/turns`, body: {
+    messageId: "latest", text: "Summarize the latest official update", generation: { kind: "document", documentType: "docx" },
+  } });
+  const end = await ended.promise;
+  assert.equal(end.outcome, "completed", end.error);
+  assert.deepEqual(drafts, [{ title: "Update", sections: [{ heading: "Background", level: 1, paragraphs: [text] }] }]);
+  assert.ok(events.some(event => event.type === "artifact.changed"));
+});
 
 async function start(t, complete, { userData, findFile = id => id === file.id ? file : undefined, generate } = {}) {
   if (!userData) {
@@ -63,6 +112,29 @@ async function start(t, complete, { userData, findFile = id => id === file.id ? 
   }
   return { close, open, request, fetchRoute, userData };
 }
+
+test("a worksheet write binds the approved range to the inspected editor state", { timeout: 5000 }, async t => {
+  const sheet = { ...file, name: "Sales.xlsx", type: "sheet" };
+  const args = { sheet_name: "Sales", start_row: 8, start_column: 6, values: [[20]] };
+  let turns = 0;
+  const host = await start(t, async () => ++turns === 1 ? { text: "", calls: [
+    { name: "workbook_write_cells", callId: "edit", args },
+  ] } : { text: "Saved" }, { findFile: () => sheet });
+  const { id } = await host.request("", { title: "Sales", folderId: "local", documentType: "xlsx" });
+  const editor = await host.open(id);
+  await host.request(`/${id}/turns`, { messageId: "edit", text: "Set G9 to 20",
+    reference: { fileId: sheet.id, label: "Sales!C13", text: "customer" } });
+  const review = await editor.waitFor(msg => msg.tool === "workbook.review_write");
+  editor.send({ type: "client_tool.result", callId: review.callId, ok: true,
+    result: { target: "Sales!G9", cells: 1, formulas: 0, identifiers: 0, examples: ["G9: 12 → 20"] } });
+  const { payload: gate } = await editor.event("gate.requested");
+  assert.match(gate.question.text, /Sales!G9/);
+  await host.request(`/${id}/gates/${encodeURIComponent(gate.gateId)}/resolve`, { messageId: "approve", optionId: "approve" });
+  const edit = await editor.waitFor(msg => msg.tool === "workbook.write_cells");
+  assert.deepEqual(edit.args, { ...args, review_id: review.args.review_id });
+  editor.send({ type: "client_tool.result", callId: edit.callId, ok: true, result: { saved: true, result: { written: 1 } } });
+  assert.equal((await editor.event("turn.end")).payload.outcome, "completed");
+});
 
 test("a mid-generation correction replaces pending work on the same turn", { timeout: 5000 }, async t => {
   const prompts = [];
@@ -353,4 +425,186 @@ test("an unattached library image cannot be selected by a model workbook tool", 
   assert.equal((await editor.event("turn.end")).payload.outcome, "failed");
   assert.ok(!lookups.includes("not-attached"));
   assert.ok(editor.messages.every(message => message.event?.type !== "gate.requested" && message.type !== "client_tool.request"));
+});
+
+test("auto mode runs routine editor writes and formatting directly without pausing for approval", { timeout: 5_000 }, async t => {
+  const sheet = { ...file, name: "Sales.xlsx", type: "sheet" };
+  const writeArgs = { sheet_name: "Sales", start_row: 28, start_column: 0, values: [["Average", 12.5]] };
+  const formatArgs = {
+    sheet_id: "AXNiC",
+    range: { start_row: 28, start_column: 6, row_count: 1, column_count: 1 },
+    style: { number_format: "number", precision: 2, align: "right" },
+  };
+  let turns = 0;
+  const host = await start(t, async () => {
+    turns++;
+    if (turns === 1) return { text: "", calls: [{ callId: "write-row", name: "workbook_write_cells", args: writeArgs }] };
+    if (turns === 2) return { text: "", calls: [{ callId: "fmt-cell", name: "workbook_format_cells", args: formatArgs }] };
+    return { text: "Added average row and formatted cell." };
+  }, { findFile: () => sheet });
+  const { id } = await host.request("", { title: "Sales", folderId: "local", documentType: "xlsx" });
+  const editor = await host.open(id);
+  await host.request(`/${id}/turns`, {
+    messageId: "auto-routine", text: "Add an average row and format it", approvalMode: "auto", mentions: [sheet.id],
+  });
+
+  const writeCmd = await editor.waitFor(msg => msg.tool === "workbook.write_cells");
+  assert.deepEqual(writeCmd.args, writeArgs);
+  assert.equal("review_id" in writeCmd.args, false);
+  editor.send({ type: "client_tool.result", callId: writeCmd.callId, ok: true, result: { saved: true, result: { written: 2 } } });
+
+  const formatCmd = await editor.waitFor(msg => msg.tool === "workbook.format_cells");
+  assert.deepEqual(formatCmd.args, formatArgs);
+  editor.send({ type: "client_tool.result", callId: formatCmd.callId, ok: true, result: { saved: true } });
+
+  assert.equal((await editor.event("turn.end")).payload.outcome, "completed");
+  assert.equal(editor.messages.some(msg => msg.event?.type === "gate.requested"), false);
+  assert.equal(editor.messages.some(msg => msg.tool === "workbook.review_write"), false);
+});
+
+test("auto mode still gates high-risk editor operations without offering turn-level skip", { timeout: 5_000 }, async t => {
+  const sheet = { ...file, name: "Sales.xlsx", type: "sheet" };
+  let turns = 0;
+  const host = await start(t, async () => {
+    turns++;
+    if (turns === 1) {
+      return { text: "", calls: [{
+        callId: "del-rows", name: "sheet_editRows", args: { action: "delete", index: 11, count: 4 },
+      }] };
+    }
+    return { text: "Deleted rows." };
+  }, { findFile: () => sheet });
+  const { id } = await host.request("", { title: "Sales", folderId: "local", documentType: "xlsx" });
+  const editor = await host.open(id);
+  await host.request(`/${id}/turns`, {
+    messageId: "auto-delete", text: "Delete rows 12 to 15", approvalMode: "auto", mentions: [sheet.id],
+  });
+
+  const { payload: gate } = await editor.event("gate.requested");
+  assert.equal(gate.kind, "edit_review");
+  assert.equal(gate.question.approvalScope?.highRisk, true);
+  assert.deepEqual(gate.question.approvalScope?.editSummary, { action: "delete_rows", startIndex: 12, count: 4 });
+  assert.deepEqual(gate.question.options.map(option => option.id), ["approve", "reject"]);
+
+  await host.request(`/${id}/gates/${encodeURIComponent(gate.gateId)}/resolve`, { messageId: "approve-del", optionId: "approve" });
+  const cmd = await editor.waitFor(msg => msg.tool === "sheet.editRows");
+  editor.send({ type: "client_tool.result", callId: cmd.callId, ok: true, result: { saved: true } });
+  assert.equal((await editor.event("turn.end")).payload.outcome, "completed");
+});
+
+test("auto mode gates formula replacement and bulk writes over 50 cells", { timeout: 5_000 }, async t => {
+  const sheet = { ...file, name: "Sales.xlsx", type: "sheet" };
+  const bulkValues = Array.from({ length: 51 }, (_, i) => [i + 1]);
+  let turns = 0;
+  const host = await start(t, async () => {
+    turns++;
+    if (turns === 1) {
+      return { text: "", calls: [{
+        callId: "bulk", name: "workbook_write_cells",
+        args: { sheet_name: "Sales", start_row: 0, start_column: 0, values: bulkValues },
+      }] };
+    }
+    return { text: "Done" };
+  }, { findFile: () => sheet });
+  const { id } = await host.request("", { title: "Sales", folderId: "local", documentType: "xlsx" });
+  const editor = await host.open(id);
+  await host.request(`/${id}/turns`, {
+    messageId: "auto-bulk", text: "Fill 51 rows", approvalMode: "auto", mentions: [sheet.id],
+  });
+
+  const review = await editor.waitFor(msg => msg.tool === "workbook.review_write");
+  editor.send({ type: "client_tool.result", callId: review.callId, ok: true,
+    result: { target: "Sales!A1:A51", cells: 51, formulas: 0, identifiers: 0, examples: ["A1: (blank) → 1"] } });
+  const { payload: gate } = await editor.event("gate.requested");
+  assert.equal(gate.question.approvalScope?.highRisk, true);
+  assert.equal(gate.question.approvalScope?.editSummary?.cells, 51);
+  assert.deepEqual(gate.question.options.map(option => option.id), ["approve", "reject"]);
+
+  await host.request(`/${id}/gates/${encodeURIComponent(gate.gateId)}/resolve`, { messageId: "ok", optionId: "approve" });
+  const writeCmd = await editor.waitFor(msg => msg.tool === "workbook.write_cells");
+  assert.equal(writeCmd.args.review_id, review.args.review_id);
+  editor.send({ type: "client_tool.result", callId: writeCmd.callId, ok: true, result: { saved: true, result: { written: 51 } } });
+  assert.equal((await editor.event("turn.end")).payload.outcome, "completed");
+});
+
+test("ask mode offers Allow rest of this turn for routine edits, skips later routine edits, and still gates high-risk edits", { timeout: 5_000 }, async t => {
+  const sheet = { ...file, name: "Sales.xlsx", type: "sheet" };
+  const formatArgs = {
+    sheet_id: "AXNiC",
+    range: { start_row: 28, start_column: 6, row_count: 1, column_count: 1 },
+    style: { number_format: "number", precision: 2, align: "right" },
+  };
+  const writeArgs = { sheet_name: "Sales", start_row: 28, start_column: 0, values: [["Average"]] };
+  const deleteArgs = { action: "delete", index: 0, count: 2 };
+  let turns = 0;
+  const host = await start(t, async () => {
+    turns++;
+    if (turns === 1) return { text: "", calls: [{ callId: "fmt-1", name: "workbook_format_cells", args: formatArgs }] };
+    if (turns === 2) return { text: "", calls: [{ callId: "write-2", name: "workbook_write_cells", args: writeArgs }] };
+    if (turns === 3) return { text: "", calls: [{ callId: "del-3", name: "sheet_editRows", args: deleteArgs }] };
+    return { text: "All done" };
+  }, { findFile: () => sheet });
+  const { id } = await host.request("", { title: "Sales", folderId: "local", documentType: "xlsx" });
+  const editor = await host.open(id);
+  await host.request(`/${id}/turns`, {
+    messageId: "ask-turn", text: "Format, write, then delete", approvalMode: "ask", mentions: [sheet.id],
+  });
+
+  const { payload: firstGate } = await editor.event("gate.requested");
+  assert.equal(firstGate.kind, "edit_review");
+  assert.equal(firstGate.question.approvalScope?.target, "G29");
+  assert.deepEqual(firstGate.question.options.map(option => option.id), ["approve", "approve-turn", "reject"]);
+
+  await host.request(`/${id}/gates/${encodeURIComponent(firstGate.gateId)}/resolve`, {
+    messageId: "allow-turn", optionId: "approve-turn",
+  });
+  const fmtCmd = await editor.waitFor(msg => msg.tool === "workbook.format_cells");
+  editor.send({ type: "client_tool.result", callId: fmtCmd.callId, ok: true, result: { saved: true } });
+
+  // Second routine edit runs directly without another gate or review_write.
+  const writeCmd = await editor.waitFor(msg => msg.tool === "workbook.write_cells");
+  assert.equal("review_id" in writeCmd.args, false);
+  editor.send({ type: "client_tool.result", callId: writeCmd.callId, ok: true, result: { saved: true, result: { written: 1 } } });
+
+  // Third edit is high-risk (delete rows) so it MUST still prompt for approval without approve-turn.
+  const secondGate = await editor.waitFor(msg =>
+    msg.event?.type === "gate.requested" && msg.event.payload.gateId !== firstGate.gateId);
+  assert.equal(secondGate.event.payload.question.approvalScope?.highRisk, true);
+  assert.deepEqual(secondGate.event.payload.question.options.map(option => option.id), ["approve", "reject"]);
+
+  await host.request(`/${id}/gates/${encodeURIComponent(secondGate.event.payload.gateId)}/resolve`, {
+    messageId: "approve-del", optionId: "approve",
+  });
+  const delCmd = await editor.waitFor(msg => msg.tool === "sheet.editRows");
+  editor.send({ type: "client_tool.result", callId: delCmd.callId, ok: true, result: { saved: true } });
+
+  assert.equal((await editor.event("turn.end")).payload.outcome, "completed");
+});
+
+test("auto mode still gates routine edits when the user explicitly asks to confirm first", { timeout: 5_000 }, async t => {
+  const sheet = { ...file, name: "Sales.xlsx", type: "sheet" };
+  const formatArgs = {
+    sheet_id: "AXNiC",
+    range: { start_row: 28, start_column: 6, row_count: 1, column_count: 1 },
+    style: { number_format: "number", precision: 2, align: "right" },
+  };
+  let turns = 0;
+  const host = await start(t, async () => {
+    turns++;
+    if (turns === 1) return { text: "", calls: [{ callId: "fmt-confirm", name: "workbook_format_cells", args: formatArgs }] };
+    return { text: "Formatted." };
+  }, { findFile: () => sheet });
+  const { id } = await host.request("", { title: "Sales", folderId: "local", documentType: "xlsx" });
+  const editor = await host.open(id);
+  await host.request(`/${id}/turns`, {
+    messageId: "auto-explicit-review", text: "Format G29, but review before applying", approvalMode: "auto", mentions: [sheet.id],
+  });
+
+  const { payload: gate } = await editor.event("gate.requested");
+  assert.equal(gate.kind, "edit_review");
+  assert.deepEqual(gate.question.options.map(option => option.id), ["approve", "reject"]);
+  await host.request(`/${id}/gates/${encodeURIComponent(gate.gateId)}/resolve`, { messageId: "ok", optionId: "approve" });
+  const cmd = await editor.waitFor(msg => msg.tool === "workbook.format_cells");
+  editor.send({ type: "client_tool.result", callId: cmd.callId, ok: true, result: { saved: true } });
+  assert.equal((await editor.event("turn.end")).payload.outcome, "completed");
 });

@@ -38,7 +38,7 @@ test("DeepSeek streams reasoning and tools, preserves exact reasoning for the ne
   assert.deepEqual(reply, {
     text: "", calls: [call], reasoningContent: "Read first.\n", finishReason: "tool_calls", usage: { total_tokens: 8 },
   });
-  assert.deepEqual(deltas, [{ reasoning: "Read " }, { reasoning: "first.\n" }]);
+  assert.deepEqual(deltas, []);
   const assistant = { role: "assistant", content: reply.text, calls: reply.calls, reasoningContent: reply.reasoningContent };
   assert.deepEqual(await adapter.complete({ ...request, stream: false, messages: [
     user, assistant, { role: "tool", callId: call.callId, content: "File contents" },

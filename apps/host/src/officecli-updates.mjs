@@ -24,7 +24,7 @@ export function createOfficeCliUpdateRoutes(channel, { supported }) {
   }
   if (supported) channel.on("message", receive).once("disconnect", close);
 
-  function request(action, version) {
+  function request(action, version, refresh = false) {
     if (closed || !channel.connected || pending.size >= 8) throw unavailable();
     const id = randomUUID();
     return new Promise((resolve, reject) => {
@@ -40,7 +40,7 @@ export function createOfficeCliUpdateRoutes(channel, { supported }) {
       }
       pending.set(id, finish);
       try {
-        channel.send({ type: "host:officecli-update", id, action, version }, error => {
+        channel.send({ type: "host:officecli-update", id, action, version, ...(refresh ? { refresh: true } : {}) }, error => {
           if (error) finish(unavailable());
         });
       } catch { finish(unavailable()); }
@@ -49,7 +49,7 @@ export function createOfficeCliUpdateRoutes(channel, { supported }) {
 
   return {
     close,
-    async route({ method, pathname, body }) {
+    async route({ method, pathname, searchParams, body }) {
       const route = routes.get(pathname);
       if (!route) return;
       const [expectedMethod, action] = route;
@@ -58,7 +58,8 @@ export function createOfficeCliUpdateRoutes(channel, { supported }) {
       if (action === "apply" && (typeof body?.version !== "string" || !/^\d{1,9}\.\d{1,9}\.\d{1,9}$/.test(body.version))) {
         return { status: 400 };
       }
-      return { status: 200, body: await request(action, action === "apply" ? body.version : undefined) };
+      const refresh = action === "status" && searchParams?.get("refresh") === "1";
+      return { status: 200, body: await request(action, action === "apply" ? body.version : undefined, refresh) };
     },
   };
 }

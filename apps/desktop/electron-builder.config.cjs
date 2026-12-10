@@ -66,7 +66,11 @@ module.exports = async function desktopBuilderConfig({ env = process.env } = {})
     extraMetadata: { main: "apps/desktop/main.mjs" },
     npmRebuild: false,
     asar: true,
-    asarUnpack: ["vendor/ripgrep/{rg,rg.exe}", "packages/harness-tools/src/authorized-fs.mjs"],
+    asarUnpack: [
+      "vendor/ripgrep/{rg,rg.exe}",
+      "packages/harness-tools/src/authorized-fs.mjs",
+      "packages/harness-tools/src/officecli-asset-reader.mjs",
+    ],
     extraResources: [{ from: resources, to: ".", filter: ["**/*", "!**/._*", "!**/.DS_Store"] }],
     protocols: [{ name: "OfficeDex", schemes: ["officedex"] }],
     artifactName: "${productName}-${version}-${os}-${arch}.${ext}",

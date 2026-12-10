@@ -44,10 +44,10 @@ const port = fixture?.port && !emptyWorkspace ? {
               return source;
             }
             if (pathname.endsWith("/shell/dev/fixture.ts")) {
-              return replace(source, "slidesGeneratingPreview(search)", "slidesGeneratingPreview(search, true)");
+              return replace(source, "generatingStagePreview(search)", "generatingStagePreview(search, true)");
             }
             if (pathname.endsWith("/shell/editor/EditorCanvasHost.tsx")) {
-              return replace(source, "slidesGeneratingPreview()", `slidesGeneratingPreview(${fixtureSearch}, true)`);
+              return replace(source, "generatingStagePreview()", `generatingStagePreview(${fixtureSearch}, true)`);
             }
           },
         }],

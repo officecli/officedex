@@ -278,6 +278,12 @@
 }
 
 /* The host's own text, folded away under the failure's sentence in the toast. */
+/* Keep descendants of collapsed task disclosures out of Chromium's hit testing. */
+.dx-agent-run details:not([open]) > :not(summary),
+.dx-task-details-card details:not([open]) > :not(summary) {
+  display: none;
+}
+
 .dx-failure-details summary {
   cursor: pointer;
 }
@@ -378,6 +384,10 @@
 .dx-run-error > p {
   overflow-wrap: anywhere;
 }
+.dx-batch-error pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .dx-run-error summary {
   cursor: pointer;
   color: var(--dx-muted);
@@ -407,6 +417,12 @@
 .dx-tool-result {
   margin-block: 8px;
   border: 1px solid var(--dx-line);
+}
+.dx-tool-result[data-web-lookups] {
+  margin-inline-start: -1px;
+}
+.dx-tool-result[data-web-lookups] > summary {
+  padding-inline-start: 0;
 }
 .dx-tool-node-heading {
   display: flex;
@@ -494,15 +510,42 @@
 .dx-mcp-arguments legend { padding: 0; }
 .dx-mcp-arguments > * + * { margin-block-start: 8px; }
 .dx-mcp-arguments .dx-grow { min-width: 0; }
-.dx-word-draft {
+.dx-word-stage {
+  display: flex;
+  flex-direction: column;
   flex: 1;
-  overflow: auto;
   min-height: 0;
-  padding: 32px max(24px, calc((100% - 720px) / 2));
+  min-width: 0;
+  background: var(--dx-canvas);
+}
+.dx-word-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 6px 16px;
+  min-height: 36px;
+  border-bottom: 1px solid var(--dx-line);
   background: var(--dx-surface);
+}
+.dx-word-actions > span { flex: 1; color: var(--dx-muted); font: var(--dx-type-meta); }
+.dx-word-scroll { flex: 1; min-height: 0; overflow: auto; padding: 18px; overflow-anchor: none; }
+.dx-word-draft {
+  box-sizing: border-box;
+  max-width: 760px;
+  min-height: 100%;
+  margin: 0 auto;
+  padding: 40px clamp(18px, 7%, 64px) 64px;
+  background: var(--dx-surface);
+  border: 1px solid var(--dx-line);
   color: var(--dx-text);
   overflow-wrap: anywhere;
 }
+.dx-word-caret { display: block; width: 2px; height: 1.5em; background: var(--dx-focus); animation: dx-word-breathe 1.3s ease-in-out infinite alternate; }
+@keyframes dx-word-breathe { to { opacity: .25; } }
+@media (prefers-reduced-motion: reduce) { .dx-word-caret { animation: none; } }
+.dx-reduced .dx-word-caret { animation: none; }
+.dx-draft-paragraph > p { background-repeat: no-repeat; background-size: 100% 1lh; }
 .dx-word-draft h1 { font: var(--dx-type-hero); }
 .dx-word-draft h2 { margin-top: 24px; font: var(--dx-type-section); }
 .dx-draft-paragraph { position: relative; padding: 4px 32px 4px 0; }
@@ -719,9 +762,15 @@
 
 .dx-step-duration {
   margin-left: auto;
+  flex-shrink: 0;
+  white-space: nowrap;
   font: var(--dx-type-meta);
   font-variant-numeric: tabular-nums;
   color: var(--dx-muted);
+}
+
+.dx-step-status-issue {
+  color: var(--dx-error);
 }
 
 .dx-step-calls {
@@ -741,10 +790,14 @@
   color: var(--dx-text);
 }
 
-.dx-agent-run-status > span,
-.dx-step-call-head > span {
+.dx-agent-run-status > span:not(.dx-spinner):not(.dx-file-icon),
+.dx-step-call-head > span:not(.dx-spinner):not(.dx-file-icon) {
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+.shell svg.lucide {
+  flex-shrink: 0;
 }
 
 .dx-step-call-head > small {
@@ -1375,26 +1428,19 @@
   background: var(--dx-hover);
 }
 
-/* AgentRun subtle footer + Details trigger */
-.dx-agent-footer {
-  display: flex;
-  align-items: center;
-  margin-top: 6px;
-}
-
+/* AgentRun compact header Details icon button */
 #dx-workspace .dx-agent-details {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  min-height: 24px;
-  padding: 2px 7px;
-  margin: 0 0 0 -7px;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  margin: 0;
   border: 0;
   border-radius: 6px;
   background: transparent;
   color: var(--dx-muted);
-  font-size: var(--dx-fs-12);
-  line-height: 18px;
   cursor: pointer;
 }
 
@@ -1405,11 +1451,49 @@
 }
 
 /* Humanized ToolApproval card */
+.dx-approval-high-risk {
+  border-color: var(--dx-warn-line, var(--dx-line));
+}
+
+.dx-approval-risk-badge {
+  margin-inline-start: auto;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--dx-line);
+  background: var(--dx-canvas);
+  color: var(--dx-muted);
+  font-size: var(--dx-fs-11, var(--dx-fs-12));
+  line-height: 16px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
 .dx-approval-summary {
   margin: 4px 0 0;
   font-size: var(--dx-fs-13);
   line-height: 20px;
   color: var(--dx-text);
+}
+
+.dx-approval-examples {
+  margin: 8px 0 0;
+  padding: 6px 10px;
+  list-style: none;
+  border-radius: 6px;
+  background: var(--dx-canvas);
+  font-family: var(--dx-font-mono);
+  font-size: var(--dx-fs-12);
+  line-height: 18px;
+  color: var(--dx-text);
+  overflow-wrap: anywhere;
+}
+
+.dx-approval-examples > li + li {
+  margin-top: 2px;
+}
+
+.dx-tool-approval .dx-review-diff {
+  margin-top: 8px;
 }
 
 .dx-approval-files {
@@ -1478,11 +1562,142 @@
   rotate: 90deg;
 }
 
-/* Interleaved Markdown assistant replies */
-.dx-message-continued {
-  margin-top: 4px;
+/* Chat turns are shared by the docked conversation and Dex. The generated
+   typography layer sets a margin shorthand, so match its workspace ID. */
+#dx-workspace .dx-turn .dx-message.dx-user {
+  box-sizing: border-box;
+  width: fit-content;
+  max-width: 80%;
+  margin-left: auto;
+  margin-right: 0;
 }
 
+#dx-workspace .dx-turn .dx-message:not(.dx-user) {
+  margin: 0;
+}
+
+#dx-workspace .dx-turn .dx-agent-run {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+}
+
+#dx-workspace .dx-turn .dx-agent-error-summary,
+#dx-workspace .dx-turn .dx-agent-run-actions {
+  margin: 0;
+}
+
+#dx-workspace .dx-turn .dx-agent-results {
+  margin-top: 2px;
+}
+
+.dx-turn {
+  display: flow-root;
+  margin-bottom: 16px;
+}
+
+.dx-dex-log .dx-turn {
+  margin-bottom: 10px;
+}
+
+#dx-workspace .dx-dex-log .dx-turn .dx-message.dx-user {
+  margin-block: 8px 12px;
+}
+
+.dx-turn-agent {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.dx-turn-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  transition: opacity 120ms ease;
+}
+
+.dx-turn-actions .dx-message-action {
+  width: 24px;
+  height: 24px;
+  justify-content: center;
+  padding: 0;
+}
+
+@media (hover: hover) {
+  .dx-turn:not([data-latest]) {
+    position: relative;
+  }
+
+  /* Reuse the space between turns without adding a row to the transcript. */
+  .dx-turn:not([data-latest]) .dx-turn-actions {
+    position: absolute;
+    inset-block-start: 100%;
+    inset-inline-start: 0;
+  }
+
+  .dx-dex-log .dx-turn:not([data-latest]) {
+    margin-bottom: 16px;
+  }
+
+  .dx-turn:not(:hover):not(:focus-within):not([data-latest]) .dx-turn-actions {
+    opacity: 0;
+    pointer-events: none;
+  }
+  .dx-agent-step:not(:hover):not(:focus-within) .dx-step-duration-value {
+    opacity: 0;
+  }
+}
+
+.dx-agent-process-summary .dx-agent-run-status {
+  flex: 0 1 auto;
+}
+
+.dx-turn .dx-agent-process > summary .dx-agent-process-meta {
+  margin-inline-start: 0;
+}
+
+.dx-agent-run-status .dx-agent-elapsed {
+  flex: none;
+}
+
+.dx-agent-run .dx-agent-earlier,
+.dx-agent-run .dx-agent-attempt {
+  color: var(--dx-muted);
+  font: var(--dx-type-meta);
+}
+
+.dx-agent-run .dx-agent-earlier {
+  padding-inline-start: 12px;
+}
+
+.dx-agent-run .dx-agent-status-live {
+  background: linear-gradient(100deg, var(--dx-muted) 35%, var(--dx-text) 50%, var(--dx-muted) 65%) 100% 0 / 230% 100%;
+  background-clip: text;
+  color: transparent;
+  animation: dx-turn-shimmer 2s linear infinite;
+}
+
+@keyframes dx-turn-shimmer {
+  to { background-position: -78% 0; }
+}
+
+#shell.dx-reduced .dx-agent-run .dx-agent-status-live {
+  animation: none;
+  background: none;
+  color: var(--dx-text);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dx-turn-actions { transition: none; }
+  .dx-agent-run .dx-agent-status-live {
+    animation: none;
+    background: none;
+    color: var(--dx-text);
+  }
+}
+
+/* Markdown assistant prose */
 .dx-markdown {
   display: flex;
   flex-direction: column;
@@ -1645,7 +1860,7 @@
 }
 
 .dx-menu .dx-option-active {
-  background: var(--dx-selected);
+  background: var(--dx-hover);
 }
 
 #dx-conversation .dx-composer-tools-end {
@@ -1662,7 +1877,7 @@
 }
 
 #dx-conversation .dx-approval-button {
-  max-width: 112px;
+  max-width: 160px;
 }
 
 /* ==========================================================================
@@ -1759,12 +1974,78 @@
   }
 }
 
-/* Ensure in-app Reduce Motion suppresses motion across the entire shell. */
-#shell.dx-reduced *,
+/* ==========================================================================
+ * Menus & Pickers — clean checkmark selection, soft hover/keyboard focus,
+ * optional heading, and single-line approval options
+ * ========================================================================== */
+
+#dx-layers .dx-menu [aria-checked="true"],
+#dx-layers .dx-home-context-menu [aria-checked="true"] {
+  background: transparent;
+  color: var(--dx-text);
+}
+
+#dx-layers .dx-menu [aria-checked="true"]:hover,
+#dx-layers .dx-home-context-menu [aria-checked="true"]:hover {
+  background: var(--dx-hover);
+}
+
+#dx-layers .dx-menu [aria-checked="true"]:active,
+#dx-layers .dx-home-context-menu [aria-checked="true"]:active {
+  background: var(--dx-pressed);
+}
+
+#dx-layers .dx-menu button:focus-visible {
+  outline: none;
+}
+
+#dx-layers .dx-menu[data-keyboard-nav="true"] button:focus-visible {
+  background: var(--dx-hover);
+}
+
+#dx-layers .dx-menu-heading {
+  padding: 6px 8px 4px;
+  font: var(--dx-type-meta);
+  font-weight: 500;
+  color: var(--dx-muted);
+  user-select: none;
+}
+
+#dx-layers .dx-menu.dx-approval-menu {
+  min-width: 340px;
+  max-width: min(460px, calc(100vw - 32px));
+}
+
+#dx-layers .dx-menu.dx-approval-menu .dx-menu-heading {
+  padding: 6px 10px 4px;
+}
+
+#dx-layers .dx-skill-command-menu [aria-selected="true"] {
+  background: transparent;
+}
+
+#dx-layers .dx-skill-command-menu .dx-option-active,
+#dx-layers .dx-skill-command-menu button:hover {
+  background: var(--dx-hover);
+}
+
+#dx-layers .dx-new-popover:not([data-keyboard-nav="true"]) button:focus-visible {
+  outline: none;
+}
+
+/* Ensure in-app Reduce Motion suppresses decorative/transition motion across the shell,
+   while keeping activity spinners rotating gently so running tasks do not look frozen. */
+#shell.dx-reduced *:not(.dx-spinner),
 #shell.dx-reduced *::before,
 #shell.dx-reduced *::after {
   animation-duration: 1ms !important;
   animation-iteration-count: 1 !important;
   transition-duration: 1ms !important;
   scroll-behavior: auto !important;
+}
+
+#shell.dx-reduced .dx-spinner {
+  animation-duration: 2.4s !important;
+  animation-iteration-count: infinite !important;
+  transition-duration: 1ms !important;
 }

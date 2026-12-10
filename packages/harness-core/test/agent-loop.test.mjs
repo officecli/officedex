@@ -27,6 +27,24 @@ function fixture(services) {
 }
 const call = (callId, name) => ({ callId, name, args: {} });
 
+test("thrown errors are journaled without a redundant Error prefix", async () => {
+  let step = 0;
+  const { start, read } = fixture({
+    tools: new Map([["read", { async execute() { throw new Error("File is unavailable"); } }]]),
+    async model(messages) {
+      if (!step++) return { text: "", calls: [call("c", "read")] };
+      assert.equal(messages.at(-1).content, "File is unavailable");
+      throw new Error("Model could not continue");
+    },
+  });
+  assert.equal(await start(), "failed");
+  const result = read().find(event => event.type === "tool.result");
+  assert.equal(result.payload.failed, true);
+  assert.equal(result.payload.text, "File is unavailable");
+  assert.equal(read().at(-1).type, "turn.end");
+  assert.equal(read().at(-1).payload.error, "Model could not continue");
+});
+
 test("all six waterfalls surround a claimed model/tool round including one explicitly retried request", async () => {
   const order = [];
   const stages = ["agent/pre-step", "agent/request", "agent/request-error", "tools/pre-execute", "tools/execute", "tools/post-execute"];
@@ -233,4 +251,23 @@ test("gate rejection with revise feeds user feedback back to the model instead o
   const gateReq2 = read().findLast(e => e.type === "gate.requested");
   store.append("s", { type: "gate.resolved", payload: { turnId: "t", gateId: gateReq2.payload.gateId, optionId: "approve", answer: "Apply" } });
   assert.equal(await loop.resume("t"), "completed");
+});
+
+test("persists bounded reasoning on assistant.message without polluting model messages", async () => {
+  const oversized = "r".repeat(20_000);
+  const { start, read, store } = fixture({
+    model: async () => ({ text: "Summary ready.", reasoning: oversized }),
+  });
+  assert.equal(await start(), "completed");
+  const msg = read().find(e => e.type === "assistant.message");
+  assert.equal(msg.payload.reasoning.length, 16_384);
+  assert.deepEqual(deriveModelMessages(read()).at(-1), { role: "assistant", content: "Summary ready." });
+  assert.throws(() => store.append("s", { type: "assistant.message", payload: { turnId: "t", text: "bad", reasoning: 123 } }));
+  assert.throws(() => store.append("s", { type: "assistant.message", payload: { turnId: "t", text: "big", reasoning: "x".repeat(16_385) } }));
+
+  const { start: startMalformed, read: readMalformed } = fixture({
+    model: async () => ({ text: "Ok.", reasoning: "bad\uD83Dmid\uDE80end" }),
+  });
+  assert.equal(await startMalformed(), "completed");
+  assert.equal(readMalformed().find(e => e.type === "assistant.message").payload.reasoning, "bad\uFFFDmid\uFFFDend");
 });

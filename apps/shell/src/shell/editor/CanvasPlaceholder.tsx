@@ -3,7 +3,8 @@ import { useEffect, useRef, useState } from "react";
 import type { DesktopTask } from "../../shared/types";
 import type { FileType } from "../../shared/uiPort";
 import { generationCanvasPhase } from "./slidesGenerating/pptxGenerationPhase";
-import { SlidesGenerating } from "./slidesGenerating/SlidesGenerating";
+import { GeneratingStage } from "./slidesGenerating/SlidesGenerating";
+import type { GeneratingStageKind } from "./slidesGenerating/slidesGeneratingPreview";
 
 /**
  * What the canvas shows while no editor adapter is registered. It is a
@@ -20,12 +21,19 @@ export function CanvasPlaceholder({
   task,
 }: {
   type: FileType;
-  /** Live PPT generation: the agent-mark canvas instead of the grey skeleton. */
+  /** Live office generation: the unified agent-mark canvas instead of the grey skeleton. */
   mode?: "generating";
   task?: DesktopTask;
 }) {
+  const reducedMotion = usePrefersReducedMotion();
+  if (mode === "generating" && task && (type === "slides" || type === "doc" || type === "sheet")) {
+    const phase = generationCanvasPhase(task);
+    if (!reducedMotion && phase) {
+      return <GeneratingStage task={task} kind={type as GeneratingStageKind} />;
+    }
+  }
   if (type === "sheet") return <SheetSkeleton />;
-  if (type === "slides") return <SlidesSkeleton mode={mode} task={task} />;
+  if (type === "slides") return <SlidesSkeleton />;
   // A picture loads in a moment; a page skeleton behind it would read as a document.
   if (type === "image") return null;
   return <DocSkeleton />;
@@ -124,7 +132,11 @@ function SheetSkeleton() {
 }
 
 function prefersReducedMotion(): boolean {
-  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false;
+  if (typeof window === "undefined") return false;
+  if (typeof document !== "undefined" && document.getElementById("shell")?.classList.contains("dx-reduced")) {
+    return true;
+  }
+  if (typeof window.matchMedia !== "function") return false;
   return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
@@ -132,28 +144,33 @@ function usePrefersReducedMotion(): boolean {
   const [reduced, setReduced] = useState(prefersReducedMotion);
   useEffect(() => {
     const media = window.matchMedia?.("(prefers-reduced-motion: reduce)");
-    if (!media) return;
-    const sync = () => setReduced(media.matches);
+    const sync = () => setReduced(prefersReducedMotion());
     sync();
-    if (typeof media.addEventListener === "function") {
-      media.addEventListener("change", sync);
-      return () => media.removeEventListener("change", sync);
+    const shell = typeof document !== "undefined" ? document.getElementById("shell") : null;
+    const observer = shell && typeof MutationObserver !== "undefined" ? new MutationObserver(sync) : null;
+    observer?.observe(shell!, { attributes: true, attributeFilter: ["class"] });
+    if (media) {
+      if (typeof media.addEventListener === "function") {
+        media.addEventListener("change", sync);
+      } else {
+        media.addListener(sync);
+      }
     }
-    media.addListener(sync);
-    return () => media.removeListener(sync);
+    return () => {
+      observer?.disconnect();
+      if (media) {
+        if (typeof media.removeEventListener === "function") {
+          media.removeEventListener("change", sync);
+        } else {
+          media.removeListener(sync);
+        }
+      }
+    };
   }, []);
   return reduced;
 }
 
-function SlidesSkeleton({ mode, task }: { mode?: "generating"; task?: DesktopTask }) {
-  const reducedMotion = usePrefersReducedMotion();
-  const phase = mode === "generating" && task ? generationCanvasPhase(task) : null;
-  // Live PPT runs keep the agent canvas until the js-api editor mounts.
-  // The paper is a looping PPT skeleton, not fake slide text — that was the
-  // typewriter that drifted from the outline.
-  if (!reducedMotion && phase) {
-    return <SlidesGenerating task={task!} />;
-  }
+function SlidesSkeleton() {
   return (
     <div className="shell-canvas-scroll shell-canvas-scroll--slides">
       <div className="shell-skeleton-filmstrip" aria-hidden="true">

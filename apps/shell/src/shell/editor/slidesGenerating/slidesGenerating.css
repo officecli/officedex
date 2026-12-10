@@ -3,6 +3,18 @@
   position: relative;
 }
 
+.shell-gen[data-stage-kind="slides"] {
+  --shell-accent: var(--shell-slides-accent);
+}
+
+.shell-gen[data-stage-kind="doc"] {
+  --shell-accent: var(--shell-doc-accent);
+}
+
+.shell-gen[data-stage-kind="sheet"] {
+  --shell-accent: var(--shell-sheet-accent);
+}
+
 .shell-gen-filmstrip {
   flex: none;
   width: 168px;
@@ -448,6 +460,7 @@
 }
 
 .shell-gen-panel .hd i {
+  flex: none;
   width: 11px;
   height: 11px;
   border-radius: 50%;
@@ -645,9 +658,237 @@
   animation: od-dot-idle calc(2.6s / var(--shell-gen-speed, 1)) var(--shell-ease) infinite;
 }
 
+/* ── Word pre-stream outline rail + A4 paper skeleton ──────────────────────── */
+
+.shell-gen-doc-outline {
+  flex: none;
+  width: 168px;
+  padding: 24px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  overflow: auto;
+  background: var(--shell-paper);
+  border-right: 1px solid var(--shell-line);
+}
+
+.shell-gen-doc-outline-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: var(--shell-radius-control);
+  border: 1px solid transparent;
+}
+
+.shell-gen-doc-outline-item.is-current {
+  border-color: var(--shell-accent);
+  background: color-mix(in srgb, var(--shell-accent) 10%, var(--shell-paper));
+}
+
+.shell-gen-doc-outline-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--shell-skeleton-line-strong);
+}
+
+.shell-gen-doc-outline-item.is-current .shell-gen-doc-outline-dot {
+  background: var(--shell-accent);
+}
+
+.shell-gen-doc-outline-bar {
+  display: block;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--shell-skeleton-line);
+  transform-origin: left center;
+  animation: shell-gen-thumb-draw 5.2s var(--shell-ease) infinite;
+  animation-delay: calc(var(--i, 0) * 0.45s);
+}
+
+.shell-gen-doc-paper {
+  position: relative;
+  width: min(640px, 100%);
+  min-height: min(520px, 84%);
+  padding: 40px 48px 44px;
+  background: var(--shell-paper);
+  border: 1px solid var(--shell-line);
+  box-shadow: var(--shell-shadow-paper);
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  overflow: hidden;
+}
+
+.shell-gen-doc-paper::before,
+.shell-gen-sheet-paper::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: var(--shell-accent);
+}
+
+.shell-gen-doc-copy,
+.shell-gen-doc-visual {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.shell-gen-doc-paper.is-sketch .shell-skeleton-line {
+  transform-origin: left center;
+  animation: shell-gen-sketch-line 3.6s var(--shell-ease) infinite;
+}
+
+.shell-gen-doc-table {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--shell-line-soft);
+  border-radius: var(--shell-radius-control);
+  background: var(--shell-sunken);
+}
+
+.shell-gen-doc-table-head,
+.shell-gen-doc-table-row {
+  display: block;
+  height: 10px;
+  border-radius: 2px;
+  background: var(--shell-skeleton-line);
+  transform-origin: left center;
+  animation: shell-gen-sketch-line 3.6s var(--shell-ease) infinite;
+}
+
+.shell-gen-doc-table-head {
+  height: 14px;
+  background: color-mix(in srgb, var(--shell-accent) 22%, var(--shell-skeleton-line-strong));
+}
+
+/* ── Excel pre-stream KPI + ruled grid + sheet tabs skeleton ───────────────── */
+
+.shell-gen-sheet-paper {
+  position: relative;
+  width: min(760px, 100%);
+  padding: 20px 20px 0;
+  background: var(--shell-paper);
+  border: 1px solid var(--shell-line);
+  box-shadow: var(--shell-shadow-paper);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  overflow: hidden;
+}
+
+.shell-gen-sheet-kpis {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.shell-gen-sheet-kpi {
+  display: block;
+  height: 44px;
+  border-radius: var(--shell-radius-control);
+  border: 1px solid var(--shell-line-soft);
+  background: color-mix(in srgb, var(--shell-accent) 7%, var(--shell-sunken));
+  transform-origin: top center;
+  animation: shell-gen-sketch-block 3.8s var(--shell-ease) infinite;
+}
+
+.shell-gen-sheet-grid {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--shell-line);
+}
+
+.shell-gen-sheet-row {
+  display: grid;
+  grid-template-columns: 36px repeat(6, minmax(0, 1fr));
+  border-top: 1px solid var(--shell-line-soft);
+}
+
+.shell-gen-sheet-row--head {
+  border-top: 0;
+  background: color-mix(in srgb, var(--shell-accent) 12%, var(--shell-sunken));
+}
+
+.shell-gen-sheet-cell {
+  display: flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 8px;
+  border-left: 1px solid var(--shell-line-soft);
+  font-size: var(--shell-text-xs);
+  color: var(--shell-ink-faint);
+}
+
+.shell-gen-sheet-cell:first-child {
+  border-left: 0;
+}
+
+.shell-gen-sheet-cell.is-gutter {
+  justify-content: center;
+  background: var(--shell-sunken);
+}
+
+.shell-gen-sheet-bar {
+  display: block;
+  height: 7px;
+  border-radius: 2px;
+  background: var(--shell-skeleton-line);
+  transform-origin: left center;
+  animation: shell-gen-sketch-line 3.6s var(--shell-ease) infinite;
+  animation-delay: calc(var(--i, 0) * 0.14s);
+}
+
+.shell-gen-sheet-tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 4px -20px 0;
+  padding: 6px 14px;
+  border-top: 1px solid var(--shell-line);
+  background: var(--shell-sunken);
+}
+
+.shell-gen-sheet-tab {
+  display: inline-flex;
+  align-items: center;
+  width: 78px;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--shell-line);
+  border-radius: var(--shell-radius-control);
+  background: var(--shell-paper);
+}
+
+.shell-gen-sheet-tab.is-current {
+  border-color: var(--shell-accent);
+  background: color-mix(in srgb, var(--shell-accent) 12%, var(--shell-paper));
+}
+
+.shell-gen-sheet-tab i {
+  display: block;
+  width: 68%;
+  height: 5px;
+  border-radius: 2px;
+  background: var(--shell-skeleton-line-strong);
+}
+
 /* Stopped at a confirmation: nothing is being drawn, so nothing moves (UX30-05). */
 .shell-gen[data-waiting="true"] * {
   animation-play-state: paused !important;
+}
+
+.dx-reduced .shell-gen * {
+  animation: none !important;
+  transition: none !important;
 }
 
 @media (prefers-reduced-motion: reduce) {

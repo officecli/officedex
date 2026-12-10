@@ -262,6 +262,7 @@
 }
 
 .shell-ig-ratio-glyph {
+  flex: none;
   width: 16px;
   height: 16px;
   fill: none;
@@ -341,6 +342,21 @@
 .shell-cx.is-image .shell-cx-left {
   flex: 1 1 auto;
   min-width: 0;
+}
+
+.shell-cx--task.is-image .shell-cx-toolbar:has(.dx-compose-intent),
+.shell-cx--floating.is-image .shell-cx-toolbar:has(.dx-compose-intent) {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+
+.shell-cx.is-image .shell-cx-left:has(.dx-compose-intent) {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+
+.shell-cx.is-image .shell-cx-toolbar:has(.dx-compose-intent) .shell-cx-right {
+  margin-left: auto;
 }
 
 /* -------------------------------------------------------------- header */
@@ -555,6 +571,7 @@
 
 .shell-ig-aside-thumb {
   display: block;
+  flex: none;
   width: 16px;
   height: 16px;
   border-radius: var(--shell-radius-control);
@@ -770,9 +787,7 @@
 }
 
 .shell-ig-list > button.is-selected {
-  border-color: var(--shell-line);
-  background: var(--shell-image-tint);
-  color: var(--shell-image-accent);
+  color: var(--shell-ink-title);
 }
 
 .shell-ig-list > button > span:nth-child(2) {

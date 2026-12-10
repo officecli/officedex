@@ -6,6 +6,9 @@ import { AgentMutationGuard, EditQueue, EditorAgentBridge, mediaBuffer, sheetCal
 test("only a standalone Sheet calculation cache update leaves the save indicator unchanged", () => {
   const cache = '1t:1r@1j@T0$1d:3@1#17@13@De:3@3#9@1# 0 1 2["$2ev","$2ef","$2et"] 0 1["$mspread-custom-calc-csr","G:Ldy0t"]';
   assert.equal(sheetCalculationMetadata(cache), true);
+  const multiSheet = cache.replace('"G:Ldy0t"', '"G:Ldy0t","$9csr-Ldy0t*1","G:other"');
+  assert.equal(sheetCalculationMetadata(multiSheet), true);
+  assert.equal(sheetCalculationMetadata(multiSheet.replace('"$2ev"', '"P*20"')), false);
   assert.equal(sheetCalculationMetadata(cache.replace('] 0 1[', ']17@13@De:3@4#9@7# 0 1 2["$2ev","$2ef","$2et"] 0 1[')), true);
   assert.equal(sheetCalculationMetadata(cache + '["P:cell edit"]'), false);
   assert.equal(sheetCalculationMetadata(cache.replace("$2ev", "$2ex")), false);

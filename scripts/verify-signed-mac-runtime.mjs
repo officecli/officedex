@@ -63,22 +63,53 @@ try {
   assert.equal(opened.suite, "presentation", "The packaged Kit must open the bundled demo");
 
   stage = "observe packaged Kit and OfficeCLI children";
-  let status;
-  const report = await verifyRunningEngine({
-    appPath: bundle, pid: app.process().pid, settingsPath: path.join(profile, "v2/settings.json"),
-    expectedVersion: values.version, officecliVersion: officecliV2Version, officecliSHA256,
-    kitVersion, kitSHA256, composeWorkerSHA256, timeoutMs: 20_000, pollMs: 5,
-    onPolling() {
-      // This normal Host request causes Desktop to execute the selected OfficeCLI.
-      status = fetch(`${origin}/v1/runtime/officecli/status`, {
-        headers: { authorization: `Bearer ${token}` }, redirect: "error", signal: AbortSignal.timeout(20_000),
-      }).then(async response => {
-        if (!response.ok) return null;
-        return await response.json();
-      }).catch(() => null);
-    },
-  });
-  const runtime = await status;
+  let status = null;
+  let pollingDone = false;
+  let pollController;
+  let statusLoop;
+  let report;
+  try {
+    report = await verifyRunningEngine({
+      appPath: bundle, pid: app.process().pid, settingsPath: path.join(profile, "v2/settings.json"),
+      expectedVersion: values.version, officecliVersion: officecliV2Version, officecliSHA256,
+      kitVersion, kitSHA256, composeWorkerSHA256, timeoutMs: 20_000, pollMs: 5,
+      onPolling() {
+        // Repeatedly trigger normal Host status checks until observeEngines captures the transient
+        // `officecli --version` child process, avoiding false timeouts if a single run exits between
+        // two 5 ms snapshots (R71 P2-5).
+        pollController = new AbortController();
+        statusLoop = (async () => {
+          while (!pollingDone) {
+            try {
+              const response = await fetch(`${origin}/v1/runtime/officecli/status?refresh=1`, {
+                headers: { authorization: `Bearer ${token}` },
+                redirect: "error",
+                signal: AbortSignal.timeout(10_000),
+              });
+              if (response.ok) {
+                status = await response.json();
+              }
+            } catch {
+              if (pollingDone) break;
+            }
+            if (pollingDone) break;
+            await new Promise(resolve => {
+              const timer = setTimeout(resolve, 25);
+              pollController.signal.addEventListener("abort", () => {
+                clearTimeout(timer);
+                resolve();
+              }, { once: true });
+            });
+          }
+        })();
+      },
+    });
+  } finally {
+    pollingDone = true;
+    pollController?.abort();
+    await statusLoop;
+  }
+  const runtime = status;
   if (runtime?.source !== "bundled" || runtime.version !== officecliV2Version || runtime.commit !== officecliV2SourceRevision) {
     throw new Error("The packaged Host did not report the pinned bundled OfficeCLI");
   }

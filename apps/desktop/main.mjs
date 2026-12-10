@@ -1,6 +1,8 @@
-import { app, autoUpdater, BrowserWindow, dialog, Menu, safeStorage, session, ipcMain, MessageChannelMain, shell as electronShell } from "electron";
+import { app, autoUpdater, BrowserWindow, dialog, Menu, safeStorage, screen, session, ipcMain, MessageChannelMain, shell as electronShell } from "electron";
+import { loadWindowState, saveWindowState } from "./window-state.mjs";
+import { mkdirSync } from "node:fs";
 import { copyFile, mkdtemp, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { get } from "node:http";
 import { performance } from "node:perf_hooks";
 import path from "node:path";
@@ -19,7 +21,24 @@ import { ResourceCache } from "../../packages/kit-host/src/resources.mjs";
 import { publishFile } from "../../packages/kit-host/src/recovery.mjs";
 import { attachEditorPort } from "./editor-port.mjs";
 import { attachmentSourceGuard } from "./attachment-source.mjs";
-import { isAttachmentEditId } from "../../packages/contracts/src/editor-bridge.ts";
+import {
+  closeSessionAndDirectory,
+  createLiveStageController,
+  createLiveStageSessionHandlers,
+  sweepStaleScratchDirs,
+} from "./live-stage-session.mjs";
+import {
+  attachmentEditorOpenTimeoutMs,
+  isAttachmentEditId,
+  isLiveStageErrorCode,
+  liveStageErrorCodes,
+  parseLiveStageAckCoverCommand,
+  parseLiveStageCancelCommand,
+  parseLiveStageClearSlideCommand,
+  parseLiveStageDocApplyCommand,
+  parseLiveStageDrawCommand,
+  parseLiveStageSheetApplyCommand,
+} from "../../packages/contracts/src/editor-bridge.ts";
 import { commandTimeout, editorCommand, libraryPath, libraryRecord, recordId } from "./workspace-editor.mjs";
 
 const startupTiming = process.env.OFFICEDEX_MEASURE_STARTUP === "1";
@@ -47,6 +66,16 @@ const supervisor = new HostSupervisor();
 let kit;
 const service = new OfflineService({ binary: kitBinary, userData: dataDir,
   launch: (...args) => (kit = supervisor.launchKit(...args)) });
+const liveStageUserData = path.join(dataDir, "live-stage-kit");
+const liveStageService = new OfflineService({
+  binary: kitBinary,
+  userData: liveStageUserData,
+  exclusive: true,
+  launch: (...args) => {
+    mkdirSync(liveStageUserData, { recursive: true });
+    return supervisor.launchKit(...args);
+  },
+});
 const pending = [];
 let openInWindow;
 let focusWindow;
@@ -66,18 +95,26 @@ app.on("activate", () => focusWindow?.());
 let exiting = false;
 let quitting = false;
 let closeOfficeCliUpdates;
+let closeAllDocuments;
 app.on("before-quit", event => {
   if (exiting) return;
   event.preventDefault();
   if (quitting) return;
   quitting = true;
-  Promise.all([service.close(), closeOfficeCliUpdates?.()]).finally(() => supervisor.close()).then(() => {
-    exiting = true;
-    app.quit();
-  }).catch(error => {
-    console.error("Desktop shutdown failed", error.message);
-    app.exit(1);
-  });
+  Promise.resolve(closeAllDocuments?.())
+    .catch(error => {
+      console.error("Closing documents on quit failed", error?.message ?? error);
+    })
+    .then(() => Promise.all([service.close(), liveStageService.close(), closeOfficeCliUpdates?.()]))
+    .finally(() => supervisor.close())
+    .then(() => {
+      exiting = true;
+      app.quit();
+    })
+    .catch(error => {
+      console.error("Desktop shutdown failed", error.message);
+      app.exit(1);
+    });
 });
 
 if (!app.requestSingleInstanceLock()) app.quit();
@@ -90,6 +127,8 @@ else app.whenReady().then(start).catch(async error => {
 
 async function start() {
   markStartup("desktop:ready");
+  void sweepStaleScratchDirs(dataDir);
+  const liveStageController = createLiveStageController();
   const probe = !app.isPackaged && process.env.OFFICEDEX_DESKTOP_PROBE === "1";
   const legacyTabs = probe || (!app.isPackaged && process.env.OFFICEDEX_TEST_TABS === "1");
   const shellDist = path.join(here, "../shell/dist");
@@ -115,6 +154,7 @@ async function start() {
     launchHost(entry, bootstrap) {
       const epochMs = startupTiming ? startupClock() : undefined;
       const launched = supervisor.launchHost(entry, bootstrap, process.execPath, {
+        inheritStderr: !app.isPackaged,
         officeCliUserData: officeCliUpdater?.hostEnv.OFFICEDEX_PACKAGED_OFFICECLI_USER_DATA,
       });
       markStartup("host:spawn", { epochMs, pid: launched.child.pid });
@@ -187,6 +227,20 @@ async function start() {
     for (const { file } of pending.splice(0)) await openFile(file);
   }
   const catalog = JSON.parse(await readFile(path.join(assets, "resources/catalog.json")));
+  const editorLocaleScripts = new Map();
+  for (const [suite, namespace] of [["document", "writer-sdk"], ["presentation", "presentation-sdk"]]) {
+    const config = catalog.suites[suite];
+    for (const tag of ["de-DE", "es-ES", "fr-FR", "ja-JP"]) {
+      if (!config?.locales?.["en-US"] || config.locales[tag]) continue;
+      const relative = config.locales["en-US"].replace("en-US.js", `${tag}.js`);
+      const name = config.root + relative;
+      const dictionary = JSON.parse(await readFile(path.join(here, `../editor/locales/${suite}-${tag.slice(0, 2)}.json`), "utf8"));
+      const script = `self.s18n.getS18n(${JSON.stringify(namespace)}).addLocaleResource(${JSON.stringify(tag)},${JSON.stringify(dictionary)});`;
+      editorLocaleScripts.set(name, script);
+      config.locales[tag] = relative;
+      catalog.files[name] = "sha256-" + createHash("sha256").update(script).digest("base64");
+    }
+  }
   const resourceCache = await ResourceCache.open(path.join(assets, "resources"));
   const staticFiles = new Map([
     [shell + "/", legacyTabs ? path.join(here, "tabs.html") : path.join(shellDist, "index.html")],
@@ -198,10 +252,23 @@ async function start() {
     [editor + "/frame-clock.mjs", path.join(here, "../editor/frame-clock.mjs")],
     [editor + "/embedded-frame-clock.mjs", path.join(here, "../../scripts/embedded-frame-clock.mjs")],
     [editor + "/sheet-workbook-executor.mjs", path.join(here, "../editor/sheet-workbook-executor.mjs")],
+    [editor + "/sheet-live-stage.mjs", path.join(here, "../editor/sheet-live-stage.mjs")],
+    [editor + "/word-live-stage.mjs", path.join(here, "../editor/word-live-stage.mjs")],
+    [editor + "/svg-slide-host.mjs", path.join(here, "../editor/svg-slide-host.mjs")],
+    [editor + "/packages/contracts/src/preview-image-validator.mjs", path.join(here, "../../packages/contracts/src/preview-image-validator.mjs")],
     [editor + "/print-pages.mjs", path.join(here, "../editor/print-pages.mjs")],
     [editor + "/print.css", path.join(here, "../editor/print.css")],
     [editor + "/sdk.mjs", path.join(assets, "bundle/offline-editor.js")],
   ]);
+  const svgSlideFile = app.isPackaged
+    ? path.join(process.resourcesPath, "presentation", "dist-ssr", "svg-slide.js")
+    : path.join(
+        process.env.OFFICECLI_MOP_PRESENTATION_ROOT ||
+          process.env.OFFICEDEX_P208_PRESENTATION ||
+          path.join(here, "../../build/presentation"),
+        "dist-ssr",
+        "svg-slide.js",
+      );
   const serve = async request => {
     const url = new URL(request.url);
     if (request.method !== "GET") return new Response(null, { status: 405 });
@@ -215,21 +282,43 @@ async function start() {
       return new Response(await readFile(resource), { headers: { "Content-Type": type } });
     }
     if (url.origin !== editor) return new Response(null, { status: 403 });
+    // The staged esbuild entry imports sibling chunks relative to /svg-slide.js.
+    if (url.pathname === "/svg-slide.js" || /^\/chunk-[A-Za-z0-9_-]+\.js$/.test(url.pathname)) {
+      try {
+        const svgSlideDir = await realpath(path.dirname(svgSlideFile));
+        const moduleFile = await realpath(path.join(svgSlideDir, url.pathname.slice(1)));
+        if (!moduleFile.startsWith(svgSlideDir + path.sep)) return new Response(null, { status: 404 });
+        return new Response(await readFile(moduleFile), { headers: { "Content-Type": "text/javascript" } });
+      } catch (error) {
+        if (error?.code === "ENOENT") return new Response(null, { status: 404 });
+        throw error;
+      }
+    }
     if (url.pathname === "/offline-resources/catalog.json") return Response.json(catalog);
     if (url.pathname.startsWith("/offline-resources/")) {
       const name = decodeURIComponent(url.pathname.slice("/offline-resources/".length));
+      if (editorLocaleScripts.has(name)) return new Response(editorLocaleScripts.get(name), { headers: { "Content-Type": "text/javascript" } });
       if (!Object.hasOwn(catalog.files, name) || name.split(/[\\/]/).some(s => !s || s === ".." || s === ".")) return new Response(null, { status: 404 });
       const bytes = await resourceCache.read(name);
       return new Response(bytes, { headers: { "Content-Type": mime[path.extname(name)] ?? "application/octet-stream" } });
     }
     if (url.pathname === "/host/font") {
+      const fontSession = url.searchParams.get("session");
+      if (fontSession) {
+        const doc = docs.get(fontSession);
+        if (!doc) return new Response(null, { status: 404 });
+        if (doc.liveStage) {
+          return liveStageService.font(url.searchParams.get("id"), { sessionId: doc.opened.sessionId });
+        }
+      }
       return service.font(url.searchParams.get("id"));
     }
     if (url.pathname === "/host/media") {
       const doc = docs.get(url.searchParams.get("session"));
       if (!doc) return new Response(null, { status: 404 });
       const range = request.headers.get("range");
-      return service.media(doc.opened.sessionId, { reference: url.searchParams.get("reference"), range });
+      const docService = doc.liveStage ? liveStageService : service;
+      return docService.media(doc.opened.sessionId, { reference: url.searchParams.get("reference"), range });
     }
     return new Response(null, { status: 404 });
   };
@@ -242,13 +331,18 @@ async function start() {
     : process.platform === "win32"
       ? { titleBarStyle: "hidden", titleBarOverlay: { color: "#eef0f3", symbolColor: "#1f2328", height: 40 } }
       : {};
+  const stateFile = path.join(dataDir, "v2", "window-state.json");
+  const { bounds, maximize } = loadWindowState(stateFile, screen.getPrimaryDisplay().workArea,
+    screen.getAllDisplays().map(display => display.workArea));
   win = new BrowserWindow({
-    width: 1060,
-    height: 760,
-    minWidth: 720,
-    minHeight: 540,
+    ...bounds,
     ...chrome,
     webPreferences: { sandbox: true, contextIsolation: true, preload: path.join(here, "preload.cjs") },
+  });
+  if (maximize) win.maximize();
+  win.on("close", () => {
+    try { saveWindowState(stateFile, win); }
+    catch (error) { console.warn("Window state save failed", error.message); }
   });
   focusWindow = () => {
     if (win.isDestroyed()) return;
@@ -258,6 +352,13 @@ async function start() {
   };
   win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   win.webContents.on("will-navigate", event => event.preventDefault());
+  win.webContents.on("render-process-gone", () => {
+    void liveStageController
+      .closeAndDrain(teardownLiveStageSession, { retainErrorsForShutdown: true })
+      .catch(error => {
+        console.error("Live stage crash cleanup failed", error?.message ?? error);
+      });
+  });
   const trusted = e => !win.isDestroyed() && e.sender === win.webContents &&
     e.senderFrame === win.webContents.mainFrame && shellPage(e.senderFrame.url);
   attachImageEditDrafts(ipcMain, trusted, createImageEditDraftStore(dataDir));
@@ -313,9 +414,38 @@ async function start() {
     );
   });
   let activeId;
-  function workspaceAction(name, action) {
+  let desktopShuttingDown = false;
+  const pendingDocumentOpens = new Set();
+  const shutdownCleanupErrors = [];
+  async function closeUnregisteredOnShutdown(sessionId, directory) {
+    try {
+      await service.closeSession(sessionId);
+    } catch (error) {
+      shutdownCleanupErrors.push(error);
+    }
+    if (directory) {
+      try {
+        await rm(directory, { recursive: true, force: true });
+      } catch (error) {
+        shutdownCleanupErrors.push(error);
+      }
+    }
+  }
+  function trackDocumentOpen(run) {
+    if (desktopShuttingDown) {
+      return Promise.reject(new Error("Application is shutting down"));
+    }
+    const task = Promise.resolve().then(run);
+    const tracked = task.catch(() => {});
+    pendingDocumentOpens.add(tracked);
+    tracked.finally(() => pendingDocumentOpens.delete(tracked));
+    return task;
+  }
+  function workspaceAction(name, action, { allowWithoutHost = false } = {}) {
     ipcMain.handle("editor:" + name, (event, ...args) => {
-      if (!trusted(event) || legacyTabs || !connection || hostExited) throw new Error("Workspace unavailable");
+      if (!trusted(event) || legacyTabs || (!allowWithoutHost && (!connection || hostExited))) {
+        throw new Error("Workspace unavailable");
+      }
       return action(...args);
     });
   }
@@ -335,13 +465,19 @@ async function start() {
   workspaceAction("grantTemplateSource", nativeAssets.grantTemplateSource);
   workspaceAction("readImageReference", nativeAssets.readImageReference);
   workspaceAction("importImageReference", nativeAssets.importImageReference);
-  workspaceAction("open", async (fileId, options) => {
+  workspaceAction("open", (fileId, options) => trackDocumentOpen(async () => {
     const file = await realpath(await libraryPath(connection, fileId));
+    if (desktopShuttingDown) throw new Error("Application is shutting down");
     await attachmentSource.waitForRefresh(fileId, file);
+    if (desktopShuttingDown) throw new Error("Application is shutting down");
     if (attachmentSource.isLocked(fileId, file)) throw new Error("Wait for the reviewed edit to finish before opening this document");
     for (const key of [fileId, file]) openingAttachments.set(key, (openingAttachments.get(key) ?? 0) + 1);
     try {
       const opened = await service.open(file);
+      if (desktopShuttingDown) {
+        await closeUnregisteredOnShutdown(opened.sessionId);
+        throw new Error("Application is shutting down");
+      }
       const toolbar = options?.toolbar === "compact" ? "compact" : "full";
       const zoom = Number.isFinite(options?.zoom) ? options.zoom : undefined;
       docs.set(opened.sessionId, { file, fileId, opened, toolbar, zoom, resolveFile: () => libraryPath(connection, fileId) });
@@ -353,32 +489,68 @@ async function start() {
         else openingAttachments.delete(key);
       }
     }
-  });
-  workspaceAction("openDemo", async () => {
+  }));
+  workspaceAction("openDemo", () => trackDocumentOpen(async () => {
     if ([...docs.values()].some(doc => doc.demo)) throw new Error("The recording is already open");
     const directory = await mkdtemp(path.join(dataDir, "deck-demo-"));
     try {
       const file = path.join(directory, "Recording.pptx");
       await writeFile(file, await readFile(new URL("../host/assets/blank.pptx", import.meta.url)),
         { flag: "wx", mode: 0o600 });
+      if (desktopShuttingDown) throw new Error("Application is shutting down");
       const opened = await service.open(file);
+      if (desktopShuttingDown) {
+        await closeUnregisteredOnShutdown(opened.sessionId);
+        throw new Error("Application is shutting down");
+      }
       docs.set(opened.sessionId, { file, opened, toolbar: "compact", demo: directory });
       return { fileId: opened.sessionId, sessionId: opened.sessionId, suite: opened.suite };
     } catch (error) {
-      await rm(directory, { recursive: true, force: true });
+      if (!desktopShuttingDown) await rm(directory, { recursive: true, force: true });
+      else await rm(directory, { recursive: true, force: true }).catch(err => { shutdownCleanupErrors.push(err); });
       throw error;
     }
+  }));
+  const liveStageHandlers = createLiveStageSessionHandlers({
+    dataDir,
+    blankPptxUrl: new URL("../host/assets/blank.pptx", import.meta.url),
+    blankXlsxUrl: new URL("../host/assets/blank.xlsx", import.meta.url),
+    blankDocxUrl: new URL("../host/assets/blank.docx", import.meta.url),
+    service: liveStageService,
+    docs,
+    liveStageController,
   });
-  workspaceAction("openAttachmentEdit", async editId => {
+  workspaceAction("openLiveStage", async arg => {
+    const rawRequestId = typeof arg === "string" ? arg : (arg && typeof arg === "object" ? arg.requestId : undefined);
+    const rawSuite = arg && typeof arg === "object" && typeof arg.suite === "string" ? arg.suite : "presentation";
+    const suite = rawSuite === "sheet" || rawSuite === "document" || rawSuite === "presentation" ? rawSuite : "presentation";
+    const safeRequestId = typeof rawRequestId === "string" && rawRequestId.length > 0 && rawRequestId.length <= 128 ? rawRequestId : undefined;
+    const opened = await liveStageController.open(
+      (signal, opts) => liveStageHandlers.createSession(signal, { ...opts, suite }),
+      liveStageHandlers.cleanupLateSession,
+      { requestId: safeRequestId, timeoutMs: attachmentEditorOpenTimeoutMs },
+    );
+    return { fileId: opened.fileId, sessionId: opened.sessionId, suite: opened.suite };
+  });
+  workspaceAction("cancelLiveStageOpen", async requestId => {
+    if (typeof requestId !== "string" || !requestId || requestId.length > 128) return;
+    await liveStageController.cancelOpen(requestId, teardownLiveStageSession);
+  }, { allowWithoutHost: true });
+  workspaceAction("openAttachmentEdit", editId => trackDocumentOpen(async () => {
     if (!isAttachmentEditId(editId)) {
       throw new Error("Invalid attachment edit");
     }
     const file = path.join(await realpath(dataDir), "v2", "attachment-edits", editId, "working.docx");
     if (await realpath(file) !== file) throw new Error("Attachment edit unavailable");
+    if (desktopShuttingDown) throw new Error("Application is shutting down");
     const opened = await service.open(file);
+    if (desktopShuttingDown) {
+      await closeUnregisteredOnShutdown(opened.sessionId);
+      throw new Error("Application is shutting down");
+    }
     docs.set(opened.sessionId, { file, opened, toolbar: "compact", attachment: true });
     return { fileId: editId, sessionId: opened.sessionId, suite: opened.suite };
-  });
+  }));
   workspaceAction("image", async fileId => readImageBytes(await libraryPath(connection, fileId)));
   workspaceAction("listDrafts", () => service.listDrafts());
   workspaceAction("restoreDraft", id => service.restoreDraft(id));
@@ -410,7 +582,7 @@ async function start() {
   workspaceAction("saveCopy", async id => {
     const doc = docs.get(id);
     const port = ports.get(id);
-    if (!doc || !port) throw new Error("Document unavailable");
+    if (!doc || !port || doc.liveStage || doc.demo) throw new Error("Document unavailable");
     const filePath = await copyDestination(await realpath(doc.file));
     if (!filePath) return null;
     if (ports.get(id) !== port) throw new Error("Document changed while choosing a destination");
@@ -430,14 +602,17 @@ async function start() {
     });
     return { filePath: await nativeFiles.grant(filePath) };
   });
-  workspaceAction("discard", id => service.discard(id));
+  workspaceAction("discard", id => {
+    if (docs.get(id)?.liveStage || docs.get(id)?.demo) throw new Error("Document unavailable");
+    return service.discard(id);
+  });
   function presentation(id) {
     const doc = docs.get(id);
-    if (doc?.opened.suite !== "presentation" || doc.preview) throw new Error("Choose an open presentation");
+    if (doc?.opened.suite !== "presentation" || doc.preview || doc.liveStage || doc.demo) throw new Error("Choose an open presentation");
     return doc;
   }
   workspaceAction("timeline", id => libraryRecord(connection, presentation(id).fileId, "timeline"));
-  workspaceAction("importTimeline", async (id, snapshot) => {
+  workspaceAction("importTimeline", (id, snapshot) => trackDocumentOpen(async () => {
     const doc = presentation(id);
     const file = await realpath(await libraryRecord(connection, doc.fileId, `timeline/${recordId(snapshot)}/path`));
     const timelineRoot = await realpath(path.join(dataDir, "timeline"));
@@ -445,26 +620,82 @@ async function start() {
       throw new Error("Invalid timeline presentation");
     }
     if (doc.state?.dirty || (await service.content(id)).unsaved) throw new Error("Save the current presentation before opening history");
+    if (desktopShuttingDown) throw new Error("Application is shutting down");
     const opened = await service.open(file);
     try {
+      if (desktopShuttingDown) throw new Error("Application is shutting down");
       await service.importDisk(opened.sessionId);
-      if (docs.get(id) !== doc) throw new Error("Presentation was closed");
+      if (desktopShuttingDown || docs.get(id) !== doc) throw new Error("Presentation was closed");
       docs.set(opened.sessionId, { file, fileId: doc.fileId, preview: true, opened });
       return { sessionId: opened.sessionId, fileId: doc.fileId, suite: opened.suite };
-    } catch (error) { await service.closeSession(opened.sessionId); throw error; }
-  });
+    } catch (error) {
+      if (desktopShuttingDown) await closeUnregisteredOnShutdown(opened.sessionId);
+      else await service.closeSession(opened.sessionId);
+      throw error;
+    }
+  }));
+  async function teardownLiveStageSession(id, priorDraw) {
+    await liveStageHandlers.teardownActiveSession(id, {
+      async beforeClose() {
+        if (activeId === id) activeId = null;
+        const port = ports.get(id);
+        ports.delete(id);
+        if (port) {
+          try { port.postMessage({ id: randomUUID(), method: "stage.cancel", generation: liveStageController.generation }); } catch {}
+          port.close();
+        }
+        if (priorDraw) {
+          await Promise.race([priorDraw, new Promise(resolve => setTimeout(resolve, 250))]);
+        }
+      },
+    });
+  }
   async function closeDocument(id) {
-    const temporary = docs.get(id)?.demo ?? docs.get(id)?.previewDirectory;
+    const doc = docs.get(id);
+    if (doc?.liveStage || (id !== undefined && liveStageController.sessionId === id)) {
+      await liveStageController.close(id, teardownLiveStageSession);
+      return;
+    }
+    if (!doc) return;
+    const temporary = doc.demo ?? doc.previewDirectory;
     if (!docs.delete(id)) return;
     if (activeId === id) activeId = null;
     const port = ports.get(id);
     ports.delete(id);
     port?.close();
-    try { await service.closeSession(id); }
-    finally { if (temporary) await rm(temporary, { recursive: true, force: true }); }
+    await closeSessionAndDirectory(service, id, temporary);
   }
-  workspaceAction("close", closeDocument);
-  workspaceAction("popOut", async id => {
+  closeAllDocuments = async () => {
+    desktopShuttingDown = true;
+    const errors = [];
+    try {
+      await liveStageController.beginShutdown(teardownLiveStageSession);
+    } catch (error) {
+      errors.push(error);
+    }
+    while (pendingDocumentOpens.size > 0) {
+      await Promise.allSettled([...pendingDocumentOpens]);
+    }
+    while (docs.size > 0) {
+      const batch = [...docs.keys()];
+      const results = await Promise.allSettled(batch.map(id => closeDocument(id)));
+      for (const result of results) {
+        if (result.status === "rejected") errors.push(result.reason);
+      }
+      if (pendingDocumentOpens.size > 0) {
+        await Promise.allSettled([...pendingDocumentOpens]);
+      }
+    }
+    if (shutdownCleanupErrors.length > 0) {
+      errors.push(...shutdownCleanupErrors.splice(0, shutdownCleanupErrors.length));
+    }
+    if (errors.length === 1) throw errors[0];
+    if (errors.length > 1) {
+      throw new AggregateError(errors, errors.map(err => err?.message ?? String(err)).join("; "));
+    }
+  };
+  workspaceAction("close", closeDocument, { allowWithoutHost: true });
+  workspaceAction("popOut", id => trackDocumentOpen(async () => {
     const source = docs.get(id);
     if (!source?.fileId || source.preview || !source.state || source.state.dirty) {
       throw new Error("Save the document before opening a preview window.");
@@ -474,15 +705,18 @@ async function start() {
     let previewId;
     let preview;
     try {
+      if (desktopShuttingDown) throw new Error("Application is shutting down");
       const snapshot = path.join(directory, path.basename(file));
       const copied = await attachmentSource.refreshWhenClean(source.fileId, file, async () => {
         await copyFile(file, snapshot);
         return true;
       });
       if (!copied) throw new Error("Save the document before opening a preview window.");
+      if (desktopShuttingDown) throw new Error("Application is shutting down");
       const opened = await service.open(snapshot);
       previewId = opened.sessionId;
       docs.set(previewId, { file: snapshot, opened, preview: true, previewDirectory: directory });
+      if (desktopShuttingDown) throw new Error("Application is shutting down");
       preview = new BrowserWindow({
         width: 960, height: 680, title: path.basename(file), show: false,
         webPreferences: { sandbox: true, contextIsolation: true, preload: path.join(here, "preload.cjs") },
@@ -499,16 +733,179 @@ async function start() {
       preview.show();
     } catch (error) {
       if (preview && !preview.isDestroyed()) preview.destroy();
-      if (previewId) await closeDocument(previewId);
-      else await rm(directory, { recursive: true, force: true });
+      if (previewId) {
+        if (desktopShuttingDown) await closeDocument(previewId).catch(err => { shutdownCleanupErrors.push(err); });
+        else await closeDocument(previewId);
+      } else {
+        if (desktopShuttingDown) await rm(directory, { recursive: true, force: true }).catch(err => { shutdownCleanupErrors.push(err); });
+        else await rm(directory, { recursive: true, force: true });
+      }
       throw error;
     }
-  });
+  }));
+  function serializeLiveStageError(error) {
+    let code;
+    if (isLiveStageErrorCode(error?.code)) {
+      code = error.code;
+    } else if (error?.name === "AbortError") {
+      code = liveStageErrorCodes.cancelled;
+    } else {
+      const raw = error instanceof Error ? error.message : String(error ?? "");
+      for (const candidate of Object.values(liveStageErrorCodes)) {
+        if (raw.startsWith(`${candidate}:`)) {
+          code = candidate;
+          break;
+        }
+      }
+      code ??= liveStageErrorCodes.sessionClosed;
+    }
+    const rawMessage = error instanceof Error ? error.message : String(error ?? "Live stage command failed");
+    const prefix = `${code}:`;
+    const message = rawMessage.startsWith(prefix) ? rawMessage.slice(prefix.length).trim() : rawMessage;
+    const selectedSlide = Number.isInteger(error?.selectedSlide) && error.selectedSlide >= 1
+      ? error.selectedSlide
+      : undefined;
+    const selectedSlideBlank = typeof error?.selectedSlideBlank === "boolean"
+      ? error.selectedSlideBlank
+      : undefined;
+    const slideCleared = error?.slideCleared === true ? true : undefined;
+    const untouched = error?.untouched === true ? true : undefined;
+    const coverAckTimeout = error?.coverAckTimeout === true ? true : undefined;
+    const staticPreviewFallback = error?.staticPreviewFallback === true ? true : undefined;
+    return {
+      ok: false,
+      error: {
+        code,
+        message: message || "Live stage command failed",
+        ...(selectedSlide !== undefined ? { selectedSlide } : {}),
+        ...(selectedSlideBlank !== undefined ? { selectedSlideBlank } : {}),
+        ...(slideCleared ? { slideCleared: true } : {}),
+        ...(untouched ? { untouched: true } : {}),
+        ...(coverAckTimeout ? { coverAckTimeout: true } : {}),
+        ...(staticPreviewFallback ? { staticPreviewFallback: true } : {}),
+      },
+    };
+  }
+
+  const pendingLiveStageCoverAcks = new Map();
+  function settleLiveStageCoverAcks(sessionId, outcome) {
+    for (const [drawId, entry] of [...pendingLiveStageCoverAcks]) {
+      if (entry.sessionId === sessionId) {
+        pendingLiveStageCoverAcks.delete(drawId);
+        entry.finish(outcome);
+      }
+    }
+  }
+
   workspaceAction("command", async (id, command) => {
-    if (command?.method === "demo.step" && docs.get(id)?.demo) {
+    const doc = docs.get(id);
+    if (!doc) {
+      if (command?.method === "stage.ackCover") {
+        return { ok: true, result: { acked: false } };
+      }
+      if (
+        command?.method === "stage.drawSlide" ||
+        command?.method === "stage.cancel" ||
+        command?.method === "stage.clearSlide" ||
+        command?.method === "stage.applySheetRegion" ||
+        command?.method === "stage.applyDocBlock"
+      ) {
+        return { ok: false, error: { code: liveStageErrorCodes.sessionClosed, message: "Live stage session is closed" } };
+      }
+      throw new Error("Invalid document command");
+    }
+    if (doc.liveStage) {
+      const ackCoverCmd = parseLiveStageAckCoverCommand(command);
+      if (ackCoverCmd) {
+        const entry = pendingLiveStageCoverAcks.get(ackCoverCmd.drawId);
+        if (entry && entry.sessionId === id) {
+          pendingLiveStageCoverAcks.delete(ackCoverCmd.drawId);
+          entry.finish("acked");
+        }
+        return { ok: true, result: { acked: true } };
+      }
+      const cancelCmd = parseLiveStageCancelCommand(command);
+      if (cancelCmd) {
+        settleLiveStageCoverAcks(id, "cancelled");
+        const generation = liveStageController.cancel(id);
+        const port = ports.get(id);
+        if (!port || generation === undefined) return { ok: true, result: { status: "destroyed" } };
+        try {
+          const ack = await editorCommand(port, { method: "stage.cancel", generation }, 5_000);
+          if (ack?.status === "stopped") {
+            return { ok: true, result: { status: "stopped", generation } };
+          }
+          return { ok: true, result: { status: "cancel_dispatched", generation } };
+        } catch {
+          return { ok: true, result: { status: ports.get(id) === port ? "cancel_dispatched" : "destroyed", generation } };
+        }
+      }
+      const clearCmd = parseLiveStageClearSlideCommand(command);
+      if (clearCmd) {
+        try {
+          const result = await liveStageController.runDraw(
+            id,
+            generation => editorCommand(ports.get(id), { ...clearCmd, generation }, 5_000),
+            { approxBytes: 0, countTowardQuota: false },
+          );
+          return { ok: true, result };
+        } catch (error) {
+          return serializeLiveStageError(error);
+        }
+      }
+      const sheetCmd = parseLiveStageSheetApplyCommand(command);
+      if (sheetCmd) {
+        const approxBytes = Buffer.byteLength(JSON.stringify(sheetCmd.region));
+        try {
+          const result = await liveStageController.runDraw(
+            id,
+            generation => editorCommand(ports.get(id), { ...sheetCmd, generation }),
+            { approxBytes, countTowardQuota: false },
+          );
+          return { ok: true, result };
+        } catch (error) {
+          return serializeLiveStageError(error);
+        }
+      }
+      const docCmd = parseLiveStageDocApplyCommand(command);
+      if (docCmd) {
+        const approxBytes = Buffer.byteLength(JSON.stringify(docCmd.op));
+        try {
+          const result = await liveStageController.runDraw(
+            id,
+            generation => editorCommand(ports.get(id), { ...docCmd, generation }),
+            { approxBytes, countTowardQuota: false },
+          );
+          return { ok: true, result };
+        } catch (error) {
+          return serializeLiveStageError(error);
+        }
+      }
+      const drawCmd = parseLiveStageDrawCommand(command);
+      if (!drawCmd) {
+        return {
+          ok: false,
+          error: { code: liveStageErrorCodes.slideError, message: "Invalid live stage command", untouched: true },
+        };
+      }
+      const approxBytes = Buffer.byteLength(drawCmd.svg) +
+        (drawCmd.assets ? Object.values(drawCmd.assets).reduce((sum, entry) => sum + entry.data.length, 0) : 0);
+      try {
+        const result = await liveStageController.runDraw(
+          id,
+          generation => editorCommand(ports.get(id), { ...drawCmd, generation }),
+          { approxBytes },
+        );
+        return { ok: true, result };
+      } catch (error) {
+        return serializeLiveStageError(error);
+      }
+    }
+    if (doc.demo) {
+      if (command?.method !== "demo.step") throw new Error("Invalid recording command");
       return editorCommand(ports.get(id), command);
     }
-    if (!docs.has(id) || !["resolveSelection", "saveIntent", "undo", "redo", "setZoom", "setToolbar", "agent.exec", "review.locate"].includes(command?.method)) {
+    if (!["resolveSelection", "saveIntent", "undo", "redo", "setZoom", "setToolbar", "setLanguage", "agent.exec", "review.locate"].includes(command?.method)) {
       throw new Error("Invalid document command");
     }
     const port = ports.get(id);
@@ -524,7 +921,7 @@ async function start() {
     const port = ports.get(id);
     if (!port) throw new Error("Editor port is disconnected");
     const doc = docs.get(id);
-    if (!doc) throw new Error("Document is unavailable");
+    if (!doc || doc.liveStage || doc.demo) throw new Error("Document is unavailable");
     const reload = async () => {
       if (ports.get(id) !== port) throw new Error("Editor changed during import");
       const state = await service.importDisk(id);
@@ -624,10 +1021,23 @@ async function start() {
     if (key === "w") requestCloseTab();
     else documentCommand(key);
   });
-  Menu.setApplicationMenu(Menu.buildFromTemplate([
+  const menuLabels = {
+    en: ["File", "Open…", "Save", "Print…", "Close Tab", "Close Window", "Edit", "Window"],
+    zh: ["文件", "打开…", "保存", "打印…", "关闭标签页", "关闭窗口", "编辑", "窗口"],
+    ja: ["ファイル", "開く…", "保存", "印刷…", "タブを閉じる", "ウインドウを閉じる", "編集", "ウインドウ"],
+    de: ["Datei", "Öffnen…", "Speichern", "Drucken…", "Tab schließen", "Fenster schließen", "Bearbeiten", "Fenster"],
+    es: ["Archivo", "Abrir…", "Guardar", "Imprimir…", "Cerrar pestaña", "Cerrar ventana", "Editar", "Ventana"],
+    fr: ["Fichier", "Ouvrir…", "Enregistrer", "Imprimer…", "Fermer l’onglet", "Fermer la fenêtre", "Édition", "Fenêtre"],
+  };
+  let menuLanguage;
+  function installMenu(language) {
+    if (!Object.hasOwn(menuLabels, language) || menuLanguage === language) return;
+    menuLanguage = language;
+    const [file, open, save, print, closeTab, closeWindow, edit, windowLabel] = menuLabels[language];
+    Menu.setApplicationMenu(Menu.buildFromTemplate([
     ...(process.platform === "darwin" ? [{ role: "appMenu" }] : []),
-    { label: "File", submenu: [
-      { label: "Open…", accelerator: "CmdOrCtrl+O", click: async () => {
+    { label: file, submenu: [
+      { label: open, accelerator: "CmdOrCtrl+O", click: async () => {
         try {
           const result = await chooseFiles(true);
           if (!result.canceled) activate(result.filePaths);
@@ -635,13 +1045,19 @@ async function start() {
           if (!win.isDestroyed()) void dialog.showMessageBox(win, { type: "error", message: "Unable to open the file picker" });
         }
       } },
-      { label: "Save", accelerator: "CmdOrCtrl+S", click: () => documentCommand("s") },
-      { label: "Print…", accelerator: "CmdOrCtrl+P", click: () => documentCommand("p") },
-      { label: "Close Tab", accelerator: "CmdOrCtrl+W", click: () => requestCloseTab() },
-      { label: "Close Window", accelerator: "CmdOrCtrl+Shift+W", role: "close" },
+      { label: save, accelerator: "CmdOrCtrl+S", click: () => documentCommand("s") },
+      { label: print, accelerator: "CmdOrCtrl+P", click: () => documentCommand("p") },
+      { label: closeTab, accelerator: "CmdOrCtrl+W", click: () => requestCloseTab() },
+      { label: closeWindow, accelerator: "CmdOrCtrl+Shift+W", role: "close" },
     ] },
-    { role: "editMenu" }, { role: "windowMenu" },
+    { role: "editMenu", label: edit }, { role: "windowMenu", label: windowLabel },
   ]));
+  }
+  installMenu("en");
+  ipcMain.on("desktop:language", (event, language) => {
+    if (!trusted(event) || !Object.hasOwn(menuLabels, language)) return;
+    installMenu(language);
+  });
   const previewSession = event => event.senderFrame === event.sender.mainFrame &&
     event.senderFrame?.url === shell + "/document-preview" ? previewWindows.get(event.sender) : undefined;
   ipcMain.handle("tabs:list", e => {
@@ -660,14 +1076,64 @@ async function start() {
     ports.set(id, port1);
     previous?.close();
     port1.on("close", () => {
+      settleLiveStageCoverAcks(id, "closed");
       if (ports.get(id) !== port1) return;
       ports.delete(id);
       if (!previewId && !legacyTabs && !win.isDestroyed()) win.webContents.send("editor:event", {
         sessionId: id, type: "failure", detail: "Editor port disconnected",
       });
+      if (doc.liveStage && liveStageController.sessionId === id) {
+        void liveStageController.close(id, teardownLiveStageSession).catch(error => {
+          console.error("Live stage disconnect cleanup failed", error?.message ?? error);
+        });
+      }
     });
-    attachEditorPort(port1, service, doc, () => kit.request("font-catalog"), probe, message => {
-      if (!previewId && !legacyTabs && ports.get(id) === port1 && !win.isDestroyed()) win.webContents.send("editor:event", message);
+    const docService = doc.liveStage ? liveStageService : service;
+    const readFontCatalog = doc.liveStage
+      ? () => liveStageService.fontCatalog({ sessionId: doc.opened.sessionId })
+      : () => kit.request("font-catalog");
+    attachEditorPort(port1, docService, doc, readFontCatalog, probe, async message => {
+      if (!previewId && !legacyTabs && ports.get(id) === port1 && !win.isDestroyed()) {
+        if (doc.liveStage && message.type === "stageProgress" && message.phase === "preparing") {
+          const outcome = await new Promise(resolve => {
+            let done = false;
+            const finish = result => {
+              if (done) return;
+              done = true;
+              clearTimeout(timer);
+              if (pendingLiveStageCoverAcks.get(message.drawId)?.finish === finish) {
+                pendingLiveStageCoverAcks.delete(message.drawId);
+              }
+              resolve(result);
+            };
+            const timer = setTimeout(() => finish("timeout"), 1_000);
+            pendingLiveStageCoverAcks.set(message.drawId, { sessionId: id, finish });
+            win.webContents.send("editor:event", message);
+          });
+          if (outcome !== "acked") {
+            const code = outcome === "cancelled"
+              ? liveStageErrorCodes.cancelled
+              : outcome === "closed"
+                ? liveStageErrorCodes.sessionClosed
+                : liveStageErrorCodes.slideError;
+            const err = new Error(`${code}: Static cover was not acknowledged (${outcome})`);
+            err.code = code;
+            if (outcome === "timeout" || outcome === "cancelled") {
+              err.untouched = true;
+            }
+            if (outcome === "timeout") {
+              err.coverAckTimeout = true;
+            }
+            throw err;
+          }
+          return;
+        }
+        win.webContents.send("editor:event", message);
+      } else if (doc.liveStage && message.type === "stageProgress" && message.phase === "preparing") {
+        const err = new Error(`${liveStageErrorCodes.sessionClosed}: Live stage window unavailable for cover ack`);
+        err.code = liveStageErrorCodes.sessionClosed;
+        throw err;
+      }
     });
     e.senderFrame.postMessage("tabs:port", id, [port2]);
   });

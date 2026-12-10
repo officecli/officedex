@@ -46,7 +46,7 @@ async function withKit(
     const userData = path.join(isolated, "data");
     const directory = path.join(userData, "workspace");
     const names = { target: `target.${kind}`, control: `control.${kind}` };
-    const fixture = await readFile(path.join(root, "e2e/fixtures/qa26", fixtureName));
+    const fixture = await readFile(path.resolve(root, "e2e/fixtures/qa26", fixtureName));
     const original = kind === "docx" ? unzipSync(fixture) : undefined;
     if (original) {
       const document = "word/document.xml";
@@ -420,6 +420,81 @@ function workbook({ tool, names }: Workspace) {
 }
 
 const noWorkbookChanges = { applied: 0, noChanges: true };
+
+test("the visible grid survives multi-sheet inspection and a reviewed G10 edit", async () => {
+  const fixture = process.env.OFFICEDEX_TEST_GRID_WORKBOOK;
+  await withKit("xlsx", async workspace => {
+    const { names, open, page } = workspace;
+    const call = workbook(workspace);
+    const { frame } = await open(names.target);
+    if (!fixture) {
+      for (const sheet_name of ["Monthly", "Targets"]) await call("workbook.write_managed_sheet", {
+        sheet_name, key_column: "Key", headers: ["Key", "Amount"], rows: [[sheet_name, "12"]],
+      });
+      await frame.getByText("Numbers", { exact: true }).click();
+    }
+    const gridInk = async () => {
+      const box = await frame.locator("canvas").evaluateAll(elements => elements
+        .map(canvas => canvas.getBoundingClientRect()).filter(rect => rect.width > 250 && rect.height > 120)
+        .sort((a, b) => b.width * b.height - a.width * a.height)[0]?.toJSON());
+      if (!box) return 0;
+      const origin = await page.locator(`iframe[title="${names.target}"]`).boundingBox();
+      const image = await page.screenshot({ clip: { x: origin!.x + box.x + 30, y: origin!.y + box.y + 20,
+        width: 220, height: 90 } });
+      return page.evaluate(async png => {
+        const bitmap = await createImageBitmap(await (await fetch(`data:image/png;base64,${png}`)).blob());
+        const canvas = document.createElement("canvas");
+        canvas.width = bitmap.width; canvas.height = bitmap.height;
+        const ctx = canvas.getContext("2d")!;
+        ctx.drawImage(bitmap, 0, 0);
+        const pixels = ctx.getImageData(0, 0, bitmap.width, bitmap.height).data;
+        let ink = 0;
+        for (let i = 0; i < pixels.length; i += 4) if (Math.min(pixels[i], pixels[i + 1], pixels[i + 2]) < 150) ink++;
+        return ink;
+      }, image.toString("base64"));
+    };
+    await expect.poll(gridInk, { message: "grid before snapshot" }).toBeGreaterThan(30);
+    const snap: WorkbookSnapshot = await call("workbook.snapshot", { max_rows: 20, max_columns: 12 });
+    expect(snap.sheets.map(sheet => sheet.rows[0]?.[0])).toEqual(fixture ?
+      ["销售明细", "月度业绩", "人员目标"] : ["Item", "Key", "Key"]);
+    await expect.poll(gridInk, { message: "grid after snapshot" }).toBeGreaterThan(30);
+    const args = { sheet_id: snap.activeSheetId, start_row: 9, start_column: 6, values: [[200]], review_id: "grid-edit" };
+    await call("workbook.review_write", args);
+    expect(await call("workbook.write_cells", args)).toMatchObject({ saved: true });
+    await expect.poll(gridInk, { message: "grid after save" }).toBeGreaterThan(30);
+    await workspace.close(names.target);
+    await open(names.target);
+    expect(await workspace.tool(names.target, { tool: "sheet.snapshot", args: {
+      range: { row: 9, column: 6, rowCount: 1, columnCount: 1 },
+    } })).toMatchObject({ data: [[{ value: { value: 200 } }]] });
+  }, "assets", fixture);
+});
+
+test("a typed workbook edit recalculates the total after closing and reopening", async () => {
+  const salesFixture = process.env.OFFICEDEX_TEST_SALES_WORKBOOK;
+  await withKit("xlsx", async workspace => {
+    const { names, open, close, tool, page } = workspace;
+    const call = workbook(workspace);
+    const row = salesFixture ? 8 : 1;
+    const column = salesFixture ? 6 : 1;
+    await open(names.target);
+    const { activeSheetId: sheet_id } = await call("workbook.snapshot", { max_rows: 1, max_columns: 1 });
+    await expect(page.locator('[data-act="save"] span')).toHaveText("Saved");
+    const args = { sheet_id, start_row: row, start_column: column, values: [[20]], review_id: "sales-edit" };
+    expect(await call("workbook.review_write", args)).toMatchObject({ cells: 1, target: salesFixture ? "销售明细!G9" : "Numbers!B2" });
+    expect(await call("workbook.write_cells", args))
+      .toMatchObject({ saved: true, result: { written: 1 } });
+    await close(names.target);
+    await open(names.target);
+    const read = (r: number) => tool(names.target, { tool: "sheet.snapshot", args: {
+      range: { row: r, column, rowCount: 1, columnCount: 1 },
+    } });
+    expect(await read(row)).toMatchObject({ data: [[{ value: { type: "primitive", value: 20 } }]] });
+    await expect.poll(() => read(salesFixture ? 23 : 3)).toMatchObject({
+      data: [[{ value: { value: salesFixture ? 330 : 40 } }]],
+    });
+  }, "assets", salesFixture);
+});
 const imageComplete = "\u5df2\u5b8c\u6210";
 const workbookRange = (start_row: number, start_column: number, row_count: number, column_count: number) =>
   ({ start_row, start_column, row_count, column_count });
@@ -478,10 +553,10 @@ test("workbook tools target worksheets by name and ID and preserve managed rows 
     expect(await call("workbook.write_managed_sheet", refresh)).toEqual(noWorkbookChanges);
     expect(await call("workbook.write_cells", {
       sheet_name: managed.sheet_name, start_row: 3, start_column: 0, values: [[0, false, null]],
-    })).toMatchObject({ saved: true, result: { sheetId, sheetName: managed.sheet_name, written: 3 } });
+    })).toMatchObject({ saved: true, result: { sheetId, sheetName: managed.sheet_name, written: 2 } });
     await attachWorkbook("managed-sheet-saved", await bytes(names.target));
     const expectedRows = [
-      ["Key", "Notes", "Title"], ["K1", "Local note", "Updated title"], ["", "", ""], ["0", "false", ""],
+      ["Key", "Notes", "Title"], ["K1", "Local note", "Updated title"], ["", "", ""], ["0", "FALSE", ""],
     ];
     const beforeClose: WorkbookSnapshot = await call("workbook.snapshot", { ...limits, sheet_id: sheetId });
     expect(beforeClose.sheets[0].rows).toEqual(expectedRows);
@@ -491,7 +566,8 @@ test("workbook tools target worksheets by name and ID and preserve managed rows 
     expect(reopenedView.session).not.toBe(first.session);
     const reopened: WorkbookSnapshot = await call("workbook.snapshot", limits);
     expect(reopened.sheets).toHaveLength(2);
-    expect(reopened.sheets.find(sheet => sheet.name === "Numbers")?.rows).toEqual(numbers.rows);
+    await expect.poll(async () => (await call("workbook.snapshot", { ...limits, sheet_id: numbers.id })).sheets[0].rows)
+      .toEqual(numbers.rows);
     const reopenedManaged = reopened.sheets.find(sheet => sheet.name === managed.sheet_name);
     expect(reopenedManaged).toBeDefined();
     expect.soft(reopenedManaged?.rows, "Snapshot must read the inactive worksheet after reopening").toEqual(expectedRows);
@@ -672,7 +748,6 @@ async function approveLocalEdit(page: Page, file: string, prompt: string, assert
   await expect(gate).toContainText(`Apply this edit to ${file}?`, { timeout: 15_000 });
   await assertBeforeApproval();
   await gate.getByRole("button", { name: "Apply", exact: true }).click();
-  await gate.locator('button[type="submit"]').click();
 }
 
 async function openLocalReview(page: Page) {

@@ -166,6 +166,39 @@ describe("openMenu", () => {
     expect(plain.querySelector(".dx-menu-leading [data-testid=plain-icon]")).not.toBeNull();
     expect(plain.querySelector(".dx-ellipsis")?.textContent).toBe("Plain with leading");
   });
+
+  it("renders an optional heading and uses it as the accessible label fallback", () => {
+    const { trigger } = mount();
+    open(trigger, [{ label: "Ask for approval", onSelect: () => {} }], {
+      heading: "Permissions",
+      className: "dx-approval-menu",
+    });
+
+    expect(panel()?.classList.contains("dx-approval-menu")).toBe(true);
+    expect(panel()?.getAttribute("aria-label")).toBe("Permissions");
+    expect(panel()?.querySelector(".dx-menu-heading")?.textContent).toBe("Permissions");
+
+    open(trigger, [{ label: "No project", onSelect: () => {} }], {
+      heading: "Project",
+      label: "Choose project",
+    });
+    expect(panel()?.getAttribute("aria-label")).toBe("Choose project");
+    expect(panel()?.querySelector(".dx-menu-heading")?.textContent).toBe("Project");
+  });
+
+  it("tracks keyboard navigation separately from pointer opening", () => {
+    const { trigger } = mount();
+    open(trigger, [
+      { label: "One", onSelect: () => {} },
+      { label: "Two", onSelect: () => {} },
+    ]);
+
+    expect(panel()?.hasAttribute("data-keyboard-nav")).toBe(false);
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
+    expect(panel()?.getAttribute("data-keyboard-nav")).toBe("true");
+    fireEvent.pointerMove(panel()!);
+    expect(panel()?.hasAttribute("data-keyboard-nav")).toBe(false);
+  });
 });
 
 describe("a menu from the keyboard", () => {

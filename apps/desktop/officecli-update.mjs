@@ -322,17 +322,44 @@ export function attachOfficeCliUpdateChannel(child, updater, previous = Promise.
   let snapshot;
   let active;
   let closed = false;
+  let mutationEpoch = 0;
 
   function project(info, phase) {
     return { supported: true, phase, version: info.version, commit: info.commit, source: info.source,
       ...(info.available && { latestVersion: info.latestVersion }) };
   }
 
-  async function request(action, version) {
+  async function request(action, version, refresh = false) {
     if (action === "status") {
+      if (refresh === true && !active) {
+        const epochBefore = mutationEpoch;
+        const info = await updater.status();
+        // If `check` or `apply` started or completed while `updater.status()` was in flight,
+        // never let the stale refresh overwrite the newer update snapshot (R74 P2-1).
+        if (mutationEpoch !== epochBefore || active) {
+          return snapshot;
+        }
+        const keepChecked =
+          snapshot &&
+          snapshot.source === info.source &&
+          snapshot.version === info.version &&
+          snapshot.commit === info.commit;
+        const fresh = keepChecked
+          ? {
+              ...snapshot,
+              ...project(info, snapshot.phase),
+              ...(snapshot.latestVersion && { latestVersion: snapshot.latestVersion }),
+            }
+          : project(info, "idle");
+        snapshot = fresh;
+        return fresh;
+      }
       if (!snapshot) {
+        const epochBefore = mutationEpoch;
         const initial = project(await updater.status(), "idle");
-        snapshot ??= initial;
+        if (mutationEpoch === epochBefore && !active) {
+          snapshot ??= initial;
+        }
       }
       return snapshot;
     }
@@ -344,6 +371,7 @@ export function attachOfficeCliUpdateChannel(child, updater, previous = Promise.
     if (action === "apply" && (snapshot?.phase !== "available" || version !== snapshot.latestVersion)) {
       throw new Error("Check for an OfficeCLI update first");
     }
+    mutationEpoch += 1;
     const controller = new AbortController();
     const initial = snapshot;
     snapshot = { ...initial, supported: true, phase: action === "apply" ? "applying" : "checking" };
@@ -356,6 +384,7 @@ export function attachOfficeCliUpdateChannel(child, updater, previous = Promise.
       } catch {
         snapshot = { ...initial, supported: true, phase: controller.signal.aborted ? "cancelled" : "failed" };
       } finally {
+        mutationEpoch += 1;
         active = undefined;
       }
       return snapshot;
@@ -371,7 +400,7 @@ export function attachOfficeCliUpdateChannel(child, updater, previous = Promise.
     try {
       await previous;
       if (closed || !child.connected) return;
-      response = { ok: true, value: await request(message.action, message.version) };
+      response = { ok: true, value: await request(message.action, message.version, message.refresh === true) };
     }
     catch { response = { ok: false }; }
     if (child.connected) child.send({ type: "desktop:officecli-update", id: message.id, ...response }, () => {});

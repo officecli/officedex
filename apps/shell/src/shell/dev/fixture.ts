@@ -33,6 +33,8 @@
  *                                    planning reading working checking input
  *                                    review complete stopped failed partial
  *                                    offline
+ *   ?chatTurns=running|success|failed-latest|failed-earlier
+ *                                    deterministic chat redesign scenarios with seed=prototype
  *   ?offline=1                       hold the workspace offline (?run=offline
  *                                    implies it)
  *   ?section=<settings section>
@@ -53,12 +55,13 @@
  */
 
 import type { AgentTask, UiPort } from "../../shared/uiPort";
+import { chatTurnFixture } from "./chatTurnFixture";
 import type { UpdatePhase } from "../../renderer/useAppUpdate";
 import type { AppUpdateRelease } from "../../shared/types";
 import type { PersistedShellState } from "../state/persist";
 import { createFakePort } from "../port/fake/createFakePort";
 import { deckDemoEnabled } from "./deckDemo";
-import { slidesGeneratingPreview } from "../editor/slidesGenerating/slidesGeneratingPreview";
+import { generatingStagePreview } from "../editor/slidesGenerating/slidesGeneratingPreview";
 import { DOC_CHROME, SHEET_CHROME, SLIDES_CHROME } from "../../canvas/editorChrome";
 import type { EditorChrome } from "../editor/canvasSurface";
 import {
@@ -264,7 +267,7 @@ export function readDevFixture(
     if (!page) stateOverride.page = "editor";
   }
 
-  if (slidesGeneratingPreview(search) && !page) {
+  if (generatingStagePreview(search) && !page) {
     stateOverride.page = "editor";
     stateOverride.stage = true;
   }
@@ -288,7 +291,7 @@ export function readDevFixture(
     : emptyWorkspace
       ? createFakePort({ folders: [], files: [] })
       : prototype
-        ? prototypePort(run)
+        ? prototypePort(run, params.get("chatTurns"))
         : auditPort(deckRun || gate, gate);
 
   // Tabs come from the fixture, not from whatever the last session left in
@@ -316,9 +319,9 @@ export function readDevFixture(
   };
 }
 
-function prototypePort(run: string | null): UiPort {
+function prototypePort(run: string | null, scenario: string | null): UiPort {
   const now = Date.now();
-  const staged = run ? prototypeRun(run, now) : null;
+  const staged = chatTurnFixture(scenario, now) ?? (run ? prototypeRun(run, now) : null);
   // The fake lists its conversations newest first, which is last seeded first.
   const tasks = prototypeTasks().reverse();
   return createFakePort({

@@ -1,10 +1,17 @@
 import { useEffect, useState, type KeyboardEvent, type ReactNode } from "react";
-import { ChevronDown, ChevronRight, SquarePen } from "lucide-react";
+import { ChevronDown, ChevronRight, CircleAlert, SquarePen } from "lucide-react";
 
 import { useLocale, useT } from "@officedex/ui-shared/i18n";
 import type { Account } from "../account/useAccount";
 import { Icon } from "../kit/Icon";
-import { chatStatusKey, recentChats, RECENT_CHATS_LIMIT, relativeChatTime, sidebarChatLabel } from "../nav/conversationNav";
+import {
+  chatSidebarStatus,
+  recentChats,
+  RECENT_CHATS_LIMIT,
+  relativeChatTime,
+  sidebarChatLabel,
+  type SidebarChatStatus,
+} from "../nav/conversationNav";
 import { useConversationSearch } from "../nav/ConversationSearch";
 import { activeProject, usableChat, useShell, type Chat, type Project } from "../state/ShellContext";
 import { sameChat, type AvatarId, type ChatRef } from "../state/shellReducer";
@@ -99,13 +106,43 @@ export function Sidebar({
     const ref = { folderId: chat.folderId, conversationId: chat.id };
     // A draft chat being written on Home is the one in hand (1.0.12 §一).
     const selected = sameChat(state.chat, ref) || (state.page === "home" && sameChat(state.homeChat, ref));
-    const status = chatStatusKey(chat);
+    const status = chatSidebarStatus(chat);
     const at = chat.summary.updatedAt;
     const time = relativeChatTime(at, now, locale);
+    const timeLabel = at && time !== null ? (time || t("dx.sidebar.justNow")) : null;
     const projectName = inRecents ? visibleProjects.find((project) => project.id === chat.folderId)?.name : undefined;
     const title = projectName ? `${chat.name} · ${projectName}` : chat.name;
     const label = sidebarChatLabel(chat, chatMeta[chat.id]);
     const duplicateInProject = inRecents && projectedIds.has(chat.folderId);
+    const renderStatus = (current: SidebarChatStatus) => {
+      const statusLabel = t(current.key);
+      if (current.kind === "draft") {
+        return <span className="dx-sidebar-status" data-status={current.kind}>{statusLabel}</span>;
+      }
+      const tooltip = current.kind !== "running" && timeLabel ? `${statusLabel} · ${timeLabel}` : statusLabel;
+      const glyph =
+        current.kind === "running" ? (
+          <span className="dx-spinner" aria-hidden="true" />
+        ) : current.kind === "failed" ? (
+          <CircleAlert className="dx-icon" size={14} strokeWidth={1.5} aria-hidden="true" />
+        ) : current.kind === "awaiting-review" ? (
+          <Icon name="Clock3" size={14} />
+        ) : (
+          <Icon name="Pause" size={14} />
+        );
+      return (
+        <span
+          className="dx-sidebar-status dx-sidebar-status-icon"
+          data-status={current.kind}
+          data-tooltip={tooltip}
+          title=""
+          role="img"
+          aria-label={statusLabel}
+        >
+          {glyph}
+        </span>
+      );
+    };
     return (
       <div key={chat.id} className={selected ? "dx-chat-tree dx-selected" : "dx-chat-tree"} role="treeitem" aria-selected={selected}>
         <button type="button" data-act={duplicateInProject ? "open-recent-chat" : "open-chat"} data-id={chat.id} title={title} onClick={() => void entry.openChat(chat)}>
@@ -115,10 +152,10 @@ export function Sidebar({
           </span>
           {chat.pinned ? <Icon name="Bookmark" size={12} /> : null}
           {status ? (
-            <span className="dx-sidebar-status" data-status={chat.summary.status}>{t(status)}</span>
-          ) : at && time !== null ? (
+            renderStatus(status)
+          ) : at && timeLabel !== null ? (
             <time className="dx-sidebar-status" dateTime={new Date(at).toISOString()} title={new Date(at).toLocaleString(locale)}>
-              {time || t("dx.sidebar.justNow")}
+              {timeLabel}
             </time>
           ) : null}
         </button>
@@ -151,7 +188,7 @@ export function Sidebar({
           onClick={() => dispatch({ type: "open-chat", chat: pendingChat, name: pendingName })}
         >
           <span className="dx-ellipsis">{pendingName}</span>
-            <span className="dx-sidebar-status">{t("dx.sidebar.draft")}</span>
+            <span className="dx-sidebar-status" data-status="draft">{t("dx.sidebar.draft")}</span>
         </button>
         <span className="dx-ib" aria-hidden="true" />
       </div>

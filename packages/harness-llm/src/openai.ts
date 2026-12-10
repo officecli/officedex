@@ -144,7 +144,6 @@ function chatReply(request: OpenAIRequest) {
       if (message == null) continue;
       const delta = record(message);
       const content = text(delta.content ?? delta.refusal ?? "");
-      const reasoning = delta.reasoning_content ?? delta.reasoning;
       output += content;
       if (delta.tool_calls != null) {
         for (const [position, value] of list(delta.tool_calls).entries()) {
@@ -159,9 +158,7 @@ function chatReply(request: OpenAIRequest) {
           tools.set(slot, fragments);
         }
       }
-      if (content || typeof reasoning === "string") {
-        observe(request.onDelta, { ...(content && { text: content }), ...(typeof reasoning === "string" && { reasoning }) });
-      }
+      if (content) observe(request.onDelta, { text: content });
     }
   }
 
@@ -265,7 +262,6 @@ function responsesReply(request: OpenAIRequest) {
         }
         break;
       }
-      case "response.reasoning_text.delta":
       case "response.reasoning_summary_text.delta":
         observe(request.onDelta, { reasoning: text(event.delta) });
         break;
@@ -310,6 +306,7 @@ export class OpenAIAdapter {
   private readonly protocol: "chat" | "responses";
   private readonly transport: ByokTransport;
   private readonly requestChatUsage: boolean;
+  private reasoningSummaryUnsupported = false;
 
   constructor({ apiKey, model, baseUrl = defaultBase, protocol = "chat", fetch }: OpenAIOptions) {
     if (typeof apiKey !== "string" || !/^[\x21-\x7e]+$/.test(apiKey) ||
@@ -332,30 +329,48 @@ export class OpenAIAdapter {
     checkAbort(signal);
     if (!messages.length) throw new OpenAIError("invalid_request");
     const responses = this.protocol === "responses";
-    let body: unknown;
-    try {
+    const buildBody = (includeReasoningSummary: boolean) => {
       const definitions = tools?.map(toolDefinition);
       const common = { model: this.model, stream };
-      body = responses ? {
+      return responses ? {
         ...common, input: responsesInput(messages), store: false,
+        ...(includeReasoningSummary && { reasoning: { summary: "auto" } }),
         ...(definitions?.length && { tools: definitions.map(fn => ({ type: "function", ...fn, strict: false })) }),
       } : {
         ...common, messages: messages.map(chatMessage),
         ...(stream && this.requestChatUsage && { stream_options: { include_usage: true } }),
         ...(definitions?.length && { tools: definitions.map(fn => ({ type: "function", function: fn })) }),
       };
+    };
+    const requestedReasoningSummary = responses && !this.reasoningSummaryUnsupported;
+    let body: unknown;
+    try {
+      body = buildBody(requestedReasoningSummary);
     } catch {
       throw new OpenAIError("invalid_request");
     }
+    const postHeaders = {
+      Authorization: `Bearer ${this.#apiKey}`, Accept: stream ? "text/event-stream" : "application/json",
+    };
     let response: Response;
     try {
-      response = await this.transport.post(responses ? "responses" : "chat/completions", {
-        Authorization: `Bearer ${this.#apiKey}`, Accept: stream ? "text/event-stream" : "application/json",
-      }, body, signal);
+      response = await this.transport.post(responses ? "responses" : "chat/completions", postHeaders, body, signal);
     } catch (error) {
-      if (error instanceof ByokError) throw error;
-      checkAbort(signal);
-      throw new OpenAIError("invalid_request");
+      if (requestedReasoningSummary && error instanceof ByokError && error.code === "invalid_request" &&
+          (error.status === 400 || error.status === 422)) {
+        try {
+          response = await this.transport.post("responses", postHeaders, buildBody(false), signal);
+          this.reasoningSummaryUnsupported = true;
+        } catch (retryError) {
+          if (retryError instanceof ByokError) throw retryError;
+          checkAbort(signal);
+          throw new OpenAIError("invalid_request");
+        }
+      } else {
+        if (error instanceof ByokError) throw error;
+        checkAbort(signal);
+        throw new OpenAIError("invalid_request");
+      }
     }
     const mediaType = response.headers.get("Content-Type")?.split(";", 1)[0].trim().toLowerCase();
     if (mediaType === "text/event-stream") {

@@ -1,10 +1,19 @@
+import { createHash, randomUUID } from "node:crypto";
 import { lookup as dnsLookup } from "node:dns/promises";
 import { isIP } from "node:net";
 
 const DEFAULT_TIMEOUT_MS = 15_000;
 const DEFAULT_MAX_BYTES = 512 * 1024;
 const DEFAULT_MAX_CHARS = 24_000;
-const MAX_REDIRECTS = 3;
+const MAX_REDIRECTS = 6;
+const HOSTED_ACCOUNT_ERROR = /\b(?:401|402)\b|unauthorized|unauthenticated|invalid[_ -]?api[_ -]?key|insufficient[_ -]?(?:credits|quota|balance)|quota[_ -]?exceeded|payment[_ -]?required/i;
+const BINARY_MIME = /^(?:(?:image|audio|video|font)\/|application\/(?:vnd\.openxmlformats-officedocument\.|(?:pdf|octet-stream|zip|gzip|x-gzip|x-tar|x-7z-compressed|x-rar-compressed|msword|vnd\.ms-excel|vnd\.ms-powerpoint)$))/;
+const TEXT_MIME = /^(?:text\/|application\/(?:json|xml)$)|\+(?:json|xml)$/;
+const PDF_MAGIC = Buffer.from("%PDF-");
+
+class UnsafePublicUrlError extends Error {}
+const errorMessage = error => error instanceof Error ? error.message : String(error?.message ?? error);
+const discardBody = response => response.body?.cancel().catch(() => {});
 
 export const webToolDefinitions = [
   {
@@ -67,21 +76,21 @@ export async function assertSafePublicUrl(rawUrl, lookup = dnsLookup) {
   try {
     parsed = new URL(rawUrl);
   } catch {
-    throw new Error("Invalid URL.");
+    throw new UnsafePublicUrlError("Invalid URL.");
   }
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-    throw new Error("Only http and https URLs are permitted.");
+    throw new UnsafePublicUrlError("Only http and https URLs are permitted.");
   }
   if (parsed.username || parsed.password) {
-    throw new Error("URLs with embedded credentials are not permitted.");
+    throw new UnsafePublicUrlError("URLs with embedded credentials are not permitted.");
   }
   const host = parsed.hostname.toLowerCase();
   if (!host || host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal")) {
-    throw new Error("Local or internal hostnames are not permitted.");
+    throw new UnsafePublicUrlError("Local or internal hostnames are not permitted.");
   }
   const bare = host.replace(/^\[|\]$/g, "");
   if (isIP(bare)) {
-    if (isPrivateIp(bare)) throw new Error("Private or reserved IP addresses are not permitted.");
+    if (isPrivateIp(bare)) throw new UnsafePublicUrlError("Private or reserved IP addresses are not permitted.");
     return parsed;
   }
   const records = await lookup(bare, { all: true });
@@ -90,7 +99,7 @@ export async function assertSafePublicUrl(rawUrl, lookup = dnsLookup) {
   }
   for (const record of records) {
     if (isPrivateIp(record.address)) {
-      throw new Error("Resolved address points to a private or reserved network.");
+      throw new UnsafePublicUrlError("Resolved address points to a private or reserved network.");
     }
   }
   return parsed;
@@ -128,28 +137,23 @@ function extractHtmlText(html) {
 }
 
 async function readBoundedBody(response, maxBytes) {
-  if (!response.body) return await response.text();
+  if (!response.body) return Buffer.alloc(0);
   const reader = response.body.getReader();
   const chunks = [];
   let total = 0;
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    const remaining = maxBytes - total;
-    if (remaining <= 0) {
-      await reader.cancel().catch(() => {});
-      break;
+  try {
+    while (total < maxBytes) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      const chunk = value.subarray(0, maxBytes - total);
+      chunks.push(Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength));
+      total += chunk.byteLength;
     }
-    if (value.byteLength > remaining) {
-      chunks.push(value.subarray(0, remaining));
-      total += remaining;
-      await reader.cancel().catch(() => {});
-      break;
-    }
-    chunks.push(value);
-    total += value.byteLength;
+    if (total >= maxBytes) await reader.cancel().catch(() => {});
+    return Buffer.concat(chunks, total);
+  } finally {
+    reader.releaseLock();
   }
-  return Buffer.concat(chunks.map(c => Buffer.from(c.buffer, c.byteOffset, c.byteLength))).toString("utf8");
 }
 
 function unwrapSearchHref(rawHref) {
@@ -189,23 +193,31 @@ function parseSearchResults(html, maxResults) {
 
 export function createWebTools({
   fetchImpl = globalThis.fetch,
+  hostedSearch,
   lookup = dnsLookup,
   searchEndpoint = "https://html.duckduckgo.com/html/",
   timeoutMs = DEFAULT_TIMEOUT_MS,
   maxBytes = DEFAULT_MAX_BYTES,
 } = {}) {
   async function safeFetch(rawUrl, signal) {
+    signal?.throwIfAborted();
     let current = (await assertSafePublicUrl(rawUrl, lookup)).toString();
     for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+      signal?.throwIfAborted();
       const combined = signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs);
       const res = await fetchImpl(current, {
         method: "GET",
         redirect: "manual",
         signal: combined,
-        headers: { "User-Agent": "OfficeDex/1.0 (+https://officedex.ai)" },
+        headers: {
+          "User-Agent": "OfficeDex/1.0 (+https://officedex.ai)",
+          Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,application/json;q=0.8,text/plain;q=0.7,*/*;q=0.5",
+          "Accept-Language": "en-US,en;q=0.9,zh-CN;q=0.8",
+        },
       });
       if (res.status >= 300 && res.status < 400) {
         const location = res.headers.get("location");
+        await discardBody(res);
         if (!location) throw new Error(`Redirect response (${res.status}) missing Location header.`);
         current = (await assertSafePublicUrl(new URL(location, current).toString(), lookup)).toString();
         continue;
@@ -218,21 +230,52 @@ export function createWebTools({
   return new Map([
     ["web_search", {
       parallelSafe: true,
-      async execute({ args }, { signal }) {
+      async execute({ args, callId }, { signal, sessionId, turnId, stepId }) {
         if (!args || typeof args.query !== "string" || !args.query.trim()) {
           return { failed: true, text: "Invalid arguments for web_search: expected non-empty query." };
         }
         const maxResults = Number.isInteger(args.maxResults) ? Math.min(10, Math.max(1, args.maxResults)) : 5;
-        const targetUrl = `${searchEndpoint}?q=${encodeURIComponent(args.query.trim())}`;
+        const query = args.query.trim();
+        const aborted = { failed: true, text: "web_search aborted." };
+        let fallback;
         try {
+          if (signal?.aborted) return aborted;
+          if (hostedSearch) {
+            const requestId = callId && sessionId
+              ? createHash("sha256").update(JSON.stringify(["web_search", sessionId, turnId, stepId, callId, query, maxResults])).digest("hex")
+              : randomUUID();
+            const timeout = AbortSignal.timeout(120_000);
+            try {
+              const result = await hostedSearch({ query, maxResults, requestId,
+                signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
+              if (signal?.aborted) return aborted;
+              if (result !== undefined) return { text: JSON.stringify({ query, ...result }) };
+            } catch (error) {
+              if (signal?.aborted) return aborted;
+              const status = error?.status;
+              const message = errorMessage(error);
+              const diagnostic = `${error?.code ?? ""} ${message}`;
+              if (status === 401 || status === 402 || HOSTED_ACCOUNT_ERROR.test(diagnostic)) {
+                return { text: JSON.stringify({
+                  query, results: [], unavailable: true, ...(status ? { status } : {}),
+                  reason: status === 402 || /\b402\b|credit|quota|balance|payment/i.test(diagnostic) ? "quota_exceeded" : "unauthorized",
+                  error: message,
+                  note: "Hosted web search is unavailable due to account authentication or credit/quota limits. Inform the user or use another available source.",
+                }) };
+              }
+              fallback = "duckduckgo";
+            }
+          }
+          const targetUrl = `${searchEndpoint}?q=${encodeURIComponent(query)}`;
           const { res } = await safeFetch(targetUrl, signal);
-          if (!res.ok) return { failed: true, text: `Search request failed with HTTP ${res.status}.` };
-          const html = await readBoundedBody(res, maxBytes);
+          const html = res.status === 200 ? (await readBoundedBody(res, maxBytes)).toString("utf8") : "";
+          if (res.status !== 200) await discardBody(res);
+          if (signal?.aborted) return aborted;
           const results = parseSearchResults(html, maxResults);
-          if (res.status !== 200 || (results.length === 0 && isSearchChallengeHtml(html))) {
+          if (!res.ok || res.status !== 200 || (results.length === 0 && isSearchChallengeHtml(html))) {
             return {
               text: JSON.stringify({
-                query: args.query.trim(),
+                query,
                 results: [],
                 unavailable: true,
                 status: res.status,
@@ -240,9 +283,15 @@ export function createWebTools({
               }),
             };
           }
-          return { text: JSON.stringify({ query: args.query.trim(), results }) };
+          return { text: JSON.stringify({ query, results, ...(fallback && { fallback }) }) };
         } catch (error) {
-          return { failed: true, text: `web_search failed: ${error instanceof Error ? error.message : String(error)}` };
+          if (signal?.aborted) return aborted;
+          const message = errorMessage(error);
+          if (error instanceof UnsafePublicUrlError) return { failed: true, text: `web_search failed: ${message}` };
+          return { text: JSON.stringify({
+            query, results: [], unavailable: true, error: message,
+            note: "Public web search could not be reached. Use another source or ask the user to supply the text.",
+          }) };
         }
       },
     }],
@@ -253,11 +302,37 @@ export function createWebTools({
           return { failed: true, text: "Invalid arguments for web_fetch: expected non-empty url." };
         }
         const maxChars = Number.isInteger(args.maxChars) ? Math.min(64_000, Math.max(256, args.maxChars)) : DEFAULT_MAX_CHARS;
+        const rawUrl = args.url.trim();
         try {
-          const { res, finalUrl } = await safeFetch(args.url.trim(), signal);
-          if (!res.ok) return { failed: true, text: `Fetch failed with HTTP ${res.status} for ${finalUrl}.` };
-          const contentType = res.headers.get("content-type") ?? "";
-          const raw = await readBoundedBody(res, maxBytes);
+          signal?.throwIfAborted();
+          await assertSafePublicUrl(rawUrl, lookup);
+          const { res, finalUrl } = await safeFetch(rawUrl, signal);
+          if (!res.ok) {
+            await discardBody(res);
+            return {
+              text: JSON.stringify({
+                url: rawUrl,
+                finalUrl,
+                status: res.status,
+                unavailable: true,
+                note: `Fetch failed with HTTP ${res.status} for ${finalUrl}. Do not retry this URL; use another accessible source or rely on verified web_search results.`,
+              }),
+            };
+          }
+          const contentType = (res.headers.get("content-type") ?? "").toLowerCase();
+          const mime = contentType.split(";", 1)[0].trim();
+          const unsupported = BINARY_MIME.test(mime);
+          const buffer = unsupported ? undefined : await readBoundedBody(res, maxBytes);
+          const isPdfMagic = buffer?.subarray(0, PDF_MAGIC.length).equals(PDF_MAGIC);
+          if (unsupported || (!TEXT_MIME.test(mime) && (isPdfMagic || buffer?.subarray(0, 512).includes(0)))) {
+            if (unsupported) await discardBody(res);
+            return { text: JSON.stringify({
+              url: rawUrl, finalUrl, status: res.status, contentType, unavailable: true,
+              reason: /pdf/i.test(mime) || isPdfMagic ? "binary_pdf" : "binary_content",
+              note: `Binary or PDF response (${contentType || "unknown"}) at ${finalUrl} cannot be extracted as webpage text by web_fetch. Use another HTML/JSON source or ask the user to attach the file.`,
+            }) };
+          }
+          const raw = buffer.toString("utf8");
           let title = "";
           let text = raw;
           if (/html/i.test(contentType) || /<html[\s>]/i.test(raw.slice(0, 512))) {
@@ -267,9 +342,21 @@ export function createWebTools({
           }
           const truncated = text.length > maxChars;
           if (truncated) text = text.slice(0, maxChars);
-          return { text: JSON.stringify({ url: args.url.trim(), finalUrl, status: res.status, contentType, title, text, truncated }) };
+          return { text: JSON.stringify({ url: rawUrl, finalUrl, status: res.status, contentType, title, text, truncated }) };
         } catch (error) {
-          return { failed: true, text: `web_fetch failed: ${error instanceof Error ? error.message : String(error)}` };
+          const message = errorMessage(error);
+          if (signal?.aborted) return { failed: true, text: "web_fetch aborted." };
+          if (error instanceof UnsafePublicUrlError) {
+            return { failed: true, text: `web_fetch failed: ${message}` };
+          }
+          return {
+            text: JSON.stringify({
+              url: rawUrl,
+              unavailable: true,
+              error: message,
+              note: `web_fetch failed (${message}). Do not retry this URL; use another accessible source or rely on verified web_search results.`,
+            }),
+          };
         }
       },
     }],

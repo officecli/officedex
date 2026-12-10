@@ -25,8 +25,8 @@ function sse(source, widths = [1, 2, 7, 65536]) {
   }), { headers: { "Content-Type": "text/event-stream; charset=utf-8" } });
 }
 
-function adapter(fetch, credentials = () => anonymous, baseUrl) {
-  return new HostedAdapter({ fetch, credentials, baseUrl });
+function adapter(fetch, credentials = () => anonymous, baseUrl, protocol = "chat") {
+  return new HostedAdapter({ fetch, credentials, baseUrl, protocol });
 }
 
 test("anonymous request uses the Hosted text profile and reports streamed deltas, usage and billing", async () => {
@@ -51,7 +51,7 @@ test("anonymous request uses the Hosted text profile and reports streamed deltas
   assert.deepEqual(await provider.complete({ ...request,
     onDelta: delta => signals.push(delta), onSettlement: value => signals.push(value),
   }), { text: "你好", finishReason: "stop", usage: { total_tokens: 4 }, settlement: settled });
-  assert.deepEqual(signals, [{ reasoning: "thinking" }, { text: "你好" }, settled]);
+  assert.deepEqual(signals, [{ text: "你好" }, settled]);
 });
 
 test("signed-in and API-key requests use fresh bearer credentials and reuse the caller's billing ID", async () => {
@@ -325,4 +325,109 @@ test("cancellation propagates to fetch and releases a stalled SSE body", async (
   await assert.rejects(provider.complete({ ...request, signal: abort.signal, onDelta: () => abort.abort() }),
     { code: "aborted" });
   assert.equal(cancelled, true);
+});
+
+test("keeps raw chat reasoning out of public deltas", async () => {
+  const deltas = [];
+  const stream =
+    event(part({ reasoning_content: "Step 1. " })) +
+    event(part({ reasoning: "Step 2." })) +
+    event(part({ content: "Done." }, "stop")) +
+    billing +
+    done;
+  const provider = adapter(async () => sse(stream));
+  const reply = await provider.complete({ ...request, onDelta: delta => deltas.push(delta) });
+  assert.equal(reply.text, "Done.");
+  assert.deepEqual(deltas, [
+    { text: "Done." },
+  ]);
+});
+
+test("auto protocol prefers hosted /responses, streams CoT summaries, tool calls, and billing", async () => {
+  const signals = [];
+  const respEvent = (type, payload) => `event: ${type}\r\ndata: ${JSON.stringify({ type, ...payload })}\r\n\r\n`;
+  const tools = [{ name: "web_search", description: "Search", parameters: { type: "object" } }];
+  const provider = new HostedAdapter({
+    credentials: () => anonymous,
+    fetch: async (url, init) => {
+      assert.equal(url, "https://platform.officecli.io/api/llm/v1/responses");
+      const body = JSON.parse(init.body);
+      assert.deepEqual(body, {
+        model: "hosted/text",
+        input: request.messages,
+        store: false,
+        stream: true,
+        reasoning: { summary: "auto" },
+        tools: [{ type: "function", ...tools[0], strict: false }],
+      });
+      return sse(
+        ": keepalive\r\n\r\n" +
+        respEvent("response.reasoning_summary_text.delta", { delta: "**Planning**\nChecking sources." }) +
+        respEvent("response.output_item.added", {
+          output_index: 0, item: { id: "fc_1", type: "function_call", call_id: "call_1", name: "web_search", arguments: "" },
+        }) +
+        respEvent("response.function_call_arguments.delta", { output_index: 0, item_id: "fc_1", delta: "{\"q\":\"news\"}" }) +
+        respEvent("response.output_item.done", {
+          output_index: 0, item: { id: "fc_1", type: "function_call", call_id: "call_1", name: "web_search", arguments: "{\"q\":\"news\"}", status: "completed" },
+        }) +
+        respEvent("response.completed", {
+          response: {
+            id: "resp_1", status: "completed",
+            output: [{ id: "fc_1", type: "function_call", call_id: "call_1", name: "web_search", arguments: "{\"q\":\"news\"}", status: "completed" }],
+            usage: { input_tokens: 12, output_tokens: 5 },
+          },
+        }) +
+        billing +
+        done,
+        [3, 11],
+      );
+    },
+  });
+  const reply = await provider.complete({
+    ...request,
+    tools,
+    onDelta: delta => signals.push(delta),
+    onSettlement: value => signals.push(value),
+  });
+  assert.deepEqual(reply, {
+    text: "",
+    calls: [{ callId: "call_1", name: "web_search", args: { q: "news" } }],
+    finishReason: "tool_calls",
+    usage: { input_tokens: 12, output_tokens: 5 },
+    settlement: settled,
+  });
+  assert.deepEqual(signals, [
+    { reasoning: "**Planning**\nChecking sources." },
+    settled,
+  ]);
+});
+
+test("auto protocol falls back to /chat/completions on 404 or 501 responses_unsupported and caches fallback per fetch", async () => {
+  for (const fallbackStatus of [404, 501]) {
+    const urls = [];
+    const mockFetch = async (url) => {
+      urls.push(url);
+      if (url.endsWith("/responses")) {
+        return new Response(JSON.stringify({ error: { code: "responses_unsupported", message: "chat-only" } }), {
+          status: fallbackStatus,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return sse(event(part({ content: "fallback-ok" }, "stop")) + billing + done);
+    };
+    const first = new HostedAdapter({ fetch: mockFetch, credentials: () => anonymous });
+    const settlements = [];
+    const reply1 = await first.complete({ ...request, onSettlement: s => settlements.push(s) });
+    assert.equal(reply1.text, "fallback-ok");
+    assert.deepEqual(settlements, [settled]);
+    // A second HostedAdapter sharing the same fetch skips /responses once fallback is learned.
+    const second = new HostedAdapter({ fetch: mockFetch, credentials: () => anonymous });
+    const reply2 = await second.complete(request);
+    assert.equal(reply2.text, "fallback-ok");
+    assert.deepEqual(urls, [
+      "https://platform.officecli.io/api/llm/v1/responses",
+      "https://platform.officecli.io/api/llm/v1/chat/completions",
+      "https://platform.officecli.io/api/llm/v1/chat/completions",
+    ]);
+  }
 });

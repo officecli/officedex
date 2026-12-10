@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { inferHomeTaskRoute, outputFileStem, outputTypeIsUnstated, requestedFileName, requestsNewFile, unsupportedOutputFormat } from "./homeIntake";
+import { inferHomeTaskRoute, outputFileStem, outputTypeIsUnstated, requestedFileName, requestsDeliverableWithoutOpenFile, requestsNewFile, unsupportedOutputFormat } from "./homeIntake";
 
 describe("inferHomeTaskRoute", () => {
   it("routes an editable Word draft with excluded images to new document generation", () => {
@@ -7,6 +7,25 @@ describe("inferHomeTaskRoute", () => {
     expect(requestsNewFile(prompt)).toBe(true);
     expect(inferHomeTaskRoute({ prompt })).toMatchObject({ kind: "generate", documentType: "docx" });
     expect(requestsNewFile("Do not create a Word draft. Review the open file.")).toBe(false);
+  });
+
+  it("routes Chinese PPT creation prompts with 完成/做/写 and optional leading numbering to new PPTX generation", () => {
+    for (const prompt of [
+      "2 帮我完成一个 Dota2 最新版本更新 PPT，8页左右。",
+      "帮我做一份季度复盘 PPT",
+      "帮我写一套产品发布演示文稿",
+      "请直接制作一份 4 页、16:9 的中文 PPTX，主题是《Dota 2 战队复盘》。",
+    ]) {
+      expect(requestsNewFile(prompt)).toBe(true);
+      expect(inferHomeTaskRoute({ prompt })).toMatchObject({ kind: "generate", documentType: "pptx" });
+    }
+    for (const negative of [
+      "帮我完成这份 PPT 的修改",
+      "不要做一个 PPT，直接文字总结即可",
+      "不要完成一份 PPT，先评审当前文件",
+    ]) {
+      expect(requestsNewFile(negative)).toBe(false);
+    }
   });
   it("keeps a selected PPT template as pptx even when the prompt looks like a Word brief", () => {
     expect(inferHomeTaskRoute({
@@ -213,5 +232,28 @@ describe("outputFileStem", () => {
     expect(outputFileStem("---")).toBeNull();
     expect(outputFileStem("x".repeat(81))).toBeNull();
     expect(outputFileStem("x".repeat(80))).toBe("x".repeat(80));
+  });
+});
+
+describe("requestsNewFile and requestsDeliverableWithoutOpenFile", () => {
+  it("recognizes natural deliverable requests across Word, Excel, and PowerPoint", () => {
+    expect(requestsNewFile("2 总结一下俄乌战争最新进展的 word 文档，2页左右。")).toBe(true);
+    expect(requestsNewFile("整理一份 Q4 销售数据 excel 表格")).toBe(true);
+    expect(requestsNewFile("做个 Dota2 最新版本更新 PPT")).toBe(true);
+    expect(requestsNewFile("Summarize Q3 metrics into a Word document")).toBe(true);
+    expect(requestsDeliverableWithoutOpenFile("俄乌战争最新进展 word 文档，2页")).toBe(true);
+    expect(requestsDeliverableWithoutOpenFile("销售业绩汇总 excel 表")).toBe(true);
+  });
+
+  it("does not misroute help questions, existing-file edits, or negated requests", () => {
+    expect(requestsNewFile("word 文档怎么加页眉？")).toBe(false);
+    expect(requestsDeliverableWithoutOpenFile("word 文档怎么加页眉？")).toBe(false);
+    expect(requestsNewFile("Excel 的 VLOOKUP 是什么意思？")).toBe(false);
+    expect(requestsDeliverableWithoutOpenFile("Excel 的 VLOOKUP 是什么意思？")).toBe(false);
+    expect(requestsDeliverableWithoutOpenFile("How do I add page numbers in Word?")).toBe(false);
+    expect(requestsNewFile("总结当前 word 文档的核心要点")).toBe(false);
+    expect(requestsDeliverableWithoutOpenFile("总结当前 word 文档的核心要点")).toBe(false);
+    expect(requestsNewFile("不要生成 word 文档，直接文字回复")).toBe(false);
+    expect(requestsDeliverableWithoutOpenFile("不要生成 word 文档，直接文字回复")).toBe(false);
   });
 });

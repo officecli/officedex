@@ -92,7 +92,7 @@ export interface AttentionBorderProps {
 export function AttentionBorder({
   active,
   box = null,
-  inset = INSET,
+  inset,
   radius,
   reducedMotion = false,
 }: AttentionBorderProps) {
@@ -127,6 +127,7 @@ export function AttentionBorder({
    */
   const { box: canvasBox, chrome } = useCanvasSurface();
   const insets = canvasBox ? chrome?.insets : undefined;
+  const effectiveInset = inset ?? (canvasBox ? chrome?.attentionInset : undefined) ?? INSET;
 
   useEffect(() => {
     const host = hostRef.current;
@@ -162,10 +163,10 @@ export function AttentionBorder({
       const rect = host.getBoundingClientRect();
       // Editor-drawn controls push the frame further in, per edge, on top of
       // the glow's own clearance.
-      const left = inset + (insets?.left ?? 0);
-      const top = inset + (insets?.top ?? 0);
-      const right = inset + (insets?.right ?? 0);
-      const bottom = inset + (insets?.bottom ?? 0);
+      const left = effectiveInset + (insets?.left ?? 0);
+      const top = effectiveInset + (insets?.top ?? 0);
+      const right = effectiveInset + (insets?.right ?? 0);
+      const bottom = effectiveInset + (insets?.bottom ?? 0);
       const width = rect.width - left - right;
       const height = rect.height - top - bottom;
       // A host smaller than its own inset would be framed inside out.
@@ -184,7 +185,7 @@ export function AttentionBorder({
   }, [
     active,
     box,
-    inset,
+    effectiveInset,
     radius,
     reducedMotion,
     insets?.bottom,

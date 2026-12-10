@@ -7,11 +7,12 @@ export interface StepContext {
   stepId: string;
   signal: AbortSignal;
 }
-export type Reply = Pick<SessionPayloads["assistant.message"], "text" | "calls">;
+export type Reply = Pick<SessionPayloads["assistant.message"], "text" | "calls" | "reasoning">;
 export type ToolOutput = Pick<SessionPayloads["tool.result"], "text" | "failed">;
 type ToolContext = StepContext & { call: Readonly<RecordedCall> };
 export type Approval = Pick<SessionPayloads["gate.requested"], "kind" | "question" | "outline"> & {
   approveOption: string;
+  approveOptions?: readonly string[];
 };
 export type Stage<C, R> = (context: C, next: () => Promise<R>) => Promise<R>;
 export interface Waterfall {

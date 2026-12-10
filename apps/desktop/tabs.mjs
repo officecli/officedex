@@ -1,6 +1,22 @@
 const origin = "https://editor.officedex.local";
 const frames = new Map();
 const inputProbeSessions = new Set();
+function previewLocale() {
+  const tags = { en: "en-US", zh: "zh-CN", ja: "ja-JP", de: "de-DE", es: "es-ES", fr: "fr-FR" };
+  const preferred = [localStorage.getItem("officedex.locale"), ...navigator.languages]
+    .map(tag => tag?.split("-")[0]).find(tag => Object.hasOwn(tags, tag));
+  return tags[preferred] ?? "en-US";
+}
+if (location.pathname === "/document-preview") {
+  window.addEventListener("storage", event => {
+    if (event.key !== "officedex.locale") return;
+    for (const frame of frames.values()) {
+      const url = new URL(frame.src);
+      url.searchParams.set("locale", previewLocale());
+      frame.src = url.href;
+    }
+  });
+}
 window.addEventListener("message", e => {
   if (e.origin === location.origin && e.source === window && e.data?.type === "host:port") {
     frames.get(e.data.id)?.contentWindow.postMessage({
@@ -21,7 +37,7 @@ function addTab(doc) {
     document.title = doc.name;
   }
   frame.title = doc.name;
-  frame.src = `${origin}/index.html?session=${doc.id}&suite=${doc.suite}&locale=zh-CN`;
+  frame.src = `${origin}/index.html?${new URLSearchParams({ session: doc.id, suite: doc.suite, locale: previewLocale() })}`;
   if (doc.suite === "sheet" && doc.probe === "input") inputProbeSessions.add(doc.id);
   frames.set(doc.id, frame);
   const select = () => {

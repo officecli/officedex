@@ -369,3 +369,140 @@ test("a replacement Host waits for the previous updater operation to stop", asyn
   assert.equal((await status)[0].value.phase, "idle");
   assert.deepEqual(events, ["cleanup", "status"]);
 });
+
+test("status refresh=1 bypasses cached snapshot when idle so signed runtime probes re-trigger OfficeCLI (R72 P2-5)", async t => {
+  class Channel extends EventEmitter {
+    connected = true;
+    send(message) { this.emit("reply", message); }
+    request(action, extra = {}) {
+      const reply = once(this, "reply");
+      this.emit("message", { type: "host:officecli-update", id: `${action}-${Math.random()}`, action, ...extra });
+      return reply;
+    }
+  }
+  const channel = new Channel();
+  let statusCalls = 0;
+  const updater = {
+    async status() {
+      statusCalls += 1;
+      return { version: "1.2.3", commit: "aaaaaaa", source: "bundled" };
+    },
+  };
+  const close = attachOfficeCliUpdateChannel(channel, updater);
+  t.after(close);
+
+  assert.equal((await channel.request("status"))[0].value.version, "1.2.3");
+  assert.equal((await channel.request("status"))[0].value.version, "1.2.3");
+  assert.equal(statusCalls, 1, "Plain status remains cached");
+
+  assert.equal((await channel.request("status", { refresh: true }))[0].value.version, "1.2.3");
+  assert.equal((await channel.request("status", { refresh: true }))[0].value.version, "1.2.3");
+  assert.equal(statusCalls, 3, "refresh=1 re-executes updater.status() on every idle request");
+});
+
+test("status refresh=1 preserves available update snapshot so subsequent apply succeeds (R73 P2-1)", async t => {
+  class Channel extends EventEmitter {
+    connected = true;
+    send(message) { this.emit("reply", message); }
+    request(action, extra = {}) {
+      const reply = once(this, "reply");
+      this.emit("message", { type: "host:officecli-update", id: `${action}-${Math.random()}`, action, ...extra });
+      return reply;
+    }
+  }
+  const channel = new Channel();
+  let statusCalls = 0;
+  let applyCalls = 0;
+  const updater = {
+    async status() {
+      statusCalls += 1;
+      return { version: "1.2.3", commit: "aaaaaaa", source: "bundled" };
+    },
+    async check() {
+      return { version: "1.2.3", commit: "aaaaaaa", source: "bundled", available: true, latestVersion: "1.2.4" };
+    },
+    async apply({ expectedVersion }) {
+      applyCalls += 1;
+      return { version: expectedVersion, commit: "bbbbbbb", source: "managed", updated: true };
+    },
+  };
+  const close = attachOfficeCliUpdateChannel(channel, updater);
+  t.after(close);
+
+  const checked = (await channel.request("check"))[0];
+  assert.equal(checked.ok, true);
+  assert.equal(checked.value.phase, "available");
+  assert.equal(checked.value.latestVersion, "1.2.4");
+
+  const refreshed = (await channel.request("status", { refresh: true }))[0];
+  assert.equal(refreshed.ok, true);
+  assert.equal(statusCalls, 1);
+  assert.equal(refreshed.value.phase, "available");
+  assert.equal(refreshed.value.latestVersion, "1.2.4");
+
+  const applied = (await channel.request("apply", { version: "1.2.4" }))[0];
+  assert.equal(applied.ok, true);
+  assert.equal(applyCalls, 1);
+  assert.equal(applied.value.phase, "updated");
+  assert.equal(applied.value.version, "1.2.4");
+});
+
+test("a slow status refresh=1 finishing after apply never overwrites updated snapshot with stale version (R74 P2-1)", async t => {
+  class Channel extends EventEmitter {
+    connected = true;
+    send(message) { this.emit("reply", message); }
+    request(action, extra = {}) {
+      const id = `${action}-${Math.random()}`;
+      const reply = new Promise(resolve => {
+        const onReply = msg => {
+          if (msg.id === id) {
+            this.off("reply", onReply);
+            resolve(msg);
+          }
+        };
+        this.on("reply", onReply);
+      });
+      this.emit("message", { type: "host:officecli-update", id, action, ...extra });
+      return reply;
+    }
+  }
+  const channel = new Channel();
+  let releaseSlowStatus;
+  let slowStatusEnteredResolve;
+  const entered = new Promise(resolve => { slowStatusEnteredResolve = resolve; });
+  const slowGate = new Promise(resolve => { releaseSlowStatus = resolve; });
+  const updater = {
+    async status() {
+      slowStatusEnteredResolve();
+      await slowGate;
+      return { version: "1.2.3", commit: "aaaaaaa", source: "bundled" };
+    },
+    async check() {
+      return { version: "1.2.3", commit: "aaaaaaa", source: "bundled", available: true, latestVersion: "1.2.4" };
+    },
+    async apply({ expectedVersion }) {
+      return { version: expectedVersion, commit: "bbbbbbb", source: "managed", updated: true };
+    },
+  };
+  const close = attachOfficeCliUpdateChannel(channel, updater);
+  t.after(close);
+
+  const checked = await channel.request("check");
+  assert.equal(checked.value.phase, "available");
+
+  // Start a slow refresh=1 that reads old 1.2.3, then complete apply -> 1.2.4 BEFORE slow refresh resolves.
+  const slowRefreshPromise = channel.request("status", { refresh: true });
+  await entered;
+  const applied = await channel.request("apply", { version: "1.2.4" });
+  assert.equal(applied.value.phase, "updated");
+  assert.equal(applied.value.version, "1.2.4");
+
+  releaseSlowStatus();
+  const slowRefresh = await slowRefreshPromise;
+  assert.equal(slowRefresh.value.phase, "updated");
+  assert.equal(slowRefresh.value.version, "1.2.4");
+
+  const afterStatus = await channel.request("status");
+  assert.equal(afterStatus.value.phase, "updated");
+  assert.equal(afterStatus.value.version, "1.2.4");
+});

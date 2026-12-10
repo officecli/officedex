@@ -8,6 +8,7 @@
 .shell-ig-popover {
   position: fixed;
   z-index: var(--shell-z-menu);
+  max-width: calc(100vw - 20px);
   box-sizing: border-box;
   overflow: auto;
   overscroll-behavior: contain;

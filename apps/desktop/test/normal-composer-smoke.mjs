@@ -286,7 +286,6 @@ try {
 
     step = "approval and saved document";
     await gate.getByRole("button", { name: "Apply", exact: true }).click({ timeout: 5_000 });
-    await gate.locator('button[type="submit"]').click({ timeout: 5_000 });
     const deadline = Date.now() + 20_000;
     for (;;) {
       const xml = strFromU8(unzipSync(await readFile(target))[wordXml]);

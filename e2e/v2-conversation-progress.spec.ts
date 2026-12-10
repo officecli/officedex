@@ -32,7 +32,12 @@ for (const keep of [true, false]) test(`a reviewed Word draft ${keep ? "keeps" :
   const server = createServer(async (request, response) => {
     const chunks: Buffer[] = [];
     for await (const chunk of request) chunks.push(Buffer.from(chunk));
-    const { messages } = JSON.parse(Buffer.concat(chunks).toString());
+    const { messages, stream } = JSON.parse(Buffer.concat(chunks).toString());
+    if (!stream) {
+      response.writeHead(200, { "Content-Type": "application/json" });
+      response.end(JSON.stringify({ choices: [{ message: { role: "assistant", content: "Patch notes" } }] }));
+      return;
+    }
     const count = ++calls;
     let tools;
     if (count === 1) {
@@ -62,7 +67,7 @@ for (const keep of [true, false]) test(`a reviewed Word draft ${keep ? "keeps" :
     await composer.fill("Create a Word document about these patch notes. Supplied announcement: Tournament event began. Ranked matchmaking changed.");
     await composer.press("Enter");
     await expect.poll(() => calls).toBe(1);
-    await expect(page.locator("#dx-content")).toBeHidden();
+    await expect(page.locator(".dx-word-caret")).toBeVisible();
     begin.resolve();
     const draft = page.locator("[data-word-draft]");
     await expect(draft).toBeVisible();
@@ -136,7 +141,7 @@ test("the desktop composer changes direction on the active turn", async ({ page,
     const textarea = page.locator("#dx-conversation textarea[data-draft]");
     await textarea.fill(correction);
     await textarea.press("Enter");
-    await expect(page.locator(".dx-agent-summary")).toContainText(`Working on your updated request: ${correction}`);
+    await expect(page.locator(".dx-agent-status-live")).toContainText(`Working on your updated request: ${correction}`);
     await expect.poll(() => requests).toEqual(["Summarize the changes", correction]);
     revision.resolve();
     await expect(page.locator("#dx-conversation")).toContainText("Ranked summary ready");
@@ -189,10 +194,11 @@ for (const allowed of [true, false]) test(`desktop lookup ${allowed ? "reports a
     const approval = page.locator('[data-approval="sandboxApproval"]');
     await expect(approval).toContainText("Check the official update");
     await expect(approval).toContainText("Any reachable destination");
-    await expect(page.locator("#dx-content")).toBeHidden();
+    if (allowed) await expect(page.locator("#dx-content")).toBeHidden();
+    else await expect(page.locator(".dx-word-caret")).toBeVisible();
     await approval.getByRole("button", { name: allowed ? "Allow once and continue" : "Reject this network request" }).click();
     if (allowed) {
-      await expect(page.locator(".dx-agent-summary")).toContainText("www.dota2.com · Could not verify the source");
+      await expect(page.locator(".dx-agent-error-summary")).toContainText("Couldn't verify the source at www.dota2.com.");
       await expect(page.locator('[data-tool-result="script"] pre').first()).toBeHidden();
     } else {
       await expect(page.locator(".dx-agent-summary")).toContainText("Network access declined. Paste the source text");

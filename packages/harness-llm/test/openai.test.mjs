@@ -52,7 +52,7 @@ test("Chat streams UTF-8 text and reasoning, preserves final usage and sends the
   assert.deepEqual(await provider.complete({ ...request, onDelta: delta => deltas.push(delta) }), {
     text: "你好!", finishReason: "stop", usage: { total_tokens: 4 },
   });
-  assert.deepEqual(deltas, [{ reasoning: "Thinking" }, { text: "你好" }, { text: "!" }]);
+  assert.deepEqual(deltas, [{ text: "你好" }, { text: "!" }]);
 });
 
 test("Chat preserves custom base paths and assembles interleaved tool calls", async () => {
@@ -111,7 +111,7 @@ test("Responses uses function items and reconstructs interleaved arguments with 
   const provider = adapter(async (url, init) => {
     assert.equal(String(url), `${host}/byok/v1/responses`);
     assert.deepEqual(JSON.parse(init.body), {
-      model, stream: true, store: false, input: [
+      model, stream: true, store: false, reasoning: { summary: "auto" }, input: [
         history[0], { type: "function_call", call_id: "previous", name: "lookup", arguments: "{\"query\":\"old\"}" },
         { type: "function_call_output", call_id: "previous", output: "Found a file" },
       ], tools: [{ type: "function", ...tool, strict: false }],
@@ -210,4 +210,29 @@ test("both protocols propagate cancellation and release a pending SSE reader", {
     }), { code: "aborted" });
     assert.equal(cancelled, true);
   }
+});
+
+test("Responses retries without reasoning.summary on 400 and caches the fallback for later calls", async () => {
+  const bodies = [];
+  const provider = adapter(async (url, init) => {
+    assert.equal(String(url), `${host}/v1/responses`);
+    const body = JSON.parse(init.body);
+    bodies.push(body);
+    if (body.reasoning) {
+      return new Response(JSON.stringify({ error: { message: "Unsupported parameter: reasoning.summary" } }), {
+        status: 400,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+    return sse(event("response.completed", {
+      response: { status: "completed", output: [{ type: "message", content: [{ type: "output_text", text: "ok" }] }] },
+    }));
+  }, { baseUrl: `${host}/v1`, protocol: "responses" });
+
+  assert.equal((await provider.complete(request)).text, "ok");
+  assert.equal((await provider.complete(request)).text, "ok");
+  assert.equal(bodies.length, 3);
+  assert.deepEqual(bodies[0].reasoning, { summary: "auto" });
+  assert.equal("reasoning" in bodies[1], false);
+  assert.equal("reasoning" in bodies[2], false);
 });

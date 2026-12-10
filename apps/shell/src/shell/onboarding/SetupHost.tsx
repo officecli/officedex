@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { translate, useLocale, useSetLocale } from "@officedex/ui-shared/i18n";
+import { isLocale, localeNames, translate, useLocale, useSetLocale } from "@officedex/ui-shared/i18n";
 import { usePort } from "../port/PortContext";
 import type { Credit, DefaultDocumentApp, SetupPort, SetupState } from "@officedex/contracts/services";
 import { useShell } from "../state/ShellContext";
@@ -36,7 +36,13 @@ export function creditPhase(credit: Credit): "ready" | "low" | "unknown" {
 export function SetupHost({ onVisibility, onAccountChanged }: { onVisibility: (visible: boolean) => void; onAccountChanged: () => void }) {
   const { setup: api, account } = usePort();
   const locale = useLocale(); const setLocale = useSetLocale();
-  const text = (en: string, zh?: string) => locale === "zh" ? zh ?? translations[en] ?? en : en;
+  const text = (en: string, zh?: string) => {
+    if (locale === "zh") return zh ?? translations[en] ?? en;
+    if (locale === "en") return en;
+    const key = `setup.copy.${en}`;
+    const label = translate(key, {}, locale);
+    return label === key ? en : label;
+  };
   const { loaded, state: shell, dispatch } = useShell();
   const library = useLibraryActions();
   const [setup, setSetup] = useState<SetupState>(fresh);
@@ -249,7 +255,10 @@ export function SetupHost({ onVisibility, onAccountChanged }: { onVisibility: (v
     </main>
     {error && <p className="setup-error" role="alert">{error}</p>}
     {!["welcome", "awaiting", "login-error", "introduction"].includes(page) && <footer inert={skip}>{!defaultsOnly && button("← Back", () => void act(() => move(back)))}<button type="button" ref={skipTrigger} disabled={busy} onClick={() => defaultsOnly ? setVisible(false) : setSkip(true)}>{text(defaultsOnly ? "Close" : "Skip", defaultsOnly ? "关闭" : undefined)}</button></footer>}
-    <div className="setup-language" inert={skip}><select aria-label="Language / 语言" value={locale} onChange={event => setLocale(event.target.value as "en" | "zh")}><option value="en">English</option><option value="zh">中文</option></select></div>
+    <div className="setup-language" inert={skip}><select aria-label={translate("settings.row.language.title", {}, locale)} value={locale}
+      onChange={({ target }) => { if (isLocale(target.value)) setLocale(target.value); }}>
+      {Object.entries(localeNames).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+    </select></div>
     {skip && <div className="setup-scrim"><div className="setup-skip-dialog" ref={skipPanel} role="dialog" aria-modal="true" aria-labelledby="setup-skip-title"><button type="button" className="setup-dialog-close" aria-label={text("Close", "关闭")} onClick={closeSkip}>×</button><h2 id="setup-skip-title">{text("Skip setup?")}</h2><p>{text("You can complete your setup anytime in Settings.")}</p><div className="setup-actions">{button("Continue setup", closeSkip)}{button("Open app", () => void act(() => finish(true)), true)}</div></div></div>}
   </div>;
 }

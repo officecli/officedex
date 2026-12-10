@@ -3,6 +3,7 @@ const maxSnapshotText = 100_000;
 const maxManagedCells = 50_000;
 const completeStatus = "\u5df2\u5b8c\u6210";
 const preserveCalcError = Symbol("preserve calculation error");
+const writeReviews = new Map();
 
 const styleKeys = ["background", "color", "bold", "italic", "underline", "strike", "fontFamily", "fontSize",
   "align", "vertical", "wrap", "format", "formatCategory", "precision", "borderTop", "borderRight", "borderBottom", "borderLeft"];
@@ -79,9 +80,9 @@ async function readText(sheet, target) {
   });
 }
 
-async function readActivatedSheet(sheet, target, deadline) {
+async function readInactiveSheet(sheet, target, deadline) {
   let matrix = await readText(sheet, target);
-  // An inactive sheet can briefly return blank cells after activation.
+  // A background worksheet can briefly return blank cells while loading.
   while (Date.now() < deadline && !matrix.some(line => line.some(Boolean))) {
     await new Promise(resolve => setTimeout(resolve, 25));
     matrix = await readText(sheet, target);
@@ -135,36 +136,31 @@ async function snapshot(workbook, args) {
   let cellBudget = maxSnapshotCells;
   let textBudget = maxSnapshotText;
   const hydrationDeadline = Date.now() + 3_000;
-  try {
-    for (const sheet of sheets) {
-      const columnCount = Math.min(args.max_columns ?? 64, sheet.columnCount);
-      const rowCount = columnCount && textBudget ? Math.min(args.max_rows ?? 200, sheet.rowCount, Math.floor(cellBudget / columnCount)) : 0;
-      let values = [];
-      let truncated = rowCount < sheet.rowCount || columnCount < sheet.columnCount;
-      if (rowCount > 0) {
-        const switched = workbook.getActiveWorksheet().id !== sheet.id;
-        activate(workbook, sheet);
-        const target = bounds(0, 0, rowCount, columnCount);
-        const matrix = switched ?
-          await readActivatedSheet(sheet, target, Math.min(hydrationDeadline, Date.now() + 1_000)) :
-          await readText(sheet, target);
-        for (const line of matrix) {
-          const size = line.reduce((sum, text) => sum + text.length, 0);
-          if (size > textBudget) {
-            truncated = true;
-            textBudget = 0;
-            break;
-          }
-          values.push(line);
-          textBudget -= size;
+  // Reading through the worksheet handle keeps the visible grid mounted.
+  for (const sheet of sheets) {
+    const columnCount = Math.min(args.max_columns ?? 64, sheet.columnCount);
+    const rowCount = columnCount && textBudget ? Math.min(args.max_rows ?? 200, sheet.rowCount, Math.floor(cellBudget / columnCount)) : 0;
+    const values = [];
+    let truncated = rowCount < sheet.rowCount || columnCount < sheet.columnCount;
+    if (rowCount > 0) {
+      const target = bounds(0, 0, rowCount, columnCount);
+      const matrix = sheet.id !== active.id ?
+        await readInactiveSheet(sheet, target, Math.min(hydrationDeadline, Date.now() + 1_000)) :
+        await readText(sheet, target);
+      for (const line of matrix) {
+        const size = line.reduce((sum, text) => sum + text.length, 0);
+        if (size > textBudget) {
+          truncated = true;
+          textBudget = 0;
+          break;
         }
-        cellBudget -= rowCount * columnCount;
+        values.push(line);
+        textBudget -= size;
       }
-      result.push({ id: sheet.id, name: sheet.name, rowCount: sheet.rowCount, columnCount: sheet.columnCount,
-        rows: values, truncated });
+      cellBudget -= rowCount * columnCount;
     }
-  } finally {
-    activate(workbook, active);
+    result.push({ id: sheet.id, name: sheet.name, rowCount: sheet.rowCount, columnCount: sheet.columnCount,
+      rows: values, truncated });
   }
   return { activeSheetId: active.id, sheets: result };
 }
@@ -182,13 +178,111 @@ async function readSelection(sheet) {
   return { ...sheetInfo(sheet), range, values };
 }
 
-async function writeCells(sheet, { start_row, start_column, values }, markMutation) {
+function matchesValue(cell, value) {
+  if (cell?.formula) return false;
+  if (value === null || value === "") return cell?.value == null && !cell?.text;
+  return cell?.value?.type === "primitive" && cell.value.value === value &&
+    (typeof value === "string" || !(cell.formatCategory === "text" || cell.format === "@"));
+}
+
+function valuePatch(cell, value) {
+  const patch = {};
+  for (const key of styleKeys) if (cell?.[key] != null) patch[key] = cell[key];
+  if (typeof value === "string" && value !== "") {
+    delete patch.format;
+    patch.formatCategory = "text";
+  } else if (value != null && value !== "" && (patch.formatCategory === "text" || patch.format === "@")) {
+    delete patch.format;
+    patch.formatCategory = "auto";
+  }
+  return { ...patch, value: value === "" ? null : value };
+}
+
+function address(row, column) {
+  let name = "";
+  for (let index = column + 1; index; index = Math.floor((index - 1) / 26)) name = String.fromCharCode(65 + (index - 1) % 26) + name;
+  return name + (row + 1);
+}
+
+function cellState(cell) {
+  return JSON.stringify([cell?.formula || null, cell?.formula ? null : cell?.value ?? null,
+    cell?.format ?? null, cell?.formatCategory ?? null, cell?.precision ?? null]);
+}
+
+const identifierAtRisk = (cell, next) => typeof next === "number" && typeof cell?.value?.value === "string" &&
+  /^(?:0\d+|\d{11,})$/.test(cell.value.value);
+
+async function reviewWrite(sheet, args) {
+  const { start_row, start_column, values, review_id } = args;
+  const height = Math.min(values.length, sheet.rowCount - start_row);
+  const width = Math.min(values[0].length, sheet.columnCount - start_column);
+  const data = height > 0 && width > 0 ? await readWhenReady(() => getRange(sheet, bounds(start_row, start_column, height, width)).getData()) : [];
+  const examples = [];
+  let formulas = 0, identifiers = 0, characters = 0;
+  const states = values.map((line, r) => line.map((value, c) => {
+    const cell = data[r]?.[c];
+    if (cell?.formula) formulas++;
+    if (identifierAtRisk(cell, value)) identifiers++;
+    if (examples.length < 5) examples.push(`${address(start_row + r, start_column + c)}: ${String(cell?.formula || cell?.text || "(blank)").slice(0, 80)} → ${JSON.stringify(value).slice(0, 80)}`);
+    const state = cellState(cell);
+    characters += state.length;
+    if (characters > 1_000_000) throw new Error("Review this worksheet change in smaller ranges.");
+    return state;
+  }));
+  if (writeReviews.size >= 16) writeReviews.delete(writeReviews.keys().next().value);
+  writeReviews.set(review_id, { sheetId: sheet.id, start_row, start_column, states });
+  const first = address(start_row, start_column);
+  const last = address(start_row + values.length - 1, start_column + values[0].length - 1);
+  return { target: `${sheet.name}!${first}${first === last ? "" : ":" + last}`, cells: values.length * values[0].length,
+    formulas, identifiers, examples };
+}
+
+async function writeCells(sheet, { start_row, start_column, values, replace_formulas = false, convert_identifiers = false, review_id }, markMutation) {
   const target = bounds(start_row, start_column, values.length, values[0].length);
+  const review = writeReviews.get(review_id);
+  if (review_id && (!review || review.sheetId !== sheet.id || review.start_row !== start_row || review.start_column !== start_column)) {
+    throw new Error("The worksheet review expired. Inspect the current cells and request approval again.");
+  }
+  writeReviews.delete(review_id);
   const grew = target.row + target.rowCount > sheet.rowCount || target.column + target.columnCount > sheet.columnCount;
   await grow(sheet, target.row + target.rowCount, target.column + target.columnCount, markMutation);
-  const previous = await readText(sheet, target);
-  const changed = await writeText(sheet, target, values.map(line => line.map(value => String(value ?? ""))), previous, markMutation);
-  return editResult(sheet, changed || grew, { written: changed ? target.rowCount * target.columnCount : 0 });
+  const range = getRange(sheet, target);
+  const previous = await readWhenReady(() => range.getData());
+  let written = 0;
+  const conflicts = [];
+  const protectedCells = [];
+  const bulk = values.length * values[0].length > 1;
+  const patches = values.map((line, row) => line.map((value, column) => {
+    const cell = previous[row]?.[column];
+    if (review && review.states[row]?.[column] !== cellState(cell) && !matchesValue(cell, value)) {
+      conflicts.push(address(start_row + row, start_column + column));
+      return null;
+    }
+    if (cell?.formula && !replace_formulas) {
+      if (typeof value === "string" && value === cell.text) return null;
+      if (!bulk) throw new Error("This edit would replace a formula with a fixed value. Confirm formula replacement first.");
+      protectedCells.push(address(start_row + row, start_column + column));
+      return null;
+    }
+    if (!convert_identifiers && identifierAtRisk(cell, value)) {
+      protectedCells.push(address(start_row + row, start_column + column));
+      return null;
+    }
+    if (matchesValue(cell, value)) return null;
+    written++;
+    return valuePatch(cell, value);
+  }));
+  const skipped = { ...(conflicts.length && { skippedConflicts: conflicts }), ...(protectedCells.length && { skippedProtected: protectedCells }) };
+  if (written) {
+    await setPatch(sheet, target, patches, markMutation);
+    const after = await readWhenReady(() => range.getData());
+    for (const [row, line] of patches.entries()) for (const [column, patch] of line.entries()) {
+      if (patch && !matchesValue(after[row]?.[column], values[row][column])) {
+        throw new Error(`The editor did not confirm the requested value and type at row ${start_row + row + 1}, column ${start_column + column + 1}.`);
+      }
+    }
+  }
+  return editResult(sheet, written > 0 || grew, { written, ...skipped });
 }
 
 function stylePatch(style) {
@@ -386,6 +480,9 @@ export async function executeWorkbookTool(api, { tool, args }, hooks = {}) {
   if (tool === "workbook.write_managed_sheet") return writeManagedSheet(workbook, args, markMutation);
 
   const sheet = worksheet(workbook, args.sheet_id ?? args.batch?.sheetId, args.sheet_name ?? args.batch?.sheetName);
+  if (tool === "workbook.review_write") {
+    return reviewWrite(sheet, args);
+  }
   activate(workbook, sheet);
   switch (tool) {
     case "workbook.write_cells": return writeCells(sheet, args, markMutation);

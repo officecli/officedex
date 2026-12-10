@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { en } from "./en";
 import { homeEn, homeZh } from "./home";
 import { shellAgentEn, shellAgentZh } from "./shellAgent";
@@ -11,16 +11,31 @@ import { shellSettingsPageEn, shellSettingsPageZh } from "./shellSettingsPage";
 import { shellSidebarEn, shellSidebarZh } from "./shellSidebar";
 import { zh } from "./zh";
 
-export type Locale = "en" | "zh";
+import de from "./de.json";
+import es from "./es.json";
+import fr from "./fr.json";
+import ja from "./ja.json";
+
+export const localeNames = { zh: "简体中文", en: "English", ja: "日本語", de: "Deutsch", es: "Español", fr: "Français" } as const;
+export type Locale = keyof typeof localeNames;
+export const localeTags = { zh: "zh-CN", en: "en-US", ja: "ja-JP", de: "de-DE", es: "es-ES", fr: "fr-FR" } as const;
+export function isLocale(value: string | null): value is Locale {
+  return value !== null && Object.prototype.hasOwnProperty.call(localeNames, value);
+}
 type Dictionary = Record<string, string>;
 const dictionaries: Record<Locale, Dictionary> = {
+  de, es, fr, ja,
   en: { ...en, ...homeEn, ...shellComposerEn, ...shellImageHomeEn, ...shellAgentEn, ...shellServicesEn, ...shellWorkspaceEn, ...shellSettingsPageEn, ...shellSidebarEn, ...shellDocumentReviewEn },
   zh: { ...zh, ...homeZh, ...shellComposerZh, ...shellImageHomeZh, ...shellAgentZh, ...shellServicesZh, ...shellWorkspaceZh, ...shellSettingsPageZh, ...shellSidebarZh, ...shellDocumentReviewZh },
 };
 
 export const LOCALE_STORAGE_KEY = "officedex.locale";
 
-export function detectLocale(): Locale {
+export function detectLocale(preferences = typeof navigator === "undefined" ? [] : [...navigator.languages, navigator.language]): Locale {
+  for (const tag of preferences) {
+    const base = tag?.toLowerCase().split(/[-_]/)[0];
+    if (isLocale(base)) return base;
+  }
   return "en";
 }
 
@@ -28,7 +43,7 @@ function readStoredLocale(): Locale | null {
   if (typeof localStorage === "undefined") return null;
   try {
     const stored = localStorage.getItem(LOCALE_STORAGE_KEY);
-    return stored === "en" || stored === "zh" ? stored : null;
+    return isLocale(stored) ? stored : null;
   } catch {
     return null;
   }
@@ -52,6 +67,14 @@ const LocaleContext = createContext<LocaleContextValue>({ locale: detectLocale()
 
 export function LocaleProvider({ value, children }: { value?: Locale; children: ReactNode }) {
   const [stateLocale, setStateLocale] = useState<Locale>(() => readStoredLocale() ?? detectLocale());
+  useEffect(() => {
+    if (value) return;
+    const sync = (event: StorageEvent) => {
+      if (event.key === LOCALE_STORAGE_KEY || event.key === null) setStateLocale(readStoredLocale() ?? detectLocale());
+    };
+    window.addEventListener("storage", sync);
+    return () => window.removeEventListener("storage", sync);
+  }, [value]);
 
   const setLocale = useCallback((next: Locale) => {
     setStateLocale(next);

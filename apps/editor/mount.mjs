@@ -1,4 +1,12 @@
 import { executeWorkbookTool } from "./sheet-workbook-executor.mjs";
+import { createSheetLiveStage } from "./sheet-live-stage.mjs";
+import { createWordLiveStage } from "./word-live-stage.mjs";
+import {
+  clearLivePresentationSlide,
+  drawLivePresentationSlide,
+  installLiveStageAttentionAlignment,
+  installPresentationSvgSlideHost,
+} from "./svg-slide-host.mjs";
 
 const parentOrigin = "https://workspace.officedex.local";
 const sessionId = new URLSearchParams(globalThis.location?.search).get("session");
@@ -27,6 +35,33 @@ export function readSheetCell(row, column) {
 
 export function readSheetContent() {
   return activeEditor.api.sheet.content.getContent();
+}
+
+/** Read-only Office.js probe returning live shape IDs and types on a presentation slide. */
+export async function inspectPresentationSlide(slideNumber) {
+  if (!activeEditor || activeEditor.suite !== "presentation") {
+    throw new Error("No active presentation editor");
+  }
+  return activeEditor.api.presentation.getJsApi().PowerPoint.run(async context => {
+    const slides = context.presentation.slides;
+    const count = slides.getCount();
+    await context.sync();
+    if (!Number.isInteger(slideNumber) || slideNumber < 1 || slideNumber > count.value) {
+      return { slideCount: count.value, shapes: [] };
+    }
+    const targetSlide = slides.getItemAt(slideNumber - 1);
+    targetSlide.shapes.load("items/id,name,type");
+    await context.sync();
+    const items = Array.isArray(targetSlide.shapes.items) ? targetSlide.shapes.items : [];
+    return {
+      slideCount: count.value,
+      shapes: items.map(shape => ({
+        id: String(shape.id ?? ""),
+        name: String(shape.name ?? ""),
+        type: String(shape.type ?? ""),
+      })),
+    };
+  });
 }
 
 export async function printDocument() {
@@ -60,6 +95,18 @@ export async function printDocument() {
   }
 }
 const pendingCalls = new Map();
+
+export function reportLiveStageProgress(payload) {
+  return call("reportStageProgress", payload);
+}
+
+export function createPortCallError(data) {
+  const err = new Error(data?.error || "Editor port call failed");
+  if (typeof data?.errorCode === "string" && data.errorCode) err.code = data.errorCode;
+  if (data?.untouched === true) err.untouched = true;
+  if (data?.coverAckTimeout === true) err.coverAckTimeout = true;
+  return err;
+}
 
 export function toolbarOptions(mode, suite, catalog) {
   if (mode === "full") return undefined;
@@ -595,6 +642,16 @@ export class EditorAgentBridge {
     if (!args || typeof args !== "object" || Array.isArray(args) || typeof tool !== "string") throw new Error("Invalid tool arguments");
     if (editor.suite === "document") {
       if (tool === "word.readSelection") return this.selection();
+      if (tool === "word.readContext") {
+        let text = "";
+        await editor.api.writer.Word.run(async context => {
+          const body = context.document.body.getRange("Content");
+          body.load("text");
+          await context.sync();
+          text = String(body.text);
+        });
+        return text.length <= 12000 ? { text } : { opening: text.slice(0, 6000), closing: text.slice(-6000), truncated: true };
+      }
       if ((tool === "word.replaceSelection" || tool === "word.replaceExact") && typeof args.text === "string") {
         return editWord(editor.api.writer.Word, tool, args, markMutation);
       }
@@ -642,9 +699,9 @@ export function sheetCalculationMetadata(body) {
     let fields;
     try { fields = JSON.parse(parts[i]); } catch { return false; }
     if (i === parts.length - 2) {
-      return fields.length >= 1 && fields.length <= 2 &&
-        /^G:[A-Za-z0-9_-]+$/u.test(fields.at(-1)) &&
-        (fields.length === 1 || fields[0] === "$mspread-custom-calc-csr");
+      return fields.some(field => /^G:[A-Za-z0-9_-]+$/u.test(field)) &&
+        fields.every(field => typeof field === "string" && (field === "$mspread-custom-calc-csr" ||
+          /^G:[A-Za-z0-9_-]+$/u.test(field) || /^\$[0-9a-z]+csr-[A-Za-z0-9_-]+\*1$/u.test(field)));
     }
     if (!fields.length || !fields.every(field => typeof field === "string" && cacheField.test(field))) return false;
   }
@@ -786,11 +843,59 @@ globalThis.window?.addEventListener("message", async function connect(e) {
   const changes = new EditQueue(call);
   const agentMutations = new AgentMutationGuard();
   let mountEditor;
+  let language = new URLSearchParams(location.search).get("locale") || "en-US";
   let catalog;
-  let freshSheetPage = false;
+  let freshEditorPage = false;
   let mode;
   let productionBridge = false;
   let demo = false;
+  let liveStage = false;
+  let liveStageGeneration = 0;
+  let liveStageSelectedSlide;
+  let liveStageSelectedSlideBlank = true;
+  let liveStageDrawAbort;
+  let liveStageDrawPromise = null;
+  let liveStageAttentionKeepAliveTimer;
+  const liveStageSlideStats = Object.create(null);
+  const sheetLiveStage = createSheetLiveStage();
+  const wordLiveStage = createWordLiveStage();
+  function stopLiveStageAttentionKeepAlive() {
+    if (liveStageAttentionKeepAliveTimer !== undefined) {
+      clearTimeout(liveStageAttentionKeepAliveTimer);
+      liveStageAttentionKeepAliveTimer = undefined;
+    }
+  }
+  function scheduleLiveStageAttentionKeepAlive() {
+    stopLiveStageAttentionKeepAlive();
+    if (!liveStage || mode !== "edit" || activeEditor?.suite !== "presentation") return;
+    if (!Number.isInteger(liveStageSelectedSlide) || liveStageSelectedSlideBlank) return;
+    liveStageAttentionKeepAliveTimer = setTimeout(() => {
+      liveStageAttentionKeepAliveTimer = undefined;
+      if (!liveStage || mode !== "edit" || activeEditor?.suite !== "presentation" || liveStageDrawPromise) return;
+      const jsApi = activeEditor.api?.presentation?.getJsApi?.();
+      if (!jsApi?.PowerPoint?.run) return;
+      void jsApi.PowerPoint.run(async context => {
+        if (typeof context.presentation?.focusAttention === "function") {
+          context.presentation.focusAttention({ left: 9, top: 9, width: 942, height: 522, wholeSlide: true });
+          await context.sync();
+        }
+      }).catch(() => {}).finally(() => {
+        if (liveStage && !liveStageDrawPromise && !liveStageSelectedSlideBlank) {
+          scheduleLiveStageAttentionKeepAlive();
+        }
+      });
+    }, 4500);
+  }
+  let uninstallSvgSlideHost;
+  let uninstallLiveStageAttentionAlignment;
+  let svgSlideCompilerPromise;
+  function loadSvgSlideCompiler() {
+    svgSlideCompilerPromise ??= import("/svg-slide.js").catch(error => {
+      svgSlideCompilerPromise = undefined;
+      throw error;
+    });
+    return svgSlideCompilerPromise;
+  }
   let attachmentLocked = false;
   let toolbar = "full";
   let pendingImage;
@@ -830,6 +935,193 @@ globalThis.window?.addEventListener("message", async function connect(e) {
       await replayPresentationStep(activeEditor.api.presentation, data);
       return;
     }
+    if (data.method === "stage.applySheetRegion") {
+      if (!liveStage || mode !== "edit" || activeEditor.suite !== "sheet") {
+        const err = new Error("LIVE_STAGE_SESSION_CLOSED: No live sheet stage session");
+        err.code = "LIVE_STAGE_SESSION_CLOSED";
+        throw err;
+      }
+      if (typeof data.generation === "number" && data.generation < liveStageGeneration) {
+        return { ok: true, canceled: true };
+      }
+      return sheetLiveStage.applyRegion(activeEditor.api.sheet, data.region);
+    }
+    if (data.method === "stage.applyDocBlock") {
+      if (!liveStage || mode !== "edit" || activeEditor.suite !== "document") {
+        const err = new Error("LIVE_STAGE_SESSION_CLOSED: No live document stage session");
+        err.code = "LIVE_STAGE_SESSION_CLOSED";
+        throw err;
+      }
+      if (typeof data.generation === "number" && data.generation < liveStageGeneration) {
+        return { ok: true, canceled: true };
+      }
+      return wordLiveStage.applyBlock(activeEditor.api.writer, data.op);
+    }
+    if (data.method === "stage.clearSlide") {
+      if (!liveStage || mode !== "edit" || activeEditor.suite !== "presentation") {
+        const err = new Error("LIVE_STAGE_SESSION_CLOSED: No live stage session");
+        err.code = "LIVE_STAGE_SESSION_CLOSED";
+        throw err;
+      }
+      if (typeof data.generation === "number" && data.generation < liveStageGeneration) {
+        return { slide: data.slide, objects: 0, canceled: true };
+      }
+      stopLiveStageAttentionKeepAlive();
+      const controller = new AbortController();
+      liveStageDrawAbort = controller;
+      const validFallback =
+        Number.isInteger(data.fallbackSlide) &&
+        data.fallbackSlide >= 1 &&
+        data.fallbackSlide !== data.slide &&
+        Boolean(liveStageSlideStats[String(data.fallbackSlide)])
+          ? data.fallbackSlide
+          : undefined;
+      const wasSelected = data.slide === liveStageSelectedSlide;
+      const clearRun = clearLivePresentationSlide(
+        activeEditor.api.presentation,
+        { ...data, ...(validFallback !== undefined ? { fallbackSlide: validFallback } : { fallbackSlide: undefined }) },
+        {
+          signal: controller.signal,
+          isCurrentlySelected: wasSelected,
+          onSlideCleared: clearedSlide => {
+            delete liveStageSlideStats[String(clearedSlide)];
+            document.documentElement.dataset.liveStageSlides = JSON.stringify(liveStageSlideStats);
+            if (clearedSlide === liveStageSelectedSlide) {
+              liveStageSelectedSlideBlank = true;
+            }
+          },
+        },
+      );
+      liveStageDrawPromise = clearRun;
+      try {
+        const cleared = await clearRun;
+        if (typeof data.slide === "number") {
+          delete liveStageSlideStats[String(data.slide)];
+          document.documentElement.dataset.liveStageSlides = JSON.stringify(liveStageSlideStats);
+        }
+        if (cleared?.cleared === true && wasSelected) {
+          if (validFallback !== undefined && cleared.selectedSlide === validFallback) {
+            liveStageSelectedSlide = validFallback;
+            liveStageSelectedSlideBlank = false;
+          } else {
+            liveStageSelectedSlideBlank = true;
+          }
+        }
+        return {
+          ...cleared,
+          ...(Number.isInteger(liveStageSelectedSlide) ? { selectedSlide: liveStageSelectedSlide } : {}),
+          selectedSlideBlank: liveStageSelectedSlideBlank,
+        };
+      } catch (error) {
+        if (error && typeof error === "object") {
+          if (!Number.isInteger(error.selectedSlide) && Number.isInteger(liveStageSelectedSlide)) {
+            error.selectedSlide = liveStageSelectedSlide;
+          }
+          if (typeof error.selectedSlideBlank !== "boolean") {
+            error.selectedSlideBlank = liveStageSelectedSlideBlank;
+          }
+        }
+        throw error;
+      } finally {
+        if (liveStageDrawAbort === controller) liveStageDrawAbort = undefined;
+        if (liveStageDrawPromise === clearRun) liveStageDrawPromise = null;
+      }
+    }
+    if (data.method === "stage.drawSlide") {
+      if (!liveStage || mode !== "edit" || activeEditor.suite !== "presentation") {
+        const err = new Error("LIVE_STAGE_SESSION_CLOSED: No live stage session");
+        err.code = "LIVE_STAGE_SESSION_CLOSED";
+        throw err;
+      }
+      if (typeof data.generation === "number" && data.generation < liveStageGeneration) {
+        return { slide: data.slide, objects: 0, canceled: true };
+      }
+      if (typeof data.drawId !== "string" || !data.drawId.trim()) {
+        const err = new Error("LIVE_STAGE_SLIDE_ERROR: Missing required drawId for stage.drawSlide");
+        err.code = "LIVE_STAGE_SLIDE_ERROR";
+        err.untouched = true;
+        throw err;
+      }
+      const drawId = data.drawId;
+      stopLiveStageAttentionKeepAlive();
+      liveStageDrawAbort?.abort();
+      const controller = new AbortController();
+      liveStageDrawAbort = controller;
+      const drawRun = drawLivePresentationSlide(activeEditor.api.presentation, data, {
+        signal: controller.signal,
+        onBeforeSlideMutate: async slideNum => {
+          let onAbort;
+          const abortPromise = new Promise((_, reject) => {
+            const makeAbort = () => {
+              const err = new Error("LIVE_STAGE_CANCELLED: Live stage slide drawing aborted");
+              err.name = "AbortError";
+              err.code = "LIVE_STAGE_CANCELLED";
+              return err;
+            };
+            if (controller.signal.aborted) {
+              reject(makeAbort());
+              return;
+            }
+            onAbort = () => reject(makeAbort());
+            controller.signal.addEventListener("abort", onAbort, { once: true });
+          });
+          try {
+            // Do NOT swallow handshake errors/timeouts: only an acknowledged cover may release Kit to clear/switch slides.
+            await Promise.race([
+              reportLiveStageProgress({ drawId, slide: slideNum, phase: "preparing" }),
+              abortPromise,
+            ]);
+          } finally {
+            if (onAbort) controller.signal.removeEventListener("abort", onAbort);
+          }
+        },
+        onSlideSelected: slideNum => {
+          liveStageSelectedSlide = slideNum;
+          liveStageSelectedSlideBlank = true;
+          delete liveStageSlideStats[String(slideNum)];
+          document.documentElement.dataset.liveStageSlides = JSON.stringify(liveStageSlideStats);
+          void reportLiveStageProgress({ drawId, slide: slideNum, phase: "selected" }).catch(() => {});
+        },
+        onFirstChunkCommitted: slideNum => {
+          void reportLiveStageProgress({ drawId, slide: slideNum, phase: "firstChunk" }).catch(() => {});
+        },
+      });
+      liveStageDrawPromise = drawRun;
+      try {
+        const drawn = await drawRun;
+        if (typeof drawn?.slide === "number") {
+          liveStageSelectedSlide = drawn.slide;
+          liveStageSelectedSlideBlank = false;
+        }
+        if (typeof drawn?.nativeShapes === "number") {
+          document.documentElement.dataset.liveStageNativeShapes = String(drawn.nativeShapes);
+        }
+        if (typeof drawn?.slide === "number") {
+          liveStageSlideStats[String(drawn.slide)] = {
+            objects: drawn.objects ?? 0,
+            nativeShapes: drawn.nativeShapes ?? 0,
+            nativeImages: drawn.nativeImages ?? 0,
+            partial: Boolean(drawn.partial),
+          };
+          document.documentElement.dataset.liveStageSlides = JSON.stringify(liveStageSlideStats);
+        }
+        scheduleLiveStageAttentionKeepAlive();
+        return drawn;
+      } catch (error) {
+        if (error && typeof error === "object") {
+          if (!Number.isInteger(error.selectedSlide) && Number.isInteger(liveStageSelectedSlide)) {
+            error.selectedSlide = liveStageSelectedSlide;
+          }
+          if (typeof error.selectedSlideBlank !== "boolean") {
+            error.selectedSlideBlank = liveStageSelectedSlideBlank;
+          }
+        }
+        throw error;
+      } finally {
+        if (liveStageDrawAbort === controller) liveStageDrawAbort = undefined;
+        if (liveStageDrawPromise === drawRun) liveStageDrawPromise = null;
+      }
+    }
     const agent = data.method === "agent.exec";
     // The desktop sender validates the tool and derives its access from the contract.
     if (agent && !["read", "edit", "save"].includes(data.toolAccess)) throw new Error("Invalid editor tool access");
@@ -840,7 +1132,11 @@ globalThis.window?.addEventListener("message", async function connect(e) {
       if (mode !== "edit") throw new Error("Document is read-only");
       changes.check();
     }
-    if (data.method === "reload" || data.method === "setToolbar") {
+    if (data.method === "reload" || data.method === "setToolbar" || data.method === "setLanguage") {
+      if (data.method === "setLanguage") {
+        if (!Object.hasOwn(catalog.sharedLocales, data.language)) throw new Error("Unsupported editor language");
+        if (data.language === language) return;
+      }
       if (data.method === "setToolbar" && data.mode === toolbar) return;
       if (data.method === "reload" && typeof data.content !== "string") throw new Error("Missing document content");
       const nextToolbar = data.method === "setToolbar" ? data.mode : toolbar;
@@ -848,18 +1144,26 @@ globalThis.window?.addEventListener("message", async function connect(e) {
       if (mode === "edit") await activeBridge.prepare();
       let bootstrap = await changes.bootstrap();
       const revision = changes.revision;
-      freshSheetPage = activeEditor.suite === "sheet";
+      freshEditorPage ||= activeEditor.suite === "sheet" || data.method === "setLanguage";
       const previousToolbar = toolbar;
       activeBridge.dispose();
+      stopLiveStageAttentionKeepAlive();
+      uninstallLiveStageAttentionAlignment?.();
+      uninstallLiveStageAttentionAlignment = undefined;
+      uninstallSvgSlideHost?.();
+      uninstallSvgSlideHost = undefined;
       await activeEditor.destroy();
       activeBridge = activeEditor = undefined;
       if (changes.revision !== revision) bootstrap = await changes.bootstrap();
       toolbar = nextToolbar;
+      const previousLanguage = language;
+      if (data.method === "setLanguage") language = data.language;
       try {
         await mountEditor(data.method === "reload" ? { ...bootstrap, content: data.content,
           nextChangeSetRevision: data.nextChangeSetRevision } : bootstrap);
       } catch (error) {
         toolbar = previousToolbar;
+        language = previousLanguage;
         await mountEditor(bootstrap);
         throw error;
       }
@@ -889,19 +1193,89 @@ globalThis.window?.addEventListener("message", async function connect(e) {
       if (!productionBridge) return;
     }
     if (typeof data?.method === "string" && typeof data.id === "string") {
+      if (data.method === "stage.cancel") {
+        // Out-of-band cancellation: never queue behind an active stage.drawSlide.
+        if (!liveStage) {
+          documentPort.postMessage({
+            id: data.id,
+            ok: false,
+            error: "No live stage session",
+            errorCode: "LIVE_STAGE_SESSION_CLOSED",
+          });
+          return;
+        }
+        const nextGen = typeof data.generation === "number" && Number.isSafeInteger(data.generation)
+          ? Math.max(liveStageGeneration + 1, data.generation)
+          : liveStageGeneration + 1;
+        liveStageGeneration = nextGen;
+        stopLiveStageAttentionKeepAlive();
+        liveStageDrawAbort?.abort();
+        const inFlight = liveStageDrawPromise;
+        if (!inFlight) {
+          documentPort.postMessage({
+            id: data.id,
+            ok: true,
+            result: { status: "stopped", generation: liveStageGeneration },
+          });
+          return;
+        }
+        void Promise.race([
+          inFlight.catch(() => {}),
+          new Promise(resolve => setTimeout(resolve, 120)),
+        ]).then(() => {
+          const stopped = liveStageDrawPromise !== inFlight && liveStageDrawPromise === null;
+          documentPort.postMessage({
+            id: data.id,
+            ok: true,
+            result: { status: stopped ? "stopped" : "cancel_dispatched", generation: liveStageGeneration },
+          });
+        });
+        return;
+      }
       commands = commands.then(async () => {
         try {
           const result = await command(data);
           documentPort.postMessage({ id: data.id, ok: true, result });
         } catch (error) {
-          documentPort.postMessage({ id: data.id, ok: false,
-            error: [error.message, error.cause?.message].filter(Boolean).join(": ") });
+          const code = typeof error?.code === "string" && error.code
+            ? error.code
+            : error?.name === "AbortError"
+              ? "LIVE_STAGE_CANCELLED"
+              : undefined;
+          const selectedSlide = Number.isInteger(error?.selectedSlide) && error.selectedSlide >= 1
+            ? error.selectedSlide
+            : undefined;
+          const selectedSlideBlank = typeof error?.selectedSlideBlank === "boolean"
+            ? error.selectedSlideBlank
+            : undefined;
+          const slideCleared = error?.slideCleared === true ? true : undefined;
+          const untouched = error?.untouched === true ? true : undefined;
+          const coverAckTimeout = error?.coverAckTimeout === true ? true : undefined;
+          const staticPreviewFallback = error?.staticPreviewFallback === true ? true : undefined;
+          documentPort.postMessage({
+            id: data.id,
+            ok: false,
+            error: [error?.message, error?.cause?.message].filter(Boolean).join(": "),
+            ...(code && { errorCode: code }),
+            ...(selectedSlide !== undefined && { selectedSlide }),
+            ...(selectedSlideBlank !== undefined && { selectedSlideBlank }),
+            ...(slideCleared && { slideCleared: true }),
+            ...(untouched && { untouched: true }),
+            ...(coverAckTimeout && { coverAckTimeout: true }),
+            ...(staticPreviewFallback && { staticPreviewFallback: true }),
+          });
         }
       });
       return;
     }
     const p = pendingCalls.get(data?.id);
-    if (p) data.ok ? p.resolve(data.result) : p.reject(new Error(data.error));
+    if (p) {
+      if (data.ok) {
+        p.resolve(data.result);
+      } else {
+        p.reject(createPortCallError(data));
+      }
+    }
   };
   try {
     const bootstrap = await call("bootstrap");
@@ -910,23 +1284,27 @@ globalThis.window?.addEventListener("message", async function connect(e) {
     catalog = await (await fetch(baseUrl + "catalog.json")).json();
     productionBridge = bootstrap.mode === "edit" || bootstrap.mode === "readonly";
     demo = bootstrap.demo === true;
+    liveStage = bootstrap.liveStage === true;
     toolbar = bootstrap.toolbar ?? "full";
     mountEditor = async ({ content, suite, nextChangeSetRevision, unsaved, mode: requestedMode, user, zoom }) => {
     const inputProbe = suite === "sheet" && e.data.inputProbe === true;
     mode = inputProbe ? "edit" : requestedMode ?? "readonly";
     let container = document.querySelector("#canvas");
     let create = createOfflineEditor;
-    if (freshSheetPage && suite === "sheet") {
+    if (freshEditorPage) {
       const frame = document.createElement("iframe");
-      frame.title = "OfficeDex Sheet";
+      frame.title = `OfficeDex ${suite}`;
       frame.style.cssText = "display:block;width:100%;height:100%;border:0";
-      frame.src = `${location.pathname}?sheetSurface=1`;
+      frame.src = `${location.pathname}?editorSurface=1`;
       const loaded = new Promise(resolve => frame.addEventListener("load", resolve, { once: true }));
       container.replaceChildren(frame);
       await loaded;
       container = frame.contentDocument.querySelector("#canvas");
-      create = frame.contentWindow.createSheetEditor;
+      create = frame.contentWindow.createSurfaceEditor;
     }
+    const sdkLanguage = Object.hasOwn(catalog.sharedLocales, language) ? language : "en-US";
+    document.documentElement.lang = sdkLanguage;
+    container.ownerDocument.documentElement.lang = sdkLanguage;
     const editor = await create({
       suite, container, content,
       ...(toolbar === "full" ? {} : { toolbar: toolbarOptions(toolbar, suite, catalog) }),
@@ -950,7 +1328,7 @@ globalThis.window?.addEventListener("message", async function connect(e) {
           async cancel() {},
         } },
       } : { mode: "readonly" }),
-      language: "zh-CN", direction: "ltr", resources: {
+      language: sdkLanguage, direction: "ltr", resources: {
         baseUrl, catalog, runtimeScripts: ["shared/react.js", "shared/react-dom.js", "shared/react-aliases.js"],
       },
       assets: { baseUrl: location.origin, resolveReadUrl: mediaReadUrl },
@@ -960,7 +1338,9 @@ globalThis.window?.addEventListener("message", async function connect(e) {
           return { status: "available", pending, catalog: { schemaVersion, catalogVersion, fonts } };
         },
         async readResource(id, { signal } = {}) {
-          const response = await fetch(`/host/font?${new URLSearchParams({ id })}`, { signal });
+          const params = new URLSearchParams({ id });
+          if (liveStage && sessionId) params.set("session", sessionId);
+          const response = await fetch(`/host/font?${params}`, { signal });
           if (!response.ok) throw new Error(`Font read failed (${response.status})`);
           return new Uint8Array(await response.arrayBuffer());
         },
@@ -968,7 +1348,10 @@ globalThis.window?.addEventListener("message", async function connect(e) {
     });
     if (mode === "edit") editor.on("change", change => {
       if (inputProbe) document.dispatchEvent(new CustomEvent("officedex:probe-change", { detail: change }));
-      if (productionBridge) {
+      // Live stage scratch decks are ephemeral previews never persisted to disk;
+      // skipping changeset persistence prevents background Kit writes from racing
+      // with closing the stage and opening the final .pptx artifact.
+      if (productionBridge && !liveStage) {
         if (suite === "sheet" && sheetCalculationMetadata(change.body)) return;
         changes.apply(change.body).catch(fault);
         activeBridge?.reportState(true);
@@ -982,6 +1365,20 @@ globalThis.window?.addEventListener("message", async function connect(e) {
     } catch (error) {
       await editor.destroy();
       throw error;
+    }
+    if (suite === "presentation") {
+      uninstallLiveStageAttentionAlignment?.();
+      uninstallLiveStageAttentionAlignment = liveStage ? installLiveStageAttentionAlignment(container) : undefined;
+      uninstallSvgSlideHost?.();
+      uninstallSvgSlideHost = undefined;
+      try {
+        const compiler = await loadSvgSlideCompiler();
+        uninstallSvgSlideHost = installPresentationSvgSlideHost({ compiler });
+      } catch (error) {
+        // Non-fatal for standard editing when svg-slide.js is absent in minimal probes;
+        // live stage calls surface SVG_SLIDE_UNSUPPORTED if invoked without it.
+        console.warn("[editor] __presentationSvgSlide unavailable:", error?.message ?? error);
+      }
     }
     activeEditor = editor;
     activeBridge = new EditorAgentBridge(editor, call, fault, unsaved === true, async (args, insert) => {
@@ -1000,8 +1397,8 @@ globalThis.window?.addEventListener("message", async function connect(e) {
   }
 });
 if (globalThis.window) {
-  if (new URLSearchParams(location.search).get("sheetSurface") === "1") {
-    window.createSheetEditor = async options => (await import("/sdk.mjs")).createOfflineEditor(options);
+  if (new URLSearchParams(location.search).get("editorSurface") === "1") {
+    window.createSurfaceEditor = async options => (await import("/sdk.mjs")).createOfflineEditor(options);
   } else {
     parent.postMessage({ type: "kit:connect", id: sessionId }, parentOrigin);
   }

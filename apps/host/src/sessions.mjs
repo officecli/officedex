@@ -6,6 +6,7 @@ import { isReadOnlyEditorTool } from "../../../packages/contracts/src/editor-bri
 import { projectUiTask } from "../../../packages/harness-core/src/projection.ts";
 import { canSteerQueued, claimedMessage, projectQueue, SessionQueue } from "../../../packages/harness-core/src/queue.ts";
 import { createSessionDisk } from "../../../packages/harness-core/src/session-disk.ts";
+import { modelConversationTitle } from "./conversation-title.mjs";
 import { mutateQueue, removeQueuedMessage, submitSessionInput } from "../../../packages/harness-core/src/session-input.ts";
 import { checkSessionId, SessionStore } from "../../../packages/harness-core/src/session-store.ts";
 import { createSpillStore } from "../../../packages/harness-core/src/spill.ts";
@@ -14,7 +15,7 @@ import { isScriptReview } from "./agent-scripts.mjs";
 import { createAttachmentEdits } from "./attachment-edits.mjs";
 import { createDocumentReviews } from "./document-reviews.mjs";
 import { createEditorAgent, editorTurnOutcome } from "./editor-agent.mjs";
-import { changeParagraph, draftTask, wordPayload } from "./word-draft.mjs";
+import { changeParagraph, createWordEditors, draftTask, wordPayload } from "./word-draft.mjs";
 import { documentId } from "./library.mjs";
 import { checkConversationId } from "./session-id.mjs";
 
@@ -76,7 +77,9 @@ function sessionHeader(body) {
       throw failure(400, "Invalid session ID");
     }
   }
-  return { id, payload: { title: body.title, folderId: body.folderId, documentType: body.documentType } };
+  if (body.titleMode !== undefined && !["auto", "fixed"].includes(body.titleMode)) throw failure(400, "Invalid title mode");
+  return { id, payload: { title: body.title, folderId: body.folderId, documentType: body.documentType,
+    ...(body.titleMode && { titleMode: body.titleMode }) } };
 }
 
 function turnInput(body) {
@@ -115,9 +118,11 @@ function generationInput(value, sessionType) {
   const format = value.documentType === undefined ? defaultFormat : value.documentType;
   const { kind, templateId, fileName, slideCount, includeImages, enableWebSearch, ratio, size, style, fps, generationMode, baseFileId } = value;
   if (baseFileId !== undefined) documentId(baseFileId);
+  if (value.appendFileId !== undefined) documentId(value.appendFileId);
   if (!formats.includes(format) ||
       Object.keys(value).some(key => !["kind", "documentType", "templateId", "fileName", "slideCount", "includeImages",
-        "enableWebSearch", "ratio", "size", "style", "fps", "generationMode", "baseFileId"].includes(key)) ||
+        "enableWebSearch", "ratio", "size", "style", "fps", "generationMode", "baseFileId", "appendFileId"].includes(key)) ||
+      (value.appendFileId !== undefined && (kind !== "document" || format !== "xlsx")) ||
       (baseFileId !== undefined && kind !== "image") ||
       (generationMode !== undefined && (!["pptx", "document"].includes(kind) || !["fast", "plan"].includes(generationMode))) ||
       (templateId !== undefined && (kind !== "pptx" || typeof templateId !== "string" || !/^tpl-[a-z0-9][a-z0-9-]{0,122}$/.test(templateId))) ||
@@ -134,7 +139,8 @@ function generationInput(value, sessionType) {
       (fps !== undefined && (kind !== "gif" || !Number.isInteger(fps) || fps < 4 || fps > 24))) {
     throw failure(400, "Invalid generation request");
   }
-  return { kind, documentType: format, templateId, fileName, slideCount, includeImages, enableWebSearch, ratio, size, style, fps, generationMode, baseFileId };
+  return { kind, documentType: format, templateId, fileName, slideCount, includeImages, enableWebSearch, ratio, size, style, fps, generationMode, baseFileId,
+    ...(value.appendFileId && { appendFileId: value.appendFileId }) };
 }
 
 function gateInput(body, gateId) {
@@ -200,6 +206,8 @@ export function createSessions(userData, { onEvent, publish, complete, findFile,
   const jobs = new Set();
   const resumeRequests = new Set();
   const generationReviews = new Map();
+  const wordEditors = createWordEditors();
+  const pausedOrEndedTurns = new Map();
   const shutdown = new AbortController();
 
   const store = new class extends SessionStore {
@@ -208,6 +216,12 @@ export function createSessions(userData, { onEvent, publish, complete, findFile,
         const events = this.read(id);
         const prior = projectUiTask(events);
         const message = projectQueue(events).pending.find(item => item.messageId === input.payload.messageId);
+        const generation = message?.generation ?? events.findLast(event => event.type === "user.message" &&
+          event.payload.messageId === input.payload.messageId)?.payload.generation;
+        if (complete && generate?.supportsWordDraft && generation?.kind === "document" &&
+            generation.documentType === "docx" && generation.generationMode !== "plan") {
+          input = { ...input, payload: { ...input.payload, wordStage: true } };
+        }
         const sourceBlocked = prior.networkDeclined || prior.sourceLookup === "empty" || prior.sourceLookup === "unavailable";
         if (!input.payload.retryOf && sourceBlocked && prior.status === "done" && !prior.artifact &&
             prior.documentType === "docx" && !message?.generation && !message?.attachments?.length &&
@@ -243,8 +257,32 @@ export function createSessions(userData, { onEvent, publish, complete, findFile,
         if (error.message === "Session revision conflict") throw failure(409, error.message);
         throw error;
       }
+      if ("turnId" in event.payload && typeof event.payload.turnId === "string") {
+        const key = `${id}:${event.payload.turnId}`;
+        if (event.type === "turn.start" || event.type === "turn.resumed") {
+          pausedOrEndedTurns.delete(key);
+        } else if (event.type === "turn.paused" || event.type === "turn.end") {
+          pausedOrEndedTurns.set(key, event.type);
+          if (pausedOrEndedTurns.size > 256) {
+            for (const [oldKey, kind] of pausedOrEndedTurns) {
+              if (kind === "turn.end") {
+                pausedOrEndedTurns.delete(oldKey);
+                if (pausedOrEndedTurns.size <= 256) break;
+              }
+            }
+          }
+        }
+      }
       // A failed live notification can be recovered by replaying the journal.
       try { onEvent?.(event); } catch {}
+      if (event.type === "user.message" && event.seq === 2 && complete && text(event.payload.text) &&
+          this.read(id)[0].payload.titleMode === "auto") {
+        const signal = AbortSignal.any([shutdown.signal, AbortSignal.timeout(20_000)]);
+        const job = modelConversationTitle(event.payload.text, complete, signal).then(title => {
+          if (title && !signal.aborted) this.append(id, { type: "session.titled", payload: { title } });
+        }).catch(() => {}).finally(() => jobs.delete(job));
+        jobs.add(job);
+      }
       return event;
     }
   }(disk);
@@ -311,7 +349,9 @@ export function createSessions(userData, { onEvent, publish, complete, findFile,
   function agentFor(id) {
     let agent = agents.get(id);
     if (!agent) {
-      agent = createEditorAgent({ store, sessionId: id, complete, findFile, dispatcher, attachmentEdits, documentReviews, generate, requestGenerationInput, agentFiles, agentScripts, agentMcp, agentCapabilities,
+      agent = createEditorAgent({ store, sessionId: id, complete, publish, wordEditors,
+        isTurnPaused: turnId => pausedOrEndedTurns.has(`${id}:${turnId}`),
+        findFile, dispatcher, attachmentEdits, documentReviews, generate, requestGenerationInput, agentFiles, agentScripts, agentMcp, agentCapabilities,
         spill: createSpillStore(path.join(root, id), fs.promises), shutdown: shutdown.signal });
       agents.set(id, agent);
     }
@@ -361,7 +401,7 @@ export function createSessions(userData, { onEvent, publish, complete, findFile,
         for (const row of individualSummaries(events)) rows.push(row);
       } else {
         const task = projectUiTask(events);
-        const row = summary(task, entry.name, events.at(-1).at);
+        const row = summary(task, entry.name, events.findLast(event => event.type !== "session.titled").at);
         const runTaskIds = events.flatMap(event => event.type === "turn.start" ? [event.payload.turnId] : []);
         rows.push({ ...row, runTaskIds, ...(task.image && { image: task.image }) });
       }
@@ -560,7 +600,7 @@ export function createSessions(userData, { onEvent, publish, complete, findFile,
       return queueFor(id, events).next(events, action, classify);
     },
     async route({ method, pathname, body, searchParams }) {
-      const draftRoute = /^\/v1\/sessions\/([^/]+)\/turns\/([^/]+)\/draft\/(edit|keep|accept|export)$/.exec(pathname);
+      const draftRoute = /^\/v1\/sessions\/([^/]+)\/turns\/([^/]+)\/draft\/(hold|release|edit|keep|accept|export)$/.exec(pathname);
       if (draftRoute && method === "POST") {
         const id = routeId(draftRoute[1], checkConversationId);
         const turnId = routeId(draftRoute[2], checkSessionId);
@@ -573,7 +613,25 @@ export function createSessions(userData, { onEvent, publish, complete, findFile,
           return { status: 201, body: { name: result.artifact.name, id: result.artifact.id } };
         }
         if (!body || typeof body !== "object") throw failure(400, "Expected a paragraph decision.");
-        changeParagraph(store, id, turnId, body, draftRoute[3]);
+        const action = draftRoute[3];
+        if (action === "hold") {
+          const { task } = draftTask(store, id, turnId);
+          const paragraph = task.wordDraft?.paragraphs.find(p => p.id === body.id);
+          if (task.artifact || task.finishedAt !== undefined || !paragraph) {
+            throw failure(409, "This paragraph is no longer open for editing.");
+          }
+          if (!wordEditors.owner(id, turnId, body.id) && paragraph.revision !== body.revision) {
+            throw failure(409, "The paragraph changed. Review its current text.");
+          }
+          wordEditors.hold(id, turnId, body.id, body.token);
+          return { status: 200, body: { kind: "accepted" } };
+        }
+        if (action === "release") {
+          wordEditors.release(id, turnId, body.id, body.token);
+          return { status: 200, body: { kind: "accepted" } };
+        }
+        changeParagraph(store, id, turnId, body, action, wordEditors);
+        if (action === "edit" && body.token) wordEditors.release(id, turnId, body.id, body.token);
         const { task } = draftTask(store, id, turnId);
         if (task.question?.options.some(option => option.id === "draft-reviewed") &&
             !task.wordDraft.paragraphs.some(p => p.proposal !== undefined)) {

@@ -1,0 +1,420 @@
+import { randomUUID } from "node:crypto";
+
+const MAX_REASONING_CHARS = 16_384;
+const REASONING_FLUSH_MS = 40;
+const REASONING_FLUSH_CHARS = 256;
+const MAX_LABEL_CHARS = 240;
+
+function cleanText(value, limit = MAX_LABEL_CHARS) {
+  if (typeof value !== "string") return "";
+  const trimmed = value.replaceAll("\0", "").trim();
+  if (!trimmed) return "";
+  if (trimmed.length <= limit) return trimmed;
+  return `${trimmed.slice(0, limit - 1).replace(/[\uD800-\uDBFF]$/, "").trimEnd()}…`;
+}
+
+function mapSlideState(raw) {
+  const value = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+  if (!value) return null;
+  if (["ready", "done", "completed", "written", "expanded", "synthesized", "rendered"].includes(value)) return "ready";
+  if (["repairing", "retrying", "fixing"].includes(value)) return "repairing";
+  if (["failed", "error"].includes(value)) return "failed";
+  if (["canceled", "cancelled", "stopped"].includes(value)) return "canceled";
+  if (["queued", "pending"].includes(value)) return "queued";
+  if (["running", "generating", "writing", "expanding", "drawing", "active", "in_progress"].includes(value)) return "generating";
+  return null;
+}
+
+function cloneOutline(outline) {
+  return outline ? outline.map(page => ({ ...page })) : undefined;
+}
+
+function appendSurrogateSafe(target, pendingHigh, incoming, maxBudget) {
+  if (!incoming || maxBudget <= 0) return { appended: "", pendingHigh };
+  let source = pendingHigh ? pendingHigh + incoming : incoming;
+  let nextPending = "";
+  const lastCode = source.charCodeAt(source.length - 1);
+  if (lastCode >= 0xD800 && lastCode <= 0xDBFF) {
+    nextPending = source.slice(-1);
+    source = source.slice(0, -1);
+  }
+  if (!source) return { appended: "", pendingHigh: nextPending };
+  let out = "";
+  for (let i = 0; i < source.length; i += 1) {
+    const code = source.charCodeAt(i);
+    if (code >= 0xD800 && code <= 0xDBFF) {
+      const next = i + 1 < source.length ? source.charCodeAt(i + 1) : 0;
+      if (next >= 0xDC00 && next <= 0xDFFF) {
+        if (target.length + out.length + 2 > maxBudget) break;
+        out += source.slice(i, i + 2);
+        i += 1;
+      } else {
+        if (target.length + out.length + 1 > maxBudget) break;
+        out += "\uFFFD";
+      }
+    } else if (code >= 0xDC00 && code <= 0xDFFF) {
+      if (target.length + out.length + 1 > maxBudget) break;
+      out += "\uFFFD";
+    } else {
+      if (target.length + out.length + 1 > maxBudget) break;
+      out += source[i];
+    }
+  }
+  return { appended: out, pendingHigh: nextPending };
+}
+
+function formatScopedReasoning(scopeOrder, scopeText) {
+  const nonEmpty = [];
+  for (const scope of scopeOrder) {
+    const text = scopeText.get(scope) ?? "";
+    if (!text) continue;
+    nonEmpty.push({ scope, text });
+  }
+  if (!nonEmpty.length) return "";
+  if (nonEmpty.length === 1 && nonEmpty[0].scope === "") {
+    return nonEmpty[0].text;
+  }
+  const parts = [];
+  for (const { scope, text } of nonEmpty) {
+    if (!scope) {
+      parts.push(text.trimEnd());
+    } else {
+      parts.push(`[${scope}]\n${text.trimStart()}`);
+    }
+  }
+  const joined = parts.join("\n\n");
+  if (joined.length <= MAX_REASONING_CHARS) return joined;
+  return joined.slice(0, MAX_REASONING_CHARS).replace(/[\uD800-\uDBFF]$/, "");
+}
+
+function isBareWrapperStage(event) {
+  const step = typeof event.step === "string" ? event.step.trim() : "";
+  return (step === "generate" || step === "render" || step === "modify" || step === "execute" || !step) &&
+    !event.content && !event.activeContent && !event.reasoningDelta &&
+    !event.slideState && !event.sheetState &&
+    event.status !== "completed" && event.status !== "failed";
+}
+
+/**
+ * Projects OfficeCLI bridge progress, outline, slide/sheet state, and streamed
+ * CoT reasoning into durable session journal steps (`step.start` / `step.end`)
+ * and ephemeral live WebSocket overlays (`assistant.delta` / `step.progress`).
+ */
+export function createGenerationProgressTracker({
+  store,
+  sessionId,
+  turnId,
+  baseStepId,
+  publish,
+  isTurnStoppedOrPaused,
+}) {
+  let baseStepClosed = false;
+  let stageSeq = 0;
+  let activeStage = null;
+  let lastClosedStepId = null;
+  let currentOutline = null;
+  let outlineDirty = false;
+  let finished = false;
+
+  function stoppedOrPaused() {
+    return finished || Boolean(isTurnStoppedOrPaused?.());
+  }
+
+  function closeBaseStep() {
+    if (baseStepClosed) return;
+    baseStepClosed = true;
+    store.append(sessionId, { type: "step.end", payload: { turnId, stepId: baseStepId } });
+  }
+
+  function cancelStageTimer(stage) {
+    if (stage?.flushTimer) {
+      clearTimeout(stage.flushTimer);
+      stage.flushTimer = undefined;
+    }
+  }
+
+  function flushStageReasoning(stage) {
+    if (!stage) return;
+    cancelStageTimer(stage);
+    if (!publish || stoppedOrPaused()) return;
+    const formatted = formatScopedReasoning(stage.scopeOrder, stage.scopeText);
+    if (!formatted || formatted === stage.lastPublished) return;
+
+    if (formatted.startsWith(stage.lastPublished)) {
+      const delta = formatted.slice(stage.lastPublished.length);
+      if (!delta) return;
+      const offset = stage.lastPublished.length;
+      stage.lastPublished = formatted;
+      publish({
+        type: "assistant.delta",
+        sessionId,
+        turnId,
+        stepId: stage.stepId,
+        attemptId: stage.attemptId,
+        reasoningOffset: offset,
+        delta: "",
+        reasoningDelta: delta,
+      });
+      return;
+    }
+
+    // Multiple concurrent scopes interleaved (for example Slide 1 and Slide 2):
+    // bump attemptId so the shell cleanly replaces the live thought buffer with
+    // the grouped view instead of garbling interleaved chunks.
+    stage.attemptId = randomUUID();
+    stage.lastPublished = formatted;
+    publish({
+      type: "assistant.delta",
+      sessionId,
+      turnId,
+      stepId: stage.stepId,
+      attemptId: stage.attemptId,
+      reasoningOffset: 0,
+      delta: "",
+      reasoningDelta: formatted,
+    });
+  }
+
+  function scheduleReasoningFlush(stage) {
+    if (!stage || !publish || stoppedOrPaused()) return;
+    const formatted = formatScopedReasoning(stage.scopeOrder, stage.scopeText);
+    if (formatted.length - stage.lastPublished.length >= REASONING_FLUSH_CHARS) {
+      flushStageReasoning(stage);
+      return;
+    }
+    if (!stage.flushTimer) {
+      stage.flushTimer = setTimeout(() => {
+        stage.flushTimer = undefined;
+        flushStageReasoning(stage);
+      }, REASONING_FLUSH_MS);
+      stage.flushTimer.unref?.();
+    }
+  }
+
+  function publishStepProgress({ stepId, statusText, includeOutline = false }) {
+    if (!publish || stoppedOrPaused()) return;
+    const payload = {
+      type: "step.progress",
+      sessionId,
+      turnId,
+      ...(stepId && { stepId }),
+      ...(statusText && { statusText }),
+      ...(includeOutline && currentOutline?.length && { outline: cloneOutline(currentOutline) }),
+    };
+    if (!payload.statusText && !payload.outline) return;
+    publish(payload);
+  }
+
+  function endActiveStage({ finalLabel, failed = false } = {}) {
+    const stage = activeStage;
+    if (!stage) return;
+    activeStage = null;
+    cancelStageTimer(stage);
+
+    const reasoning = formatScopedReasoning(stage.scopeOrder, stage.scopeText).trim();
+    const boundedReasoning = reasoning
+      ? reasoning.slice(0, MAX_REASONING_CHARS).replace(/[\uD800-\uDBFF]$/, "")
+      : undefined;
+    const label = cleanText(finalLabel);
+    const persistOutline = outlineDirty && currentOutline?.length ? cloneOutline(currentOutline) : undefined;
+    if (persistOutline) outlineDirty = false;
+    lastClosedStepId = stage.stepId;
+
+    store.append(sessionId, {
+      type: "step.end",
+      payload: {
+        turnId,
+        stepId: stage.stepId,
+        ...(boundedReasoning && { reasoning: boundedReasoning }),
+        ...(label && label !== stage.label && { label }),
+        ...(persistOutline && { outline: persistOutline }),
+        ...(failed && { failed: true }),
+      },
+    });
+  }
+
+  function openStage(stageKey, labelText) {
+    closeBaseStep();
+    stageSeq += 1;
+    const stepId = `${baseStepId}:gen:${stageSeq}`;
+    const label = cleanText(labelText) || cleanText(stageKey) || "Generating";
+    const stage = {
+      key: stageKey,
+      stepId,
+      label,
+      statusText: "",
+      attemptId: randomUUID(),
+      scopeOrder: [],
+      scopeText: new Map(),
+      scopePendingHigh: new Map(),
+      rawChars: 0,
+      lastPublished: "",
+      flushTimer: undefined,
+    };
+    activeStage = stage;
+    store.append(sessionId, {
+      type: "step.start",
+      payload: { turnId, stepId, label },
+    });
+    return stage;
+  }
+
+  function applyOutline(rawOutline) {
+    if (!rawOutline || typeof rawOutline !== "object" || !Array.isArray(rawOutline.slides)) return false;
+    const existingBySlide = new Map((currentOutline ?? []).map(page => [page.slide, page]));
+    const pages = rawOutline.slides
+      .map(page => {
+        const slide = page?.slide;
+        const title = cleanText(page?.headline || page?.title, 200);
+        if (!Number.isSafeInteger(slide) || slide < 1 || !title) return null;
+        const prev = existingBySlide.get(slide);
+        return { slide, title, state: prev?.state ?? "queued" };
+      })
+      .filter(Boolean);
+    if (!pages.length) return false;
+    currentOutline = pages;
+    outlineDirty = true;
+    publishStepProgress({ stepId: activeStage?.stepId, includeOutline: true });
+    return true;
+  }
+
+  function applySlideState(slideState) {
+    if (!slideState || typeof slideState !== "object") return false;
+    const slide = slideState.slide;
+    const state = mapSlideState(slideState.state);
+    if (!Number.isSafeInteger(slide) || slide < 1 || !state) return false;
+    if (!currentOutline) currentOutline = [];
+    const existing = currentOutline.find(page => page.slide === slide);
+    if (existing) {
+      if (existing.state === state) return false;
+      existing.state = state;
+    } else {
+      currentOutline.push({ slide, title: `Slide ${slide}`, state });
+      currentOutline.sort((a, b) => a.slide - b.slide);
+    }
+    outlineDirty = true;
+    return true;
+  }
+
+  function applySheetState(sheetState) {
+    if (!Array.isArray(sheetState) || !sheetState.length) return false;
+    const pages = sheetState
+      .map((sheet, idx) => {
+        if (!sheet || typeof sheet !== "object") return null;
+        const slide = Number.isSafeInteger(sheet.index) && sheet.index >= 1 ? sheet.index : idx + 1;
+        const title = cleanText(sheet.name, 200) || `Sheet ${slide}`;
+        const state = mapSlideState(sheet.state) ?? "queued";
+        return { slide, title, state };
+      })
+      .filter(Boolean);
+    if (!pages.length) return false;
+    currentOutline = pages;
+    outlineDirty = true;
+    return true;
+  }
+
+  function appendStageReasoning(stage, delta, rawScope) {
+    if (!delta || stage.rawChars >= MAX_REASONING_CHARS) return;
+    const scope = cleanText(rawScope, 80);
+    if (!stage.scopeText.has(scope)) {
+      stage.scopeOrder.push(scope);
+      stage.scopeText.set(scope, "");
+    }
+    const remaining = MAX_REASONING_CHARS - stage.rawChars;
+    const existing = stage.scopeText.get(scope) ?? "";
+    const pendingHigh = stage.scopePendingHigh.get(scope) ?? "";
+    const { appended, pendingHigh: nextPending } = appendSurrogateSafe(existing, pendingHigh, delta, existing.length + remaining);
+    if (nextPending) stage.scopePendingHigh.set(scope, nextPending);
+    else stage.scopePendingHigh.delete(scope);
+    if (!appended) return;
+    stage.scopeText.set(scope, existing + appended);
+    stage.rawChars += appended.length;
+    scheduleReasoningFlush(stage);
+  }
+
+  return {
+    onOutline(rawOutline) {
+      if (finished) return;
+      applyOutline(rawOutline);
+    },
+
+    onProgress(event) {
+      if (finished || !event || typeof event !== "object") return;
+      if (isBareWrapperStage(event)) return;
+
+      const stageKey = cleanText(event.step, 80) || activeStage?.key || "generate";
+      const content = cleanText(event.content);
+      const activeContent = cleanText(event.activeContent);
+      const status = typeof event.status === "string" ? event.status.trim().toLowerCase() : "";
+      const reasoningDelta = typeof event.reasoningDelta === "string" ? event.reasoningDelta : "";
+      const reasoningScope = typeof event.reasoningScope === "string" ? event.reasoningScope : "";
+
+      let outlineChanged = false;
+      if (event.slideState) outlineChanged = applySlideState(event.slideState) || outlineChanged;
+      if (event.sheetState) outlineChanged = applySheetState(event.sheetState) || outlineChanged;
+
+      // Pure reasoning delta chunk: attach to active stage (or open one if none exists yet).
+      if (reasoningDelta && !content && !activeContent && status !== "completed" && status !== "failed") {
+        const stage = activeStage ?? openStage(stageKey, stageKey);
+        appendStageReasoning(stage, reasoningDelta, reasoningScope);
+        if (outlineChanged) {
+          publishStepProgress({ stepId: stage.stepId, includeOutline: true });
+        }
+        return;
+      }
+
+      // Switch to a new stage when the engine moves to a different step key.
+      if (!activeStage || activeStage.key !== stageKey) {
+        if (activeStage) endActiveStage();
+        const initialLabel = content || activeContent || stageKey;
+        const stage = openStage(stageKey, initialLabel);
+        if (reasoningDelta) appendStageReasoning(stage, reasoningDelta, reasoningScope);
+        if (outlineChanged) {
+          publishStepProgress({ stepId: stage.stepId, includeOutline: true });
+        }
+        if (status === "completed" || status === "failed") {
+          endActiveStage({ finalLabel: content || initialLabel, failed: status === "failed" });
+        }
+        return;
+      }
+
+      // Same active stage: append any reasoning, handle completion, or emit live status/outline update.
+      if (reasoningDelta) appendStageReasoning(activeStage, reasoningDelta, reasoningScope);
+      if (status === "completed" || status === "failed") {
+        endActiveStage({ finalLabel: content || activeStage.label, failed: status === "failed" });
+        return;
+      }
+      const nextStatus = activeContent || content;
+      const statusChanged = Boolean(nextStatus && nextStatus !== activeStage.statusText && nextStatus !== activeStage.label);
+      if (statusChanged) activeStage.statusText = nextStatus;
+      if (statusChanged || outlineChanged || event.heartbeat) {
+        publishStepProgress({
+          stepId: activeStage.stepId,
+          statusText: nextStatus || activeStage.statusText || undefined,
+          includeOutline: outlineChanged,
+        });
+      }
+    },
+
+    finish({ failed = false } = {}) {
+      if (finished) return;
+      finished = true;
+      if (activeStage) {
+        endActiveStage({ failed });
+      } else if (outlineDirty && currentOutline?.length) {
+        outlineDirty = false;
+        const targetStepId = lastClosedStepId ?? baseStepId;
+        if (!lastClosedStepId) baseStepClosed = true;
+        store.append(sessionId, {
+          type: "step.end",
+          payload: {
+            turnId,
+            stepId: targetStepId,
+            outline: cloneOutline(currentOutline),
+            ...(failed && { failed: true }),
+          },
+        });
+      }
+    },
+  };
+}

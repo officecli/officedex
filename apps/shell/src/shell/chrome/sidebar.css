@@ -84,8 +84,38 @@
   white-space: nowrap;
 }
 
+#dx-sidebar .dx-sidebar-status-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+}
+
+#dx-sidebar .dx-sidebar-status-icon > .dx-icon {
+  width: 14px;
+  height: 14px;
+}
+
+#dx-sidebar .dx-sidebar-status-icon > .dx-spinner {
+  width: 14px;
+  height: 14px;
+  border-width: 1.5px;
+  box-sizing: border-box;
+}
+
 #dx-sidebar .dx-sidebar-status[data-status="awaiting-review"] {
   color: var(--dx-warning);
+}
+
+#dx-sidebar .dx-sidebar-status[data-status="failed"] {
+  color: var(--dx-error);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #dx-sidebar .dx-sidebar-status-icon > .dx-spinner {
+    animation-duration: 2.4s;
+  }
 }
 
 #dx-sidebar [data-project] .dx-chat-tree > button:first-child {

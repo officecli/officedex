@@ -175,7 +175,11 @@ fi
 
 npm run typecheck
 node scripts/verify-bridge-types.mjs
-npm test
+if [[ "$mode" == --ci ]]; then
+  npm test
+else
+  OFFICEDEX_REQUIRE_REAL_SVG_SLIDE=1 npm test
+fi
 npm run build:shell
 npm run test:scripts
 
@@ -212,6 +216,10 @@ const expected = gate === "audit" ? {
   "v2-audit/ui-audit-s7.spec.ts": 10,
   "v2-audit/ui-audit-s8.spec.ts": 10,
   "v2-iframe-overlay-isolation.spec.ts": 1,
+} : gate === "live-stage" ? {
+  "shell-live-stage-smoke.spec.ts": 4,
+} : gate === "live-stage-packaged" ? {
+  "shell-live-stage-smoke.spec.ts": 3,
 } : {
   "v2-dual-track-models.spec.ts": 1,
   "v2-harness-compaction-recovery.spec.ts": 1,
@@ -229,9 +237,11 @@ if (errors.length || stats.unexpected || stats.flaky || stats.skipped) {
 const suitesByFile = new Map(suites.map(suite => [suite.file.replaceAll("\\", "/"), cases(suite)]));
 for (const [name, minimum] of Object.entries(expected)) {
   const tests = suitesByFile.get(name) ?? [];
-  if (tests.length < minimum || tests.some(test => test.status !== "expected" ||
+  const exactCount = gate === "live-stage" || gate === "live-stage-packaged";
+  const badCount = exactCount ? tests.length !== minimum : tests.length < minimum;
+  if (badCount || tests.some(test => test.status !== "expected" ||
       test.expectedStatus !== "passed" || test.results?.at(-1)?.status !== "passed")) {
-    throw Error(`${file}: ${name} must contain at least ${minimum} passing cases`);
+    throw Error(`${file}: ${name} must contain ${exactCount ? "exactly" : "at least"} ${minimum} passing cases`);
   }
 }
 console.log(`${gate}: ${stats.expected} expected Playwright results`);
@@ -241,8 +251,42 @@ JS
 OFFICEDEX_E2E_AUDIT=0 run_e2e v2 \
   'e2e/v2-(iframe-overlay-isolation|kit-in-place-editing-real|harness-compaction-recovery|dual-track-models|sandbox-security|mcp-client|legacy-v1-migration)\.spec\.ts$'
 
+OFFICEDEX_E2E_AUDIT=0 OFFICECLI_MOP_PRESENTATION_ROOT="$OFFICEDEX_P208_PRESENTATION" run_e2e live-stage \
+  --grep-invert 'packaged bundled asset reader' \
+  'e2e/shell-live-stage-smoke\.spec\.ts$'
+
 if [[ "${OFFICEDEX_RELEASE_GATE:-0}" == 1 ]]; then
   OFFICEDEX_E2E_AUDIT=1 run_e2e audit --config e2e/v2-audit.config.ts
+  if [[ "$(uname -s)" != Darwin ]]; then
+    fail "Release gate packaged runtime verification requires macOS (verify-signed-mac-runtime.mjs)"
+  fi
+  signed_report="$report_dir/signed-mac-runtime.json"
+  [[ ! -e "$signed_report" ]] || fail "Report already exists: $signed_report"
+  app_version="${VERSION:-}"
+  if [[ -z "$app_version" ]]; then
+    app_version="$(/usr/bin/plutil -extract CFBundleShortVersionString raw -o - "$OFFICEDEX_ACCEPTANCE_APP/Contents/Info.plist")"
+  fi
+  [[ -n "$app_version" ]] || fail "Could not determine app version for OFFICEDEX_ACCEPTANCE_APP ($OFFICEDEX_ACCEPTANCE_APP)"
+  node scripts/verify-signed-mac-runtime.mjs \
+    --app "$OFFICEDEX_ACCEPTANCE_APP" \
+    --version "$app_version" \
+    --out "$signed_report"
+  [[ -s "$signed_report" ]] || fail "Missing signed runtime report: $signed_report"
+  packaged_exe="$OFFICEDEX_ACCEPTANCE_APP"
+  if [[ -d "$packaged_exe" ]]; then
+    if [[ -x "$packaged_exe/Contents/MacOS/OfficeDex" ]]; then
+      packaged_exe="$packaged_exe/Contents/MacOS/OfficeDex"
+    elif [[ -x "$packaged_exe/OfficeDex.exe" ]]; then
+      packaged_exe="$packaged_exe/OfficeDex.exe"
+    elif [[ -x "$packaged_exe/officedex" ]]; then
+      packaged_exe="$packaged_exe/officedex"
+    fi
+  fi
+  [[ -f "$packaged_exe" && -x "$packaged_exe" ]] ||
+    fail "Could not resolve packaged executable inside OFFICEDEX_ACCEPTANCE_APP ($OFFICEDEX_ACCEPTANCE_APP)"
+  OFFICEDEX_E2E_AUDIT=0 OFFICEDEX_PACKAGED_EXECUTABLE="$packaged_exe" run_e2e live-stage-packaged \
+    --grep 'draws native objects with images through real preload|packaged bundled asset reader' \
+    'e2e/shell-live-stage-smoke\.spec\.ts$'
 fi
 
 # The Go engine is an external dependency with its own regression suite.

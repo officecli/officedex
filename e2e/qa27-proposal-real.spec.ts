@@ -2,7 +2,7 @@ import { readFile, realpath, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { test, expect } from "./support/v2-desktop";
-import { applyReview, editingModel, editorTool, fixture, journal, officeXml, realEditor } from "./support/v2-editing";
+import { applyReview, editingModel, editorTool, fixture, journal, officeXml, realEditor, selectApprovalMode } from "./support/v2-editing";
 
 test("N27-01 original attachment prompt produces one saved original and Undo", async ({ page, app, hostRequest, userData }, info) => {
   const source = path.join(userData, "workspace", "OD27-attachment.docx");
@@ -26,6 +26,7 @@ test("N27-01 original attachment prompt produces one saved original and Undo", a
     await home.locator('[data-act="context"]').click();
     await page.locator('[data-act="add-picker"]').click();
     await expect(home.locator(".dx-reference-label")).toHaveText("OD27-attachment.docx");
+    await selectApprovalMode(page, "Ask for approval", "home");
     await home.locator("textarea").fill(await readFile(fixture("qa27/prompt.txt"), "utf8"));
     await home.getByRole("button", { name: "Send message" }).click();
     const card = page.locator(".dx-agent-run:visible").last();

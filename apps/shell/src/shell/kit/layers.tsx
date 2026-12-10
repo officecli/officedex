@@ -20,6 +20,7 @@ import {
   useEffect,
   useLayoutEffect,
   useRef,
+  useState,
   useSyncExternalStore,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
@@ -59,9 +60,13 @@ interface MenuRequest {
   side: "below" | "above";
   role: "menu" | "listbox";
   label?: string;
+  /** Optional subtle header shown above the first option (e.g. "Permissions"). */
+  heading?: string;
   className?: string;
   /** False for the @-mention list: typing continues in the composer. */
   takeFocus: boolean;
+  /** True when the anchor itself was focused via keyboard, so initial focus stays visible. */
+  initialKeyboardNav: boolean;
   emptyText?: string;
 }
 
@@ -122,10 +127,18 @@ function markTrigger(element: Element | null, open: boolean, popup: "menu" | "di
   element.setAttribute("aria-haspopup", popup);
 }
 
+function anchorKeyboardFocused(anchor: HTMLElement): boolean {
+  try {
+    return anchor.matches(":focus-visible");
+  } catch {
+    return false;
+  }
+}
+
 export function openMenu(
   anchor: HTMLElement,
   items: MenuItem[],
-  options: Partial<Pick<MenuRequest, "side" | "role" | "label" | "className" | "takeFocus" | "emptyText">> = {},
+  options: Partial<Pick<MenuRequest, "side" | "role" | "label" | "heading" | "className" | "takeFocus" | "emptyText">> = {},
 ) {
   if (state.popover) closePopover();
   if (state.menu) markTrigger(state.menu.anchor, false, "menu");
@@ -137,7 +150,9 @@ export function openMenu(
       side: options.side ?? "below",
       role: options.role ?? "menu",
       takeFocus: options.takeFocus ?? true,
+      initialKeyboardNav: anchorKeyboardFocused(anchor),
       ...(options.label ? { label: options.label } : {}),
+      ...(options.heading ? { heading: options.heading } : {}),
       ...(options.className ? { className: options.className } : {}),
       ...(options.emptyText ? { emptyText: options.emptyText } : {}),
     },
@@ -275,10 +290,12 @@ export function resetLayers() {
 
 function MenuLayer({ request }: { request: MenuRequest }) {
   const panel = useRef<HTMLDivElement>(null);
+  const [keyboardNav, setKeyboardNav] = useState(request.initialKeyboardNav);
 
   useLayoutEffect(() => {
     const element = panel.current;
     if (!element) return;
+    setKeyboardNav(request.initialKeyboardNav);
     const place = () => {
       const rect = request.anchor.getBoundingClientRect();
       const pad = 8;
@@ -335,9 +352,11 @@ function MenuLayer({ request }: { request: MenuRequest }) {
     const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
+      setKeyboardNav(true);
       buttons[(index + (event.key === "ArrowDown" ? 1 : -1) + buttons.length) % buttons.length]?.focus();
     } else if (event.key === "Home" || event.key === "End") {
       event.preventDefault();
+      setKeyboardNav(true);
       buttons[event.key === "Home" ? 0 : buttons.length - 1]?.focus();
     } else if (event.key === "Escape") {
       event.preventDefault();
@@ -355,9 +374,14 @@ function MenuLayer({ request }: { request: MenuRequest }) {
       ref={panel}
       className={request.className ? `dx-menu ${request.className}` : "dx-menu"}
       role={request.role}
-      aria-label={request.label}
+      aria-label={request.label ?? request.heading}
+      data-keyboard-nav={keyboardNav ? "true" : undefined}
       onKeyDown={onKeyDown}
+      onPointerMove={() => {
+        if (keyboardNav) setKeyboardNav(false);
+      }}
     >
+      {request.heading ? <div className="dx-menu-heading">{request.heading}</div> : null}
       {request.items.length === 0 && request.emptyText ? <p>{request.emptyText}</p> : null}
       {request.items.map((item, index) =>
         item === "-" ? (

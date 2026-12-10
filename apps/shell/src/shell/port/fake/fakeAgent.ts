@@ -338,6 +338,8 @@ export function createFakeAgent(deps: FakeAgentDeps): AgentPort {
           folderId: task.folderId,
           status: task.status,
           phase: task.phase,
+          ...(task.outcome ? { outcome: task.outcome } : {}),
+          ...(task.finishedAt ?? task.startedAt ? { updatedAt: task.finishedAt ?? task.startedAt } : {}),
           ...(task.image ? { image: structuredClone(task.image) } : {}),
         }));
       return options?.limit === undefined ? rows : rows.slice(0, options.limit);
