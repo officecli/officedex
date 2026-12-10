@@ -88,7 +88,7 @@ export async function journal(userData: string): Promise<JournalEvent[]> {
   return files.flatMap(file => file.trimEnd().split("\n").filter(Boolean).map(line => JSON.parse(line)));
 }
 
-export async function editingModel(hostRequest: HostRequest, next: (messages: Message[]) => Call | undefined) {
+export async function editingModel(hostRequest: HostRequest, next: (messages: Message[]) => Call | undefined | Promise<Call | undefined>) {
   const errors: Error[] = [];
   const server = createServer(async (request, response) => {
     try {
@@ -99,7 +99,7 @@ export async function editingModel(hostRequest: HostRequest, next: (messages: Me
       const chunks = [];
       for await (const chunk of request) chunks.push(chunk);
       const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-      const call = body.tools?.length ? next(body.messages) : undefined;
+      const call = body.tools?.length ? await next(body.messages) : undefined;
       if (call && !body.tools?.some(tool => tool.function.name === call.name)) {
         throw new Error(`Host did not offer ${call.name}`);
       }

@@ -6,6 +6,7 @@ import type { AgentTask } from "../packages/contracts/src/uiPort";
 import { expect, launchDesktop, requestDesktopHost, test } from "./support/v2-desktop";
 import { openNativeFile } from "./support/v2-generation";
 import { applyReview, editingModel, fixture, journal, officeXml, realEditor, sendEditorPrompt } from "./support/v2-editing";
+import { chooseWorkspaceValue } from "./support/workspace-choice";
 
 test("a Local Word edit queue survives a desktop restart and waits for explicit send", async ({ userData }, info) => {
   test.setTimeout(90_000);
@@ -26,17 +27,19 @@ test("a Local Word edit queue survives a desktop restart and waits for explicit 
   };
   let app: ElectronApplication | undefined = await launchDesktop(userData);
   let model: Awaited<ReturnType<typeof editingModel>> | undefined;
+  const releaseReview = Promise.withResolvers<void>();
   try {
     let { page, request } = await current(app);
     const file = await openNativeFile(app, request, source);
     await realEditor(page, file.name, "document");
     const prompts: string[] = [];
-    model = await editingModel(request, messages => {
+    model = await editingModel(request, async messages => {
       const last = messages.at(-1);
       if (last?.role !== "user") return;
       const prompt = String(last.content);
       if (prompt !== parked && prompt !== queuedEdit) return;
       prompts.push(prompt);
+      if (prompt === parked) await releaseReview.promise;
       return prompt === queuedEdit
         ? { name: "word_replaceExact", args: { find: "Delta unchanged.", text: "Confirmed after restart." } }
         : { name: "word_replaceExact", args: { find: "Gamma approved.", text: "Stale edit." } };
@@ -44,9 +47,14 @@ test("a Local Word edit queue survives a desktop restart and waits for explicit 
 
     await sendEditorPrompt(page, parked, { approvalMode: "Ask for approval" });
     const gate = () => page.locator('[data-approval="editApproval"]:visible').filter({ hasText: `Apply this edit to ${file.name}?` });
-    await expect(gate()).toBeVisible({ timeout: 15_000 });
+    await chooseWorkspaceValue(page.locator('.dx-dex-panel [data-act="running-input-intent"]'), "queue");
+    // Enter means "decline with a reason" once approval is shown; enqueue
+    // while the first turn is still running, then let its approval park it.
     await sendEditorPrompt(page, queuedFirst);
     await sendEditorPrompt(page, queuedSecond);
+    await expect(queue(page).getByRole("listitem")).toHaveText([queuedFirst, queuedSecond]);
+    releaseReview.resolve();
+    await expect(gate()).toBeVisible({ timeout: 15_000 });
     await row(page, queuedSecond).getByRole("button", { name: "Edit queued message" }).click();
     const editor = queue(page).getByRole("textbox", { name: "Edit queued message" });
     await editor.fill(queuedEdit);
@@ -97,6 +105,7 @@ test("a Local Word edit queue survives a desktop restart and waits for explicit 
     })]);
     expect(model.errors).toEqual([]);
   } finally {
+    releaseReview.resolve();
     try {
       await info.attach("host-journal.json", { body: JSON.stringify(await journal(userData)), contentType: "application/json" });
     } finally {
