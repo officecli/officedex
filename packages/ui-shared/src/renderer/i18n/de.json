@@ -681,6 +681,8 @@
   "shell.liveStage.draftBadge": "Entwurf",
   "shell.liveStage.resumeFollow": "Zur Live-Position",
   "shell.liveStage.canceled": "Erstellung gestoppt",
+  "shell.liveStage.openingFinal": "Fertige Datei wird geöffnet",
+  "shell.liveStage.stillOpeningFinal": "Die fertige Datei wird noch geöffnet…",
   "shell.liveStage.omitted": "{count} Inhalte erscheinen in der fertigen Datei",
   "shell.canvas.live.close": "Schließen",
   "shell.canvas.gen.research": "Forschungsquellen",

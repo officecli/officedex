@@ -855,6 +855,9 @@ async function start() {
       throw new Error("Invalid document command");
     }
     if (doc.liveStage) {
+      if (command?.method === "stage.captureCamera") {
+        return editorCommand(ports.get(id), { method: "stage.captureCamera" }, 2_000);
+      }
       if (command?.method === "stage.snapshot") {
         try {
           const result = await editorCommand(ports.get(id), { method: "stage.snapshot" }, 2_000);
@@ -967,6 +970,26 @@ async function start() {
     if (doc.demo) {
       if (command?.method !== "demo.step") throw new Error("Invalid recording command");
       return editorCommand(ports.get(id), command);
+    }
+    if (command?.method === "view.restoreCamera" && !doc.preview) {
+      const value = command.position;
+      const bounded = (n, max) => Number.isSafeInteger(n) && n >= 0 && n <= max;
+      if (value?.suite !== doc.opened.suite) throw new Error("Camera position belongs to another suite");
+      const suite = value.suite;
+      const position = suite === "presentation" && bounded(value.slide, 200) && value.slide > 0
+        ? { suite, slide: value.slide }
+        : suite === "sheet" && typeof value.sheet === "string" && value.sheet.length > 0 && value.sheet.length <= 31 &&
+          bounded(value.row, 1_048_575) && bounded(value.column, 16_383) &&
+          (value.topRow === undefined || bounded(value.topRow, 1_048_575)) &&
+          (value.leftColumn === undefined || bounded(value.leftColumn, 16_383))
+          ? { suite, sheet: value.sheet, row: value.row, column: value.column,
+            topRow: value.topRow, leftColumn: value.leftColumn }
+          : suite === "document" && Number.isFinite(value.scroll) && value.scroll >= 0 && value.scroll <= 1 &&
+            (value.paragraph === undefined || bounded(value.paragraph, 100_000))
+            ? { suite, paragraph: value.paragraph, scroll: value.scroll }
+            : undefined;
+      if (!position) throw new Error("Invalid camera position");
+      return editorCommand(ports.get(id), { method: "view.restoreCamera", position }, 2_000);
     }
     if (!["resolveSelection", "saveIntent", "undo", "redo", "setZoom", "setToolbar", "setLanguage", "agent.exec", "review.locate"].includes(command?.method)) {
       throw new Error("Invalid document command");

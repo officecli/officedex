@@ -38,11 +38,17 @@ export interface KitViewSession {
 
 export type KitViewEvent =
   | { sessionId: string; type: "state"; dirty: boolean; zoom?: number }
+  | { sessionId: string; type: "firstPaint" }
   | { sessionId: string; type: "selection"; hasSelection: boolean; summary: string; revision: number }
   | { sessionId: string; type: "stageProgress"; drawId: string; slide: number; phase?: "preparing" | "selected" | "firstChunk" }
   | { sessionId: string; type: "failure"; detail: string };
 
 export type LiveStageSuite = "presentation" | "sheet" | "document";
+
+export type LiveStageViewPosition =
+  | { suite: "presentation"; slide: number }
+  | { suite: "sheet"; sheet: string; row: number; column: number; topRow?: number; leftColumn?: number }
+  | { suite: "document"; paragraph?: number; scroll: number };
 
 export type OpenLiveStageRequest = string | { requestId?: string; suite?: LiveStageSuite };
 
@@ -531,6 +537,8 @@ export type HostToEditorCommand =
   | ({ id: string } & LiveStageDocApplyCommand)
   | { id: string; method: "stage.camera"; sheet?: number; slide?: number }
   | { id: string; method: "stage.snapshot" }
+  | { id: string; method: "stage.captureCamera" }
+  | { id: string; method: "view.restoreCamera"; position: LiveStageViewPosition }
   | { id: string; method: "exportCopy"; copyToken: string }
   | { id: string; method: "reload"; content: string; nextChangeSetRevision?: number }
   | { id: string; method: "setToolbar"; mode: ToolbarMode }

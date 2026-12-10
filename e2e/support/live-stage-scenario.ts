@@ -13,6 +13,7 @@ type Scenario = {
   artifact?: string;
   workbookRows?: Array<Array<string | number>>;
   workbookSheet?: string;
+  firstWorksheet?: string;
 };
 
 export async function createLiveStageScenario(userData: string, scenario: Scenario) {

@@ -229,6 +229,12 @@ export interface CanvasShowOptions {
    * may have changed it since.
    */
   zoom?: CanvasZoom;
+  liveStageHandoff?: {
+    taskId: string;
+    openingText: string;
+    stillOpeningText: string;
+    onReady: () => void;
+  };
 }
 
 export interface CanvasLivePresentationSlide {

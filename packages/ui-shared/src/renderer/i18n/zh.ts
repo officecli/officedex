@@ -700,6 +700,8 @@ export const zh: Record<string, string> = {
   "shell.liveStage.draftBadge": "草稿",
   "shell.liveStage.resumeFollow": "回到实时位置",
   "shell.liveStage.canceled": "已停止生成",
+  "shell.liveStage.openingFinal": "正在打开最终文件",
+  "shell.liveStage.stillOpeningFinal": "仍在打开最终文件…",
   "shell.liveStage.omitted": "{count} 处内容稍后在最终文件中呈现",
   "shell.canvas.live.close": "关闭",
   "shell.canvas.gen.research": "正在检索资料",

@@ -10,6 +10,7 @@ import {
   type LiveStageCommandEnvelope,
   type LiveStageDrawResult,
   type LiveStageErrorCode,
+  type LiveStageViewPosition,
   type ToolbarMode,
 } from "@officedex/contracts/editor-bridge";
 import { describeFailure } from "@officedex/contracts/fileFailure";
@@ -51,6 +52,7 @@ interface View {
   imageBlob?: Blob;
   url?: string;
   ready: boolean;
+  painted?: boolean;
   dirty: boolean;
   selection: CanvasSelection | null;
   revision: number;
@@ -89,6 +91,7 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
     stageKey: string;
     prewarmPending?: boolean;
     recovering?: boolean;
+    handingOff?: boolean;
     camera?: CanvasLivePresentationStage["camera"];
     resumeCamera?: boolean;
     stage: HTMLElement;
@@ -309,6 +312,10 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
     if (!liveStage) return;
     const current = liveStage;
     liveStage = undefined;
+    teardownPresentationLiveStage(current);
+  }
+
+  function teardownPresentationLiveStage(current: LiveStageState) {
     if (current.activeSessionId && editor) {
       void editor.command(current.activeSessionId, { id: crypto.randomUUID(), method: "stage.cancel" }).catch(() => {});
     } else if (current.openRequestId && editor?.cancelLiveStageOpen) {
@@ -783,6 +790,10 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
               return true;
             };
             while (!signal.aborted) {
+              if (state.handingOff) {
+                await new Promise<void>(resolve => signal.addEventListener("abort", () => resolve(), { once: true }));
+                return;
+              }
               if (state.pendingClears.size > 0) {
                 const toClear = [...state.pendingClears].sort((a, b) => a - b);
                 for (const clearIndex of toClear) {
@@ -942,6 +953,7 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
               }
               for (const slideIndex of indices) {
                 if (signal.aborted) return;
+                if (state.handingOff) break;
                 // Always prioritize clearing evicted/half-drawn slides before dispatching any new slide draw.
                 if (state.pendingClears.size > 0) break;
                 // Re-read current entry before dispatch so evicted/replaced slides are never drawn stale.
@@ -1400,7 +1412,6 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
     if (!failureListeners.size) options.onError(failure.detail);
   }
   function ready(view: View) {
-    if (active === view) finishHandoffLiveStage(true);
     if (view.ready) return;
     view.ready = true;
     for (const listener of failureListeners) listener(view.file.id, null);
@@ -1488,7 +1499,15 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
   }
 
   let officeLiveStage: OfficeLiveStageState | undefined;
-  let handoffLiveStage: { state: OfficeLiveStageState; timer: ReturnType<typeof setTimeout> } | undefined;
+  let handoffLiveStage: {
+    fileId: string;
+    dispose: () => void;
+    stage?: HTMLElement;
+    timer: ReturnType<typeof setTimeout>;
+    complete: () => void;
+    position?: Promise<LiveStageViewPosition | null>;
+    revealing?: boolean;
+  } | undefined;
 
   function isMotionReduced(node: HTMLElement): boolean {
     if (node.closest(".dx-reduced")) return true;
@@ -1569,45 +1588,84 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
     teardownOfficeLiveStage(current);
   }
 
-  function finishHandoffLiveStage(ready = false) {
+  function finishHandoffLiveStage() {
     if (!handoffLiveStage) return;
     const current = handoffLiveStage;
     handoffLiveStage = undefined;
     clearTimeout(current.timer);
-    teardownOfficeLiveStage(current.state);
-    if (ready) liveStageTraceFor(current.state.stage.ownerDocument).mark(current.state.taskId, "handoff.done");
+    current.dispose();
+    const session = views.get(current.fileId)?.session;
+    if (session) frames?.setPending(session.sessionId, false);
   }
 
-  function beginHandoffLiveStage(fileType: FileMeta["type"]) {
-    if (!officeLiveStage || officeLiveStage.failed) {
-      stopOfficeLiveStage();
-      finishHandoffLiveStage();
-      return;
-    }
-    const matches =
-      (fileType === "sheet" && officeLiveStage.kind === "sheet") ||
-      (fileType === "doc" && officeLiveStage.kind === "doc");
-    if (!matches) {
-      stopOfficeLiveStage();
-      finishHandoffLiveStage();
-      return;
-    }
+  function beginHandoffLiveStage(file: FileMeta, metadata: CanvasShowOptions["liveStageHandoff"]) {
+    if (handoffLiveStage?.fileId === file.id) return;
     finishHandoffLiveStage();
-    const state = officeLiveStage;
-    officeLiveStage = undefined;
-    state.writeStop.abort();
-    state.wake?.();
-    if (state.openingFinalText) {
-      state.noteText.textContent = state.openingFinalText;
-      state.noteActions.replaceChildren();
+    let stage: HTMLElement | undefined;
+    let note: HTMLElement | undefined;
+    let sourceSession: string | undefined;
+    let dispose = () => {};
+    const office = officeLiveStage;
+    const deck = liveStage;
+    if (metadata && office && !office.failed && office.taskId === metadata.taskId && office.firstFrameWritten &&
+        ((file.type === "sheet" && office.kind === "sheet") || (file.type === "doc" && office.kind === "doc"))) {
+      officeLiveStage = undefined;
+      office.writeStop.abort();
+      office.wake?.();
+      stage = office.stage;
+      sourceSession = office.activeSessionId;
+      note = office.noteText;
+      office.noteActions.replaceChildren();
+      dispose = () => teardownOfficeLiveStage(office);
+    } else if (metadata && deck && deck.taskId === metadata.taskId && deck.firstFrameWritten && file.type === "slides") {
+      liveStage = undefined;
+      deck.handingOff = true;
+      deck.wake?.();
+      stage = deck.stage;
+      sourceSession = deck.activeSessionId;
+      note = deck.note;
+      dispose = () => teardownPresentationLiveStage(deck);
     }
-    state.stage.style.position = "absolute";
-    state.stage.style.inset = "0";
-    state.stage.style.zIndex = "2";
-    state.stage.dataset.liveStageHandoff = "true";
-    liveStageTraceFor(state.stage.ownerDocument).mark(state.taskId, "handoff.start");
-    const timer = setTimeout(() => finishHandoffLiveStage(), 4_000);
-    handoffLiveStage = { state, timer };
+    stopOfficeLiveStage();
+    stopPresentationLiveStage();
+    if (!metadata || !element) return;
+    if (stage) stage.dataset.liveStageHandoff = "true";
+    if (note) note.textContent = metadata.openingText;
+    const trace = liveStageTraceFor(element.ownerDocument);
+    trace.mark(metadata.taskId, "handoff.start");
+    const timer = setTimeout(() => {
+      if (note) note.textContent = metadata.stillOpeningText;
+    }, 10_000);
+    const position = sourceSession && editor ? editor.command(sourceSession, {
+      id: crypto.randomUUID(), method: "stage.captureCamera",
+    }).then(value => value as LiveStageViewPosition | null, () => null) : undefined;
+    handoffLiveStage = { fileId: file.id, stage, position, timer, dispose, complete: () => {
+      trace.mark(metadata.taskId, "handoff.done");
+      metadata.onReady();
+    } };
+  }
+
+  async function revealFinalFile(view: View) {
+    const handoff = handoffLiveStage;
+    if (!handoff || handoff.fileId !== view.file.id || handoff.revealing || !view.session || !element) return;
+    handoff.revealing = true;
+    const sessionId = view.session.sessionId;
+    const position = await handoff.position;
+    if (handoffLiveStage !== handoff) return;
+    if (position && editor) {
+      await editor.command(sessionId, { id: crypto.randomUUID(), method: "view.restoreCamera", position }).catch(() => {});
+      if (handoffLiveStage !== handoff) return;
+    }
+    frames?.setPending(sessionId, false);
+    if (handoff.stage) handoff.stage.dataset.liveStageHandoff = "leaving";
+    const complete = () => {
+      if (handoffLiveStage !== handoff) return;
+      finishHandoffLiveStage();
+      handoff.complete();
+    };
+    clearTimeout(handoff.timer);
+    if (isMotionReduced(element)) complete();
+    else handoff.timer = setTimeout(complete, 200);
   }
 
   function enqueueSheetRegions(
@@ -1992,6 +2050,11 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
       return;
     }
     if (event.type === "failure") { fail(view, event.detail); return; }
+    if (event.type === "firstPaint") {
+      view.painted = true;
+      if (active === view) void revealFinalFile(view);
+      return;
+    }
     if (event.type === "state") {
       const firstState = !view.ready;
       ready(view);
@@ -2085,6 +2148,7 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
     try {
       view.appliedLanguage = canvasLocaleTag() ?? "en-US";
       frames.add(session, file.name, view.appliedLanguage);
+      if (handoffLiveStage?.fileId === file.id) frames.setPending(session.sessionId, true);
     } catch (error) {
       await editor.close(session.sessionId);
       throw error;
@@ -2095,8 +2159,7 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
   }
   function show(file: FileMeta, config?: CanvasShowOptions) {
     stopDemo();
-    beginHandoffLiveStage(file.type);
-    if (liveStage) stopLiveStage();
+    beginHandoffLiveStage(file, config?.liveStageHandoff);
     if (!element) throw new Error("Editor canvas is not mounted");
     let view = views.get(file.id);
     if (view) {
@@ -2108,7 +2171,7 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
         void syncToolbar(view);
       }
       if (active !== view) display(view);
-      if (view.ready) finishHandoffLiveStage(true);
+      if (view.painted) void revealFinalFile(view);
       return;
     }
     view = { file, ready: false, dirty: file.dirty, selection: null, revision: -1, toolbar: config?.toolbarProfile ?? "full" };

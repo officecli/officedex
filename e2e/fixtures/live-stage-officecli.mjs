@@ -307,6 +307,9 @@ async function runScenario(id, filename, out, suite) {
       const outputPath = path.join(out, artifactName);
       if (suite === "xlsx" && scenario.workbookRows) {
         const book = XLSX.utils.book_new();
+        if (scenario.firstWorksheet) {
+          XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet([["Wrong sheet"]]), scenario.firstWorksheet);
+        }
         XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet(scenario.workbookRows), scenario.workbookSheet ?? "Sheet1");
         XLSX.writeFile(book, outputPath);
       } else {

@@ -314,6 +314,11 @@ export function EditorCanvasHost({
   const observedLifecycle = currentLifecycle && receivedDraft
     ? liveStageLifecycle(currentLifecycle, { kind: "content", taskId: currentLifecycle.taskId })
     : currentLifecycle;
+  const pendingArtifact = stageTask?.outcome === "completed" && observedLifecycle?.hasContent;
+  const handoffTask = file?.artifactTaskId && file.artifactTaskId === lifecycle?.taskId &&
+    lifecycle.hasContent && lifecycle.phase !== "final" ? lifecycle.taskId : undefined;
+  const openingArtifactLabel = t("shell.liveStage.openingFinal");
+  const stillOpeningArtifactLabel = t("shell.liveStage.stillOpeningFinal");
   const observeStage = useCallback((taskId: string, kind: LiveStageEvent["kind"]) => {
     setLifecycle(previous => previous?.taskId === taskId ? liveStageLifecycle(previous, { taskId, kind }) : previous);
   }, []);
@@ -331,6 +336,9 @@ export function EditorCanvasHost({
     if (observedLifecycle && observedLifecycle !== lifecycle) setLifecycle(observedLifecycle);
     if (receivedDraft && stageTaskId) lastDraft.current = { taskId: stageTaskId, model: receivedDraft };
   }, [lifecycle, observedLifecycle, receivedDraft, stageTaskId]);
+  useEffect(() => {
+    if (pendingArtifact && stageTaskId) observeStage(stageTaskId, "completed");
+  }, [observeStage, pendingArtifact, stageTaskId]);
 
   const preSlideGeneratingTask = useMemo(
     () => (
@@ -961,9 +969,19 @@ export function EditorCanvasHost({
       active.showFileless({ demo: true, demoStartedAt });
     }
     else if (visible && stage && !file && active.showFileless) active.showFileless({ demo: false });
-    else if (visible && file) active.show(file, { toolbarProfile, zoom: readDocumentZoom(file.id) });
+    else if (visible && file) {
+      if (handoffTask) observeStage(handoffTask, "artifactOpening");
+      active.show(file, {
+        toolbarProfile, zoom: readDocumentZoom(file.id),
+        ...(active.supportsLiveStage && handoffTask && { liveStageHandoff: {
+          taskId: handoffTask, openingText: openingArtifactLabel, stillOpeningText: stillOpeningArtifactLabel,
+          onReady: () => observeStage(handoffTask, "finalFrame"),
+        } }),
+      });
+    }
     else active.hide();
-  }, [adapter, demoStartedAt, file, fileless, stage, toolbarProfile, visible]);
+  }, [adapter, demoStartedAt, file, fileless, handoffTask, observeStage, openingArtifactLabel,
+    stage, stillOpeningArtifactLabel, toolbarProfile, visible]);
 
   useEffect(() => {
     const active = mountedAdapter.current;
@@ -1289,7 +1307,7 @@ export function EditorCanvasHost({
   }, [adapter, camera, closeLabel, documentStageKey, hostDocumentStage, liveDocumentLabel, observeStage, openingFinalLabel, prewarmTaskId, prewarmType, recoverStage, reportOmission, retryLabel, stageRecovery, useNativeDocumentLiveStage]);
 
   // Keep established PPT covers above the retained snapshot.
-  const renderDraft = draftActive && draft;
+  const renderDraft = (draftActive || Boolean(handoffTask && adapter?.supportsLiveStage)) && draft;
   const concealDraft = observedLifecycle?.phase === "native" ||
     (draft?.suite === "slides" && (coverLayers.some(layer => layer.visible) || (!useNativeLiveStage && hasHostSlides)));
   const canceled = stageTask?.outcome === "stopped";
@@ -1318,6 +1336,9 @@ export function EditorCanvasHost({
     >
       {renderDraft && <DraftStage key={stageTaskId} model={draft} concealed={concealDraft && !canceled}
         camera={camera} onInspectSheet={sheet => sendCamera({ kind: "inspect", sheet })} />}
+      {draftActive && pendingArtifact && !file && <p className="dx-live-stage-notice" role="status">
+        {openingArtifactLabel}
+      </p>}
       {draftActive && (canceled || omissionCount > 0) && <p className="dx-live-stage-notice" role="status">
         {canceled ? t("shell.liveStage.canceled") : t("shell.liveStage.omitted", { count: omissionCount })}
       </p>}

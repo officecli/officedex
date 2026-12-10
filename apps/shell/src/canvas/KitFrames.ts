@@ -57,6 +57,15 @@ export class KitFrames {
     if (frame) frame.title = title;
   }
 
+  setPending(sessionId: string, pending: boolean) {
+    const frame = this.frames.get(sessionId)?.frame;
+    if (!frame) return;
+    frame.inert = pending;
+    frame.toggleAttribute("inert", pending);
+    if (pending) frame.dataset.liveStageIncoming = "true";
+    else delete frame.dataset.liveStageIncoming;
+  }
+
   remove(sessionId: string) {
     this.frames.get(sessionId)?.frame.remove();
     this.frames.delete(sessionId);

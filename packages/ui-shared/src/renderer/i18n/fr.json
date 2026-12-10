@@ -681,6 +681,8 @@
   "shell.liveStage.draftBadge": "Brouillon",
   "shell.liveStage.resumeFollow": "Revenir à la position en direct",
   "shell.liveStage.canceled": "Génération arrêtée",
+  "shell.liveStage.openingFinal": "Ouverture du fichier final",
+  "shell.liveStage.stillOpeningFinal": "Le fichier final est toujours en cours d’ouverture…",
   "shell.liveStage.omitted": "{count} éléments apparaîtront dans le fichier final",
   "shell.canvas.live.close": "Fermer",
   "shell.canvas.gen.research": "Sources de recherche",

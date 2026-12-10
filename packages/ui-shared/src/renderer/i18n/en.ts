@@ -710,6 +710,8 @@ export const en: Record<string, string> = {
   "shell.liveStage.draftBadge": "Draft",
   "shell.liveStage.resumeFollow": "Return to live position",
   "shell.liveStage.canceled": "Generation stopped",
+  "shell.liveStage.openingFinal": "Opening final file",
+  "shell.liveStage.stillOpeningFinal": "Still opening the final file…",
   "shell.liveStage.omitted": "{count} items will appear in the final file",
   "shell.canvas.live.close": "Close",
   "shell.canvas.gen.research": "Researching sources",
