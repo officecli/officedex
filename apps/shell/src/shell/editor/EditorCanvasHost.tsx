@@ -275,6 +275,10 @@ export function EditorCanvasHost({
   const lastDraft = useRef<{ taskId: string; model: DraftModel } | undefined>(undefined);
   const draftActive = visible && stage && !file && !fileless;
   const stageTaskId = stageTask?.id ?? hostStage?.taskId ?? hostWorkbookStage?.taskId ?? hostDocumentStage?.taskId;
+  const prewarmTaskId = draftActive && adapter?.supportsLiveStagePrewarm &&
+    stageTask && (stageTask.status === "working" || stageTask.status === "reading" || stageTask.status === "writing")
+    ? stageTask.id : undefined;
+  const prewarmType = prewarmTaskId ? stageTask?.documentType : undefined;
   const receivedDraft = useMemo(() => draftModelFromTask({
     documentType: stageTask?.documentType ?? (hostStage ? "pptx" : hostWorkbookStage ? "xlsx" : hostDocumentStage ? "docx" : undefined),
     outline: stageTask?.outline,
@@ -1166,10 +1170,12 @@ export function EditorCanvasHost({
           });
         },
       });
+    } else if (prewarmTaskId && prewarmType === "pptx" && !drawableHostSlides.length) {
+      active.showLiveStage({ prewarm: true, taskId: prewarmTaskId, slides: [], statusText: beingDrawnLabel });
     } else {
       active.showLiveStage(null);
     }
-  }, [adapter, allHostSlides, beingDrawnLabel, drawableHostSlides, hostStage?.attemptId, hostStage?.epoch, hostStage?.taskId, hostStageKey, liveStageWarning, observeStage, t, useNativeLiveStage]);
+  }, [adapter, allHostSlides, beingDrawnLabel, drawableHostSlides, hostStage?.attemptId, hostStage?.epoch, hostStage?.taskId, hostStageKey, liveStageWarning, observeStage, prewarmTaskId, prewarmType, t, useNativeLiveStage]);
 
   useEffect(() => {
     if (failedOfficeStageKey && failedOfficeStageKey !== workbookStageKey && failedOfficeStageKey !== documentStageKey) {
@@ -1180,6 +1186,8 @@ export function EditorCanvasHost({
   const openingFinalLabel = t("shell.canvas.live.openingFinal");
   const retryLabel = t("shell.canvas.live.retry");
   const closeLabel = t("shell.canvas.live.close");
+  const liveWorkbookLabel = t("shell.canvas.live.sheet");
+  const liveDocumentLabel = t("shell.canvas.live.doc");
 
   useEffect(() => {
     const active = mountedAdapter.current;
@@ -1203,10 +1211,12 @@ export function EditorCanvasHost({
           setFailedOfficeStageKey(key);
         },
       });
+    } else if (prewarmTaskId && prewarmType === "xlsx" && !hostWorkbookStage?.regions.length) {
+      active.showLiveWorkbookStage({ prewarm: true, taskId: prewarmTaskId, regions: [], statusText: liveWorkbookLabel });
     } else {
       active.showLiveWorkbookStage(null);
     }
-  }, [adapter, closeLabel, hostWorkbookStage, observeStage, openingFinalLabel, retryLabel, useNativeWorkbookLiveStage, workbookStageKey]);
+  }, [adapter, closeLabel, hostWorkbookStage, liveWorkbookLabel, observeStage, openingFinalLabel, prewarmTaskId, prewarmType, retryLabel, useNativeWorkbookLiveStage, workbookStageKey]);
 
   useEffect(() => {
     const active = mountedAdapter.current;
@@ -1230,10 +1240,12 @@ export function EditorCanvasHost({
           setFailedOfficeStageKey(key);
         },
       });
+    } else if (prewarmTaskId && prewarmType === "docx" && !hostDocumentStage?.blocks.length) {
+      active.showLiveDocumentStage({ prewarm: true, taskId: prewarmTaskId, blocks: [], statusText: liveDocumentLabel });
     } else {
       active.showLiveDocumentStage(null);
     }
-  }, [adapter, closeLabel, documentStageKey, hostDocumentStage, observeStage, openingFinalLabel, retryLabel, useNativeDocumentLiveStage]);
+  }, [adapter, closeLabel, documentStageKey, hostDocumentStage, liveDocumentLabel, observeStage, openingFinalLabel, prewarmTaskId, prewarmType, retryLabel, useNativeDocumentLiveStage]);
 
   // Keep established PPT covers above the retained snapshot.
   const renderDraft = draftActive && draft;

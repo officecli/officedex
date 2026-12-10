@@ -87,6 +87,7 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
     epoch?: number;
     attemptId?: string;
     stageKey: string;
+    prewarmPending?: boolean;
     stage: HTMLElement;
     note: HTMLElement;
     warning: HTMLElement;
@@ -294,6 +295,10 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
   function stopLiveStage() {
     stopOfficeLiveStage();
     finishHandoffLiveStage();
+    stopPresentationLiveStage();
+  }
+
+  function stopPresentationLiveStage() {
     if (!liveStage) return;
     const current = liveStage;
     liveStage = undefined;
@@ -319,6 +324,23 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
     current.stop.abort();
     current.wake?.();
     current.stage.remove();
+  }
+
+  let prewarmFailedTask: string | undefined;
+
+  function installPrewarm(stage: HTMLElement, prewarm?: boolean) {
+    if (!prewarm) return;
+    stage.classList.add("shell-live-deck--prewarm");
+    stage.dataset.liveStagePrewarming = "true";
+    stage.inert = true;
+    stage.setAttribute("aria-hidden", "true");
+  }
+
+  function revealPrewarm(stage: HTMLElement) {
+    if (!stage.dataset.liveStagePrewarming) return;
+    delete stage.dataset.liveStagePrewarming;
+    stage.inert = false;
+    stage.removeAttribute("aria-hidden");
   }
 
   function classifyLiveStageCode(code: LiveStageErrorCode): "cancelled" | "slide" | "session" {
@@ -448,12 +470,19 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
   }
 
   function showLiveStage(next: CanvasLivePresentationStage | null) {
-    if (!next || !element || !editor?.openLiveStage || !next.slides.length) {
-      stopLiveStage();
+    if (!next || !element || !editor?.openLiveStage || (!next.prewarm && !next.slides.length)) {
+      stopPresentationLiveStage();
       return;
     }
+    if (next.prewarm && prewarmFailedTask === next.taskId) return;
     const stageKey = `${next.taskId}|${next.epoch ?? ""}|${next.attemptId ?? ""}`;
-    if (liveStage && liveStage.stageKey === stageKey) {
+    if (liveStage && (liveStage.stageKey === stageKey || (liveStage.prewarmPending && liveStage.taskId === next.taskId))) {
+      if (next.prewarm) return;
+      liveStage.prewarmPending = false;
+      liveStage.stageKey = stageKey;
+      liveStage.epoch = next.epoch;
+      liveStage.attemptId = next.attemptId;
+      if (next.attemptId) liveStage.stage.dataset.liveStageAttempt = next.attemptId;
       liveStage.note.textContent = next.statusText;
       updateWarningBanner(liveStage.warning, next.warningText);
       liveStage.onSessionFallback = next.onSessionFallback;
@@ -476,6 +505,7 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
     // Main's single-slot lock and temporarily fall back to static preview; once the prior
     // cleanup settles, notify `onSessionRecovered` so the current task can re-enter native stage.
     if (stuckLiveStageCleanup && stuckLiveStageCleanup === liveStageFinished) {
+      if (next.prewarm) return;
       const pendingCleanup = stuckLiveStageCleanup;
       const notifyRecovered = next.onSessionRecovered;
       if (notifyRecovered) {
@@ -488,6 +518,7 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
     const doc = element.ownerDocument;
     const stage = doc.createElement("div");
     stage.className = "shell-live-deck";
+    installPrewarm(stage, next.prewarm);
     stage.dataset.stageKind = "slides";
     stage.dataset.testid = "shell-live-deck";
     stage.dataset.liveStageTask = next.taskId;
@@ -518,6 +549,7 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
       epoch: next.epoch,
       attemptId: next.attemptId,
       stageKey,
+      prewarmPending: next.prewarm,
       stage,
       note,
       warning,
@@ -549,7 +581,11 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
     const handleSessionFailure = (error: unknown, info?: { recoverable?: boolean }) => {
       if (fallbackHandled || signal.aborted) return;
       fallbackHandled = true;
-      if (liveStage === state) stopLiveStage();
+      if (liveStage === state) stopPresentationLiveStage();
+      if (state.prewarmPending) {
+        prewarmFailedTask = state.taskId;
+        return;
+      }
       if (state.onSessionFallback) state.onSessionFallback(info);
       else options.onError(String(error));
     };
@@ -1081,6 +1117,7 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
                 trace.mark(next.taskId, "first_native_frame");
                 if (!state.firstFrameWritten) {
                   state.firstFrameWritten = true;
+                  revealPrewarm(state.stage);
                   state.onFirstFrame?.();
                 }
                 if (drawResult.partial && drawResult.missingAssets?.length) {
@@ -1320,6 +1357,7 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
     kind: "sheet" | "doc";
     suite: "sheet" | "document";
     stageKey: string;
+    prewarmPending?: boolean;
     stage: HTMLDivElement;
     note: HTMLDivElement;
     noteText: HTMLSpanElement;
@@ -1545,6 +1583,7 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
     title: string,
     bannerOpts: {
       taskId: string;
+      prewarm?: boolean;
       statusText: string;
       openingFinalText?: string;
       failureText?: string;
@@ -1569,6 +1608,7 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
     const doc = element.ownerDocument;
     const stage = doc.createElement("div");
     stage.className = "shell-live-deck";
+    installPrewarm(stage, bannerOpts.prewarm);
     stage.dataset.stageKind = kind;
     stage.dataset.testid = kind === "sheet" ? "shell-live-sheet" : "shell-live-doc";
     stage.dataset.liveStageTask = stageKey;
@@ -1601,6 +1641,7 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
       kind,
       suite,
       stageKey,
+      prewarmPending: bannerOpts.prewarm,
       stage,
       note,
       noteText,
@@ -1627,6 +1668,10 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
       if (officeLiveStage === state) {
         stopOfficeLiveStage();
       }
+      if (state.prewarmPending) {
+        prewarmFailedTask = state.taskId;
+        return;
+      }
       if (state.onSessionFallback) state.onSessionFallback({ recoverable: false });
       else options.onError(classified.message);
     };
@@ -1652,6 +1697,7 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
             const recordFirstFrame = () => {
               if (state.firstFrameWritten) return;
               state.firstFrameWritten = true;
+              revealPrewarm(state.stage);
               trace.mark(state.taskId, "first_native_frame");
               state.onFirstFrame?.();
             };
@@ -1741,12 +1787,18 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
   }
 
   function showLiveWorkbookStage(next: CanvasLiveWorkbookStage | null) {
-    if (!next || !element || !editor?.openLiveStage || !next.regions.length) {
+    if (!next || !element || !editor?.openLiveStage || (!next.prewarm && !next.regions.length)) {
       if (officeLiveStage?.kind === "sheet") stopOfficeLiveStage();
       return;
     }
+    if (next.prewarm && prewarmFailedTask === next.taskId) return;
     const stageKey = `sheet|${next.taskId}|${next.attemptId ?? ""}`;
-    if (officeLiveStage && officeLiveStage.kind === "sheet" && officeLiveStage.stageKey === stageKey) {
+    if (officeLiveStage?.kind === "sheet" && (officeLiveStage.stageKey === stageKey ||
+      (officeLiveStage.prewarmPending && officeLiveStage.taskId === next.taskId))) {
+      if (next.prewarm) return;
+      officeLiveStage.prewarmPending = false;
+      officeLiveStage.stageKey = stageKey;
+      officeLiveStage.stage.dataset.liveStageTask = stageKey;
       officeLiveStage.onFirstFrame = next.onFirstFrame;
       updateOfficeBanner(officeLiveStage, next);
       enqueueSheetRegions(officeLiveStage, next.regions);
@@ -1756,12 +1808,18 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
   }
 
   function showLiveDocumentStage(next: CanvasLiveDocumentStage | null) {
-    if (!next || !element || !editor?.openLiveStage || !next.blocks.length) {
+    if (!next || !element || !editor?.openLiveStage || (!next.prewarm && !next.blocks.length)) {
       if (officeLiveStage?.kind === "doc") stopOfficeLiveStage();
       return;
     }
+    if (next.prewarm && prewarmFailedTask === next.taskId) return;
     const stageKey = `doc|${next.taskId}|${next.attemptId ?? ""}`;
-    if (officeLiveStage && officeLiveStage.kind === "doc" && officeLiveStage.stageKey === stageKey) {
+    if (officeLiveStage?.kind === "doc" && (officeLiveStage.stageKey === stageKey ||
+      (officeLiveStage.prewarmPending && officeLiveStage.taskId === next.taskId))) {
+      if (next.prewarm) return;
+      officeLiveStage.prewarmPending = false;
+      officeLiveStage.stageKey = stageKey;
+      officeLiveStage.stage.dataset.liveStageTask = stageKey;
       officeLiveStage.onFirstFrame = next.onFirstFrame;
       updateOfficeBanner(officeLiveStage, next);
       enqueueDocBlocks(officeLiveStage, next.blocks);
@@ -1921,6 +1979,7 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
       });
     },
     supportsLiveStage: Boolean(editor?.openLiveStage),
+    supportsLiveStagePrewarm: Boolean(editor?.openLiveStage),
     showLiveStage,
     showLiveWorkbookStage,
     showLiveDocumentStage,

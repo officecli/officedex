@@ -92,6 +92,23 @@
   min-height: 0;
 }
 
+.shell-live-deck--prewarm {
+  position: absolute;
+  inset: 0;
+  opacity: 1;
+  transition: opacity 200ms ease;
+}
+
+.shell-live-deck--prewarm[data-live-stage-prewarming="true"] {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.dx-reduced .shell-live-deck--prewarm { transition: none; }
+@media (prefers-reduced-motion: reduce) {
+  .shell-live-deck--prewarm { transition: none; }
+}
+
 .shell-streamed-slide {
   display: block;
   width: 100%;

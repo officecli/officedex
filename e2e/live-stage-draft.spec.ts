@@ -27,6 +27,7 @@ const cases = [
 for (const example of cases) {
   test(`live-stage draft shows real ${example.suite} ${example.text ? "content" : "SVG without an outline"} within 500ms`, async ({ userData }) => {
     const scenario = await createLiveStageScenario(userData, { steps: [
+      ...(example.suite === "sheet" ? [{ kind: "checkpoint", payload: { name: "before-content" } } as const] : []),
       ...example.steps,
       { kind: "checkpoint", payload: { name: "first-content" } },
       { kind: "output" }, { kind: "completed" },
@@ -44,6 +45,14 @@ for (const example of cases) {
         model: "fixture", apiKey: "fixture" });
       await host("PUT", "/v1/models/selection", { id: "custom" });
       const session = await submitOffice(page, example.format, `Create a new ${example.task} ${scenario.promptFlag}`, { explicit: true });
+      if (example.suite === "sheet") {
+        await scenario.atCheckpoint("before-content", async () => {
+          await expect.poll(async () => (await readLiveStageTrace(page)).at(-1)?.marks.map(mark => mark.name))
+            .toContain("prewarm.ready");
+          await expect(page.getByTestId("shell-live-sheet")).toHaveCSS("opacity", "0");
+          await expect(page.locator("[data-generating-stage='true']")).toBeVisible();
+        });
+      }
       await scenario.atCheckpoint("first-content", async sentAt => {
         const draft = page.locator(`[data-live-stage-draft="${example.suite}"]`);
         if (example.text) {
@@ -56,6 +65,10 @@ for (const example of cases) {
         const trace = (await readLiveStageTrace(page)).at(-1)!;
         expect(trace.marks.find(mark => mark.name === "first_real_content")!.ms + trace.startedAt - sentAt).toBeLessThanOrEqual(500);
         await expect(page.locator("[data-generating-stage]")).toHaveCount(0);
+        if (example.suite === "sheet") {
+          expect(trace.marks.find(mark => mark.name === "prewarm.ready")!.ms + trace.startedAt).toBeLessThanOrEqual(sentAt);
+          await expect(page.getByTestId("shell-live-sheet")).toHaveCSS("opacity", "1");
+        }
       });
       await generatedFile(page, host, session, example.format);
       await expect(page.locator("[data-generating-stage]")).toHaveCount(0);

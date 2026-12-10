@@ -13,6 +13,57 @@ import {
   sweepStaleScratchDirs,
 } from "../live-stage-session.mjs";
 
+test("queued prewarm opens only after the outgoing handoff slot is released", async () => {
+  const controller = createLiveStageController();
+  const closeGate = Promise.withResolvers();
+  await controller.open(async () => ({ sessionId: "outgoing" }), async () => {});
+  const closing = controller.close("outgoing", () => closeGate.promise);
+  let incomingStarted = false;
+  const incoming = controller.open(async () => {
+    incomingStarted = true;
+    return { sessionId: "incoming" };
+  }, async () => {}, { requestId: "prewarm" });
+  assert.equal(controller.state, "closing");
+  assert.equal(incomingStarted, false);
+  closeGate.resolve();
+  await closing;
+  assert.equal((await incoming).sessionId, "incoming");
+  await controller.close("incoming", async () => {});
+  assert.equal(controller.state, "idle");
+});
+
+test("canceling a queued prewarm does not close another task's handoff", async () => {
+  const controller = createLiveStageController();
+  const closeGate = Promise.withResolvers();
+  await controller.open(async () => ({ sessionId: "outgoing" }), async () => {});
+  const closing = controller.close("outgoing", () => closeGate.promise);
+  const prewarm = controller.open(async () => assert.fail("Canceled prewarm allocated a session"),
+    async () => {}, { requestId: "prewarm" });
+  const rejected = assert.rejects(prewarm, { code: "LIVE_STAGE_CANCELLED" });
+  assert.equal(await controller.cancelOpen("prewarm"), true);
+  await rejected;
+  assert.equal(controller.state, "closing");
+  closeGate.resolve();
+  await closing;
+  assert.equal(controller.state, "idle");
+});
+
+test("a prewarm deadline includes time queued behind handoff", async () => {
+  const controller = createLiveStageController();
+  const closeGate = Promise.withResolvers();
+  await controller.open(async () => ({ sessionId: "outgoing" }), async () => {});
+  const closing = controller.close("outgoing", () => closeGate.promise);
+  try {
+    await assert.rejects(controller.open(async () => assert.fail("Timed out prewarm allocated a session"),
+      async () => {}, { requestId: "prewarm", timeoutMs: 20 }), { code: "LIVE_STAGE_TIMEOUT" });
+    assert.equal(controller.state, "closing");
+  } finally {
+    closeGate.resolve();
+    await closing;
+  }
+  assert.equal(controller.state, "idle");
+});
+
 test("createLiveStageController enforces atomic transitions, token-scoped runDraw, and quotas", async () => {
   const controller = createLiveStageController();
   const openGate = Promise.withResolvers();

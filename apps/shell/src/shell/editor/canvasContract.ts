@@ -279,6 +279,7 @@ export interface CanvasLiveSlideFailureMeta {
 }
 
 export interface CanvasLivePresentationStage {
+  prewarm?: boolean;
   taskId: string;
   epoch?: number;
   attemptId?: string;
@@ -299,6 +300,7 @@ export interface CanvasLivePresentationStage {
 }
 
 export interface CanvasLiveWorkbookStage {
+  prewarm?: boolean;
   taskId: string;
   attemptId?: string;
   regions: ReadonlyArray<{
@@ -317,6 +319,7 @@ export interface CanvasLiveWorkbookStage {
 }
 
 export interface CanvasLiveDocumentStage {
+  prewarm?: boolean;
   taskId: string;
   attemptId?: string;
   blocks: ReadonlyArray<{
@@ -341,6 +344,7 @@ export interface CanvasAdapter {
   executeAttachmentEdit?(id: string, callId: string, operation: EditorClientTool, stillCurrent: () => boolean): Promise<unknown>;
   /** True when the adapter can draw streamed `slide.svg` pages natively via `__presentationSvgSlide`. */
   supportsLiveStage?: boolean;
+  supportsLiveStagePrewarm?: boolean;
   /** Opens, feeds, or closes the native live-drawing presentation stage. */
   showLiveStage?(stage: CanvasLivePresentationStage | null): void;
   /** Opens, feeds, or closes the native live-writing Kit Sheet workbook stage. */
