@@ -2033,24 +2033,23 @@
   padding-right: calc(var(--dx-win-overlay-inset) + 46px);
 }
 
-/* Reclaim conversation header width when sidebar is collapsed */
+/* Compact chrome still needs room for the full Logo tab and sidebar switch. */
 #dx-workspace.dx-compact #dx-global-controls {
   width: auto;
 }
 
+#dx-workspace.dx-compact {
+  --dx-compact-chrome-inset: 244px;
+}
+
+:root[data-window-chrome="win-overlay"] #dx-workspace.dx-compact {
+  --dx-compact-chrome-inset: 188px;
+}
+
 #dx-workspace.dx-compact:not(.dx-with-chat) #dx-content > .dx-tabs-strip,
-#dx-workspace.dx-compact.dx-chat-right.dx-with-chat #dx-content > .dx-tabs-strip {
-  padding-left: 176px;
-}
-
+#dx-workspace.dx-compact.dx-chat-right.dx-with-chat #dx-content > .dx-tabs-strip,
 #dx-workspace.dx-compact:not(.dx-chat-right) #dx-conversation > .dx-pane-top {
-  padding-left: 176px;
-}
-
-:root[data-window-chrome="win-overlay"] #dx-workspace.dx-compact:not(.dx-with-chat) #dx-content > .dx-tabs-strip,
-:root[data-window-chrome="win-overlay"] #dx-workspace.dx-compact.dx-chat-right.dx-with-chat #dx-content > .dx-tabs-strip,
-:root[data-window-chrome="win-overlay"] #dx-workspace.dx-compact:not(.dx-chat-right) #dx-conversation > .dx-pane-top {
-  padding-left: 164px;
+  padding-left: var(--dx-compact-chrome-inset);
 }
 
 /* Clickable table column sort headers in LocalPage */
