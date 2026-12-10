@@ -52,7 +52,7 @@ test("steers a live fast PPT specialist from eight to five saved slides", async 
   const initial = await projection();
   const mode = page.locator('#dx-conversation [data-act="running-input-intent"]');
   await expect(mode).toBeEnabled();
-  await expect(mode).toHaveValue("steer");
+  await expect(mode).toHaveAttribute("value", "steer");
   await info.attach("eight-slide-request.png", { body: await page.screenshot(), contentType: "image/png" });
 
   const endpoint = `/v1/sessions/${session}/turns/${initial.id}/intervene`;
