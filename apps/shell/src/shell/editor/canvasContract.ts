@@ -231,6 +231,7 @@ export interface CanvasShowOptions {
   zoom?: CanvasZoom;
   liveStageHandoff?: {
     taskId: string;
+    replacesWorkbook?: boolean;
     openingText: string;
     stillOpeningText: string;
     onReady: () => void;

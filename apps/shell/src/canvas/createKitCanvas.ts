@@ -1655,6 +1655,7 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
     handoff.revealing = true;
     const sessionId = view.session.sessionId;
     const position = await handoff.position;
+    await view.refreshing;
     if (handoffLiveStage !== handoff) return;
     if (position && editor) {
       await editor.command(sessionId, { id: crypto.randomUUID(), method: "view.restoreCamera", position }).catch(() => {});
@@ -2165,12 +2166,20 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
   }
   function show(file: FileMeta, config?: CanvasShowOptions) {
     stopDemo();
+    const replacing = config?.liveStageHandoff?.replacesWorkbook && handoffLiveStage?.fileId !== file.id;
     beginHandoffLiveStage(file, config?.liveStageHandoff);
     if (!element) throw new Error("Editor canvas is not mounted");
     let view = views.get(file.id);
     if (view) {
       if (view.file.name !== file.name && view.session) frames?.rename(view.session.sessionId, file.name);
       view.file = file;
+      if (replacing && view.session) {
+        frames?.setPending(view.session.sessionId, true);
+        if (!view.refreshing && !view.dirty) {
+          view.refreshPending ??= "clean";
+          void refresh(view);
+        }
+      }
       const toolbar = config?.toolbarProfile ?? "full";
       if (view.toolbar !== toolbar) {
         view.toolbar = toolbar;

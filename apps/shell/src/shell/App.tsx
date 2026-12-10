@@ -378,7 +378,8 @@ function Workspace({ hostConnection }: { hostConnection?: () => Promise<HostConn
               hostWorkbookStage={hostConnection && !closed ? hostWorkbookStage : undefined}
               hostDocumentStage={hostConnection && !closed ? hostDocumentStage : undefined}
               stageTask={hostConnection && agent.task?.conversationId === hostSessionId && !state.demo &&
-                (!activeFile || activeFile.artifactTaskId === agent.task?.id)
+                (!activeFile || activeFile.artifactTaskId === agent.task?.id ||
+                  (agent.task?.outcome === "completed" && agent.task.artifact?.fileId === activeFile.id))
                 ? agent.task
                 : null}
               demoStartedAt={state.demoStartedAt}

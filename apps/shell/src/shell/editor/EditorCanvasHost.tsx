@@ -317,8 +317,12 @@ export function EditorCanvasHost({
     ? liveStageLifecycle(currentLifecycle, { kind: "content", taskId: currentLifecycle.taskId })
     : currentLifecycle;
   const pendingArtifact = stageTask?.outcome === "completed" && observedLifecycle?.hasContent;
-  const handoffTask = file?.artifactTaskId && file.artifactTaskId === lifecycle?.taskId &&
-    lifecycle.hasContent && lifecycle.phase !== "final" ? lifecycle.taskId : undefined;
+  // Appends update an existing file without changing its original artifactTaskId.
+  const replacesWorkbook = Boolean(file?.type === "sheet" && stageTask?.documentType === "xlsx" &&
+    stageTask.outcome === "completed" && stageTask.artifact?.fileId === file.id &&
+    stageTask.id === lifecycle?.taskId && file.artifactTaskId !== stageTask.id);
+  const handoffTask = lifecycle?.hasContent && lifecycle.phase !== "final" &&
+    (file?.artifactTaskId === lifecycle.taskId || replacesWorkbook) ? lifecycle.taskId : undefined;
   const openingArtifactLabel = t("shell.liveStage.openingFinal");
   const stillOpeningArtifactLabel = t("shell.liveStage.stillOpeningFinal");
   const observeStage = useCallback((taskId: string, kind: LiveStageEvent["kind"]) => {
@@ -976,7 +980,7 @@ export function EditorCanvasHost({
       active.show(file, {
         toolbarProfile, zoom: readDocumentZoom(file.id),
         ...(active.supportsLiveStage && handoffTask && { liveStageHandoff: {
-          taskId: handoffTask, openingText: openingArtifactLabel, stillOpeningText: stillOpeningArtifactLabel,
+          taskId: handoffTask, replacesWorkbook, openingText: openingArtifactLabel, stillOpeningText: stillOpeningArtifactLabel,
           onReady: () => {
             observeStage(handoffTask, "finalFrame");
             const host = hostRef.current;
@@ -990,7 +994,7 @@ export function EditorCanvasHost({
     }
     else active.hide();
   }, [adapter, demoStartedAt, file, fileless, handoffTask, observeStage, openingArtifactLabel,
-    stage, stillOpeningArtifactLabel, toolbarProfile, visible]);
+    replacesWorkbook, stage, stillOpeningArtifactLabel, toolbarProfile, visible]);
 
   useEffect(() => {
     const active = mountedAdapter.current;

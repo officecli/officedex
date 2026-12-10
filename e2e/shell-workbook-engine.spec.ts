@@ -2,8 +2,11 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { readFile } from "node:fs/promises";
 import XLSX from "xlsx";
+import type { AgentTask } from "../packages/contracts/src/uiPort";
+import type { SheetRegionV2 } from "../packages/contracts/src/stream-protocol";
 import { expect, test } from "./support/v2-desktop";
-import { editorReady, generatedFile, submitOffice } from "./support/v2-generation";
+import { editorReady, generatedFile, partText, submitOffice } from "./support/v2-generation";
+import { readLiveStageTrace } from "./support/live-stage-trace";
 
 test("OfficeCLI streams the first worksheet row to Electron while the provider is still writing", async ({ page, hostRequest }, info) => {
   test.setTimeout(100_000);
@@ -11,6 +14,22 @@ test("OfficeCLI streams the first worksheet row to Electron while the provider i
   let gate = new Promise<void>(resolve => { release = resolve; });
   let append = false;
   let fail = false;
+  const modelSteps: string[] = [];
+  const frameTypes = new Set<string>();
+  let outcome: { outcome?: string; error?: string } | undefined;
+  let session: string | undefined;
+  const regions: Array<{ taskId: string; region: SheetRegionV2 }> = [];
+  page.on("websocket", socket => {
+    if (new URL(socket.url()).pathname !== "/v1/stream") return;
+    socket.on("framereceived", ({ payload }) => {
+      const frame = JSON.parse(payload.toString());
+      frameTypes.add(frame.type);
+      if (frame.type === "xlsx.region" || frame.type === "xlsx.sheet_region") regions.push(frame);
+    });
+  });
+  await page.reload();
+  const notice = page.getByRole("button", { name: "Got it", exact: true });
+  if (await notice.isVisible()) await notice.click();
   const server = createServer(async (req, res) => {
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
@@ -18,6 +37,7 @@ test("OfficeCLI streams the first worksheet row to Electron while the provider i
     const prompt = JSON.stringify(body.messages ?? []);
     const fill = prompt.includes("Write the data for one sheet");
     const plan = prompt.includes("Plan the structure of a professional Excel workbook");
+    modelSteps.push(`${fill ? "fill" : plan ? "plan" : "other"}:${Boolean(body.stream)}`);
     const columns = [{ label: "Region" }, { label: "Revenue", type: "number" }];
     const blueprint = { sheets: [
       { name: append ? "Summary" : "Sales", columns, chart: { title: "Regional sales", categoryColumn: 1, valueColumn: fail ? 9 : 2 } },
@@ -42,13 +62,32 @@ test("OfficeCLI streams the first worksheet row to Electron while the provider i
     await hostRequest("PUT", "/v1/models", { type: "openai", protocol: "chat", baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`,
       model: "fixture-workbook", apiKey: "local-only" });
     await hostRequest("PUT", "/v1/models/selection", { id: "custom" });
-    const session = await submitOffice(page, "xlsx", "Create a new Excel sales workbook with a regional sales chart.");
-    await expect(page.getByTestId("workbook-stage").getByRole("cell", { name: "125" })).toBeVisible({ timeout: 35_000 });
-    await page.getByTestId("workbook-stage").screenshot({path:info.outputPath("live-rows.png")});
+    session = await submitOffice(page, "xlsx", "Create a new Excel sales workbook with a regional sales chart.");
+    const projection = () => hostRequest<AgentTask>("GET", `/v1/sessions/${session}/projection`);
+    const stage = page.getByTestId("shell-live-sheet");
+    const native = stage.locator("iframe").contentFrame().locator("html");
+    if (await notice.isVisible()) await notice.click();
+    const awaitFirstRow = async (taskId: string, sheet: string) => {
+      await expect.poll(() => regions.some(frame => frame.taskId === taskId &&
+        frame.region.kind === "rows" && frame.region.sheet === sheet && frame.region.rows.flat().map(String).includes("125")),
+      { timeout: 35_000 }).toBe(true);
+    };
+    const initialTask = (await projection()).id;
+    await awaitFirstRow(initialTask, "Sales");
+    await expect(native).toHaveAttribute("data-live-stage-sheet-stats", /"rows":[1-9]/, { timeout: 12_000 });
+    await expect(stage).toHaveCSS("opacity", "1");
+    await stage.screenshot({ path: info.outputPath("live-rows.png") });
     expect(await hostRequest("GET", "/v1/files")).toEqual([]);
+    // Concurrent fills can arrive in either order. Select the view explicitly
+    // and verify the final editor inherits it rather than the first tab.
+    await page.getByRole("button", { name: "Overview", exact: true })
+      .and(page.locator('[data-act="live-sheet-focus"]')).click();
+    await expect(native).toHaveAttribute("data-live-stage-sheet-stats", /"activeSheet":"Overview"/);
     release();
-    await expect(page.getByTestId("workbook-stage").locator("figure")).toContainText("Regional sales", {timeout:15_000});
     const artifact = await generatedFile(page, hostRequest, session, "xlsx");
+    expect(regions.some(frame => frame.taskId === initialTask && frame.region.kind === "chart" &&
+      frame.region.sheet === "Sales" && frame.region.title === "Regional sales")).toBe(true);
+    expect(await partText(artifact.file.path, /^xl\/charts\/chart\d+\.xml$/)).toContain("Regional sales");
     async function activeSheet() {
       const frame = await editorReady(page, artifact.file, "xlsx");
       const id = await frame.locator("html").evaluate(() => new URL(location.href).searchParams.get("session"));
@@ -61,18 +100,27 @@ test("OfficeCLI streams the first worksheet row to Electron while the provider i
     }
     await expect.poll(async ()=>(await activeSheet())?.name,{timeout:12_000}).toBe("Overview");
     const before = await readFile(artifact.file.path);
-    await expect(page.getByTestId("workbook-stage")).toHaveCount(0);
+    await expect(stage).toHaveCount(0);
     append = true;
     fail = true;
     gate = new Promise<void>(resolve => { release = resolve; });
     const composer = page.locator("#dx-conversation textarea[data-draft]");
     await composer.fill("给这个工作簿新增一张月度汇总工作表，包含图表。");
     await composer.press("Enter");
-    const stage = page.getByTestId("workbook-stage");
-    await expect(stage.getByRole("cell", { name: "125" })).toBeVisible({ timeout: 20_000 });
+    await expect.poll(async () => (await projection()).id).not.toBe(artifact.task.id);
+    const appendId = (await projection()).id;
+    await awaitFirstRow(appendId, "Summary");
+    // The generation stage temporarily owns the canvas; the saved workbook
+    // remains open in its original tab and its bytes are not yet replaced.
+    await expect(page.locator(`[data-tab="${artifact.file.id}"] [role="tab"]`)).toBeVisible();
+    await expect.poll(async () => {
+      if (await page.locator(".dx-draft-sheet-area").getByRole("cell", { name: "125", exact: true }).isVisible()) return true;
+      return (await native.count()) > 0 &&
+        /"rows":[1-9]/.test(await native.getAttribute("data-live-stage-sheet-stats") ?? "");
+    }, { timeout: 8_000 }).toBe(true);
     expect(await readFile(artifact.file.path)).toEqual(before);
     release();
-    const retry = stage.locator('[data-act="regenerate-workbook"]');
+    const retry = page.getByRole("button", { name: "Try again", exact: true });
     await expect(retry).toBeVisible({ timeout: 20_000 });
     expect(await readFile(artifact.file.path)).toEqual(before);
     fail = false;
@@ -82,16 +130,29 @@ test("OfficeCLI streams the first worksheet row to Electron while the provider i
     await editorReady(page, artifact.file, "xlsx");
     await expect.poll(async ()=>(await activeSheet())?.name,{timeout:12_000}).toBe("Summary");
     await expect.poll(async ()=>(await activeSheet())?.rows.flat().join(" "),{timeout:8_000}).toContain("203");
+    const mergedTask = (await projection()).id;
+    await expect.poll(async () => (await readLiveStageTrace(page)).find(task => task.taskId === mergedTask)?.marks.map(mark => mark.name))
+      .toEqual(expect.arrayContaining(["handoff.start", "handoff.done"]));
     const saved = await readFile(artifact.file.path);
     gate = new Promise<void>(resolve => { release = resolve; });
+    const lastId = (await projection()).id;
     await composer.fill("再新增一张工作表用于检查取消。");
     await composer.press("Enter");
-    await expect(stage.getByRole("cell", { name: "125" })).toBeVisible({timeout:20_000});
+    await expect.poll(async () => (await projection()).id).not.toBe(lastId);
+    await awaitFirstRow((await projection()).id, "Summary");
     await page.locator('#dx-conversation [data-act="task-stop"]:visible').first().click();
+    await expect.poll(async () => (await projection()).outcome).toBe("stopped");
     await expect(stage).toHaveCount(0, {timeout:15_000});
     release();
     expect(await readFile(artifact.file.path)).toEqual(saved);
   } finally {
+    if (session) {
+      const task = await hostRequest<AgentTask>("GET", `/v1/sessions/${session}/projection`).catch(() => undefined);
+      if (task) outcome = { outcome: task.outcome, error: task.error };
+    }
+    await info.attach("workbook-stream-fixture", {
+      contentType: "application/json", body: JSON.stringify({ modelSteps, frameTypes: [...frameTypes], regions, outcome }),
+    });
     release();
     server.closeAllConnections();
     await new Promise<void>(resolve => server.close(() => resolve()));
