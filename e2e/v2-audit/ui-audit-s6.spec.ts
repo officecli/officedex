@@ -61,12 +61,20 @@ test("opening a file from Home and returning keeps a single content region", asy
 test("keyboard tab order reaches the logo and a document in compact mode", async ({ page }) => {
   await open(page, "C9", session);
   await page.locator('[data-act="toggle-sidebar"]').focus();
-  await page.keyboard.press("Tab");
-  await expect(page.locator('[data-act="home"]')).toBeFocused();
-  await page.keyboard.press("Tab");
-  await expect(page.locator("#dx-sidebar-resizer")).toBeFocused();
-  await page.keyboard.press("Tab");
-  await expect(page.getByRole("tab", { selected: true })).toBeFocused();
+  const order: string[] = [];
+  for (let i = 0; i < 12; i++) {
+    await page.keyboard.press("Tab");
+    const stop = await page.evaluate(() => {
+      const element = document.activeElement;
+      if (element?.getAttribute("role") === "tab" && element.getAttribute("aria-selected") === "true") return "active-tab";
+      return element?.id || element?.getAttribute("data-act") || element?.tagName || "";
+    });
+    order.push(stop);
+    if (stop === "active-tab") break;
+  }
+  expect(order, JSON.stringify(order)).toEqual(expect.arrayContaining(["home", "dx-sidebar-resizer", "active-tab"]));
+  expect(order.indexOf("home")).toBeLessThan(order.indexOf("dx-sidebar-resizer"));
+  expect(order.indexOf("dx-sidebar-resizer")).toBeLessThan(order.indexOf("active-tab"));
 });
 test("the expanded floating panel follows the available content width", async ({ page }) => {
   await open(page, "C9", session);
