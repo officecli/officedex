@@ -10,14 +10,14 @@ import { sendDocumentShortcut } from "../apps/desktop/test/document-shortcut.mjs
 const root = fileURLToPath(new URL("../", import.meta.url));
 const xml = "word/document.xml";
 
-async function visibleSurface(surface: Locator) {
+async function visibleSurface(surface: Locator, topInset = 0) {
   await expect(surface).toBeVisible();
-  await expect.poll(() => surface.evaluate(element => {
+  await expect.poll(() => surface.evaluate((element, inset) => {
     const r = element.getBoundingClientRect();
     // Sample inside rounded corners, in viewport coordinates like a pointer.
-    return [r.left + 12, r.right - 12].every(x => [r.top + 12, r.bottom - 12].every(y =>
+    return [r.left + 12, r.right - 12].every(x => [r.top + inset + 12, r.bottom - 12].every(y =>
       element.contains(document.elementFromPoint(x, y))));
-  })).toBe(true);
+  }, topInset)).toBe(true);
 }
 
 test("native workspace overlays and three independently saved editor tabs", async ({}, info) => {
@@ -69,7 +69,9 @@ test("native workspace overlays and three independently saved editor tabs", asyn
     await page.mouse.move(400, 180);
     await toggle.click();
     const sidebar = page.locator("#dx-sidebar");
-    await visibleSurface(sidebar);
+    // The cap belongs to the global controls, not the interactive sidebar.
+    const capHeight = await sidebar.locator(".dx-sidebar-cap").evaluate(cap => cap.getBoundingClientRect().height);
+    await visibleSurface(sidebar, capHeight);
     await sidebar.locator('[data-act="search-conversations"]').click();
     await visibleSurface(page.getByRole("dialog"));
     await page.keyboard.press("Escape");
@@ -121,7 +123,7 @@ test("native workspace overlays and three independently saved editor tabs", asyn
       expect(await frame(name).locator("html").evaluate(() => new URLSearchParams(location.search).get("session")))
         .toBe(sessions.get(name));
       await frame(name).owner().focus();
-      await sendDocumentShortcut(app, page, frame(name), "S");
+      await sendDocumentShortcut(app, page, frame(name), "S", { system: false });
       await expect.poll(async () => strFromU8(unzipSync(await readFile(path.join(work, name)))[xml]))
         .toContain(`pending-${name}`);
       const saved = strFromU8(unzipSync(await readFile(path.join(work, name)))[xml]);
