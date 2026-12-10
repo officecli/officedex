@@ -13,6 +13,8 @@ async function rename(page: Page) {
 }
 async function dex(page: Page) {
   await open(page, "C9", session);
+  const notice = page.locator(".shell-usage-notice").getByRole("button", { name: "Got it", exact: true });
+  if (await notice.isVisible()) await notice.click();
   await page.locator("button.dx-dex").click();
   const panel = page.locator(".dx-dex-panel");
   await expect(panel).toBeVisible();
