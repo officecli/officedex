@@ -92,10 +92,12 @@ function DocumentBlock({ block }: { block: DocBlockPayload }) {
   return <List>{block.items.map((item, index) => <li key={index}>{item}</li>)}</List>;
 }
 
-export function DraftStage({ model, concealed, camera, onInspectSheet }: {
+export function DraftStage({ model, concealed, camera, quiet, onInspectSheet }: {
   model: DraftModel; concealed: boolean; camera: LiveStageCamera; onInspectSheet: (sheet: number) => void;
+  quiet?: boolean;
 }) {
   return <section className="dx-live-draft" data-ui-scope="officedex" data-live-stage-draft={model.suite}
+    data-quiet={quiet || undefined}
     data-draft-concealed={concealed ? "true" : undefined} aria-hidden={concealed || undefined} inert={concealed}>
     {model.suite === "slides" ? <SlideDraft model={model} /> :
       model.suite === "sheet" ? <SheetDraft model={model} camera={camera} onInspectSheet={onInspectSheet} /> :

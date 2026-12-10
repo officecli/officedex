@@ -158,7 +158,7 @@ xlsx 的「生成 → 打开 → 提要求 → 改完再打开」整条链已经
 
 | feature key | 接上的日期 | 做了什么 |
 |---|---|---|
-| `workbook-live-stage` | 2026-09-20 | 工作簿在写的时候画布不再是一分钟的空白。runtime 新发 `sheet_state`（`engine.ProgressEvent.SheetState`，与 deck 的 `slide_state` 对称），`SheetStage` 把计划中的每张表画成底部的表标签并随写入逐个点亮。同一次改动修掉了三个 runtime 缺陷：编辑单元格的数值被 JSON 解码拒绝（整单失败）、数字被写成共享字符串（SUM 归零）、预览行号被重新编号（改到相邻那一行去了） |
+| `workbook-live-stage` | 2026-09-20 | 工作簿在写的时候画布不再是一分钟的空白。运行时发布工作表状态；第一期统一为真实内容草稿与 Kit Sheet 舞台，旧工作簿舞台已移除。详见 [Live Stage 架构](live-stage-architecture.md)。 |
 | `modify-artifact` | 2026-09-20 | 编辑完成后产物终于能被打开。`bridge.ResultToArtifact` 只认 `file_path`，而编辑的完成事件报的是 `output_file`，于是每一次编辑都没有 artifact、没有 document 行、没有任何入口——run 说「完成」，文件写在原件旁边，编辑器继续显示没改过的那一份 |
 | `files.create` | 2026-09-19 | `App.CreateBlankDocument()` 生成并注册真实 DOCX/XLSX/PPTX 包；shell 通过 `FilePort.create()` 创建后直接打开，不再依赖 prototype seed |
 | `open-local-file` | 2026-09-18 | 新增 `FilePort.openFromDisk()` ← `App.OpenLocalFile()`。补上的关键接缝是 `localstore.RegisterLocalDocument`：原来 `OpenRecentFile` 只写 `recent_files`，而文件列表读的是 documents 投影，所以本地打开的文件「被记为最近打开、却哪里都列不出来」。文件不复制不移动，落在默认文件夹，重复打开复用同一个 document id |

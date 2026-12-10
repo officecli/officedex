@@ -366,7 +366,7 @@ describe("EditorCanvasHost live stage slide warnings", () => {
     const updatedAlert = document.querySelector('[data-testid="shell-static-deck-warning"]');
     expect(updatedAlert?.textContent).toContain("1");
     expect(updatedAlert?.textContent).toContain("3");
-    expect(updatedAlert?.textContent).toContain("invalid image assets");
+    expect(updatedAlert?.textContent).toContain("Slide 3: Some images can't be previewed");
     expect(updatedAlert?.textContent).toContain("6");
   });
 

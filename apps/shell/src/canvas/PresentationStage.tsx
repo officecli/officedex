@@ -142,7 +142,7 @@ function HostSlidePreview({ frame, previewImageClass, warningText, renderKey, on
   if (!frame) return <CanvasPlaceholder type="slides" />;
   if ("reason" in frame) {
     const fallbackAlert = frame.reason === "invalid-assets"
-      ? `${t("pptx.stage.slideNumber", { slide })}: Preview contains invalid image assets and was not updated.`
+      ? `${t("pptx.stage.slideNumber", { slide })}: ${t("shell.liveStage.invalidAssets")}`
       : t("pptx.stage.previewTooLarge", { slide });
     return <div className="shell-live-deck"><p role="alert">{warningText ?? fallbackAlert}</p></div>;
   }

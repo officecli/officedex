@@ -41,7 +41,11 @@ export class KitFrames {
     frame.title = title;
     frame.className = "shell-kit-frame";
     frame.hidden = !scratchContainer;
-    if (scratchContainer) frame.tabIndex = -1;
+    if (scratchContainer) {
+      frame.tabIndex = -1;
+      scratchContainer.setAttribute("inert", "");
+      scratchContainer.setAttribute("aria-busy", "true");
+    }
     frame.src = `${KIT_ORIGIN}/index.html?${new URLSearchParams({ session: sessionId, suite, locale })}`;
     this.frames.set(sessionId, { frame, independent: Boolean(scratchContainer) });
     container.append(frame);
@@ -62,8 +66,13 @@ export class KitFrames {
     if (!frame) return;
     frame.inert = pending;
     frame.toggleAttribute("inert", pending);
-    if (pending) frame.dataset.liveStageIncoming = "true";
-    else delete frame.dataset.liveStageIncoming;
+    if (pending) {
+      frame.dataset.liveStageIncoming = "true";
+      frame.setAttribute("aria-busy", "true");
+    } else {
+      delete frame.dataset.liveStageIncoming;
+      frame.removeAttribute("aria-busy");
+    }
   }
 
   remove(sessionId: string) {

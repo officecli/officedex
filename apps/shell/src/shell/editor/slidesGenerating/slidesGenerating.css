@@ -882,7 +882,8 @@
 }
 
 /* Stopped at a confirmation: nothing is being drawn, so nothing moves (UX30-05). */
-.shell-gen[data-waiting="true"] * {
+.shell-gen[data-waiting="true"] *,
+.shell-gen[data-document-hidden="true"] * {
   animation-play-state: paused !important;
 }
 

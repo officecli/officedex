@@ -4,6 +4,7 @@ import { useLocale, useT } from "@officedex/ui-shared/i18n";
 import type { AgentTask, FileMeta } from "../../shared/uiPort";
 import { readDocumentZoom, writeDocumentZoom } from "../state/documentView";
 import { CanvasPlaceholder } from "./CanvasPlaceholder";
+import { useCanvasDocumentHidden } from "./useCanvasDocumentHidden";
 import type { CanvasAdapter, CanvasToolbarProfile, LiveStageFrameLoss } from "./canvasContract";
 import { canvasLocaleTag, publishCanvasLocale } from "./canvasLocale";
 import { publishCanvasBox } from "./canvasSurface";
@@ -227,6 +228,7 @@ export function EditorCanvasHost({
   } | null>(null);
   const locale = useLocale();
   const t = useT();
+  const documentHidden = useCanvasDocumentHidden();
 
   const hostStageKey = hostStage
     ? `${hostStage.taskId}|${hostStage.epoch ?? ""}|${hostStage.attemptId ?? ""}`
@@ -469,7 +471,7 @@ export function EditorCanvasHost({
   const formatUnavailableSlide = (slideIndex: number, reason: "svg-too-large" | "preview-budget-exceeded" | "invalid-assets") => {
     const slide = slideIndex + 1;
     if (reason === "invalid-assets") {
-      return `${t("pptx.stage.slideNumber", { slide })}: ${locale === "zh" ? "预览包含无效图片资产，未更新此页预览。" : "Preview contains invalid image assets and was not updated."}`;
+      return `${t("pptx.stage.slideNumber", { slide })}: ${t("shell.liveStage.invalidAssets")}`;
     }
     return t("pptx.stage.previewTooLarge", { slide });
   };
@@ -975,7 +977,14 @@ export function EditorCanvasHost({
         toolbarProfile, zoom: readDocumentZoom(file.id),
         ...(active.supportsLiveStage && handoffTask && { liveStageHandoff: {
           taskId: handoffTask, openingText: openingArtifactLabel, stillOpeningText: stillOpeningArtifactLabel,
-          onReady: () => observeStage(handoffTask, "finalFrame"),
+          onReady: () => {
+            observeStage(handoffTask, "finalFrame");
+            const host = hostRef.current;
+            const focused = host?.ownerDocument.activeElement;
+            if (host && (!focused || focused === host.ownerDocument.body || host.contains(focused))) {
+              host.focus({ preventScroll: true });
+            }
+          },
         } }),
       });
     }
@@ -1237,8 +1246,8 @@ export function EditorCanvasHost({
   }, [adapter, allHostSlides, beingDrawnLabel, camera, drawableHostSlides, hostStage?.attemptId, hostStage?.epoch, hostStage?.taskId, hostStageKey, liveStageWarning, observeStage, prewarmTaskId, prewarmType, recoverStage, reportOmission, stageRecovery, t, useNativeLiveStage]);
 
   const openingFinalLabel = t("shell.canvas.live.openingFinal");
-  const retryLabel = t("shell.canvas.live.retry");
-  const closeLabel = t("shell.canvas.live.close");
+  const retryLabel = t("shell.liveStage.retry");
+  const closeLabel = t("shell.liveStage.close");
   const liveWorkbookLabel = t("shell.canvas.live.sheet");
   const liveDocumentLabel = t("shell.canvas.live.doc");
 
@@ -1314,6 +1323,12 @@ export function EditorCanvasHost({
   const omissionCount = frameLoss && [hostStageKey, workbookStageKey, documentStageKey].includes(frameLoss.key)
     ? frameLoss.losses.length : 0;
   const canInspect = Boolean(renderDraft && !stageTask?.outcome);
+  const completedSlides = draft?.suite === "slides" ? draft.slides.filter(slide => slide.state === "ready").length : 0;
+  const completedBlocks = draft?.suite === "doc" ? Math.floor(draft.blocks.length / 5) * 5 : 0;
+  const sheetAnnouncement = draft?.suite === "sheet"
+    ? draft.sheets[camera.inspectingSheet ?? camera.sheet ?? draft.activeSheet]?.name : undefined;
+  const announcement = completedSlides ? t("shell.liveStage.announceSlides", { count: completedSlides })
+    : completedBlocks ? t("shell.liveStage.announceBlocks", { count: completedBlocks }) : sheetAnnouncement;
   const inspect = () => {
     if (canInspect && camera.mode === "following") sendCamera({ kind: "inspect" });
   };
@@ -1325,6 +1340,7 @@ export function EditorCanvasHost({
       data-canvas-host="true"
       data-file-type={file?.type ?? "doc"}
       role="document"
+      tabIndex={-1}
       aria-label={file ? file.name : t("shell.canvas.documentAria")}
       onWheelCapture={inspect}
       onPointerDownCapture={event => {
@@ -1335,12 +1351,14 @@ export function EditorCanvasHost({
       }}
     >
       {renderDraft && <DraftStage key={stageTaskId} model={draft} concealed={concealDraft && !canceled}
+        quiet={documentHidden || !canInspect || Boolean(stageTask?.question) || camera.mode === "paused"}
         camera={camera} onInspectSheet={sheet => sendCamera({ kind: "inspect", sheet })} />}
+      {draftActive && <span className="dx-live-stage-announcement" aria-live="polite" aria-atomic="true">{announcement}</span>}
       {draftActive && pendingArtifact && !file && <p className="dx-live-stage-notice" role="status">
         {openingArtifactLabel}
       </p>}
       {draftActive && (canceled || omissionCount > 0) && <p className="dx-live-stage-notice" role="status">
-        {canceled ? t("shell.liveStage.canceled") : t("shell.liveStage.omitted", { count: omissionCount })}
+        {canceled ? t("shell.liveStage.canceled") : t("shell.liveStage.pendingInFinal", { count: omissionCount })}
       </p>}
       {canInspect && <div className="dx-live-stage-camera">
         {concealDraft && draft?.suite === "sheet" && draft.sheets.length > 1 &&
@@ -1352,7 +1370,7 @@ export function EditorCanvasHost({
             ))}
           </div>}
         {camera.mode === "paused" && <button type="button" className="dx-btn" data-act="live-stage-follow"
-          onClick={() => sendCamera({ kind: "resume" })}>{t("shell.liveStage.resumeFollow")}</button>}
+          onClick={() => sendCamera({ kind: "resume" })}>{t("shell.liveStage.backToLive")}</button>}
       </div>}
       {visible && stage && !file && hostStage && !useNativeLiveStage && allHostSlides.length > 0 ?
         <PresentationStage

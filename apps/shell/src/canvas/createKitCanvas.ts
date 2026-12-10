@@ -14,6 +14,7 @@ import {
   type ToolbarMode,
 } from "@officedex/contracts/editor-bridge";
 import { describeFailure } from "@officedex/contracts/fileFailure";
+import { translate } from "@officedex/ui-shared/i18n";
 import type { DocStreamBlock, PreviewImageAsset, SheetRegionV2 } from "@officedex/contracts/stream-protocol";
 import type { FileMeta, ImagePort } from "../shared/uiPort";
 import type {
@@ -689,7 +690,7 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
       const runStage = withScratchEditor(
         frame,
         editor.openLiveStage!(openRequestId),
-        "Live Presentation",
+        translate("shell.liveStage.frame.presentation"),
         signal,
         async (session, sessionFailure) => {
           trace.mark(next.taskId, "prewarm.ready");
@@ -2012,7 +2013,8 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
       enqueueSheetRegions(officeLiveStage, next.regions);
       return;
     }
-    startOfficeLiveStage("sheet", stageKey, "Live Workbook", next, state => enqueueSheetRegions(state, next.regions));
+    startOfficeLiveStage("sheet", stageKey, translate("shell.liveStage.frame.workbook"), next,
+      state => enqueueSheetRegions(state, next.regions));
   }
 
   function showLiveDocumentStage(next: CanvasLiveDocumentStage | null) {
@@ -2039,7 +2041,8 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
       enqueueDocBlocks(officeLiveStage, next.blocks);
       return;
     }
-    startOfficeLiveStage("doc", stageKey, "Live Document", next, state => enqueueDocBlocks(state, next.blocks));
+    startOfficeLiveStage("doc", stageKey, translate("shell.liveStage.frame.document"), next,
+      state => enqueueDocBlocks(state, next.blocks));
   }
 
   function observe(event: KitViewEvent) {
