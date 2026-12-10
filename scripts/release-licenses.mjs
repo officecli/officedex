@@ -9,6 +9,7 @@ import { verifyElectronNotices } from "./electron-licenses.mjs";
 import { artifactDigest } from "./license-artifact-digest.mjs";
 import { scanReleaseFonts, sha256, walkReleaseFiles } from "./release-font-inventory.mjs";
 import { loadLicenseReviews, readLicenseMaterial } from "./reviewed-license-evidence.mjs";
+import { checkSdkPayload } from "./sdk-distribution.mjs";
 
 const packaging = createRequire(new URL("./v2-packaging/package.json", import.meta.url));
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -160,7 +161,7 @@ export async function checkReleaseFontManifest({ resources, visitApp, write = fa
   const rules = JSON.parse(await readFile(join(root, "third_party/fonts/release-fonts.json"), "utf8"));
   const fonts = [];
   const components = [];
-  for (const entry of await scanReleaseFonts({ visitApp, resources })) {
+  for (const entry of await scanReleaseFonts({ visitApp, resources, inspectFile: checkSdkPayload })) {
     const reviewed = rules[entry.sha256];
     const missing = reviewed?.missing ?? (!reviewed ?
       "Supplier: identify this exact font and provide source, copyright and full redistribution license." : null);

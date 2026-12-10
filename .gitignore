@@ -33,6 +33,7 @@ public/writer/
 build/writer/
 build/writer-fonts/
 build/writer-convert/
+build/sdk-runtime-distribution/
 officecli-bin/
 demo/pptx-template-lab/work/
 

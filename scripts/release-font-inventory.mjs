@@ -145,7 +145,8 @@ export function fontsInFile(file, bytes) {
   return [...fonts.values()];
 }
 
-function inspectContainers(path, bytes, emit, budget, depth = 0) {
+function inspectContainers(path, bytes, emit, budget, inspectFile, depth = 0) {
+  inspectFile?.(path, bytes);
   for (const font of fontsInFile(path, bytes)) emit(font, path);
   const zip = bytes.length >= 4 && [0x04034b50, 0x06054b50].includes(bytes.readUInt32LE(0));
   if (!zip && !archiveName.test(path)) return;
@@ -161,7 +162,7 @@ function inspectContainers(path, bytes, emit, budget, depth = 0) {
     },
   });
   for (const [entry, contents] of Object.entries(files)) {
-    inspectContainers(`${path}!/${entry}`, Buffer.from(contents), emit, budget, depth + 1);
+    inspectContainers(`${path}!/${entry}`, Buffer.from(contents), emit, budget, inspectFile, depth + 1);
   }
 }
 
@@ -184,13 +185,13 @@ export async function walkReleaseFiles(root, visit, skip = () => false) {
   await walk(root);
 }
 
-export async function scanReleaseFonts({ visitApp, resources }) {
+export async function scanReleaseFonts({ visitApp, resources, inspectFile }) {
   const fonts = new Map();
   async function inspect(path, read) {
     inspectContainers(path, await read(), ({ sha256, format }, location) => {
       if (!fonts.has(sha256)) fonts.set(sha256, { sha256, format, locations: [] });
       fonts.get(sha256).locations.push(location);
-    }, { entries: 4096, bytes: maxFile });
+    }, { entries: 4096, bytes: maxFile }, inspectFile);
   }
   await visitApp((path, read) => inspect(`app.asar/${path}`, read));
   const catalogRoot = join(resources, "offline-editor", "resources");
