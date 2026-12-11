@@ -9,7 +9,7 @@ import { strFromU8, unzipSync } from "fflate";
 import type { ElectronApplication } from "playwright";
 import type { SessionEvent } from "../packages/contracts/src/session-events";
 import { expect, test } from "./support/v2-desktop";
-import { dexComposer, runCard } from "./support/real-e2e";
+import { dexComposer } from "./support/real-e2e";
 import { selectApprovalMode } from "./support/v2-editing";
 import {
   attachArtifact, captureTurn, configureLiveGeneration, editorReady, generatedFile, openNativeFile, partText,
@@ -197,10 +197,13 @@ test.describe("new shell · core editing matrix", () => {
     }, async () => {
       const session = await approveEdit(page, hostRequest, file, "Rewrite that sentence for the core matrix.");
       await page.locator(`#dx-sidebar [data-act=open-chat][data-id="${session}"]`).click();
-      const result = page.getByRole("button", { name: `${file.name} Your approved changes have been applied.`, exact: true });
-      const card = runCard(page).filter({ has: result });
-      await expect(result).toBeVisible();
-      await card.getByRole("button", { name: "Review changes", exact: true }).click();
+      const conversation = page.locator("#dx-conversation");
+      const applied = { name: `${file.name} Your approved changes have been applied.`, exact: true };
+      const card = conversation.locator(".dx-agent-run").filter({ has: page.getByRole("button", applied) });
+      await expect(card.getByRole("button", applied)).toBeVisible();
+      const review = card.getByRole("button", { name: "Review changes", exact: true });
+      await expect(review).toBeVisible();
+      await review.click();
       await expect(card.getByRole("button", { name: "Revert", exact: true })).toBeEnabled();
       await assertSaved(userData, session, file, "word.replaceExact");
     });
