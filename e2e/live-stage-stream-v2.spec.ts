@@ -8,6 +8,62 @@ import { generatedFile, partText, submitOffice, waitForRun } from "./support/v2-
 
 const fixture = fileURLToPath(new URL("./fixtures/live-stage-officecli.mjs", import.meta.url));
 
+test("S21 live-stage shows a PPT SVG draft, retains it during repair, then draws only the accepted page", async ({ userData }, info) => {
+  const svg = (text: string) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720"><rect width="1280" height="720" fill="#edf2f6"/><text x="80" y="230" font-size="72" fill="#283946">${text}</text></svg>`;
+  const scenario = await createLiveStageScenario(userData, { liveProtocol: 2, steps: [
+    { kind: "deck.begin", payload: { slides: 1 } },
+    { kind: "slide.svg.draft", payload: { slide: 1, round: 0, svg: svg("Quarterly draft") } },
+    { kind: "checkpoint", payload: { name: "first-draft" } },
+    { kind: "slide.repairing", payload: { slide: 1, round: 1 } },
+    { kind: "slide.svg.draft", payload: { slide: 1, round: 1, svg: "<svg><g>" } },
+    { kind: "slide.svg.draft", payload: { slide: 1, round: 1, svg: svg("X".repeat(1024 * 1024)) } },
+    { kind: "checkpoint", payload: { name: "repairing" } },
+    { kind: "slide.svg", payload: { slide: 1, svg: svg("Quarterly accepted") } },
+    { kind: "slide.svg.draft", payload: { slide: 1, round: 1, svg: svg("Obsolete") } },
+    { kind: "checkpoint", payload: { name: "accepted" } },
+    { kind: "output" }, { kind: "completed" },
+  ] });
+  const app = await launchDesktop(userData, { OFFICEDEX_DEV_OFFICECLI_BINARY: fixture });
+  try {
+    const page = await app.firstWindow();
+    await page.waitForURL("https://workspace.officedex.local/");
+    const host = requestDesktopHost(page);
+    await host("PUT", "/v1/models", { type: "openai", protocol: "chat", baseUrl: "https://offline-smoke.invalid/v1",
+      model: "fixture", apiKey: "fixture" });
+    await host("PUT", "/v1/models/selection", { id: "custom" });
+    const id = await submitOffice(page, "pptx", `Create a PowerPoint ${scenario.promptFlag}`, { explicit: true });
+    const overlay = page.locator("[data-live-stage-svg-draft]");
+    const native = page.getByTestId("shell-live-deck");
+    const image = overlay.locator("img");
+    let draftSrc: string | null = null;
+    await scenario.atCheckpoint("first-draft", async sentAt => {
+      await expect(overlay).toBeVisible({ timeout: 2_000 });
+      await expect(image).toHaveAttribute("src", /Quarterly%20draft/, { timeout: 2_000 });
+      expect(Date.now() - sentAt).toBeLessThanOrEqual(2_000);
+      draftSrc = await image.getAttribute("src");
+      await expect(overlay).toHaveAttribute("data-phase", "draft");
+      await expect(overlay.locator(".dx-draft-svg-art")).toHaveCSS("opacity", "0.6");
+      await expect(native).not.toHaveAttribute("data-drawn-slides", "1");
+      await page.locator("[data-canvas-host]").screenshot({ path: info.outputPath("p4-draft.png") });
+    });
+    await scenario.atCheckpoint("repairing", async () => {
+      await expect(overlay).toHaveAttribute("data-phase", "repairing");
+      await expect(overlay.getByRole("status")).toHaveText(/Checking layout|正在校对版式/);
+      expect(await image.getAttribute("src")).toBe(draftSrc);
+      await expect(native).not.toHaveAttribute("data-drawn-slides", "1");
+      await page.locator("[data-canvas-host]").screenshot({ path: info.outputPath("p4-repairing.png") });
+    });
+    await scenario.atCheckpoint("accepted", async () => {
+      await expect(native).toHaveAttribute("data-drawn-slides", "1", { timeout: 12_000 });
+      await expect(overlay).toHaveCount(0);
+      await page.locator("[data-canvas-host]").screenshot({ path: info.outputPath("p4-accepted.png") });
+    });
+    await generatedFile(page, host, id, "pptx");
+  } finally {
+    await app.close();
+  }
+});
+
 test("S18 live-stage streams Word partials into the same paragraph before completion", async ({ page, hostRequest }, info) => {
   test.setTimeout(100_000);
   const extend = Promise.withResolvers<void>();

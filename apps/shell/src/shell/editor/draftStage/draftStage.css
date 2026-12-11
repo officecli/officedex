@@ -72,6 +72,17 @@
 .dx-draft-slide ul { margin: 0; padding-inline-start: 22px; font-size: var(--dx-fs-16); line-height: 1.5; }
 .dx-draft-slide li { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .dx-draft-badge { position: absolute; inset-block-start: 8px; inset-inline-end: 8px; padding: 2px 6px; color: var(--dx-muted); background: var(--dx-surface); font: var(--dx-type-meta); }
+.dx-draft-svg-overlay { position: absolute; inset: 0; background: var(--dx-surface); pointer-events: none; transition: opacity 200ms ease; }
+.dx-draft-svg-overlay[data-fading="true"] {
+  /* stacking-context: only the temporary SVG and its watermark fade out. */
+  opacity: 0;
+}
+.dx-draft-svg-art {
+  width: 100%;
+  height: 100%;
+  /* stacking-context: fade the SVG art without reducing watermark contrast. */
+  opacity: .6;
+}
 .dx-draft-slide[data-state="drafting"]::after { content: ""; position: absolute; inset: 0; pointer-events: none; box-shadow: inset 0 2px 0 var(--dx-focus-wash); animation: dx-draft-scan 2s ease-in-out infinite alternate; }
 @keyframes dx-draft-scan { from { opacity: 0; } to { opacity: 1; } }
 .dx-live-draft[data-quiet="true"] .dx-draft-slide::after { animation-play-state: paused; }
@@ -100,7 +111,9 @@
 
 @media (prefers-reduced-motion: reduce) {
   .dx-live-draft, .dx-live-draft[data-draft-concealed="true"] { transition: none; }
+  .dx-draft-svg-overlay { transition: none; }
   .dx-draft-slide[data-state="drafting"]::after { animation: none; }
 }
 .dx-reduced .dx-live-draft { transition: none; }
+.dx-reduced .dx-draft-svg-overlay { transition: none; }
 .dx-reduced .dx-draft-slide[data-state="drafting"]::after { animation: none; }

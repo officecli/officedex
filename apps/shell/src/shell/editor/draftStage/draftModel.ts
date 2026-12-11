@@ -8,7 +8,9 @@ type SlideDraft = {
   bullets: string[];
   state: "planned" | "drafting" | "ready";
   frame?: Extract<HostSlide, { svg: string }>;
+  advisory?: SlideAdvisory;
 };
+export type SlideAdvisory = { update: HostSlide; draft?: Extract<HostSlide, { svg: string }> };
 type SheetDraft = { name: string; columns: string[]; rows: string[][]; state: "planned" | "writing" | "done" };
 type Block = Extract<DocStreamBlock, { kind: "block" }>;
 export type DraftModel =
@@ -19,6 +21,7 @@ export type DraftModel =
 type DraftInput = Pick<AgentTask, "documentType" | "outline">;
 type StageInput = {
   slides?: readonly HostSlide[];
+  advisory?: ReadonlyMap<number, SlideAdvisory>;
   totalSlides?: number;
   regions?: readonly SheetRegionV2[];
   blocks?: readonly DocStreamBlock[];
@@ -34,20 +37,23 @@ export function draftModelFromTask(task: DraftInput, stage: StageInput): DraftMo
       "svg" in frame).map(frame => [frame.slideIndex, frame]));
     const totalSlides = Math.min(maxPresentationPreviewSlides,
       Math.max(0, stage.totalSlides ?? 0, ...Array.from(pages.keys(), i => i + 1),
-        ...Array.from(frames.values(), frame => Math.max(frame.slideIndex + 1, frame.totalSlides ?? 0))));
-    if (!pages.size && !frames.size) return null;
+        ...Array.from(frames.values(), frame => Math.max(frame.slideIndex + 1, frame.totalSlides ?? 0)),
+        ...Array.from(stage.advisory?.values() ?? [], ({ update }) => Math.max(update.slideIndex + 1, update.totalSlides ?? 0))));
+    if (!pages.size && !frames.size && ![...(stage.advisory?.values() ?? [])].some(item => item.draft)) return null;
     const slides = Array.from({ length: totalSlides }, (_, index): SlideDraft => {
       const page = pages.get(index);
       const frame = frames.get(index);
+      const advisory = stage.advisory?.get(index);
       return {
-        index, title: page?.title ?? "", bullets: page?.bullets ?? [], ...(frame && { frame }),
+        index, title: page?.title ?? "", bullets: page?.bullets ?? [], ...(frame && { frame }), advisory,
         state: frame?.phase === "ready" ? "ready" :
-          page?.state === "generating" || page?.state === "repairing" ? "drafting" : "planned",
+          advisory || page?.state === "generating" || page?.state === "repairing" ? "drafting" : "planned",
       };
     });
     const newest = [...frames.keys()].at(-1);
+    const advisorySlide = slides.find(slide => slide.advisory?.draft);
     const writing = slides.findIndex(slide => slide.state === "drafting");
-    return { suite: "slides", totalSlides, slides, currentIndex: newest ?? Math.max(0, writing) };
+    return { suite: "slides", totalSlides, slides, currentIndex: advisorySlide?.index ?? newest ?? Math.max(0, writing) };
   }
   if (task.documentType === "xlsx") {
     let title: string | undefined;

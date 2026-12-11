@@ -15,6 +15,8 @@ export async function playLiveStageScenario(scenario, { signal, sleep, emit, out
         break;
       case "deck.begin":
       case "slide.svg":
+      case "slide.svg.draft":
+      case "slide.repairing":
         emit("task.vibe_ops", { ops: [{ ...payload, op: kind }] });
         break;
       case "sheet_state":

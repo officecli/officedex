@@ -6,7 +6,7 @@ import { expect, type Page } from "@playwright/test";
 type Scenario = {
   liveProtocol?: 2;
   steps: Array<{
-    kind: "vibe_outline" | "deck.begin" | "slide.svg" | "sheet_state" | "sheet_region" | "doc_block" |
+    kind: "vibe_outline" | "deck.begin" | "slide.svg" | "slide.svg.draft" | "slide.repairing" | "sheet_state" | "sheet_region" | "doc_block" |
       "reset" | "checkpoint" | "output" | "completed";
     delayMs?: number;
     payload?: unknown;

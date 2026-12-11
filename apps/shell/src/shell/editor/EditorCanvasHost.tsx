@@ -15,7 +15,7 @@ import { fixtureGenerationTask } from "./slidesGenerating/generationTaskFixtures
 import { generatingStagePreview } from "./slidesGenerating/slidesGeneratingPreview";
 import { liveStageTraceFor } from "./liveStageTrace";
 import { initialLiveStage, liveStageLifecycle, type LiveStageEvent, type LiveStageLifecycle } from "./liveStageLifecycle";
-import { draftModelFromTask, type DraftModel } from "./draftStage/draftModel";
+import { draftModelFromTask, type DraftModel, type SlideAdvisory } from "./draftStage/draftModel";
 import { DraftStage } from "./draftStage/DraftStage";
 import { initialLiveStageCamera, liveStageCamera, nextWritingSheet, type LiveStageCamera, type LiveStageCameraEvent } from "./liveStageCamera";
 import { PresentationStage } from "../../canvas/PresentationStage";
@@ -40,7 +40,8 @@ export interface EditorCanvasHostProps {
   fileless?: boolean;
   /** The user explicitly selected the live generation canvas. */
   stage?: boolean;
-  hostStage?: { taskId: string; epoch?: number; attemptId?: string; slide?: HostSlide; slides?: readonly HostSlide[]; reset?: boolean };
+  hostStage?: { taskId: string; epoch?: number; attemptId?: string; slide?: HostSlide; slides?: readonly HostSlide[];
+    advisory?: ReadonlyMap<number, SlideAdvisory>; reset?: boolean };
   previewIssues?: readonly PreviewIssue[];
   /** Active Excel generation stream driving the native Kit Sheet live stage. */
   hostWorkbookStage?: {
@@ -243,7 +244,7 @@ export function EditorCanvasHost({
   );
   const drawableHostSlides = useMemo(() => {
     return allHostSlides
-      .filter((frame): frame is Extract<HostSlide, { svg: string }> => "svg" in frame)
+      .filter((frame): frame is Extract<HostSlide, { svg: string }> => frame.phase === "ready" && "svg" in frame)
       .map(frame => ({
         slideIndex: frame.slideIndex,
         svg: frame.svg,
@@ -328,6 +329,7 @@ export function EditorCanvasHost({
     outline: stageTask?.outline,
   }, {
     slides: allHostSlides,
+    advisory: hostStage?.advisory,
     regions: hostWorkbookStage?.regions.map(item => item.region),
     blocks: hostDocumentStage?.blocks.map(item => item.op),
   }), [allHostSlides, hostDocumentStage, hostStage, hostWorkbookStage, stageTask?.documentType, stageTask?.outline]);
@@ -1348,8 +1350,10 @@ export function EditorCanvasHost({
 
   // Keep established PPT covers above the retained snapshot.
   const renderDraft = (draftActive || Boolean(handoffTask && adapter?.supportsLiveStage)) && draft;
-  const concealDraft = observedLifecycle?.phase === "native" ||
-    (draft?.suite === "slides" && (coverLayers.some(layer => layer.visible) || (!useNativeLiveStage && hasHostSlides)));
+  const showAdvisory = draft?.suite === "slides" && Boolean(draft.slides[draft.currentIndex]?.advisory?.draft) &&
+    camera.mode === "following" && !stageTask?.outcome;
+  const concealDraft = !showAdvisory && (observedLifecycle?.phase === "native" ||
+    (draft?.suite === "slides" && (coverLayers.some(layer => layer.visible) || (!useNativeLiveStage && hasHostSlides))));
   const canceled = stageTask?.outcome === "stopped";
   const currentIssues = previewIssues?.filter(issue => issue.taskId === stageTaskId) ?? [];
   const cacheEvicted = currentIssues.some(issue => issue.kind === "cache");

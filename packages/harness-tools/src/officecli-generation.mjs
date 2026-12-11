@@ -686,6 +686,7 @@ async function openBridge(
   let settled = false;
   let controlStdoutBytes = 0;
   let previewStdoutBytes = 0;
+  let draftStdoutBytes = 0;
   let progressStdoutBytes = 0;
   let stderrBytes = 0;
   let earlyBytes = 0;
@@ -693,6 +694,7 @@ async function openBridge(
   const earlyEvents = [];
   const earlyPreviewEvents = [];
   const lastSlideRevision = new Map();
+  let discardedDrafts = 0;
   let completedResult = null;
   const drainAbort = new AbortController();
   const assetReadAbort = new AbortController();
@@ -900,25 +902,45 @@ async function openBridge(
           ? op.slides : undefined;
         continue;
       }
-      if (op.op !== "slide.svg") continue;
+      const draft = op.op === "slide.svg.draft";
+      const repairing = op.op === "slide.repairing";
+      if (op.op !== "slide.svg" && !draft && !repairing) continue;
+      const versioned = op.liveProtocol === 2 && liveAttempt && op.taskId === liveAttempt.taskId &&
+        op.attemptId === liveAttempt.attemptId && Number.isSafeInteger(op.seq) && op.seq > 0;
       if (
         !Number.isSafeInteger(op.slide) ||
         op.slide < 1 ||
         op.slide > maxPresentationPreviewSlides ||
-        typeof op.svg !== "string" ||
-        !op.svg.trim()
+        ((draft || repairing) && (!versioned || op.slide > (totalSlides ?? maxPresentationPreviewSlides) ||
+          !Number.isSafeInteger(op.round) || op.round < (repairing ? 1 : 0) || op.round > 4)) ||
+        (!repairing && (typeof op.svg !== "string" || !op.svg.trim()))
       ) {
         // Advisory preview frames (including out-of-range slide numbers) must never abort PPTX
         // generation or poison the page's revision for subsequent valid slides.
+        if (draft) discardedDrafts++;
+        continue;
+      }
+      const slideIndex = op.slide - 1;
+      if (draft || repairing) {
+        if (lastSlideRevision.has(op.slide)) continue;
+        const identity = { taskId, slideIndex, seq: op.seq, liveProtocol: 2, round: op.round };
+        if (repairing) {
+          deliverSlide({ ...identity, phase: "repairing" });
+        } else {
+          const check = Buffer.byteLength(op.svg) <= maxPresentationPreviewSvgBytes && validateSvgInlineImages(op.svg);
+          if (!check?.ok || Buffer.byteLength(check.svg) > maxPresentationPreviewSvgBytes ||
+              Buffer.byteLength(JSON.stringify(check.svg)) + 512 > maxPresentationPreviewWireBytes) {
+            discardedDrafts++;
+            continue;
+          }
+          deliverSlide({ ...identity, phase: "draft", svg: check.svg });
+        }
         continue;
       }
       const revision = op.revision ?? 1;
       if (!Number.isSafeInteger(revision) || revision <= (lastSlideRevision.get(op.slide) ?? 0)) continue;
-      const versioned = op.liveProtocol === 2 && liveAttempt && op.taskId === liveAttempt.taskId &&
-        op.attemptId === liveAttempt.attemptId && Number.isSafeInteger(op.seq) && op.seq > 0;
       if ((liveAttempt || op.liveProtocol !== undefined) && !versioned) continue;
       lastSlideRevision.set(op.slide, revision);
-      const slideIndex = op.slide - 1;
       const identity = { taskId, slideIndex, ...(versioned && { seq: op.seq, revision, liveProtocol: 2 }) };
       const rawSvg = op.svg;
       // Pre-check Host SVG byte limit and inline image validity BEFORE reading disk assets or
@@ -1088,18 +1110,28 @@ async function openBridge(
     if (!record(message) || message.jsonrpc !== "2.0") throw new Error("Invalid OfficeCLI message.");
     const progress = message.params?.payload;
     const eventType = message.method === "event" ? message.params?.type : undefined;
+    const draftBatch = eventType === "task.vibe_ops" && Array.isArray(progress?.ops) &&
+      progress.ops.length > 0 && progress.ops.every(op => op?.op === "slide.svg.draft" || op?.op === "slide.repairing");
     const isContent = Boolean(liveAttempt &&
       (eventType === "task.vibe_ops" || eventType === "task.progress" &&
         (record(progress?.sheet_region) || record(progress?.doc_block))));
-    const isAdvisoryPreview = !liveAttempt && eventType === "task.vibe_ops";
+    const isAdvisoryPreview = draftBatch || (!liveAttempt && eventType === "task.vibe_ops");
     const isAdvisoryProgress = message.method === "event" && message.params?.type === "task.progress" &&
       !record(progress?.sheet_region) && !record(progress?.doc_block) &&
       !(templateBound && templateStages.has(progress?.content));
     if (isAdvisoryPreview) {
       // Advisory preview frames have a separate discardable byte budget so verbose previews
       // (before OR after ack) can NEVER exhaust the critical protocol stdout budget.
-      if (previewStdoutBytes + size > MAX_STDOUT) return;
-      previewStdoutBytes += size;
+      if (draftBatch) {
+        if (draftStdoutBytes + size > MAX_STDOUT) {
+          discardedDrafts += progress.ops.filter(op => op.op === "slide.svg.draft").length;
+          return;
+        }
+        draftStdoutBytes += size;
+      } else {
+        if (previewStdoutBytes + size > MAX_STDOUT) return;
+        previewStdoutBytes += size;
+      }
     } else if (isAdvisoryProgress) {
       // Advisory progress & reasoning frames also use a separate discardable budget so long
       // CoT streams can never abort generation by exhausting the control stdout budget.
@@ -1216,6 +1248,9 @@ async function openBridge(
   }
 
   return outcome.finally(async () => {
+    if (discardedDrafts && process.env.OFFICEDEX_LIVE_STAGE_TRACE === "1") {
+      console.info("[live-stage-trace]", JSON.stringify({ taskId, discardedDrafts }));
+    }
     clearTimeout(timer);
     drainAbort.abort();
     signal?.removeEventListener("abort", abort);

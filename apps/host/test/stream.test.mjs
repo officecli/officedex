@@ -199,6 +199,32 @@ test("PPT keeps per-page revisions independent of the replay cursor", { timeout:
     [slideIndex, seq, revision, cacheRevision]), [[2, 2, 1, 1], [0, 8, 2, 3]]);
 });
 
+test("PPT draft and repair are live only and never advance the ready replay cursor", { timeout: 5_000 }, async t => {
+  const { base, publish } = await setup(t, { readEvents: () => [turnStart("deck", 1)] });
+  const client = await connect(base, ["officedex", token]);
+  subscribe(client.ws, "deck");
+  await waitForMessages(client, 1);
+  publish(stored(turnStart("deck", 1)));
+  const frame = (seq, fields) => slideFrame("deck", 0, { liveProtocol: 2, attemptId: "attempt", seq, ...fields });
+  const { svg: _svg, ...repair } = frame(3, { phase: "repairing", round: 1 });
+  publish(frame(2, { phase: "draft", round: 0 }));
+  publish(repair);
+  publish(frame(4, { phase: "draft", round: 1, svg: "<not-svg/>" }));
+  publish(frame(5, { revision: 1 }));
+  publish(frame(6, { phase: "draft", round: 1 }));
+  await waitForMessages(client, 4);
+  await roundTrip(client.ws);
+  const live = client.messages.filter(frame => frame.type === "pptx.vibe_ops");
+  assert.deepEqual(live.map(({ phase, round, seq, cacheRevision }) => [phase, round, seq, cacheRevision]),
+    [["draft", 0, 2, undefined], ["repairing", 1, 3, undefined], ["ready", undefined, 5, 1]]);
+
+  const reconnect = await connect(base, ["officedex", token]);
+  subscribe(reconnect.ws, "deck");
+  await waitForMessages(reconnect, 2);
+  await roundTrip(reconnect.ws);
+  assert.deepEqual(reconnect.messages.filter(frame => frame.type === "pptx.vibe_ops"), [live[2]]);
+});
+
 test("queues live frames during replay and delivers overlapping persisted events once", { timeout: 5_000 }, async t => {
   const reading = Promise.withResolvers();
   const snapshot = Promise.withResolvers();

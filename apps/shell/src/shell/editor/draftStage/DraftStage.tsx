@@ -1,12 +1,42 @@
-import { useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import { useT } from "@officedex/ui-shared/i18n";
 import type { DocBlockPayload } from "@officedex/contracts/stream-protocol";
 import { PresentationStage } from "../../../canvas/PresentationStage";
-import type { DraftModel } from "./draftModel";
+import type { DraftModel, SlideAdvisory } from "./draftModel";
 import type { LiveStageCamera } from "../liveStageCamera";
 import "./draftStage.css";
 
 const railItemHeight = 84;
+
+function SlideDraftOverlay({ advisory, accepted }: { advisory?: SlideAdvisory; accepted: boolean }) {
+  const t = useT();
+  const [retained, setRetained] = useState(advisory);
+  useLayoutEffect(() => {
+    if (advisory?.draft || !accepted) {
+      setRetained(advisory);
+      return;
+    }
+    const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches || document.querySelector(".dx-reduced");
+    if (reduce) {
+      setRetained(undefined);
+      return;
+    }
+    const timer = window.setTimeout(() => setRetained(undefined), 200);
+    return () => window.clearTimeout(timer);
+  }, [accepted, advisory]);
+  const shown = advisory?.draft ? advisory : retained;
+  if (!shown?.draft) return null;
+  const repairing = shown.update.round !== undefined && shown.update.round > 0;
+  return <div className="dx-draft-svg-overlay" data-live-stage-svg-draft="true"
+    data-phase={repairing ? "repairing" : "draft"} data-fading={accepted || undefined}>
+    <div className="dx-draft-svg-art" aria-hidden="true">
+      <PresentationStage streamedSlide={shown.draft} previewImageClass="dx-draft-slide-image" />
+    </div>
+    <span className="dx-draft-badge" role="status">
+      {t(repairing ? "shell.liveStage.repairing" : "shell.liveStage.drafting")}
+    </span>
+  </div>;
+}
 
 function SlideDraft({ model }: { model: Extract<DraftModel, { suite: "slides" }> }) {
   const t = useT();
@@ -42,7 +72,8 @@ function SlideDraft({ model }: { model: Extract<DraftModel, { suite: "slides" }>
                 {current.bullets.length > 6 && <li aria-hidden="true">&#8230;</li>}
               </ul>}
             </>}
-            <span className="dx-draft-badge">{t("shell.liveStage.draftBadge")}</span>
+            {!current.advisory?.draft && <span className="dx-draft-badge">{t("shell.liveStage.draftBadge")}</span>}
+            <SlideDraftOverlay key={current.index} advisory={current.advisory} accepted={current.state === "ready"} />
           </article>
         </div>
       ) : null}

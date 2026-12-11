@@ -174,7 +174,7 @@ export function createGeneration({ library, templates, openRunner, publish }) {
           }, {
             ...officeOptions,
             liveAttempt,
-            onSlide({ slideIndex, svg, assets, reason, phase, totalSlides, seq, revision, liveProtocol }) {
+            onSlide({ slideIndex, svg, assets, reason, phase, totalSlides, seq, revision, liveProtocol, round }) {
               if (!signal.aborted) {
                 publish({
                   type: "pptx.vibe_ops",
@@ -183,8 +183,9 @@ export function createGeneration({ library, templates, openRunner, publish }) {
                   attemptId,
                   slideIndex,
                   ...(totalSlides && { totalSlides }),
-                  ...(reason ? { reason } : { svg, ...(assets && { assets }) }),
+                  ...(reason ? { reason } : typeof svg === "string" ? { svg, ...(assets && { assets }) } : {}),
                   phase,
+                  ...(round !== undefined && { round }),
                   ...(liveProtocol === 2 && { seq, revision, liveProtocol }),
                 });
               }

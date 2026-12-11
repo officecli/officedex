@@ -65,12 +65,15 @@ function ordered<T extends { sequence: number }>(snapshot: Snapshot<T>) {
 const encoder = new TextEncoder();
 
 type StoredSlide = { frame: HostSlide; bytes: number };
+type SlideAdvisory = { update: HostSlide; draft?: Extract<HostSlide, { svg: string }> };
 type CachedSlide = {
   frame?: HostSlide;
   resetSession?: string;
   epoch?: number;
   attemptId?: string;
   slides?: ReadonlyMap<number, StoredSlide>;
+  advisory?: ReadonlyMap<number, SlideAdvisory>;
+  advisorySession?: string;
   totalBytes?: number;
   hasArtifact?: true;
   handingOff?: true;
@@ -103,7 +106,8 @@ export function useHostEditorSession(
   taskId?: string,
   watchedTaskId?: string,
 ): { book?: LiveBook; doc?: LiveDoc; previewIssues: readonly PreviewIssue[]; slide: HostSlide | undefined;
-  slides: readonly HostSlide[]; epoch?: number; attemptId?: string; resetting?: boolean } {
+  slides: readonly HostSlide[]; advisory?: ReadonlyMap<number, SlideAdvisory>;
+  epoch?: number; attemptId?: string; resetting?: boolean } {
   const activeEditor = useRef<ActiveClientEditor | null>(null);
   const activeCanvas = useRef<CanvasAdapter | null>(null);
   const watchedTask = useRef(watchedTaskId);
@@ -214,6 +218,24 @@ export function useHostEditorSession(
             frame.attemptId !== existing.attemptId);
         const byIndex = epochChanged ? new Map<number, StoredSlide>() : new Map(existing?.slides);
         const prior = byIndex.get(frame.slideIndex);
+        const advisory = new Map(epochChanged ? undefined : existing?.advisory);
+        if (frame.phase !== "ready") {
+          const previous = advisory.get(frame.slideIndex);
+          if (prior || (previous && (frame.seq ?? 0) <= (previous.update.seq ?? 0)) ||
+              (frame.round ?? 0) < (previous?.update.round ?? 0)) return current;
+          advisory.set(frame.slideIndex, {
+            update: frame,
+            draft: (frame.round ?? 0) > 0 && previous?.draft ? previous.draft
+              : "svg" in frame ? frame : previous?.draft,
+          });
+          return cacheSlide(current, frame.taskId, {
+            ...(!epochChanged && existing),
+            attemptId: frame.attemptId,
+            advisory,
+            advisorySession: frame.sessionId,
+          });
+        }
+        advisory.delete(frame.slideIndex);
         if (
           !epochChanged &&
           prior &&
@@ -275,6 +297,7 @@ export function useHostEditorSession(
           attemptId: frame.attemptId ?? (epochChanged ? undefined : existing?.attemptId),
           frame: nextFrame,
           slides: byIndex,
+          advisory,
           totalBytes,
         });
       }),
@@ -295,7 +318,7 @@ export function useHostEditorSession(
     };
   }, [officeVersion]);
   const entry = taskId ? slides.get(taskId) : undefined;
-  const active = entry && (entry.frame?.sessionId === sessionId || entry.resetSession === sessionId) &&
+  const active = entry && (entry.frame?.sessionId === sessionId || entry.resetSession === sessionId || entry.advisorySession === sessionId) &&
     (!entry.handingOff || taskId === watchedTaskId)
     ? entry : undefined;
   const orderedSlides = useMemo(() => {
@@ -312,6 +335,7 @@ export function useHostEditorSession(
     resetting: !!active?.resetSession && !active.frame,
     slide: active?.frame,
     slides: orderedSlides,
+    advisory: active?.advisory,
     ...(active?.epoch !== undefined && { epoch: active.epoch }),
     ...(active?.attemptId !== undefined && { attemptId: active.attemptId }),
   };

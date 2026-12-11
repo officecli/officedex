@@ -397,16 +397,21 @@ export function subscribeHostEditorTools({ connection, sessionId: conversationId
                 ...(typeof epoch === "number" && { epoch }),
                 ...(typeof revision === "number" && { revision }),
                 ...(liveHeader && { liveProtocol: liveHeader.liveProtocol, seq: liveHeader.seq }),
+                ...(liveHeader?.round !== undefined && { round: liveHeader.round }),
               } as const;
               const acceptSlide = (frame: HostSlide) => {
-                updateCursor();
+                if (phase === "ready") updateCursor();
                 onSlide?.(frame);
               };
+              if (phase === "repairing") {
+                if (liveHeader?.round !== undefined) acceptSlide({ ...slide, phase, round: liveHeader.round });
+                return;
+              }
               if (
                 (msg.reason === "svg-too-large" || msg.reason === "preview-budget-exceeded" || msg.reason === "invalid-assets") &&
                 svg === undefined
               ) {
-                acceptSlide({ ...slide, reason: msg.reason });
+                if (phase === "ready") acceptSlide({ ...slide, reason: msg.reason });
                 return;
               }
               if (typeof svg !== "string") return;
@@ -414,12 +419,12 @@ export function subscribeHostEditorTools({ connection, sessionId: conversationId
                 encoder.encode(svg).byteLength > maxPresentationPreviewSvgBytes;
               if (!oversized && !svg.trim()) return;
               if (oversized) {
-                acceptSlide({ ...slide, reason: "svg-too-large" });
+                if (phase === "ready") acceptSlide({ ...slide, reason: "svg-too-large" });
                 return;
               }
-              const validatedImages = validateSlidePreviewImages(svg, msg.assets);
+              const validatedImages = validateSlidePreviewImages(svg, phase === "draft" ? undefined : msg.assets);
               if (!validatedImages.ok) {
-                acceptSlide({
+                if (phase === "ready") acceptSlide({
                   ...slide,
                   reason: validatedImages.reason === "asset-too-large" ? "svg-too-large" : "invalid-assets",
                 });
@@ -430,7 +435,7 @@ export function subscribeHostEditorTools({ connection, sessionId: conversationId
                 normalizedSvg.length > maxPresentationPreviewSvgBytes ||
                 encoder.encode(normalizedSvg).byteLength > maxPresentationPreviewSvgBytes
               ) {
-                acceptSlide({ ...slide, reason: "svg-too-large" });
+                if (phase === "ready") acceptSlide({ ...slide, reason: "svg-too-large" });
                 return;
               }
               acceptSlide({ ...slide, svg: normalizedSvg, ...(validatedImages.assets && { assets: validatedImages.assets }) });

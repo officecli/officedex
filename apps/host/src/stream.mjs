@@ -160,6 +160,15 @@ export function attachStream(server, { authorizeRequest, validToken, readEvents,
     const base = { type: "pptx.vibe_ops", sessionId, taskId, ...(attemptId && { attemptId }), slideIndex, phase,
       ...runtimeHeader,
       ...(typeof totalSlides === "number" && isValidPreviewSlideIndex(totalSlides - 1) && { totalSlides }) };
+    if (phase !== "ready" && !runtimeHeader) return undefined;
+    if (phase === "repairing") return { kind: "advisory", frame: base };
+    if (phase === "draft") {
+      if (typeof message.svg !== "string" || Buffer.byteLength(message.svg) > maxPresentationPreviewSvgBytes) return undefined;
+      const validated = validateSlidePreviewImages(message.svg, undefined);
+      if (!validated.ok || Buffer.byteLength(validated.svg) > maxPresentationPreviewSvgBytes) return undefined;
+      const frame = { ...base, svg: validated.svg };
+      return serializedSize(frame) <= maxPresentationPreviewWireBytes ? { kind: "advisory", frame } : undefined;
+    }
     if (
       message.reason === "svg-too-large" ||
       message.reason === "preview-budget-exceeded" ||
@@ -205,6 +214,12 @@ export function attachStream(server, { authorizeRequest, validToken, readEvents,
   }
 
   function recordPreviewSlide(sessionId, normalized) {
+    if (normalized.kind === "advisory") {
+      const { frame } = normalized;
+      const deck = sessionPreviews.get(sessionId);
+      if (deck?.taskId === frame.taskId && deck.attemptId === frame.attemptId && deck.slides.has(frame.slideIndex)) return null;
+      return { stamped: frame, evictedFrames: [] };
+    }
     if (normalized.kind === "reset") {
       const resetFrame = normalized.frame;
       const deck = {
@@ -879,7 +894,11 @@ export function attachStream(server, { authorizeRequest, validToken, readEvents,
             sub.queuedBytes += frame.size;
             state.queuedBytes += frame.size;
           } else if (isPreview && sub) {
-            sendLivePreview(socket, state, sessionId, sub, outbound, frame);
+            if (outbound.phase === "draft" || outbound.phase === "repairing") {
+              if (canFitLivePreview(socket, frame.size)) socket.send(frame.text);
+            } else {
+              sendLivePreview(socket, state, sessionId, sub, outbound, frame);
+            }
           } else {
             send(socket, sub, frame);
           }

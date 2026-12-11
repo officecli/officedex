@@ -170,7 +170,7 @@ function Workspace({ hostConnection }: { hostConnection?: () => Promise<HostConn
   const watchedStageTaskId = state.page === "editor" && state.stage && !state.activeFileId &&
     !workspaceClosed(state) && !state.demo && !importFailed ? stageTaskId : undefined;
   const [dismissedStage, dismissStage] = useState<string>();
-  const { book, doc, previewIssues, slide: stageSlide, slides: stageSlides, epoch: stageEpoch, attemptId: stageAttemptId, resetting: stageResetting } = useHostEditorSession(hostConnection, hostSessionId,
+  const { book, doc, previewIssues, slide: stageSlide, slides: stageSlides, advisory: stageAdvisory, epoch: stageEpoch, attemptId: stageAttemptId, resetting: stageResetting } = useHostEditorSession(hostConnection, hostSessionId,
     workspaceClosed(state) || state.demo ? null : activeFile, canvas, stageTaskId, watchedStageTaskId);
   useCanvasDirty(canvas, activeFile?.id ?? null);
   useDocumentDraft(canvas, agent.task, activeFile?.id ?? null, agent.applySuggestion);
@@ -374,6 +374,7 @@ function Workspace({ hostConnection }: { hostConnection?: () => Promise<HostConn
                     taskId: stageTaskId,
                     slide: stageSlide,
                     slides: stageSlides,
+                    advisory: stageAdvisory,
                     reset: stageResetting,
                     ...(stageEpoch !== undefined && { epoch: stageEpoch }),
                     ...(stageAttemptId !== undefined && { attemptId: stageAttemptId }),

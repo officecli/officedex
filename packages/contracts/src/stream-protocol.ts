@@ -180,23 +180,31 @@ export type PresentationPreviewFrame = TransitionalLiveMetadata & {
   slideIndex: number;
   totalSlides?: number;
   phase: "draft" | "ready" | "repairing";
+  round?: number;
   evictedFromCache?: true;
   epoch?: number;
   revision?: number;
 } & (
   | { svg: string; assets?: Record<string, PreviewImageAsset> }
   | { reason: "svg-too-large" | "preview-budget-exceeded" | "invalid-assets" }
+  | { phase: "repairing"; round: number }
 );
 
 export function parseLivePresentationFrameHeader(value: unknown) {
   if (!isRecord(value)) return null;
   const envelope = parseLiveFrameEnvelope(value);
-  const { slideIndex, revision, phase, totalSlides } = value;
-  if (!envelope || !isValidPreviewSlideIndex(slideIndex) || typeof revision !== "number" ||
-      !isNonNegativeInt(revision) || revision === 0 || (phase !== "ready" && phase !== "draft" && phase !== "repairing") ||
+  const { slideIndex, revision, phase, totalSlides, round } = value;
+  if (!envelope || !isValidPreviewSlideIndex(slideIndex) ||
+      (phase !== "ready" && phase !== "draft" && phase !== "repairing") ||
+      (phase === "ready" ? typeof revision !== "number" || !isNonNegativeInt(revision) || revision === 0 || round !== undefined
+        : typeof round !== "number" || !isNonNegativeInt(round) || round > 4 ||
+          (phase === "repairing" && round === 0) || revision !== undefined) ||
       (totalSlides !== undefined && (typeof totalSlides !== "number" || !isNonNegativeInt(totalSlides) ||
         totalSlides <= slideIndex || totalSlides > maxPresentationPreviewSlides))) return null;
-  return { ...envelope, slideIndex, revision, phase, ...(totalSlides === undefined ? {} : { totalSlides }) };
+  return { ...envelope, slideIndex, phase,
+    ...(typeof revision === "number" ? { revision } : {}),
+    ...(typeof round === "number" ? { round } : {}),
+    ...(totalSlides === undefined ? {} : { totalSlides }) };
 }
 
 export type SheetColumnMeta = {
