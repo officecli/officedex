@@ -29,7 +29,17 @@ test("real Kit Sheet applies live-stage content that can be read back", { timeou
     const rows = await sheet.apply({ kind: "rows", sheet: "Revenue", index: 0, start: 1, rows: [["North", "125"]] });
     assert.deepEqual(await sheet.read("Revenue", header.headerRow, 0, 1, 2), [["Region", "Total"]]);
     assert.deepEqual(await sheet.read("Revenue", rows.startRow, 0, 1, 2), [["North", "125"]]);
+    await sheet.apply({ kind: "workbook_meta", title: "Kit sheet fixture", sheetNames: ["Revenue", "Orders", "Forecast"] });
+    for (const [index, name] of ["Orders", "Forecast"].entries()) {
+      await sheet.apply({ kind: "header", sheet: name, index: index + 1, start: 0, rows: [["Date", "Count"]] }, { follow: false });
+      await sheet.apply({ kind: "rows", sheet: name, index: index + 1, start: 1, rows: [[name, "25"]] }, { follow: false });
+    }
+    assert.equal(await sheet.focus(1), true);
+    assert.equal(await sheet.focus(2), true);
+    assert.equal(await sheet.focus(0), true);
+    assert.deepEqual(await sheet.read("Forecast", 1, 0, 1, 2), [["Forecast", "25"]]);
     await sheet.close();
+    assert.deepEqual(sheet.errors(), []);
   });
 });
 

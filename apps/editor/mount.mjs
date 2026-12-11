@@ -1058,13 +1058,16 @@ globalThis.window?.addEventListener("message", async function connect(e) {
         const { workbook } = activeEditor.api.sheet;
         const sheet = workbook.getWorksheets().find(value => value.name === position.sheet);
         if (!sheet) return false;
-        workbook.setActiveWorksheet(sheet.id);
+        if (workbook.getActiveWorksheet()?.id !== sheet.id) {
+          await workbook.setActiveWorksheet(sheet.id);
+          if (workbook.getActiveWorksheet()?.id !== sheet.id) return false;
+        }
         if (position.topRow !== undefined && position.leftColumn !== undefined &&
             position.topRow < sheet.rowCount && position.leftColumn < sheet.columnCount) {
-          sheet.locateCell(position.topRow, position.leftColumn);
+          await sheet.locateCell(position.topRow, position.leftColumn);
         }
         if (position.row < sheet.rowCount && position.column < sheet.columnCount) {
-          sheet.setActiveCell({ row: position.row, column: position.column });
+          await sheet.setActiveCell({ row: position.row, column: position.column });
         }
       } else {
         let located = false;
@@ -1097,7 +1100,9 @@ globalThis.window?.addEventListener("message", async function connect(e) {
     }
     if (data.method === "stage.camera") {
       if (!liveStage || mode !== "edit") throw new Error("No live stage session");
-      if (activeEditor.suite === "sheet") return sheetLiveStage.focusSheet(activeEditor.api.sheet, data.sheet);
+      if (activeEditor.suite === "sheet") {
+        return runLiveWrite(signal => sheetLiveStage.focusSheet(activeEditor.api.sheet, data.sheet, signal));
+      }
       if (activeEditor.suite === "document") { scrollLiveDocument(); return true; }
       if (activeEditor.suite === "presentation") {
         if (!liveStageSlideStats[String(data.slide)]) return false;

@@ -171,13 +171,24 @@ export function createSheetLiveStage() {
     return created;
   }
 
-  function activateSheet(workbook, sheet) {
-    if (!sheet) return;
-    if (workbook.getActiveWorksheet()?.id !== sheet.id) {
-      workbook.setActiveWorksheet(sheet.id);
-      sheetSwitches += 1;
+  async function followSheet(workbook, sheet, row, signal) {
+    signal?.throwIfAborted();
+    try {
+      if (workbook.getActiveWorksheet()?.id !== sheet.id) {
+        await workbook.setActiveWorksheet(sheet.id);
+        if (workbook.getActiveWorksheet()?.id !== sheet.id) return false;
+        sheetSwitches += 1;
+      }
+      activeSheetName = sheet.name;
+      signal?.throwIfAborted();
+      if (row !== undefined) await sheet.setActiveCell?.({ row, column: 0 });
+    } catch {
+      // The camera is best effort; a Kit tab error must not retry a successful data write.
+      signal?.throwIfAborted();
+      return false;
     }
-    activeSheetName = sheet.name;
+    signal?.throwIfAborted();
+    return true;
   }
 
   async function applyRegion(sheetApi, region, camera, signal) {
@@ -217,7 +228,7 @@ export function createSheetLiveStage() {
       }
       const firstId = sheetIdByIndex.get(0);
       const firstWs = firstId ? workbook.getWorksheets().find(ws => ws.id === firstId) : workbook.getWorksheets()[0];
-      if (firstWs && follow) activateSheet(workbook, firstWs);
+      if (firstWs && follow) await followSheet(workbook, firstWs, undefined, signal);
       publishStats();
       return { ok: true, kind: "workbook_meta", ...getStats() };
     }
@@ -225,8 +236,6 @@ export function createSheetLiveStage() {
     const sheet = await ensureWorksheet(workbook, region.index, region.sheet);
     signal?.throwIfAborted();
     if (!sheet) throw new Error(`Could not resolve worksheet ${region.sheet}`);
-    if (follow) activateSheet(workbook, sheet);
-
     let state = sheetStateByIndex.get(region.index);
     if (!state) {
       state = {
@@ -345,11 +354,7 @@ export function createSheetLiveStage() {
       }
       signal?.throwIfAborted();
 
-      try {
-        if (follow) sheet.setActiveCell?.({ row: cursorRow, column: 0 });
-      } catch {
-        // Ignore selection error during mount settle.
-      }
+      if (follow) await followSheet(workbook, sheet, cursorRow, signal);
 
       publishStats();
       return { ok: true, kind: "header", sheet: sheet.name, headerRow: cursorRow, ...getStats() };
@@ -403,11 +408,7 @@ export function createSheetLiveStage() {
       state.maxRow = Math.max(state.maxRow, targetRow + matrix.length - 1);
       totalRowsWritten += matrix.length;
 
-      try {
-        if (follow) sheet.setActiveCell?.({ row: targetRow + matrix.length - 1, column: 0 });
-      } catch {
-        // Ignore selection errors.
-      }
+      if (follow) await followSheet(workbook, sheet, targetRow + matrix.length - 1, signal);
 
       publishStats();
       return { ok: true, kind: "rows", sheet: sheet.name, startRow: targetRow, count: matrix.length, ...getStats() };
@@ -433,11 +434,7 @@ export function createSheetLiveStage() {
       }).setData(matrix);
       signal?.throwIfAborted();
       state.maxRow = Math.max(state.maxRow, targetRow + matrix.length - 1);
-      try {
-        if (follow) sheet.setActiveCell?.({ row: targetRow, column: 0 });
-      } catch {
-        // Ignore selection errors.
-      }
+      if (follow) await followSheet(workbook, sheet, targetRow, signal);
       publishStats();
       return { ok: true, kind: "result", sheet: sheet.name, ...getStats() };
     }
@@ -471,6 +468,7 @@ export function createSheetLiveStage() {
           // Graceful fallback if Kit rejects chart type or selection.
         }
       }
+      if (follow) await followSheet(workbook, sheet, undefined, signal);
       publishStats();
       return { ok: true, kind: "chart", sheet: sheet.name, chartAdded, ...getStats() };
     }
@@ -478,16 +476,14 @@ export function createSheetLiveStage() {
     return { ok: true, ...getStats() };
   }
 
-  function focusSheet(sheetApi, index) {
+  async function focusSheet(sheetApi, index, signal) {
     const workbook = sheetApi?.workbook;
     const id = sheetIdByIndex.get(index);
     const sheet = workbook?.getWorksheets().find(item => item.id === id);
     if (!sheet) return false;
-    activateSheet(workbook, sheet);
-    const lastRow = sheetStateByIndex.get(index)?.maxRow;
-    if (lastRow !== undefined) sheet.setActiveCell?.({ row: lastRow, column: 0 });
+    const followed = await followSheet(workbook, sheet, sheetStateByIndex.get(index)?.maxRow, signal);
     publishStats();
-    return true;
+    return followed;
   }
   return { applyRegion, focusSheet, reset: resetState, getStats };
 }

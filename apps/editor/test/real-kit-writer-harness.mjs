@@ -77,6 +77,8 @@ export async function withRealKitWriters(run) {
       env: { ...env, OFFICEDEX_DEV_USER_DATA_DIR: path.join(work, "profile") },
     });
     const page = await app.firstWindow();
+    const pageErrors = [];
+    page.on("pageerror", error => pageErrors.push(error.message));
     await page.exposeFunction("readFonts", () => kit.request("font-catalog"));
     await page.exposeFunction("readFont", async id => (await kit.request("font-read", { resourceId: id })).bytes.toString("base64"));
     await page.goto(origin);
@@ -129,7 +131,8 @@ export async function withRealKitWriters(run) {
           const writer = createSheetLiveStage();
           window.fixtureWriter = {
             editor,
-            apply: region => writer.applyRegion(editor.api.sheet, region),
+            apply: (region, camera) => writer.applyRegion(editor.api.sheet, region, camera),
+            focus: index => writer.focusSheet(editor.api.sheet, index),
             ready: () => editor.api.sheet.workbook.getActiveWorksheet(),
             read: (name, row, column, rowCount, columnCount) => {
               const sheet = editor.api.sheet.workbook.getWorksheets().find(sheet => sheet.name === name);
@@ -147,8 +150,10 @@ export async function withRealKitWriters(run) {
         }
       }, undefined, { timeout: 10_000, polling: 50 });
       return {
-        apply: op => page.evaluate(op => window.fixtureWriter.apply(op), op),
+        apply: (op, camera) => page.evaluate(({ op, camera }) => window.fixtureWriter.apply(op, camera), { op, camera }),
+        focus: index => page.evaluate(index => window.fixtureWriter.focus(index), index),
         read: (...args) => page.evaluate(args => window.fixtureWriter.read(...args), args),
+        errors: () => [...pageErrors],
         async close() {
           await page.evaluate(() => window.fixtureWriter.editor.destroy());
           await kit.request("close", { documentId });

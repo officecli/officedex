@@ -140,6 +140,45 @@ test("sheet writes to the target without changing the current sheet or selected 
   assert.equal(api.sheets[1].writes.at(-1).matrix[0][0].value, "New row");
 });
 
+test("sheet camera waits for the target tab before selecting its active cell", async () => {
+  const api = makeFakeSheetApi();
+  const stage = createSheetLiveStage();
+  await stage.applyRegion(api, { kind: "workbook_meta", title: "Plan", sheetNames: ["A", "B"] });
+  const setActiveWorksheet = api.workbook.setActiveWorksheet;
+  api.workbook.setActiveWorksheet = async id => {
+    await new Promise(resolve => setTimeout(resolve, 0));
+    setActiveWorksheet(id);
+  };
+  const target = api.sheets[1];
+  const setActiveCell = target.setActiveCell;
+  let activeAtSelection;
+  target.setActiveCell = async cell => {
+    activeAtSelection = api.workbook.getActiveWorksheet().id;
+    await Promise.resolve();
+    setActiveCell(cell);
+  };
+  assert.equal(await stage.focusSheet(api, 1), true);
+  assert.equal(activeAtSelection, target.id);
+  assert.deepEqual(target.activeCell, { row: 0, column: 0 });
+});
+
+test("sheet camera failure does not discard a successfully written region", async () => {
+  const api = makeFakeSheetApi();
+  const stage = createSheetLiveStage();
+  await stage.applyRegion(api, { kind: "workbook_meta", title: "Plan", sheetNames: ["A", "B"] });
+  api.workbook.setActiveWorksheet = async () => {
+    assert.equal(api.sheets[1].writes[0].matrix[0][0].value, "Still written");
+    throw new Error("Tab transition rejected");
+  };
+  const result = await stage.applyRegion(api, {
+    kind: "rows", sheet: "B", index: 1, start: 1, rows: [["Still written"]],
+  });
+  assert.equal(result.ok, true);
+  assert.equal(api.sheets[1].writes[0].matrix[0][0].value, "Still written");
+  assert.equal(await stage.focusSheet(api, 1), false);
+  assert.equal(api.workbook.getActiveWorksheet().name, "A");
+});
+
 test("word-live-stage renders rich blocks natively via Word.run, stays idempotent, and prevents XSS", async () => {
   const paragraphs = [];
   const tableCalls = [];
