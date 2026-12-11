@@ -1,0 +1,11 @@
+{
+  "title": "Launch readiness",
+  "theme": { "preset": "executive" },
+  "blocks": [
+    { "type": "heading", "level": 1, "text": "Release checklist" },
+    { "type": "paragraph", "text": "Review the handoff with both teams on Tuesday." },
+    { "type": "bullets", "items": ["Confirm the launch date", "Publish the support schedule"] },
+    { "type": "callout", "title": "Decision", "text": "Keep the current rollout window.", "tone": "info" },
+    { "type": "table", "title": "Owners", "columns": ["Area", "Owner"], "rows": [["Delivery", "Sam"], ["Support", "Toni"]] }
+  ]
+}

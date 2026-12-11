@@ -48,7 +48,7 @@ export async function withRealKitWriters(run) {
     const route = request.url.split("?")[0];
     if (route === "/") {
       response.writeHead(200, { "content-type": "text/html" });
-      response.end('<!doctype html><meta charset="utf-8"><main style="height:700px"></main>');
+      response.end('<!doctype html><meta charset="utf-8"><main id="kit-test-root" style="height:700px"></main>');
       return;
     }
     const file = files.get(route);
@@ -83,15 +83,15 @@ export async function withRealKitWriters(run) {
     await page.exposeFunction("readFont", async id => (await kit.request("font-read", { resourceId: id })).bytes.toString("base64"));
     await page.goto(origin);
 
-    await run(async extension => {
+    await run(async (extension, artifact) => {
       if (extension !== "docx" && extension !== "xlsx") throw new Error("Invalid writer suite");
-      const target = path.join(work, `blank.${extension}`);
-      await copyFile(new URL(`../../host/assets/blank.${extension}`, import.meta.url), target);
+      const target = artifact ?? path.join(work, `blank.${extension}`);
+      if (!artifact) await copyFile(new URL(`../../host/assets/blank.${extension}`, import.meta.url), target);
       const { suite, content, nextChangeSetRevision, documentId } = await kit.request("open", { path: target });
       await page.evaluate(async ({ suite, content, nextChangeSetRevision, catalog }) => {
         const { createOfflineEditor } = await import("/sdk.mjs");
         const editor = await createOfflineEditor({
-          container: document.querySelector("main"), suite, mode: "edit", content,
+          container: document.querySelector("#kit-test-root"), suite, mode: "edit", content,
           ...(suite === "sheet" ? { user: { uid: "1", name: "QA" } } : { nextChangeSetRevision }),
           language: "en-US", direction: "ltr",
           assets: { baseUrl: location.origin, resolveReadUrl: () => `${location.origin}/missing-test-media` },
@@ -154,6 +154,40 @@ export async function withRealKitWriters(run) {
         focus: index => page.evaluate(index => window.fixtureWriter.focus(index), index),
         read: (...args) => page.evaluate(args => window.fixtureWriter.read(...args), args),
         inspect: fn => page.evaluate(fn),
+        async screenshot(path) {
+          await page.evaluate(async () => {
+            await document.fonts.ready;
+            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+          });
+          return await page.locator("#kit-test-root").screenshot({ path, caret: "hide", animations: "disabled", scale: "css" });
+        },
+        compareScreenshots: (live, final, exclude) => page.evaluate(async ({ live, final, exclude }) => {
+          async function decode(png) {
+            const image = await createImageBitmap(await (await fetch(`data:image/png;base64,${png}`)).blob());
+            const canvas = document.createElement("canvas");
+            canvas.width = image.width;
+            canvas.height = image.height;
+            const ctx = canvas.getContext("2d");
+            ctx.drawImage(image, 0, 0);
+            image.close();
+            return ctx.getImageData(0, 0, canvas.width, canvas.height);
+          }
+          const [a, b] = await Promise.all([decode(live), decode(final)]);
+          if (a.width !== b.width || a.height !== b.height) throw new Error("Mismatched parity image dimensions");
+          let changed = 0, rawChanged = 0, compared = 0, inkA = 0, inkB = 0;
+          for (let i = 0; i < a.data.length; i += 4) {
+            const differs = Math.max(Math.abs(a.data[i] - b.data[i]), Math.abs(a.data[i + 1] - b.data[i + 1]),
+              Math.abs(a.data[i + 2] - b.data[i + 2])) > 25;
+            if (differs) rawChanged++;
+            if (exclude && (i / 4) % a.width >= exclude.x && Math.floor(i / 4 / a.width) >= exclude.y) continue;
+            compared++;
+            if (Math.max(a.data[i], a.data[i + 1], a.data[i + 2]) < 160) inkA++;
+            if (Math.max(b.data[i], b.data[i + 1], b.data[i + 2]) < 160) inkB++;
+            if (differs) changed++;
+          }
+          return { width: a.width, height: a.height, changed, rawChanged, compared, inkA, inkB,
+            rawFraction: rawChanged / (a.width * a.height), fraction: changed / compared };
+        }, { live: live.toString("base64"), final: final.toString("base64"), exclude }),
         errors: () => [...pageErrors],
         async close() {
           await page.evaluate(() => window.fixtureWriter.editor.destroy());

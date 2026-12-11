@@ -312,7 +312,7 @@ export function createSheetLiveStage() {
           value: label,
           bold: true,
           ...cellStyle(styles?.header, styles?.defaultFont),
-          align: formatAlignForColumn(meta, "left"),
+          align: styles ? styles.header?.align ?? "left" : formatAlignForColumn(meta, "left"),
           vertical: "middle",
         };
       });

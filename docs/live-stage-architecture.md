@@ -36,8 +36,9 @@ long-document positioning and nontrivial Excel viewports need broader device
 coverage. Trace data is local to the renderer and test harness.
 
 The preview does not provide editable draft inputs or a guarantee of offline
-generation. Replay across a runtime reconnect, richer streaming frames and visual
-parity against final artifacts are separate milestones.
+generation. PPT SVG drafts are advisory, shown outside Kit and never replayed.
+Staged Word emits a blueprint before section results and orders those results by
+document index, independently of their arrival order.
 
 ## Style consistency exceptions
 
@@ -49,4 +50,15 @@ values are not duplicated in OfficeDex.
 | Writer lists | The scratch Writer does not register the named `ListParagraph` style. It uses native numbering or bullets and applies the supplied text style and indentation directly. The final DOCX retains its named style. |
 | Writer page and script-specific fonts | The scratch document keeps its existing page geometry and font fallback. It applies the token's main font without changing the page preset or East Asian run properties. |
 | Writer callouts and tables | The stage applies text and caption tokens but uses Kit's native table appearance and omits callout paragraph borders and fills. The final DOCX contains the complete OOXML decoration. |
-| Sheet layout | The live stage estimates widths before it has all rows and cannot reproduce the final workbook's value-dependent width calculations until handoff. |
+| Sheet layout | The live stage estimates widths before it has all rows and cannot reproduce the final workbook's value-dependent width calculations until handoff. The scratch workbook's unused grid and imported workbook's default columns differ; the finance parity fixture masks only the empty columns right of A:C (`x >= 414`, `y >= 155`, 1280×700 capture). The full-image score is also reported. The filtered header's dropdown arrows and outlines remain in the scored area: the live Sheet writer surface has no native autofilter setter. |
+| Sheet subtitle arriving late | An explicit sheet purpose takes precedence over the workbook subtitle. If the workbook subtitle only arrives after body rows are written, the stage retains its existing header position; the imported artifact includes the subtitle. |
+
+Run `npm run test:live-stage:parity` with `OFFICEDEX_DEV_OFFICECLI_BINARY`
+pointing to a local v2 binary and the Electron/Kit development artifacts set
+in the environment or `.env.desktop.local`. An isolated loopback model serves
+three fixed specs. The normal v2 runtime supplies style tokens and officegen
+produces the final artifacts. Both variants render in the same Kit harness.
+Screenshots and JSON retain the full and comparable scores. The gate checks
+all the fixture text and formatted cells, then requires at most 2% differing
+pixels in the comparable area (`OFFICEDEX_LIVE_STAGE_PARITY_THRESHOLD` is a
+fraction). A pixel differs if any RGB channel differs by more than 25 of 255.
