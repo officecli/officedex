@@ -297,6 +297,7 @@ export interface CanvasLivePresentationStage {
   slides: readonly CanvasLivePresentationSlide[];
   /** Local cache no longer holds SVG for these pages; leave native slides intact. */
   evictedSlideIndexes?: readonly number[];
+  reset?: boolean;
   orderedCamera?: boolean;
   statusText: string;
   onFirstFrame?: () => void;

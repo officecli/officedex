@@ -40,7 +40,7 @@ export interface EditorCanvasHostProps {
   fileless?: boolean;
   /** The user explicitly selected the live generation canvas. */
   stage?: boolean;
-  hostStage?: { taskId: string; epoch?: number; attemptId?: string; slide?: HostSlide; slides?: readonly HostSlide[] };
+  hostStage?: { taskId: string; epoch?: number; attemptId?: string; slide?: HostSlide; slides?: readonly HostSlide[]; reset?: boolean };
   previewIssues?: readonly PreviewIssue[];
   /** Active Excel generation stream driving the native Kit Sheet live stage. */
   hostWorkbookStage?: {
@@ -265,7 +265,7 @@ export function EditorCanvasHost({
   // aggregate ALL unresolved per-slide unavailable reasons AND draw warnings across the full deck snapshot.
   const useNativeLiveStage = Boolean(
     visible && stage && !file && !fileless && hostStage && hostStageKey && adapter?.supportsLiveStage && adapter.showLiveStage &&
-    drawableHostSlides.length > 0 && failedLiveStage?.key !== hostStageKey,
+    (drawableHostSlides.length > 0 || hostStage.reset) && failedLiveStage?.key !== hostStageKey,
   );
   const useNativeWorkbookLiveStage = Boolean(
     visible && stage && !file && !fileless && !useNativeLiveStage && hostWorkbookStage && workbookStageKey &&
@@ -1057,6 +1057,7 @@ export function EditorCanvasHost({
         ...(hostStage.epoch !== undefined && { epoch: hostStage.epoch }),
         ...(hostStage.attemptId !== undefined && { attemptId: hostStage.attemptId }),
         slides: drawableHostSlides,
+        reset: hostStage.reset,
         orderedCamera: allHostSlides.some(slide => slide.liveProtocol === 2),
         evictedSlideIndexes: allHostSlides.filter(slide => slide.evictedFromCache).map(slide => slide.slideIndex),
         camera,
@@ -1273,7 +1274,7 @@ export function EditorCanvasHost({
     } else {
       active.showLiveStage(null);
     }
-  }, [adapter, allHostSlides, beingDrawnLabel, camera, drawableHostSlides, hostStage?.attemptId, hostStage?.epoch, hostStage?.taskId, hostStageKey, liveStageWarning, observeStage, prewarmTaskId, prewarmType, recoverStage, reportOmission, stageRecovery, t, useNativeLiveStage]);
+  }, [adapter, allHostSlides, beingDrawnLabel, camera, drawableHostSlides, hostStage?.attemptId, hostStage?.epoch, hostStage?.reset, hostStage?.taskId, hostStageKey, liveStageWarning, observeStage, prewarmTaskId, prewarmType, recoverStage, reportOmission, stageRecovery, t, useNativeLiveStage]);
 
   const openingFinalLabel = t("shell.canvas.live.openingFinal");
   const retryLabel = t("shell.liveStage.retry");

@@ -184,6 +184,61 @@ test("S16 live-stage retains all 40 native slides after preview cache eviction",
   } finally { await app.close(); }
 });
 
+test("S19 live-stage resets the workbook in the same editor session", async ({ userData }) => {
+  const region = (payload: unknown) => ({ kind: "sheet_region" as const, payload });
+  const scenario = await createLiveStageScenario(userData, { liveProtocol: 2, steps: [
+    region({ kind: "workbook_meta", title: "Old workbook", sheetNames: ["Old data", "Extra sheet"] }),
+    region({ kind: "header", sheet: "Old data", index: 0, start: 0, rows: [["Category", "Amount"]], freezeRow: 1 }),
+    region({ kind: "rows", sheet: "Old data", index: 0, start: 1, rows: [["Old row", "42"]] }),
+    region({ kind: "chart", sheet: "Old data", index: 0, start: 1, chartType: "column", title: "Old chart", rangeA1: "A1:B2", rows: [["Old row", "42"]] }),
+    { kind: "checkpoint", payload: { name: "before-reset" } },
+    region({ kind: "reset", reason: "retry" }),
+    { kind: "checkpoint", payload: { name: "after-reset" } },
+    region({ kind: "workbook_meta", title: "Replacement", sheetNames: ["New data"] }),
+    region({ kind: "header", sheet: "New data", index: 0, start: 0, rows: [["New header"]] }),
+    region({ kind: "rows", sheet: "New data", index: 0, start: 1, rows: [["New row"]] }),
+    { kind: "checkpoint", payload: { name: "fresh-content" } },
+    { kind: "output" }, { kind: "completed" },
+  ] });
+  const app = await launchDesktop(userData, { OFFICEDEX_DEV_OFFICECLI_BINARY: fixture });
+  try {
+    const page = await app.firstWindow();
+    await page.waitForURL("https://workspace.officedex.local/");
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    const host = requestDesktopHost(page);
+    await host("PUT", "/v1/models", { type: "openai", protocol: "chat", baseUrl: "https://offline-smoke.invalid/v1",
+      model: "fixture", apiKey: "fixture" });
+    await host("PUT", "/v1/models/selection", { id: "custom" });
+    const id = await submitOffice(page, "xlsx", `Create an Excel workbook ${scenario.promptFlag}`, { explicit: true });
+    const owner = page.getByTestId("shell-live-sheet").locator("iframe");
+    const frame = owner.contentFrame();
+    const draft = page.locator('[data-live-stage-draft="sheet"]');
+    let session = "";
+    await scenario.atCheckpoint("before-reset", async () => {
+      await expect(frame.locator("html")).toHaveAttribute("data-live-stage-sheet-stats", /"sheets":2,"rows":1,"charts":1/);
+      await expect(frame.locator(".sm-sheet-tab-container")).toContainText("Extra sheet");
+      session = new URL((await owner.getAttribute("src"))!).searchParams.get("session")!;
+      expect(session).toBeTruthy();
+    });
+    await scenario.atCheckpoint("after-reset", async () => {
+      await expect(frame.locator("html")).toHaveAttribute("data-live-stage-reset", "sheet");
+      expect(new URL((await owner.getAttribute("src"))!).searchParams.get("session")).toBe(session);
+      const blankSurface = frame.locator("iframe").contentFrame();
+      const tabs = blankSurface.locator(".sm-sheet-tab-container");
+      await expect(tabs).toContainText("Sheet1");
+      await expect(tabs).not.toContainText(/Old data|Extra sheet/);
+      await expect(blankSurface.getByText("Old chart", { exact: true })).toHaveCount(0);
+    });
+    await scenario.atCheckpoint("fresh-content", async () => {
+      await expect(frame.locator("html")).toHaveAttribute("data-live-stage-sheet-stats", /"sheets":1,"rows":1,"charts":0/);
+      await expect(draft).toContainText("New row");
+      await expect(draft).not.toContainText("Old row");
+      expect(new URL((await owner.getAttribute("src"))!).searchParams.get("session")).toBe(session);
+    });
+    await generatedFile(page, host, id, "xlsx");
+  } finally { await app.close(); }
+});
+
 for (const suite of ["xlsx", "docx"] as const) {
   test(`S13 live-stage reconnects and replays ${suite} content through Host`, async ({ userData }) => {
     const spreadsheet = suite === "xlsx";

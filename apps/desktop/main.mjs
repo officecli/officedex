@@ -38,6 +38,7 @@ import {
   parseLiveStageClearSlideCommand,
   parseLiveStageDocApplyCommand,
   parseLiveStageDrawCommand,
+  parseLiveStageResetCommand,
   parseLiveStageSheetApplyCommand,
 } from "../../packages/contracts/src/editor-bridge.ts";
 import { commandTimeout, editorCommand, libraryPath, libraryRecord, recordId } from "./workspace-editor.mjs";
@@ -847,6 +848,7 @@ async function start() {
       if (
         command?.method === "stage.drawSlide" ||
         command?.method === "stage.cancel" ||
+        command?.method === "stage.reset" ||
         command?.method === "stage.clearSlide" ||
         command?.method === "stage.applySheetRegion" ||
         command?.method === "stage.applyDocBlock" ||
@@ -864,6 +866,14 @@ async function start() {
       if (command?.method === "stage.snapshot") {
         try {
           const result = await editorCommand(ports.get(id), { method: "stage.snapshot" }, 2_000);
+          return { ok: true, result };
+        } catch (error) { return serializeLiveStageError(error); }
+      }
+      const reset = parseLiveStageResetCommand(command);
+      if (reset && reset.suite === doc.opened.suite) {
+        try {
+          const result = await liveStageController.runDraw(id, generation =>
+            editorCommand(ports.get(id), { ...reset, generation }), { reset: true });
           return { ok: true, result };
         } catch (error) { return serializeLiveStageError(error); }
       }

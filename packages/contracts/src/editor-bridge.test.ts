@@ -7,6 +7,7 @@ import {
   parseLiveStageCancelCommand,
   parseLiveStageClearSlideCommand,
   parseLiveStageDrawCommand,
+  parseLiveStageResetCommand,
   type EditorClientToolName,
 } from "./editor-bridge";
 import {
@@ -16,6 +17,14 @@ import {
   validateSvgCssResources,
   validateSvgInlineImages,
 } from "./stream-protocol";
+
+it("accepts only a named live-stage suite and reset reason", () => {
+  expect(parseLiveStageResetCommand({ method: "stage.reset", suite: "sheet", reason: "retry", generation: 5 }))
+    .toEqual({ method: "stage.reset", suite: "sheet", reason: "retry" });
+  expect(parseLiveStageResetCommand({ method: "stage.reset", suite: "document", reason: "fallback" })).toBeDefined();
+  expect(parseLiveStageResetCommand({ method: "stage.reset", suite: "xlsx", reason: "retry" })).toBeUndefined();
+  expect(parseLiveStageResetCommand({ method: "stage.reset", suite: "presentation", reason: "anything" })).toBeUndefined();
+});
 
 describe("editor client tool contract", () => {
   const cases: Record<EditorClientToolName, unknown> = {

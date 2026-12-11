@@ -913,6 +913,21 @@ export async function drawLivePresentationSlide(
  * Clears all shapes and resets background on an already-created slide
  * (used when an in-flight slide is evicted before its receipt settles).
  */
+export async function resetLivePresentation(presentationApi, signal) {
+  const powerpoint = presentationApi.getJsApi().PowerPoint;
+  await powerpoint.run(async context => {
+    const slides = context.presentation.slides;
+    const count = slides.getCount();
+    await context.sync();
+    signal?.throwIfAborted();
+    if (count.value === 0) slides.add();
+    for (let i = count.value - 1; i >= 1; i--) slides.getItemAt(i).delete();
+    await context.sync();
+    signal?.throwIfAborted();
+  });
+  await clearLivePresentationSlide(presentationApi, { slide: 1 }, { signal });
+}
+
 export async function clearLivePresentationSlide(
   presentationApi,
   { slide: number, fallbackSlide },

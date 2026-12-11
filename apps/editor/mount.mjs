@@ -6,6 +6,7 @@ import {
   drawLivePresentationSlide,
   installLiveStageAttentionAlignment,
   installPresentationSvgSlideHost,
+  resetLivePresentation,
 } from "./svg-slide-host.mjs";
 
 const parentOrigin = "https://workspace.officedex.local";
@@ -859,6 +860,13 @@ globalThis.window?.addEventListener("message", async function connect(e) {
   const liveStageSlideStats = Object.create(null);
   const sheetLiveStage = createSheetLiveStage();
   const wordLiveStage = createWordLiveStage();
+  async function replaceLiveSheetSurface(initial, signal) {
+    const previousEditor = activeEditor;
+    const previousBridge = activeBridge;
+    await mountEditor(initial, signal);
+    previousBridge.dispose();
+    await previousEditor.destroy();
+  }
   async function runLiveWrite(write) {
     const controller = new AbortController();
     liveStageDrawAbort = controller;
@@ -1020,6 +1028,34 @@ globalThis.window?.addEventListener("message", async function connect(e) {
         if (data.op.kind === "reset") { followedParagraph = undefined; liveTitleParagraphs = 0; }
         return result;
       }));
+    }
+    if (data.method === "stage.reset") {
+      if (!liveStage || mode !== "edit" || data.suite !== activeEditor.suite) throw new Error("No matching live stage");
+      if (data.generation < liveStageGeneration) return { canceled: true };
+      return runLiveWrite(async signal => {
+        if (data.suite === "sheet") {
+          // Scratch changes never go back to Kit Host. Bootstrap is still the
+          // original blank workbook; the desktop session and port stay open.
+          const initial = await changes.bootstrap();
+          signal.throwIfAborted();
+          await replaceLiveSheetSurface(initial, signal);
+          sheetLiveStage.reset();
+          delete document.documentElement.dataset.liveStageSheetStats;
+        } else if (data.suite === "document") {
+          await wordLiveStage.applyBlock(activeEditor.api.writer, { kind: "reset" }, undefined, signal);
+          followedParagraph = undefined;
+          liveTitleParagraphs = 0;
+        } else {
+          stopLiveStageAttentionKeepAlive();
+          await resetLivePresentation(activeEditor.api.presentation, signal);
+          for (const slide of Object.keys(liveStageSlideStats)) delete liveStageSlideStats[slide];
+          document.documentElement.dataset.liveStageSlides = "{}";
+          liveStageSelectedSlide = 1;
+          liveStageSelectedSlideBlank = true;
+        }
+        document.documentElement.dataset.liveStageReset = data.suite;
+        return { reset: true };
+      });
     }
     if (data.method === "stage.captureCamera" && liveStage) {
       const suite = activeEditor.suite;
@@ -1466,18 +1502,26 @@ globalThis.window?.addEventListener("message", async function connect(e) {
     demo = bootstrap.demo === true;
     liveStage = bootstrap.liveStage === true;
     toolbar = bootstrap.toolbar ?? "full";
-    mountEditor = async ({ content, suite, nextChangeSetRevision, unsaved, mode: requestedMode, user, zoom }) => {
+    mountEditor = async ({ content, suite, nextChangeSetRevision, unsaved, mode: requestedMode, user, zoom }, resetSignal) => {
     const inputProbe = suite === "sheet" && e.data.inputProbe === true;
     mode = inputProbe ? "edit" : requestedMode ?? "readonly";
     let container = document.querySelector("#canvas");
+    const root = container;
+    let replacement;
     let create = createOfflineEditor;
-    if (freshEditorPage) {
+    if (freshEditorPage || resetSignal) {
       const frame = document.createElement("iframe");
       frame.title = `OfficeDex ${suite}`;
       frame.style.cssText = "display:block;width:100%;height:100%;border:0";
       frame.src = `${location.pathname}?editorSurface=1`;
       const loaded = new Promise(resolve => frame.addEventListener("load", resolve, { once: true }));
-      container.replaceChildren(frame);
+      if (resetSignal) {
+        replacement = frame;
+        frame.style.position = "absolute";
+        frame.style.inset = "0";
+        frame.style.visibility = "hidden";
+        root.append(frame);
+      } else container.replaceChildren(frame);
       await loaded;
       container = frame.contentDocument.querySelector("#canvas");
       create = frame.contentWindow.createSurfaceEditor;
@@ -1542,9 +1586,19 @@ globalThis.window?.addEventListener("message", async function connect(e) {
     try {
       await editor.start();
       if (suite === "sheet" && Number.isFinite(zoom)) await editor.setZoom(zoom);
+      resetSignal?.throwIfAborted();
     } catch (error) {
       await editor.destroy();
+      replacement?.remove();
       throw error;
+    }
+    if (replacement) {
+      for (const child of [...root.childNodes]) {
+        if (child !== replacement) child.remove();
+      }
+      replacement.style.position = "";
+      replacement.style.inset = "";
+      replacement.style.visibility = "";
     }
     if (suite === "presentation") {
       uninstallLiveStageAttentionAlignment?.();

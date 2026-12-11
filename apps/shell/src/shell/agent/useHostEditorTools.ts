@@ -67,6 +67,7 @@ const encoder = new TextEncoder();
 type StoredSlide = { frame: HostSlide; bytes: number };
 type CachedSlide = {
   frame?: HostSlide;
+  resetSession?: string;
   epoch?: number;
   attemptId?: string;
   slides?: ReadonlyMap<number, StoredSlide>;
@@ -102,7 +103,7 @@ export function useHostEditorSession(
   taskId?: string,
   watchedTaskId?: string,
 ): { book?: LiveBook; doc?: LiveDoc; previewIssues: readonly PreviewIssue[]; slide: HostSlide | undefined;
-  slides: readonly HostSlide[]; epoch?: number; attemptId?: string } {
+  slides: readonly HostSlide[]; epoch?: number; attemptId?: string; resetting?: boolean } {
   const activeEditor = useRef<ActiveClientEditor | null>(null);
   const activeCanvas = useRef<CanvasAdapter | null>(null);
   const watchedTask = useRef(watchedTaskId);
@@ -192,6 +193,7 @@ export function useHostEditorSession(
         // Explicit attempt reset clears all prior slides for this task so shorter retries never leak old trailing slides.
         return cacheSlide(current, reset.taskId, {
           ...(existing?.hasArtifact && { hasArtifact: true }),
+          ...(existing?.frame?.liveProtocol === 2 && { resetSession: reset.sessionId }),
           epoch: reset.epoch ?? existing?.epoch,
           attemptId: reset.attemptId,
           slides: new Map(),
@@ -293,7 +295,8 @@ export function useHostEditorSession(
     };
   }, [officeVersion]);
   const entry = taskId ? slides.get(taskId) : undefined;
-  const active = entry?.frame && entry.frame.sessionId === sessionId && (!entry.handingOff || taskId === watchedTaskId)
+  const active = entry && (entry.frame?.sessionId === sessionId || entry.resetSession === sessionId) &&
+    (!entry.handingOff || taskId === watchedTaskId)
     ? entry : undefined;
   const orderedSlides = useMemo(() => {
     if (!active?.slides?.size) return emptySlides;
@@ -306,6 +309,7 @@ export function useHostEditorSession(
     ...(book && book.sessionId === sessionId && { book }),
     ...(doc && doc.sessionId === sessionId && { doc }),
     previewIssues,
+    resetting: !!active?.resetSession && !active.frame,
     slide: active?.frame,
     slides: orderedSlides,
     ...(active?.epoch !== undefined && { epoch: active.epoch }),

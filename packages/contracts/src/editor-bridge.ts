@@ -347,6 +347,20 @@ export type LiveStageCancelCommand = {
   generation?: number;
 };
 
+export type LiveStageResetCommand = {
+  method: "stage.reset";
+  suite: LiveStageSuite;
+  reason: "fallback" | "retry";
+};
+
+export function parseLiveStageResetCommand(value: unknown): LiveStageResetCommand | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const { method, suite, reason } = value as Record<string, unknown>;
+  if (method !== "stage.reset" || (reason !== "fallback" && reason !== "retry")) return undefined;
+  if (suite !== "sheet" && suite !== "document" && suite !== "presentation") return undefined;
+  return { method, suite, reason };
+}
+
 export type LiveStageClearSlideCommand = {
   method: "stage.clearSlide";
   slide: number;
@@ -532,6 +546,7 @@ export type HostToEditorCommand =
   | { id: string; method: "demo.step"; slide: number; seq: number; background?: string; shape?: unknown; image?: string }
   | ({ id: string } & LiveStageDrawCommand)
   | ({ id: string } & LiveStageCancelCommand)
+  | ({ id: string } & LiveStageResetCommand)
   | ({ id: string } & LiveStageClearSlideCommand)
   | ({ id: string } & LiveStageAckCoverCommand)
   | ({ id: string } & LiveStageSheetApplyCommand)

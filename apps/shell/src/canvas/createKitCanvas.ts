@@ -94,6 +94,7 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
     prewarmPending?: boolean;
     recovering?: boolean;
     handingOff?: boolean;
+    pendingReset?: boolean;
     camera?: CanvasLivePresentationStage["camera"];
     resumeCamera?: boolean;
     stage: HTMLElement;
@@ -537,13 +538,16 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
   }
 
   function showLiveStage(next: CanvasLivePresentationStage | null) {
-    if (!next || !element || !editor?.openLiveStage || (!next.prewarm && !next.slides.length)) {
+    if (!next || !element || !editor?.openLiveStage || (!next.prewarm && !next.slides.length && !next.reset)) {
       stopPresentationLiveStage();
       return;
     }
     if (next.prewarm && prewarmFailedTask === next.taskId) return;
     const stageKey = `${next.taskId}|${next.epoch ?? ""}|${next.attemptId ?? ""}`;
-    if (liveStage && (liveStage.stageKey === stageKey || (liveStage.prewarmPending && liveStage.taskId === next.taskId))) {
+    const resetInPlace = liveStage && !liveStage.prewarmPending && liveStage.taskId === next.taskId &&
+      liveStage.stageKey !== stageKey && (next.reset || liveStage.orderedCamera);
+    if (liveStage && (resetInPlace || liveStage.stageKey === stageKey ||
+      (liveStage.prewarmPending && liveStage.taskId === next.taskId))) {
       if (next.prewarm) return;
       liveStage.prewarmPending = false;
       liveStage.stageKey = stageKey;
@@ -565,6 +569,11 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
       liveStage.onSlideFailure = next.onSlideFailure;
       liveStage.onSlideWarning = next.onSlideWarning;
       liveStage.onSlideSuccess = next.onSlideSuccess;
+      if (resetInPlace) {
+        liveStage.pendingReset = true;
+        liveStage.attempted.clear();
+        liveStage.drawn.clear();
+      }
       syncDesiredSlides(liveStage, next.slides, next.evictedSlideIndexes);
       liveStage.wake?.();
       return;
@@ -826,6 +835,30 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
               if (state.handingOff) {
                 await new Promise<void>(resolve => signal.addEventListener("abort", () => resolve(), { once: true }));
                 return;
+              }
+              if (state.pendingReset) {
+                state.pendingReset = false;
+                const reply = await editor.command(session.sessionId, {
+                  id: crypto.randomUUID(), method: "stage.reset", suite: "presentation", reason: "retry",
+                });
+                if (!isLiveStageEnvelope(reply) || !reply.ok) {
+                  throw new Error(`${liveStageErrorCodes.sessionClosed}: Presentation reset failed`);
+                }
+                state.pendingClears.clear();
+                state.clearRetries.clear();
+                state.dirtySlides.clear();
+                state.kitDrawnSlides.clear();
+                state.kitRenderedReceiptBySlide.clear();
+                state.drawn.clear();
+                state.attempted.clear();
+                state.lastSelectedSlideIndex = 0;
+                state.lastSelectedSlideBlank = true;
+                state.stage.dataset.drawnSlides = "0";
+                delete state.stage.dataset.liveStageCameraSlide;
+                viewedSlides.clear();
+                viewedAt = -Infinity;
+                syncDesiredSlides(state, [...state.snapshot.values()].map(item => item.slide), [...state.evictedSlides]);
+                continue;
               }
               if (state.pendingClears.size > 0) {
                 const toClear = [...state.pendingClears].sort((a, b) => a - b);
@@ -1772,6 +1805,9 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
       return n;
     };
     if (state.sheetPriority.length > 0) {
+      const first = state.sheetPriority[0]!.region;
+      if (first.kind === "reset" && first.reason === "fallback" && state.firstFrameWritten &&
+          !state.sheetPriority.some(({ region }) => region.kind === "header") && state.sheetBuckets.size === 0) return null;
       const item = state.sheetPriority.shift()!;
       return { item, pending: countPending() };
     }
@@ -1981,7 +2017,11 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
                     continue;
                   }
                   const envelope = await applyOfficeFrame(state, session.sessionId, next.item.sequence,
-                    "index" in next.item.region ? `sheet:${next.item.region.index}` : next.item.region.kind, {
+                    "index" in next.item.region ? `sheet:${next.item.region.index}` : next.item.region.kind,
+                    next.item.region.kind === "reset" ? {
+                      id: crypto.randomUUID(), method: "stage.reset", suite: "sheet",
+                      reason: next.item.region.reason ?? "retry",
+                    } : {
                     id: crypto.randomUUID(),
                     method: "stage.applySheetRegion",
                     region: next.item.region,
@@ -1995,7 +2035,7 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
                   }
                   if (isLiveStageEnvelope(envelope) && !envelope.ok) {
                     const code = envelope.error.code;
-                    if (code === liveStageErrorCodes.sessionClosed || code === liveStageErrorCodes.timeout) {
+                    if (next.item.region.kind === "reset" || code === liveStageErrorCodes.sessionClosed || code === liveStageErrorCodes.timeout) {
                       throw Object.assign(new Error(`${code}: ${envelope.error.message}`), { code });
                     }
                   }
@@ -2013,7 +2053,9 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
                     continue;
                   }
                   const envelope = await applyOfficeFrame(state, session.sessionId, next.sequence,
-                    next.op.kind === "block" ? next.op.blockId : next.op.kind, {
+                    next.op.kind === "block" ? next.op.blockId : next.op.kind, next.op.kind === "reset" ? {
+                      id: crypto.randomUUID(), method: "stage.reset", suite: "document", reason: next.op.reason ?? "retry",
+                    } : {
                     id: crypto.randomUUID(),
                     method: "stage.applyDocBlock",
                     op: next.op,
@@ -2025,7 +2067,7 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
                   }
                   if (isLiveStageEnvelope(envelope) && !envelope.ok) {
                     const code = envelope.error.code;
-                    if (code === liveStageErrorCodes.sessionClosed || code === liveStageErrorCodes.timeout) {
+                    if (next.op.kind === "reset" || code === liveStageErrorCodes.sessionClosed || code === liveStageErrorCodes.timeout) {
                       throw Object.assign(new Error(`${code}: ${envelope.error.message}`), { code });
                     }
                   }
