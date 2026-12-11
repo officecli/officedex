@@ -1,10 +1,75 @@
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { expect, launchDesktop, requestDesktopHost, test } from "./support/v2-desktop";
 import { createLiveStageScenario } from "./support/live-stage-scenario";
-import { generatedFile, submitOffice } from "./support/v2-generation";
+import { generatedFile, partText, submitOffice, waitForRun } from "./support/v2-generation";
 
 const fixture = fileURLToPath(new URL("./fixtures/live-stage-officecli.mjs", import.meta.url));
+
+test("S18 live-stage streams Word partials into the same paragraph before completion", async ({ page, hostRequest }, info) => {
+  test.setTimeout(100_000);
+  const extend = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  let streaming = false;
+  const server = createServer(async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(Buffer.from(chunk));
+    const body = JSON.parse(Buffer.concat(chunks).toString());
+    if (!body.stream) {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ choices: [{ message: { content: "Writing update" } }] }));
+      return;
+    }
+    res.writeHead(200, { "Content-Type": "text/event-stream" });
+    const send = (content: string) => res.write(`data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\n`);
+    if (JSON.stringify(body.messages ?? []).includes("Generate a JSON structure for a high-quality Word document.")) {
+      streaming = true;
+      send('```json\n{"title":"Writing update","blocks":[{"type":"paragraph","text":"Launch review');
+      await extend.promise;
+      send(' is in progress');
+      await finish.promise;
+      send(' and ready for approval."}],"subtitle":"Operations"}\n```');
+    } else {
+      send("Writing update");
+    }
+    res.end("data: [DONE]\n\n");
+  });
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  try {
+    await hostRequest("PUT", "/v1/models", { type: "openai", protocol: "chat", model: "fixture-word-partial",
+      baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`, apiKey: "local-only" });
+    await hostRequest("PUT", "/v1/models/selection", { id: "custom" });
+    const { id } = await hostRequest<{ id: string }>("POST", "/v1/sessions", { title: "Writing update", folderId: "folder:default" });
+    await page.reload();
+    await page.locator(`[data-act="open-chat"][data-id="${id}"]`).click();
+    await hostRequest("POST", `/v1/sessions/${id}/turns`, { messageId: randomUUID(), text: "Create a Word launch review",
+      generation: { kind: "document", documentType: "docx", generationMode: "plan" } });
+    await waitForRun(page, hostRequest, id, async () => streaming);
+
+    const body = page.locator('[data-live-stage-draft="doc"] article p').filter({ hasText: "Launch review" });
+    const stage = page.getByTestId("shell-live-doc");
+    const native = stage.locator("iframe").contentFrame().locator("html");
+    await expect(body).toHaveText("Launch review", { timeout: 30_000 });
+    await expect(native).toHaveAttribute("data-live-stage-doc-stats", /"blocks":1/);
+    await stage.screenshot({ path: info.outputPath("first-partial.png") });
+    extend.resolve();
+    await expect(body).toHaveText("Launch review is in progress");
+    await expect(native).toHaveAttribute("data-live-stage-doc-stats", /"blocks":1/);
+    expect(await hostRequest("GET", "/v1/files")).toEqual([]);
+    await stage.screenshot({ path: info.outputPath("next-partial.png") });
+    finish.resolve();
+    const { file } = await generatedFile(page, hostRequest, id, "docx");
+    const text = await partText(file.path, /^word\/document\.xml$/);
+    expect(text.match(/Launch review is in progress and ready for approval\./g)).toHaveLength(1);
+  } finally {
+    extend.resolve();
+    finish.resolve();
+    server.closeAllConnections();
+    await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+  }
+});
 
 test("S12 live-stage renders out-of-order PPT pages and follows unseen pages in order", async ({ userData }) => {
   const slide = (slide: number) => ({ kind: "slide.svg" as const, payload: {

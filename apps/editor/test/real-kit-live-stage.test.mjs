@@ -12,10 +12,19 @@ test("real Kit Writer applies live-stage content that can be read back", { timeo
   await runIfAvailable(t, async open => {
     const doc = await open("docx");
     await doc.apply({ kind: "meta", title: "Kit writer fixture" });
+    for (let i = 1; i <= 50; i++) {
+      const receipt = await doc.apply({ kind: "block", blockId: "typing", index: 10, partial: true,
+        block: { type: "paragraph", text: `Typing preview ${i}` } });
+      assert.equal(receipt.blocks, 1);
+    }
+    await doc.apply({ kind: "block", blockId: "typing", index: 10, partial: false,
+      block: { type: "paragraph", text: "Typing preview complete" } });
     await doc.apply({ kind: "block", blockId: "p1", index: 0, block: { type: "paragraph", text: "Read this from the real document." } });
     await doc.apply({ kind: "block", blockId: "p1", index: 0, block: { type: "paragraph", text: "Read this from the real document." } });
     const text = await doc.read();
     assert.match(text, /Kit writer fixture/);
+    assert.equal(text.match(/Typing preview/g)?.length, 1);
+    assert.match(text, /Typing preview complete/);
     assert.equal(text.match(/Read this from the real document\./g)?.length, 1);
     await doc.close();
   });

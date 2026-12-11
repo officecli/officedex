@@ -225,6 +225,21 @@ export function createWordLiveStage() {
     return written;
   }
 
+  async function replacePlainParagraph(word, prior, text, signal) {
+    let replaced = false;
+    await word.run(async context => {
+      const layout = await readAnchors(context, signal);
+      const position = positions().find(item => item.anchor === prior);
+      const paragraph = position && layout?.paragraphs[position.paragraph];
+      const range = paragraph?.getRange?.("Content");
+      if (typeof range?.insertText !== "function") return;
+      range.insertText(text, "Replace");
+      await syncWrite(context, signal);
+      replaced = true;
+    });
+    return replaced;
+  }
+
   async function applyBlock(writerApi, op, camera, signal) {
     signal?.throwIfAborted();
     const word = writerApi?.Word;
@@ -279,9 +294,13 @@ export function createWordLiveStage() {
       const fingerprint = JSON.stringify([op.index, op.block]);
       const prior = appliedBlocks.get(op.blockId);
       if (prior?.fingerprint === fingerprint) {
+        prior.partial = op.partial === true;
         return { ok: true, kind: "block", skipped: true, ...getStats() };
       }
-      const anchor = await writeAtAnchor(word, prior, op.index, body => {
+      const plain = op.block.type === "paragraph" && !op.block.source && !/[\r\n*_`]/.test(op.block.text);
+      const inPlace = prior?.partial && prior.plain && plain && prior.index === op.index &&
+        prior.span === 1 && await replacePlainParagraph(word, prior, op.block.text, signal);
+      const anchor = inPlace ? prior : await writeAtAnchor(word, prior, op.index, body => {
         switch (op.block.type) {
           case "heading": {
             const level = op.block.level === 1 || op.block.level === 2 || op.block.level === 3 ? op.block.level : 1;
@@ -366,7 +385,7 @@ export function createWordLiveStage() {
       }, signal);
       if (camera?.follow) camera.scroll?.();
 
-      appliedBlocks.set(op.blockId, { ...anchor, fingerprint, type: op.block.type });
+      appliedBlocks.set(op.blockId, { ...anchor, fingerprint, type: op.block.type, plain, partial: op.partial === true });
       headingsCount += Number(op.block.type === "heading") - Number(prior?.type === "heading");
       tablesCount += Number(op.block.type === "table") - Number(prior?.type === "table");
       if (op.section) lastSection = op.section;
