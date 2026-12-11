@@ -107,6 +107,7 @@ test("live-stage hands the selected PowerPoint slide to the final editor", async
   try {
     const page = await app.firstWindow();
     await page.waitForURL("https://workspace.officedex.local/");
+    await page.locator(".shell-usage-notice").getByRole("button", { name: "Got it", exact: true }).click();
     const host = requestDesktopHost(page);
     await host("PUT", "/v1/models", { type: "openai", protocol: "chat", baseUrl: "https://offline-smoke.invalid/v1",
       model: "fixture", apiKey: "fixture" });
