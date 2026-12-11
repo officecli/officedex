@@ -5,7 +5,7 @@ import { LocaleProvider } from "@officedex/ui-shared/i18n";
 import { SEED_ACTIVE_FILE_ID, SEED_FOLDER_ID, SEED_OPEN_FILE_IDS } from "../port/fake/seed";
 import { renderShell } from "../test/renderShell";
 import { CHAT_DEFAULT_WIDTH, CHAT_MAX_WIDTH, CHAT_MIN_WIDTH } from "../state/shellReducer";
-import { EditorCanvasHost } from "./EditorCanvasHost";
+import { EditorCanvasHost, type EditorCanvasHostProps } from "./EditorCanvasHost";
 import type { CanvasAdapter, CanvasLivePresentationStage } from "./canvasContract";
 import { createTestCanvasAdapter } from "./testCanvasAdapter";
 
@@ -15,6 +15,41 @@ afterEach(() => {
   cleanup();
   delete document.documentElement.dataset.liveStageTrace;
 });
+
+it.each(["content", "failed", "completed"] as const)(
+  "does not mark the skeleton hidden on navigation, but marks it when the same task reaches %s",
+  end => {
+    const running: NonNullable<EditorCanvasHostProps["stageTask"]> = {
+      id: `skeleton-exit-${end}`, title: "Report", folderId: "folder-1",
+      documentType: "docx", status: "working", phase: "Planning",
+      steps: [], messages: [], question: null, suggestion: null,
+    };
+    const view = (stageTask: EditorCanvasHostProps["stageTask"], hostDocumentStage?: EditorCanvasHostProps["hostDocumentStage"]) => (
+      <LocaleProvider initialLocale="en">
+        <EditorCanvasHost file={null} visible stage stageTask={stageTask} hostDocumentStage={hostDocumentStage} />
+      </LocaleProvider>
+    );
+    const marks = () => (JSON.parse(document.documentElement.dataset.liveStageTrace ?? "[]") as Array<{
+      taskId: string; marks: Array<{ name: string }>;
+    }>).find(item => item.taskId === running.id)?.marks.map(mark => mark.name);
+    const { rerender } = render(view(running));
+    expect(document.querySelector("[data-generating-stage]")).not.toBeNull();
+    rerender(view(null));
+    rerender(view({ ...running, id: "another-conversation-task" }));
+    expect(marks()).toEqual(["task.start"]);
+    if (end === "content") {
+      rerender(view(running, {
+        taskId: running.id,
+        blocks: [{ sequence: 1, op: { kind: "meta", title: "Actual report" } }],
+      }));
+      expect(marks()).toEqual(["task.start", "first_real_content", "skeleton.hidden"]);
+    } else {
+      rerender(view({ ...running, status: "done", outcome: end }));
+      expect(marks()).toEqual(["task.start", "task.completed", "skeleton.hidden"]);
+    }
+    expect(document.querySelector("[data-generating-stage]")).toBeNull();
+  },
+);
 
 /**
  * The guard for decision 4.

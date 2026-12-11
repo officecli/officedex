@@ -348,33 +348,36 @@ export function EditorCanvasHost({
 
   const preSlideGeneratingTask = useMemo(
     () => (
-      draftActive && observedLifecycle?.phase === "research" && !anyNativeLiveStage && !allHostSlides.length
+      draftActive && !stageTask?.outcome && observedLifecycle?.phase === "research" && !anyNativeLiveStage && !allHostSlides.length
         ? agentTaskToGeneratingTask(stageTask)
         : null
     ),
     [allHostSlides.length, anyNativeLiveStage, draftActive, observedLifecycle?.phase, stageTask],
   );
   const preStreamStageKind = generatingStageKindForDocumentType(preSlideGeneratingTask?.documentType) ?? "slides";
-  const lastSkeletonTask = useRef<string | undefined>(undefined);
   useLayoutEffect(() => {
     const host = hostRef.current;
     if (!host) return;
     const trace = liveStageTraceFor(host.ownerDocument);
     const officeTask = generatingStageKindForDocumentType(stageTask?.documentType) ? stageTask : null;
     const taskId = officeTask?.id ?? hostStage?.taskId ?? hostWorkbookStage?.taskId ?? hostDocumentStage?.taskId;
-    if (taskId) {
-      if (officeTask?.finishedAt !== undefined || officeTask?.status === "done") {
-        trace.mark(taskId, "task.completed");
-      } else {
-        trace.start(taskId);
-        if (draftActive && observedLifecycle?.hasContent) trace.mark(taskId, "first_real_content");
+    if (!taskId) return;
+    const terminal = Boolean(officeTask?.outcome || officeTask?.finishedAt !== undefined || officeTask?.status === "done");
+    const stageAdvanced = observedLifecycle?.taskId === taskId && observedLifecycle.phase !== "research";
+    if (terminal) {
+      trace.mark(taskId, "task.completed");
+    } else {
+      trace.start(taskId);
+      if (draftActive && observedLifecycle?.taskId === taskId && observedLifecycle.hasContent) {
+        trace.mark(taskId, "first_real_content");
       }
     }
-    if (lastSkeletonTask.current && lastSkeletonTask.current !== preSlideGeneratingTask?.id) {
-      trace.mark(lastSkeletonTask.current, "skeleton.hidden");
+    if (preSlideGeneratingTask?.id === taskId) {
+      trace.observeSkeleton(taskId, "shown");
+    } else if (terminal || stageAdvanced) {
+      trace.observeSkeleton(taskId, "exited");
     }
-    lastSkeletonTask.current = preSlideGeneratingTask?.id;
-  }, [draftActive, hostDocumentStage, hostStage, hostWorkbookStage, observedLifecycle?.hasContent, preSlideGeneratingTask, stageTask]);
+  }, [draftActive, hostDocumentStage, hostStage, hostWorkbookStage, observedLifecycle, preSlideGeneratingTask, stageTask]);
   const [liveStageHeaderHeight, setLiveStageHeaderHeight] = useState(31);
   useEffect(() => {
     if (!anyNativeLiveStage) return;

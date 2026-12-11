@@ -44,11 +44,18 @@ export function createLiveStageTrace(
     log?: typeof console.info;
   } = {},
 ) {
-  const tasks = new Map<string, { origin: number; trace: LiveStageTaskTrace }>();
+  const tasks = new Map<string, { origin: number; trace: LiveStageTaskTrace; skeletonShown?: boolean }>();
 
   function publish(trace: LiveStageTaskTrace) {
     doc.documentElement.dataset.liveStageTrace = JSON.stringify(Array.from(tasks.values(), task => task.trace));
     if (consoleEnabled) log("[live-stage-trace]", JSON.stringify(trace));
+  }
+
+  function mark(taskId: string, name: Exclude<LiveStageMark, "task.start">) {
+    const task = tasks.get(taskId);
+    if (!task || task.trace.marks.some(mark => mark.name === name)) return;
+    task.trace.marks.push({ name, ms: clock.now() - task.origin });
+    publish(task.trace);
   }
 
   return {
@@ -67,11 +74,12 @@ export function createLiveStageTrace(
       }
       publish(trace);
     },
-    mark(taskId: string, name: Exclude<LiveStageMark, "task.start">) {
+    mark,
+    observeSkeleton(taskId: string, state: "shown" | "exited") {
       const task = tasks.get(taskId);
-      if (!task || task.trace.marks.some(mark => mark.name === name)) return;
-      task.trace.marks.push({ name, ms: clock.now() - task.origin });
-      publish(task.trace);
+      if (!task) return;
+      if (state === "shown") task.skeletonShown = true;
+      else if (task.skeletonShown) mark(taskId, "skeleton.hidden");
     },
   };
 }
