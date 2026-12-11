@@ -9,6 +9,7 @@ import {
   maxPresentationPreviewSvgBytes,
   maxPresentationPreviewTaskBytes,
   maxPresentationPreviewWireBytes,
+  parseLivePresentationFrameHeader,
   validateSlidePreviewImages,
 } from "../../../packages/contracts/src/stream-protocol.ts";
 import { checkConversationId, workspaceArtifactsSubscription } from "./session-id.mjs";
@@ -154,7 +155,10 @@ export function attachStream(server, { authorizeRequest, validToken, readEvents,
     if (!isValidPreviewSlideIndex(slideIndex)) return undefined;
     if (phase !== "draft" && phase !== "ready" && phase !== "repairing") return undefined;
     const { totalSlides } = message;
+    const runtimeHeader = message.liveProtocol === 2 ? parseLivePresentationFrameHeader(message) : undefined;
+    if (message.liveProtocol !== undefined && !runtimeHeader) return undefined;
     const base = { type: "pptx.vibe_ops", sessionId, taskId, ...(attemptId && { attemptId }), slideIndex, phase,
+      ...runtimeHeader,
       ...(typeof totalSlides === "number" && isValidPreviewSlideIndex(totalSlides - 1) && { totalSlides }) };
     if (
       message.reason === "svg-too-large" ||
@@ -244,6 +248,8 @@ export function attachStream(server, { authorizeRequest, validToken, readEvents,
     storeDeck(sessionId, deck);
 
     const existing = deck.slides.get(slideIndex);
+    if (baseFrame.liveProtocol === 2 && existing?.frame.liveProtocol === 2 &&
+        baseFrame.revision <= existing.frame.revision) return null;
     if (existing) {
       deck.totalBytes -= existing.bytes;
       deck.slides.delete(slideIndex);
@@ -256,6 +262,7 @@ export function attachStream(server, { authorizeRequest, validToken, readEvents,
       ...(attemptId && { attemptId }),
       slideIndex,
       phase: baseFrame.phase,
+      ...(baseFrame.liveProtocol === 2 && { liveProtocol: 2, seq: baseFrame.seq, revision: baseFrame.revision }),
       reason,
     });
 
@@ -292,6 +299,8 @@ export function attachStream(server, { authorizeRequest, validToken, readEvents,
         revision: evictRevision,
         reason: "preview-budget-exceeded",
         evictedFromCache: true,
+        ...(oldEntry.frame.liveProtocol === 2 && { liveProtocol: 2, seq: oldEntry.frame.seq,
+          revision: oldEntry.frame.revision, cacheRevision: evictRevision }),
       };
       const evictedBytes = serializedSize(evictedFrame);
       deck.slides.delete(oldIndex);
@@ -319,7 +328,9 @@ export function attachStream(server, { authorizeRequest, validToken, readEvents,
     }
 
     const revision = ++deck.nextRevision;
-    const stamped = { ...frame, epoch: deck.epoch, revision };
+    const stamped = frame.liveProtocol === 2
+      ? { ...frame, epoch: deck.epoch, cacheRevision: revision }
+      : { ...frame, epoch: deck.epoch, revision };
     const finalBytes = serializedSize(stamped);
     deck.slides.set(slideIndex, { frame: stamped, bytes: finalBytes, revision });
     deck.totalBytes += finalBytes;
@@ -400,13 +411,14 @@ export function attachStream(server, { authorizeRequest, validToken, readEvents,
   }
 
   function updateSubPreviewCursor(sub, outbound) {
+    const cacheRevision = outbound?.cacheRevision ?? outbound?.revision;
     if (
       sub &&
       typeof outbound?.taskId === "string" &&
       typeof outbound?.epoch === "number" &&
-      typeof outbound?.revision === "number"
+      typeof cacheRevision === "number"
     ) {
-      sub.previewCursor = { taskId: outbound.taskId, epoch: outbound.epoch, revision: outbound.revision };
+      sub.previewCursor = { taskId: outbound.taskId, epoch: outbound.epoch, revision: cacheRevision };
     }
   }
 
@@ -414,7 +426,7 @@ export function attachStream(server, { authorizeRequest, validToken, readEvents,
     const deck = sessionPreviews.get(sessionId);
     if (!deck || deck.taskId !== outbound.taskId || deck.epoch !== outbound.epoch) return true;
     const entries = collectPreviewReplayEntries(deck, sub.previewCursor);
-    return entries.length > 0 && entries[0].revision < outbound.revision;
+    return entries.length > 0 && entries[0].revision < (outbound.cacheRevision ?? outbound.revision);
   }
 
   function scheduleDeferredPreviewResume(socket, state, sessionId, sub) {
@@ -840,7 +852,9 @@ export function attachStream(server, { authorizeRequest, validToken, readEvents,
         if (presentationTurns.get(sessionId) !== message.taskId) return;
         const normalized = normalizePreviewMessage(sessionId, message);
         if (!normalized) return;
-        const { stamped, evictedFrames } = recordPreviewSlide(sessionId, normalized);
+        const result = recordPreviewSlide(sessionId, normalized);
+        if (!result) return;
+        const { stamped, evictedFrames } = result;
         previewBatch = [...evictedFrames, stamped];
       }
       const messagesToSend = previewBatch ?? [message];

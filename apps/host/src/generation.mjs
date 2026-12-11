@@ -164,6 +164,7 @@ export function createGeneration({ library, templates, openRunner, publish }) {
       switch (kind) {
         case "pptx": {
           const attemptId = randomUUID();
+          const liveAttempt = { taskId: turnId, attemptId };
           if (!signal.aborted) {
             publish({ type: "pptx.vibe_ops", sessionId, taskId: turnId, attemptId, reset: true });
           }
@@ -173,7 +174,8 @@ export function createGeneration({ library, templates, openRunner, publish }) {
             ...(template && { templateAssetDir: template.localAssetDir }),
           }, {
             ...officeOptions,
-            onSlide({ slideIndex, svg, assets, reason, phase, totalSlides }) {
+            liveAttempt,
+            onSlide({ slideIndex, svg, assets, reason, phase, totalSlides, seq, revision, liveProtocol }) {
               if (!signal.aborted) {
                 publish({
                   type: "pptx.vibe_ops",
@@ -184,6 +186,7 @@ export function createGeneration({ library, templates, openRunner, publish }) {
                   ...(totalSlides && { totalSlides }),
                   ...(reason ? { reason } : { svg, ...(assets && { assets }) }),
                   phase,
+                  ...(liveProtocol === 2 && { seq, revision, liveProtocol }),
                 });
               }
             },

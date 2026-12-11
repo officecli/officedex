@@ -312,6 +312,13 @@ async function runScenario(id, filename, out, suite, metadata) {
             attemptId: metadata.live_attempt_id, seq: ++seq, liveProtocol: 2 } };
         }
       }
+      if (scenario.liveProtocol === 2 && type === "task.vibe_ops") {
+        if (!metadata?.live_task_id || !metadata?.live_attempt_id) throw new Error("Missing live attempt");
+        payload = { ...payload, ops: payload.ops.map(op => ({
+          ...op, ...(op.op === "slide.svg" && { revision: op.revision ?? 1 }),
+          taskId: metadata.live_task_id, attemptId: metadata.live_attempt_id, seq: ++seq, liveProtocol: 2,
+        })) };
+      }
       process.stdout.write(event(id, type, payload));
     },
     output() {

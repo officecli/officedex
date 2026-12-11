@@ -17,6 +17,12 @@ export function initialLiveStageCamera(): LiveStageCamera {
   return { mode: "following", switchedAt: 0, activity: new Map(), visited: new Set() };
 }
 
+export function nextLiveSlide(ready: Iterable<number>, visited: ReadonlySet<number>, selectedAt: number, now: number) {
+  let target = Infinity;
+  for (const slide of ready) if (!visited.has(slide) && slide < target) target = slide;
+  return Number.isFinite(target) ? { target, wait: Math.max(0, selectedAt + 1_200 - now) } : undefined;
+}
+
 export function liveStageCamera(state: LiveStageCamera, event: LiveStageCameraEvent): LiveStageCamera {
   if (state.mode === "handoff") return state;
   if (event.kind === "handoff") return { ...state, mode: "handoff" };

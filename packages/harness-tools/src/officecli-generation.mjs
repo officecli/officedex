@@ -692,7 +692,7 @@ async function openBridge(
   let earlyPreviewBytes = 0;
   const earlyEvents = [];
   const earlyPreviewEvents = [];
-  let lastSlide = 0;
+  const lastSlideRevision = new Map();
   let completedResult = null;
   const drainAbort = new AbortController();
   const assetReadAbort = new AbortController();
@@ -909,13 +909,17 @@ async function openBridge(
         !op.svg.trim()
       ) {
         // Advisory preview frames (including out-of-range slide numbers) must never abort PPTX
-        // generation or poison `lastSlide` for subsequent valid slides.
+        // generation or poison the page's revision for subsequent valid slides.
         continue;
       }
-      // Accepted SVG pages are emitted in deck order, with one-based numbers.
-      if (op.slide <= lastSlide) continue;
-      lastSlide = op.slide;
+      const revision = op.revision ?? 1;
+      if (!Number.isSafeInteger(revision) || revision <= (lastSlideRevision.get(op.slide) ?? 0)) continue;
+      const versioned = op.liveProtocol === 2 && liveAttempt && op.taskId === liveAttempt.taskId &&
+        op.attemptId === liveAttempt.attemptId && Number.isSafeInteger(op.seq) && op.seq > 0;
+      if (op.liveProtocol !== undefined && !versioned) continue;
+      lastSlideRevision.set(op.slide, revision);
       const slideIndex = op.slide - 1;
+      const identity = { taskId, slideIndex, ...(versioned && { seq: op.seq, revision, liveProtocol: 2 }) };
       const rawSvg = op.svg;
       // Pre-check Host SVG byte limit and inline image validity BEFORE reading disk assets or
       // spending `taskAssetBytes`, so rejected slides never starve subsequent slides!
@@ -937,13 +941,13 @@ async function openBridge(
       }
       if (preRejectReason) {
         if (slideDeliveryPending === 0) {
-          deliverSlide({ taskId, slideIndex, reason: preRejectReason, phase: "ready" });
+          deliverSlide({ ...identity, reason: preRejectReason, phase: "ready" });
           if (settled) return;
         } else {
           slideDeliveryPending += 1;
           slideDelivery = slideDelivery.then(() => {
             if (settled || signal?.aborted) return;
-            deliverSlide({ taskId, slideIndex, reason: preRejectReason, phase: "ready" });
+            deliverSlide({ ...identity, reason: preRejectReason, phase: "ready" });
           }).catch(() => {}).finally(() => {
             slideDeliveryPending -= 1;
           });
@@ -957,7 +961,7 @@ async function openBridge(
         : undefined;
       const hasAssets = Boolean(assetsDir && filteredOpAssets && filteredOpAssets.length > 0);
       if (!hasAssets && slideDeliveryPending === 0) {
-        deliverSlide({ taskId, slideIndex, svg, phase: "ready" });
+        deliverSlide({ ...identity, svg, phase: "ready" });
         if (settled) return;
         continue;
       }
@@ -973,11 +977,11 @@ async function openBridge(
         }
         if (settled || signal?.aborted) return;
         if (readResult?.reason) {
-          deliverSlide({ taskId, slideIndex, reason: readResult.reason, phase: "ready" });
+          deliverSlide({ ...identity, reason: readResult.reason, phase: "ready" });
           return;
         }
         const assets = readResult?.assets;
-        deliverSlide({ taskId, slideIndex, svg, ...(assets && { assets }), phase: "ready" });
+        deliverSlide({ ...identity, svg, ...(assets && { assets }), phase: "ready" });
       }).catch(() => {
         // Preview pipeline errors must never affect generation completion.
       }).finally(() => {

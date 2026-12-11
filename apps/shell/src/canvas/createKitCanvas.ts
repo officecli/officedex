@@ -31,6 +31,7 @@ import type {
 } from "../shell/editor/canvasContract";
 import { canvasLocaleTag, readCanvasLocale, subscribeCanvasLocale } from "../shell/editor/canvasLocale";
 import { liveStageTraceFor } from "../shell/editor/liveStageTrace";
+import { nextLiveSlide } from "../shell/editor/liveStageCamera";
 import { KitFrames } from "./KitFrames";
 import { loadNexaEdgeOps, readNexaEdgeImage } from "../renderer/presentation/bundledPptxDemo";
 import "./canvas.css";
@@ -110,6 +111,7 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
     kitRenderedReceiptBySlide: Map<number, string>;
     dirtySlides: Set<number>;
     evictedSlides: ReadonlySet<number>;
+    orderedCamera?: boolean;
     pendingClears: Set<number>;
     clearRetries: Map<number, number>;
     inFlightSlide?: {
@@ -551,6 +553,7 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
       liveStage.onFirstFrame = next.onFirstFrame;
       if (liveStage.camera?.mode === "paused" && next.camera?.mode === "following") liveStage.resumeCamera = true;
       liveStage.camera = next.camera;
+      liveStage.orderedCamera ||= next.orderedCamera;
       liveStage.onSessionRecovered = next.onSessionRecovered;
       liveStage.onDisplayChange = next.onDisplayChange;
       liveStage.onCoverAckSettled = next.onCoverAckSettled;
@@ -629,6 +632,7 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
       kitRenderedReceiptBySlide: new Map(),
       dirtySlides: new Set(),
       evictedSlides: new Set(),
+      orderedCamera: next.orderedCamera,
       pendingClears: new Set(),
       clearRetries: new Map(),
       onSessionFallback: next.onSessionFallback,
@@ -720,6 +724,8 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
           };
           const drawLoop = async () => {
             const retriedDraws = new Map<number, string>();
+            const viewedSlides = new Set<number>();
+            let viewedAt = -Infinity;
             const isKitSlideCurrent = (targetIndex: number) => {
               const snapshotEntry = state.snapshot.get(targetIndex);
               return Boolean(
@@ -944,7 +950,27 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
                 continue;
               }
               const indices = [...state.desired.keys()].sort((a, b) => a - b);
-              if (state.resumeCamera && !indices.length) {
+              const nextCamera = state.orderedCamera && state.camera?.mode !== "paused"
+                ? nextLiveSlide([...state.drawn.keys()].filter(isKitSlideCurrent), viewedSlides, viewedAt, performance.now())
+                : undefined;
+              if (nextCamera && nextCamera.wait === 0) {
+                const { target } = nextCamera;
+                state.resumeCamera = false;
+                const receipt = await editor.command(session.sessionId, {
+                  id: crypto.randomUUID(), method: "stage.camera", slide: target + 1,
+                });
+                if (signal.aborted) return;
+                viewedSlides.add(target);
+                if (isLiveStageEnvelope<{ positioned: boolean }>(receipt) && receipt.ok && receipt.result?.positioned) {
+                  viewedAt = performance.now();
+                  state.lastSelectedSlideIndex = target;
+                  state.lastSelectedSlideBlank = false;
+                  state.stage.dataset.liveStageCameraSlide = String(target + 1);
+                  state.onDisplayChange?.({ selectedSlideIndex: target, blank: false });
+                }
+                continue;
+              }
+              if (!state.orderedCamera && state.resumeCamera && !indices.length) {
                 state.resumeCamera = false;
                 const latest = Math.max(-1, ...state.drawn.keys());
                 if (latest >= 0) {
@@ -968,13 +994,14 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
                   state.onFirstFrame?.();
                 }
                 await new Promise<void>(resolve => {
-                  state.wake = resolve;
-                  if (signal.aborted || state.pendingClears.size > 0 || state.desired.size > 0) resolve();
+                  const timer = nextCamera ? setTimeout(() => state.wake?.(), nextCamera.wait) : undefined;
+                  state.wake = () => { clearTimeout(timer); resolve(); };
+                  if (signal.aborted || state.pendingClears.size > 0 || state.desired.size > 0) state.wake();
                 });
                 state.wake = undefined;
                 continue;
               }
-              for (const slideIndex of indices) {
+              for (const slideIndex of state.orderedCamera ? indices.slice(0, 1) : indices) {
                 if (signal.aborted) return;
                 if (state.handingOff) break;
                 // Always prioritize clearing evicted/half-drawn slides before dispatching any new slide draw.
@@ -1117,7 +1144,7 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
                   !state.firstFrameWritten || [...state.desired].some(([index, queued]) => index !== slideIndex &&
                     state.attempted.get(index) !== queued.fingerprint) ? "compressed" : "full";
                 state.inFlightSlide = { slideIndex, receiptKey, drawId, frameId: item.frameId, needsStaticCover };
-                const cameraFollow = state.camera?.mode !== "paused";
+                const cameraFollow = state.camera?.mode !== "paused" && (!state.orderedCamera || viewedSlides.size === 0);
                 state.dirtySlides.add(slideIndex);
                 try {
                   const raw = await editor.command(session.sessionId, {
@@ -1246,6 +1273,11 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
                 }
 
                 state.drawn.set(slideIndex, fingerprint);
+                if (state.orderedCamera && cameraFollow && state.lastSelectedSlideIndex === slideIndex) {
+                  viewedSlides.add(slideIndex);
+                  viewedAt = performance.now();
+                  state.stage.dataset.liveStageCameraSlide = String(slideIndex + 1);
+                }
                 stage.dataset.drawnSlides = String(state.drawn.size);
                 revealFirstNativeFrame();
                 if (drawResult.partial && drawResult.missingAssets?.length) {

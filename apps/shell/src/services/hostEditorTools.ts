@@ -8,6 +8,7 @@ import {
   maxPresentationPreviewSvgBytes,
   parseDocStreamBlock,
   parseLiveFrameEnvelope,
+  parseLivePresentationFrameHeader,
   parseSheetRegionV2,
   validateSlidePreviewImages,
   type ClientStreamMsg,
@@ -373,12 +374,16 @@ export function subscribeHostEditorTools({ connection, sessionId: conversationId
           const validAttempt =
             attemptId === undefined || (typeof attemptId === "string" && attemptId.trim().length > 0 && attemptId.length <= 128);
           if (typeof taskId === "string" && taskId.trim() && taskId.length <= 128 && validEpoch && validRevision && validAttempt) {
+            const liveHeader = msg.liveProtocol === 2 ? parseLivePresentationFrameHeader(msg) : undefined;
+            if (msg.liveProtocol !== undefined && !liveHeader) return;
+            const cacheRevision = typeof msg.cacheRevision === "number" && coordinate(msg.cacheRevision) && liveHeader
+              ? msg.cacheRevision : revision;
             const updateCursor = () => {
-              if (typeof epoch === "number" && typeof revision === "number") {
+              if (typeof epoch === "number" && typeof cacheRevision === "number") {
                 if (!previewCursor || previewCursor.taskId !== taskId || previewCursor.epoch !== epoch) {
-                  previewCursor = { taskId, epoch, revision };
-                } else if (revision > previewCursor.revision) {
-                  previewCursor = { taskId, epoch, revision };
+                  previewCursor = { taskId, epoch, revision: cacheRevision };
+                } else if (cacheRevision > previewCursor.revision) {
+                  previewCursor = { taskId, epoch, revision: cacheRevision };
                 }
               }
               retryMs = reconnectMinMs;
@@ -411,6 +416,7 @@ export function subscribeHostEditorTools({ connection, sessionId: conversationId
                 phase,
                 ...(typeof epoch === "number" && { epoch }),
                 ...(typeof revision === "number" && { revision }),
+                ...(liveHeader && { liveProtocol: liveHeader.liveProtocol, seq: liveHeader.seq }),
               } as const;
               const acceptSlide = (frame: HostSlide) => {
                 updateCursor();

@@ -182,6 +182,23 @@ test("targeted Word preview replay keeps the newest block and does not advance o
     assert.equal(client.messages.at(-1).complete, true);
   });
 
+test("PPT keeps per-page revisions independent of the replay cursor", { timeout: 5_000 }, async t => {
+  const { base, publish } = await setup(t, { readEvents: () => [turnStart("deck", 1)] });
+  publish(stored(turnStart("deck", 1)));
+  const ready = (slideIndex, seq, revision) =>
+    slideFrame("deck", slideIndex, { liveProtocol: 2, attemptId: "attempt", seq, revision });
+  publish(ready(2, 2, 1));
+  publish(ready(0, 4, 1));
+  publish(ready(0, 6, 1));
+  publish(ready(0, 8, 2));
+  const client = await connect(base, ["officedex", token]);
+  subscribe(client.ws, "deck");
+  await waitForMessages(client, 3);
+  const received = client.messages.filter(frame => frame.type === "pptx.vibe_ops");
+  assert.deepEqual(received.map(({ slideIndex, seq, revision, cacheRevision }) =>
+    [slideIndex, seq, revision, cacheRevision]), [[2, 2, 1, 1], [0, 8, 2, 3]]);
+});
+
 test("queues live frames during replay and delivers overlapping persisted events once", { timeout: 5_000 }, async t => {
   const reading = Promise.withResolvers();
   const snapshot = Promise.withResolvers();

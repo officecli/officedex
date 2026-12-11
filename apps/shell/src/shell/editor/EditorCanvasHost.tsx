@@ -1039,6 +1039,7 @@ export function EditorCanvasHost({
         ...(hostStage.epoch !== undefined && { epoch: hostStage.epoch }),
         ...(hostStage.attemptId !== undefined && { attemptId: hostStage.attemptId }),
         slides: drawableHostSlides,
+        orderedCamera: allHostSlides.some(slide => slide.liveProtocol === 2),
         evictedSlideIndexes: allHostSlides.filter(slide => slide.evictedFromCache).map(slide => slide.slideIndex),
         camera,
         statusText: beingDrawnLabel,

@@ -6,6 +6,55 @@ import { generatedFile, submitOffice } from "./support/v2-generation";
 
 const fixture = fileURLToPath(new URL("./fixtures/live-stage-officecli.mjs", import.meta.url));
 
+test("S12 live-stage renders out-of-order PPT pages and follows unseen pages in order", async ({ userData }) => {
+  const slide = (slide: number) => ({ kind: "slide.svg" as const, payload: {
+    slide, svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720"><text x="40" y="80">Page ${slide}</text></svg>`,
+  } });
+  const scenario = await createLiveStageScenario(userData, { liveProtocol: 2, steps: [
+    { kind: "deck.begin", payload: { slides: 3 } },
+    slide(3), { kind: "checkpoint", payload: { name: "first-page" } },
+    slide(1), slide(2), { kind: "checkpoint", payload: { name: "all-pages" } },
+    { kind: "output" }, { kind: "completed" },
+  ] });
+  const app = await launchDesktop(userData, { OFFICEDEX_DEV_OFFICECLI_BINARY: fixture });
+  try {
+    const page = await app.firstWindow();
+    await page.waitForURL("https://workspace.officedex.local/");
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    const host = requestDesktopHost(page);
+    await host("PUT", "/v1/models", { type: "openai", protocol: "chat", baseUrl: "https://offline-smoke.invalid/v1",
+      model: "fixture", apiKey: "fixture" });
+    await host("PUT", "/v1/models/selection", { id: "custom" });
+    const id = await submitOffice(page, "pptx", `Create a PowerPoint ${scenario.promptFlag}`, { explicit: true });
+    const stage = page.locator('[data-live-stage-task][data-drawn-slides]');
+    const seen = await page.evaluateHandle(() => {
+      const history: Array<[number, number]> = [];
+      const observer = new MutationObserver(() => {
+        const number = Number(document.querySelector("[data-live-stage-camera-slide]")?.getAttribute("data-live-stage-camera-slide"));
+        if (number > 0 && history.at(-1)?.[0] !== number) history.push([number, performance.now()]);
+      });
+      observer.observe(document, { subtree: true, attributes: true, attributeFilter: ["data-live-stage-camera-slide"] });
+      return history;
+    });
+    await scenario.atCheckpoint("first-page", async () => {
+      await expect(stage).toHaveAttribute("data-live-stage-camera-slide", "3", { timeout: 12_000 });
+    });
+    await scenario.atCheckpoint("all-pages", async () => {
+      await expect(stage).toHaveAttribute("data-drawn-slides", "3", { timeout: 12_000 });
+      const thumbs = page.locator('[data-live-stage-draft="slides"] [data-draft-slide]');
+      await expect(thumbs).toHaveCount(3);
+      for (let i = 0; i < 3; i++) {
+        await expect(thumbs.nth(i).locator("img")).toHaveAttribute("src", new RegExp(`Page%20${i + 1}`));
+      }
+      await expect.poll(async () => (await seen.jsonValue()).map(([number]) => number)).toEqual([3, 1, 2]);
+      const history = await seen.jsonValue();
+      expect(history[1]![1] - history[0]![1]).toBeGreaterThanOrEqual(1150);
+      expect(history[2]![1] - history[1]![1]).toBeGreaterThanOrEqual(1150);
+    });
+    await generatedFile(page, host, id, "pptx");
+  } finally { await app.close(); }
+});
+
 for (const suite of ["xlsx", "docx"] as const) {
   test(`S13 live-stage reconnects and replays ${suite} content through Host`, async ({ userData }) => {
     const spreadsheet = suite === "xlsx";
