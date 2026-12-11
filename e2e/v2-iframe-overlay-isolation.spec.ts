@@ -47,7 +47,6 @@ test("native workspace overlays and three independently saved editor tabs", asyn
     });
     const page = await app.firstWindow();
     await page.waitForURL("https://workspace.officedex.local/");
-    await page.locator(".shell-usage-notice").getByRole("button", { name: "Got it" }).click();
     const frame = (name: string) => page.frameLocator(`iframe[title="${name}"]`);
     const tab = (name: string) => page.locator(`[data-act="open-tab"][data-id="${name}"]`);
     const sessions = new Map<string, string>();

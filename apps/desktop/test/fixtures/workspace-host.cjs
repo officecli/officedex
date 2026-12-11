@@ -67,7 +67,7 @@ process.once("message", boot => {
       case "/v1/update/check": return send(200, { currentVersion: "2.0.0", mandatory: false, updateAvailable: false });
       case "/v1/setup": return send(200, { version: 1, status: "completed", step: "defaults", startMode: "editor" });
       case "/v1/setup/window": return send(204);
-      case "/v1/settings": return send(200, { defaults: {}, llmProvider: {}, workspaceDir: boot.userData });
+      case "/v1/settings": return send(200, { defaults: {}, llmProvider: {}, workspaceDir: boot.userData, usageAnalyticsEnabled: false });
       case "/v1/files": return send(200, Array.from(fixtures.keys(), record));
       case "/v1/files/sample.pptx/timeline": return send(200, [{ id: "node-1", label: "First draft" }]);
       case "/v1/files/sample.pptx/timeline/node-1/path": return send(200, path.join(boot.userData, "timeline", "draft.pptx"));
