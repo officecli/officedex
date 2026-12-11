@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState } from "react";
+import { useLayoutEffect, useMemo, useState } from "react";
 import { useT } from "@officedex/ui-shared/i18n";
 import type { DocBlockPayload } from "@officedex/contracts/stream-protocol";
 import { PresentationStage } from "../../../canvas/PresentationStage";
@@ -8,7 +8,7 @@ import "./draftStage.css";
 
 const railItemHeight = 84;
 
-function SlideDraftOverlay({ advisory, accepted }: { advisory?: SlideAdvisory; accepted: boolean }) {
+function SlideDraftOverlay({ advisory, accepted, outlineTitle }: { advisory?: SlideAdvisory; accepted: boolean; outlineTitle: string }) {
   const t = useT();
   const [retained, setRetained] = useState(advisory);
   useLayoutEffect(() => {
@@ -25,14 +25,23 @@ function SlideDraftOverlay({ advisory, accepted }: { advisory?: SlideAdvisory; a
     return () => window.clearTimeout(timer);
   }, [accepted, advisory]);
   const shown = advisory?.draft ? advisory : retained;
+  const svg = shown?.draft?.svg;
+  const summary = useMemo(() => {
+    if (!svg) return outlineTitle;
+    // Read the label as text without mounting the model's SVG in the DOM.
+    const root = new DOMParser().parseFromString(svg, "image/svg+xml").documentElement;
+    const title = root.querySelector("title")?.textContent?.trim();
+    const visibleText = root.querySelector("text")?.textContent?.trim();
+    return (title || visibleText || outlineTitle).replace(/\s+/g, " ").slice(0, 200);
+  }, [svg, outlineTitle]);
   if (!shown?.draft) return null;
   const repairing = shown.update.round !== undefined && shown.update.round > 0;
   return <div className="dx-draft-svg-overlay" data-live-stage-svg-draft="true"
-    data-phase={repairing ? "repairing" : "draft"} data-fading={accepted || undefined}>
-    <div className="dx-draft-svg-art" aria-hidden="true">
+    data-phase={repairing ? "repairing" : "draft"} data-fading={accepted || undefined} aria-hidden={accepted || undefined}>
+    <div className="dx-draft-svg-art" role="img" aria-label={summary || t("pptx.stage.slideNumber", { slide: shown.draft.slideIndex + 1 })}>
       <PresentationStage streamedSlide={shown.draft} previewImageClass="dx-draft-slide-image" />
     </div>
-    <span className="dx-draft-badge" role="status">
+    <span className="dx-draft-badge">
       {t(repairing ? "shell.liveStage.repairing" : "shell.liveStage.drafting")}
     </span>
   </div>;
@@ -73,7 +82,7 @@ function SlideDraft({ model }: { model: Extract<DraftModel, { suite: "slides" }>
               </ul>}
             </>}
             {!current.advisory?.draft && <span className="dx-draft-badge">{t("shell.liveStage.draftBadge")}</span>}
-            <SlideDraftOverlay key={current.index} advisory={current.advisory} accepted={current.state === "ready"} />
+            <SlideDraftOverlay key={current.index} advisory={current.advisory} accepted={current.state === "ready"} outlineTitle={current.title} />
           </article>
         </div>
       ) : null}
@@ -123,12 +132,14 @@ function DocumentBlock({ block }: { block: DocBlockPayload }) {
   return <List>{block.items.map((item, index) => <li key={index}>{item}</li>)}</List>;
 }
 
-export function DraftStage({ model, concealed, camera, quiet, onInspectSheet }: {
+export function DraftStage({ model, concealed, coveringReset, camera, quiet, onInspectSheet }: {
   model: DraftModel; concealed: boolean; camera: LiveStageCamera; onInspectSheet: (sheet: number) => void;
   quiet?: boolean;
+  coveringReset?: boolean;
 }) {
   return <section className="dx-live-draft" data-ui-scope="officedex" data-live-stage-draft={model.suite}
     data-quiet={quiet || undefined}
+    data-draft-covering-reset={coveringReset || undefined}
     data-draft-concealed={concealed ? "true" : undefined} aria-hidden={concealed || undefined} inert={concealed}>
     {model.suite === "slides" ? <SlideDraft model={model} /> :
       model.suite === "sheet" ? <SheetDraft model={model} camera={camera} onInspectSheet={onInspectSheet} /> :

@@ -42,13 +42,15 @@ test("S21 live-stage shows a PPT SVG draft, retains it during repair, then draws
       expect(Date.now() - sentAt).toBeLessThanOrEqual(2_000);
       draftSrc = await image.getAttribute("src");
       await expect(overlay).toHaveAttribute("data-phase", "draft");
+      await expect(overlay.getByRole("img", { name: "Quarterly draft", exact: true })).toBeVisible();
       await expect(overlay.locator(".dx-draft-svg-art")).toHaveCSS("opacity", "0.6");
       await expect(native).not.toHaveAttribute("data-drawn-slides", "1");
       await page.locator("[data-canvas-host]").screenshot({ path: info.outputPath("p4-draft.png") });
     });
     await scenario.atCheckpoint("repairing", async () => {
       await expect(overlay).toHaveAttribute("data-phase", "repairing");
-      await expect(overlay.getByRole("status")).toHaveText(/Checking layout|正在校对版式/);
+      await expect(overlay).toContainText(/Checking layout|正在校对版式/);
+      await expect(page.locator(".dx-live-stage-announcement")).toHaveText(/Checking layout|正在校对版式/);
       expect(await image.getAttribute("src")).toBe(draftSrc);
       await expect(native).not.toHaveAttribute("data-drawn-slides", "1");
       await page.locator("[data-canvas-host]").screenshot({ path: info.outputPath("p4-repairing.png") });
@@ -385,7 +387,7 @@ test("S22 live-stage orders staged Word sections and keeps the same native sessi
       await stage.screenshot({ path: info.outputPath("staged-order.png") });
     });
     await scenario.atCheckpoint("rewriting", async () => {
-      await expect(page.getByRole("status").filter({ hasText: /Rewriting another way|正在换一种方式重写/ })).toBeVisible();
+      await expect(stage.getByRole("status").filter({ hasText: /Rewriting another way|正在换一种方式重写/ })).toBeVisible();
       await expect(native).toHaveAttribute("data-live-stage-doc-stats", /"blocks":3/);
       expect(await owner.getAttribute("src")).toBe(session);
       await page.locator("[data-canvas-host]").screenshot({ path: info.outputPath("staged-rewriting.png") });

@@ -339,6 +339,7 @@ export function EditorCanvasHost({
   const wordReset = hostDocumentStage?.blocks.find(({ op }) => op.kind === "reset" && op.reason === "fallback");
   const rewritingWord = wordReset !== undefined && !(wordFallbackPainted?.key === documentStageKey &&
     wordFallbackPainted.sequence >= wordReset.sequence);
+  const rewritingWordText = rewritingWord && !stageTask?.outcome ? t("shell.liveStage.rewriting") : undefined;
   const currentLifecycle = stageTaskId ? lifecycle?.taskId === stageTaskId ? lifecycle : initialLiveStage(stageTaskId) : undefined;
   const observedLifecycle = currentLifecycle && receivedDraft
     ? liveStageLifecycle(currentLifecycle, { kind: "content", taskId: currentLifecycle.taskId })
@@ -1332,7 +1333,7 @@ export function EditorCanvasHost({
         camera,
         recovering: stageRecovery?.key === key && !stageRecovery.exhausted,
         onFrameOmitted: loss => reportOmission(key, loss),
-        statusText: hostDocumentStage.statusText,
+        statusText: rewritingWordText ?? hostDocumentStage.statusText,
         openingFinalText: openingFinalLabel,
         ...(hostDocumentStage.failureText ? { failureText: hostDocumentStage.failureText } : {}),
         retryLabel,
@@ -1351,12 +1352,12 @@ export function EditorCanvasHost({
     } else {
       active.showLiveDocumentStage(null);
     }
-  }, [adapter, camera, closeLabel, documentStageKey, hostDocumentStage, liveDocumentLabel, observeStage, openingFinalLabel, prewarmTaskId, prewarmType, recoverStage, reportOmission, retryLabel, stageRecovery, useNativeDocumentLiveStage]);
+  }, [adapter, camera, closeLabel, documentStageKey, hostDocumentStage, liveDocumentLabel, observeStage, openingFinalLabel, prewarmTaskId, prewarmType, recoverStage, reportOmission, retryLabel, rewritingWordText, stageRecovery, useNativeDocumentLiveStage]);
 
   // Keep established PPT covers above the retained snapshot.
   const renderDraft = (draftActive || Boolean(handoffTask && adapter?.supportsLiveStage)) && draft;
-  const showAdvisory = draft?.suite === "slides" && Boolean(draft.slides[draft.currentIndex]?.advisory?.draft) &&
-    camera.mode === "following" && !stageTask?.outcome;
+  const advisory = draft?.suite === "slides" ? draft.slides[draft.currentIndex]?.advisory : undefined;
+  const showAdvisory = Boolean(advisory?.draft && camera.mode === "following" && !stageTask?.outcome);
   const coverWordReset = rewritingWord && receivedDraft?.suite === "doc";
   const concealDraft = !showAdvisory && !coverWordReset && (observedLifecycle?.phase === "native" ||
     (draft?.suite === "slides" && (coverLayers.some(layer => layer.visible) || (!useNativeLiveStage && hasHostSlides))));
@@ -1370,7 +1371,8 @@ export function EditorCanvasHost({
   const completedBlocks = draft?.suite === "doc" ? Math.floor(draft.blocks.length / 5) * 5 : 0;
   const sheetAnnouncement = draft?.suite === "sheet"
     ? draft.sheets[camera.inspectingSheet ?? camera.sheet ?? draft.activeSheet]?.name : undefined;
-  const announcement = completedSlides ? t("shell.liveStage.announceSlides", { count: completedSlides })
+  const announcement = showAdvisory ? t((advisory?.update.round ?? 0) > 0 ? "shell.liveStage.repairing" : "shell.liveStage.drafting")
+    : completedSlides ? t("shell.liveStage.announceSlides", { count: completedSlides })
     : completedBlocks ? t("shell.liveStage.announceBlocks", { count: completedBlocks }) : sheetAnnouncement;
   const inspect = () => {
     if (canInspect && camera.mode === "following") sendCamera({ kind: "inspect" });
@@ -1394,14 +1396,15 @@ export function EditorCanvasHost({
       }}
     >
       {renderDraft && <DraftStage key={stageTaskId} model={draft} concealed={concealDraft && !canceled}
+        coveringReset={coverWordReset}
         quiet={documentHidden || !canInspect || Boolean(stageTask?.question) || camera.mode === "paused"}
         camera={camera} onInspectSheet={sheet => sendCamera({ kind: "inspect", sheet })} />}
       {draftActive && <span className="dx-live-stage-announcement" aria-live="polite" aria-atomic="true">{announcement}</span>}
       {draftActive && rewritingWorkbook && !stageTask?.outcome && <p className="dx-live-stage-notice" role="status">
         {t("shell.liveStage.rewritingWorkbook")}
       </p>}
-      {draftActive && rewritingWord && !stageTask?.outcome && <p className="dx-live-stage-notice" role="status">
-        {t("shell.liveStage.rewriting")}
+      {draftActive && rewritingWordText && !useNativeDocumentLiveStage && <p className="dx-live-stage-notice" role="status">
+        {rewritingWordText}
       </p>}
       {draftActive && pendingArtifact && !file && <p className="dx-live-stage-notice" role="status">
         {openingArtifactLabel}

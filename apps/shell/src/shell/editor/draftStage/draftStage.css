@@ -20,6 +20,8 @@
   transition: opacity 200ms ease, visibility 0ms linear 200ms;
 }
 
+.dx-live-draft[data-draft-covering-reset="true"] { transition: none; }
+
 .dx-draft-slide-layout {
   display: grid;
   grid-template-columns: minmax(64px, 19%) minmax(0, 1fr);
@@ -72,6 +74,7 @@
 .dx-draft-slide ul { margin: 0; padding-inline-start: 22px; font-size: var(--dx-fs-16); line-height: 1.5; }
 .dx-draft-slide li { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .dx-draft-badge { position: absolute; inset-block-start: 8px; inset-inline-end: 8px; padding: 2px 6px; color: var(--dx-muted); background: var(--dx-surface); font: var(--dx-type-meta); }
+.dx-draft-svg-overlay .dx-draft-badge { max-inline-size: calc(100% - 16px); overflow-wrap: anywhere; }
 .dx-draft-svg-overlay { position: absolute; inset: 0; background: var(--dx-surface); pointer-events: none; transition: opacity 200ms ease; }
 .dx-draft-svg-overlay[data-fading="true"] {
   /* stacking-context: only the temporary SVG and its watermark fade out. */
