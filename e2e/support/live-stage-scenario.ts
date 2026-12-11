@@ -4,6 +4,7 @@ import path from "node:path";
 import { expect, type Page } from "@playwright/test";
 
 type Scenario = {
+  liveProtocol?: 2;
   steps: Array<{
     kind: "vibe_outline" | "deck.begin" | "slide.svg" | "sheet_state" | "sheet_region" | "doc_block" |
       "reset" | "checkpoint" | "output" | "completed";

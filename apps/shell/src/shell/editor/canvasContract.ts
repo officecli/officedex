@@ -295,6 +295,8 @@ export interface CanvasLivePresentationStage {
   epoch?: number;
   attemptId?: string;
   slides: readonly CanvasLivePresentationSlide[];
+  /** Local cache no longer holds SVG for these pages; leave native slides intact. */
+  evictedSlideIndexes?: readonly number[];
   statusText: string;
   onFirstFrame?: () => void;
   warningText?: string;

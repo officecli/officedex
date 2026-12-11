@@ -122,7 +122,7 @@ function handle(message) {
   const scenarioFile = /\[live-stage-scenario:([^\]]+)\]/.exec(promptText)?.[1];
   if (scenarioFile) {
     process.stdout.write(reply(id, { session_id: sessionId, task_id: taskId, status: "running" }));
-    void runScenario(id, scenarioFile, out, params.args.document_type).catch(error => {
+    void runScenario(id, scenarioFile, out, params.args.document_type, params.metadata).catch(error => {
       if (scenarioStop.signal.aborted) return;
       process.stderr.write(`Invalid live-stage fixture scenario: ${error.message}\n`);
       process.stdout.write(event(id, "task.failed", { message: "Invalid live-stage fixture scenario" }));
@@ -294,15 +294,26 @@ function handle(message) {
   }, 60);
 }
 
-async function runScenario(id, filename, out, suite) {
+async function runScenario(id, filename, out, suite, metadata) {
   if (!path.isAbsolute(filename) || !["pptx", "xlsx", "docx"].includes(suite)) throw new Error("Invalid fixture scenario request");
   const scenario = JSON.parse(readFileSync(filename, "utf8"));
   const artifactName = `LiveStageFixture.${suite}`;
   const signal = scenarioStop.signal;
+  let seq = 0;
   await playLiveStageScenario(scenario, {
     signal,
     sleep: ms => sleep(ms, undefined, { signal }),
-    emit: (type, payload) => process.stdout.write(event(id, type, payload)),
+    emit(type, payload) {
+      if (scenario.liveProtocol === 2 && type === "task.progress") {
+        const kind = payload.sheet_region ? "sheet_region" : payload.doc_block ? "doc_block" : undefined;
+        if (kind) {
+          if (!metadata?.live_task_id || !metadata?.live_attempt_id) throw new Error("Missing live attempt");
+          payload = { ...payload, [kind]: { ...payload[kind], taskId: metadata.live_task_id,
+            attemptId: metadata.live_attempt_id, seq: ++seq, liveProtocol: 2 } };
+        }
+      }
+      process.stdout.write(event(id, type, payload));
+    },
     output() {
       const outputPath = path.join(out, artifactName);
       if (suite === "xlsx" && scenario.workbookRows) {

@@ -109,6 +109,7 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
     /** Receipt key of the content currently physically rendered in Kit on each slide (chunk 1 or full draw). */
     kitRenderedReceiptBySlide: Map<number, string>;
     dirtySlides: Set<number>;
+    evictedSlides: ReadonlySet<number>;
     pendingClears: Set<number>;
     clearRetries: Map<number, number>;
     inFlightSlide?: {
@@ -437,10 +438,12 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
     }
   }
 
-  function syncDesiredSlides(state: LiveStageState, slides: readonly CanvasLivePresentationSlide[]) {
-    // Reconcile as a full snapshot so slides evicted from the task cache are immediately dropped from the queue.
+  function syncDesiredSlides(state: LiveStageState, slides: readonly CanvasLivePresentationSlide[],
+    evictedIndexes?: readonly number[]) {
     const nextSnapshot = new Map<number, LiveStageQueueEntry>();
     const nextDesired = new Map<number, LiveStageQueueEntry>();
+    const evicted = new Set(evictedIndexes);
+    state.evictedSlides = evicted;
     for (const slide of slides) {
       const fingerprint = slideFingerprint(slide);
       const entry: LiveStageQueueEntry = {
@@ -464,6 +467,11 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
     // and has been removed from the new snapshot (evicted) must be cleared via `stage.clearSlide`.
     for (const dirtyIndex of [...state.dirtySlides]) {
       if (nextSnapshot.has(dirtyIndex)) continue;
+      if (evicted.has(dirtyIndex)) {
+        state.pendingClears.delete(dirtyIndex);
+        state.clearRetries.delete(dirtyIndex);
+        continue;
+      }
       state.drawn.delete(dirtyIndex);
       state.attempted.delete(dirtyIndex);
       state.pendingClears.add(dirtyIndex);
@@ -472,6 +480,10 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
 
     if (state.inFlightSlide) {
       const inFlightIndex = state.inFlightSlide.slideIndex;
+      if (evicted.has(inFlightIndex) && !nextSnapshot.has(inFlightIndex)) {
+        const inFlight = state.snapshot.get(inFlightIndex);
+        if (inFlight) nextSnapshot.set(inFlightIndex, inFlight);
+      }
       const nextEntry = nextSnapshot.get(inFlightIndex);
       if (!nextEntry) {
         state.dirtySlides.add(inFlightIndex);
@@ -506,7 +518,8 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
       const selectedIdx = state.lastSelectedSlideIndex;
       const snapshotEntry = state.snapshot.get(selectedIdx);
       const renderedKey = state.kitRenderedReceiptBySlide.get(selectedIdx);
-      if (!snapshotEntry || renderedKey !== snapshotEntry.receiptKey) {
+      if ((!snapshotEntry || renderedKey !== snapshotEntry.receiptKey) &&
+          !(evicted.has(selectedIdx) && state.kitDrawnSlides.has(selectedIdx))) {
         const staleOnly = Boolean(snapshotEntry && state.kitDrawnSlides.has(selectedIdx));
         state.onDisplayChange?.({
           selectedSlideIndex: selectedIdx,
@@ -545,7 +558,7 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
       liveStage.onSlideFailure = next.onSlideFailure;
       liveStage.onSlideWarning = next.onSlideWarning;
       liveStage.onSlideSuccess = next.onSlideSuccess;
-      syncDesiredSlides(liveStage, next.slides);
+      syncDesiredSlides(liveStage, next.slides, next.evictedSlideIndexes);
       liveStage.wake?.();
       return;
     }
@@ -615,6 +628,7 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
       kitDrawnSlides: new Set(),
       kitRenderedReceiptBySlide: new Map(),
       dirtySlides: new Set(),
+      evictedSlides: new Set(),
       pendingClears: new Set(),
       clearRetries: new Map(),
       onSessionFallback: next.onSessionFallback,
@@ -628,7 +642,7 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
       onSlideWarning: next.onSlideWarning,
       onSlideSuccess: next.onSlideSuccess,
     };
-    syncDesiredSlides(state, next.slides);
+    syncDesiredSlides(state, next.slides, next.evictedSlideIndexes);
     liveStage = state;
 
     let fallbackHandled = false;
@@ -709,7 +723,8 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
             const isKitSlideCurrent = (targetIndex: number) => {
               const snapshotEntry = state.snapshot.get(targetIndex);
               return Boolean(
-                snapshotEntry && state.kitRenderedReceiptBySlide.get(targetIndex) === snapshotEntry.receiptKey,
+                snapshotEntry ? state.kitRenderedReceiptBySlide.get(targetIndex) === snapshotEntry.receiptKey :
+                  state.evictedSlides.has(targetIndex) && state.kitDrawnSlides.has(targetIndex),
               );
             };
             const syncKitDisplay = (
@@ -1678,8 +1693,15 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
     regions: ReadonlyArray<{ sequence: number; region: SheetRegionV2 }>,
   ) {
     let added = false;
-    for (const entry of regions) {
-      if (entry.sequence <= state.enqueuedSeq) continue;
+    let start = 0;
+    let end = regions.length;
+    while (start < end) {
+      const middle = (start + end) >>> 1;
+      if (regions[middle]!.sequence <= state.enqueuedSeq) start = middle + 1;
+      else end = middle;
+    }
+    for (let i = start; i < regions.length; i++) {
+      const entry = regions[i]!;
       state.enqueuedSeq = entry.sequence;
       added = true;
       if (entry.region.kind === "reset" || entry.region.kind === "workbook_meta" || entry.region.kind === "header") {

@@ -106,10 +106,17 @@ function liveId(value: unknown): value is string {
   return typeof value === "string" && value.length <= 128 && value.length > 0 && value === value.trim();
 }
 
-export type PreviewReplayCursor = {
+export type LegacyPreviewReplayCursor = {
   taskId: string;
   epoch: number;
   revision: number;
+};
+
+export type PreviewSuite = "slides" | "sheet" | "doc";
+export type LivePreviewCursor = { taskId: string; attemptId: string; suite: PreviewSuite; lastSeq: number };
+export type PreviewReplayCursor = LegacyPreviewReplayCursor | LivePreviewCursor;
+export type PreviewReplayRequest = {
+  type: "preview.replay"; sessionId: string; taskId: string; attemptId: string; fromSeq: number;
 };
 
 export type ClientStreamMsg =
@@ -121,13 +128,25 @@ export type ClientStreamMsg =
       previewCursor?: PreviewReplayCursor;
     }
   | { type: "session.unsubscribe"; sessionId: string }
+  | PreviewReplayRequest
   | ClientToolResult;
 
 export function isValidPreviewSlideIndex(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value < maxPresentationPreviewSlides;
 }
 
+export function isLivePreviewCursor(value: unknown): value is LivePreviewCursor {
+  return isRecord(value) && liveId(value.taskId) && liveId(value.attemptId) &&
+    (value.suite === "slides" || value.suite === "sheet" || value.suite === "doc") && isNonNegativeInt(value.lastSeq);
+}
+
+export function isValidPreviewReplayRequest(value: unknown): value is PreviewReplayRequest {
+  return isRecord(value) && value.type === "preview.replay" && liveId(value.sessionId) && liveId(value.taskId) &&
+    liveId(value.attemptId) && isNonNegativeInt(value.fromSeq) && value.fromSeq !== 0;
+}
+
 export function isValidPreviewCursor(value: unknown): value is PreviewReplayCursor {
+  if (isLivePreviewCursor(value)) return true;
   if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
   const record = value as Record<string, unknown>;
   return (
@@ -161,6 +180,7 @@ export type PresentationPreviewFrame = TransitionalLiveMetadata & {
   slideIndex: number;
   totalSlides?: number;
   phase: "draft" | "ready" | "repairing";
+  evictedFromCache?: true;
   epoch?: number;
   revision?: number;
 } & (
@@ -456,7 +476,7 @@ export function parseSheetRegionV2(raw: unknown): SheetRegionV2 | null {
   };
 }
 
-export function parseDocStreamBlock(raw: unknown): DocStreamBlock | null {
+export function parseDocStreamBlock(raw: unknown, assembled = false): DocStreamBlock | null {
   if (!isRecord(raw)) return null;
   if (raw.kind === "reset") return parseLiveReset(raw);
   if (raw.kind === "meta") {
@@ -486,6 +506,9 @@ export function parseDocStreamBlock(raw: unknown): DocStreamBlock | null {
   if (!blockId || !isNonNegativeInt(raw.index) || raw.index > 2_000 || !isRecord(raw.block)) return null;
   const section = typeof raw.section === "string" && raw.section ? raw.section.slice(0, 240) : undefined;
   const b = raw.block;
+  const assembledFragment = assembled && fragment !== undefined;
+  const maxParagraph = assembledFragment ? 1_000_000 : 24_000;
+  const maxTableRows = assembledFragment ? 1000 : 100;
   let block: DocBlockPayload | null = null;
   if (b.type === "heading") {
     const level = b.level === 1 || b.level === 2 || b.level === 3 ? b.level : 1;
@@ -493,7 +516,7 @@ export function parseDocStreamBlock(raw: unknown): DocStreamBlock | null {
       block = { type: "heading", level, text: b.text };
     }
   } else if (b.type === "paragraph") {
-    if (typeof b.text === "string" && b.text.length <= 24_000) {
+    if (typeof b.text === "string" && b.text.length <= maxParagraph) {
       block = {
         type: "paragraph",
         text: b.text,
@@ -521,9 +544,12 @@ export function parseDocStreamBlock(raw: unknown): DocStreamBlock | null {
       b.columns.length <= 24 &&
       b.columns.every(c => typeof c === "string" && c.length <= 300) &&
       Array.isArray(b.rows) &&
-      b.rows.length <= 100 &&
+      b.rows.length <= maxTableRows &&
       b.rows.every(r => Array.isArray(r) && r.length <= 24 && r.every(c => typeof c === "string" && c.length <= 2_000))
     ) {
+      if (assembledFragment && (b.rows as string[][]).reduce((sum, row) => sum + row.reduce((n, cell) => n + cell.length, 0), 0) > 1_000_000) {
+        return null;
+      }
       block = {
         type: "table",
         ...(typeof b.title === "string" && b.title ? { title: b.title.slice(0, 240) } : {}),
@@ -543,14 +569,20 @@ export type LivePreviewWarning = Partial<LiveFrameEnvelope> & {
   sessionId: string; taskId: string; attemptId: string;
 };
 
+export type PreviewReplayReceipt = LivePreviewCursor & {
+  type: "preview.replayed"; sessionId: string; complete: boolean; evictedFromCache?: true;
+};
+
 export type ServerStreamMsg =
   | { type: "session.event"; sessionId: string; event: SessionEvent }
   | { type: "assistant.delta"; sessionId: string; turnId: string; stepId?: string; attemptId?: string; reasoningOffset?: number; delta: string; reasoningDelta?: string }
-  | { type: "step.progress"; sessionId: string; turnId: string; stepId?: string; statusText?: string; outline?: AgentOutlinePage[] }
+  | { type: "step.progress"; sessionId: string; turnId: string; stepId?: string; statusText?: string; outline?: AgentOutlinePage[];
+      heartbeat?: boolean; reasoningDelta?: string }
   | PresentationPreviewFrame
   | PresentationPreviewResetFrame
   | WorkbookPreviewFrame
   | DocumentPreviewFrame
   | LivePreviewWarning
+  | PreviewReplayReceipt
   | { type: "client_tool.request"; sessionId: string; callId: string; targetFileId: string; tool: EditorClientToolName; args: Record<string, unknown>; timeoutMs: number; attachmentEditId?: string }
   | { type: "artifact.changed"; fileId: string; filePath: string; sha256: string; source: "harness" | "officecli" | "sandbox" };

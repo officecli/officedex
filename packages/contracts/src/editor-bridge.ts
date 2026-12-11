@@ -510,7 +510,7 @@ export function parseLiveStageDocApplyCommand(raw: unknown): LiveStageDocApplyCo
   if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return undefined;
   const record = raw as Record<string, unknown>;
   if (record.method !== "stage.applyDocBlock") return undefined;
-  const op = parseDocStreamBlock(record.op);
+  const op = parseDocStreamBlock(record.op, true);
   if (!op) return undefined;
   const camera = parseLiveStageFollow(record.camera);
   if (record.camera !== undefined && !camera) return undefined;

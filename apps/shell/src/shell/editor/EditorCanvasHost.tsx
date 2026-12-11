@@ -20,6 +20,7 @@ import { DraftStage } from "./draftStage/DraftStage";
 import { initialLiveStageCamera, liveStageCamera, type LiveStageCamera, type LiveStageCameraEvent } from "./liveStageCamera";
 import { PresentationStage } from "../../canvas/PresentationStage";
 import type { HostSlide } from "../../services/hostEditorTools";
+import type { PreviewIssue } from "../../services/livePreviewReplay";
 
 export interface EditorCanvasHostProps {
   file: FileMeta | null;
@@ -40,6 +41,7 @@ export interface EditorCanvasHostProps {
   /** The user explicitly selected the live generation canvas. */
   stage?: boolean;
   hostStage?: { taskId: string; epoch?: number; attemptId?: string; slide?: HostSlide; slides?: readonly HostSlide[] };
+  previewIssues?: readonly PreviewIssue[];
   /** Active Excel generation stream driving the native Kit Sheet live stage. */
   hostWorkbookStage?: {
     taskId: string;
@@ -125,6 +127,7 @@ export function EditorCanvasHost({
   hostStage,
   hostWorkbookStage,
   hostDocumentStage,
+  previewIssues,
   stageTask,
   demoStartedAt,
   onDemoSuperseded,
@@ -485,7 +488,7 @@ export function EditorCanvasHost({
   const unavailableSlideWarning = useMemo(() => {
     const bySlide = new Map<number, string>();
     for (const frame of allHostSlides) {
-      if ("reason" in frame) {
+      if ("reason" in frame && !frame.evictedFromCache) {
         bySlide.set(frame.slideIndex, formatUnavailableSlide(frame.slideIndex, frame.reason));
       }
     }
@@ -498,7 +501,7 @@ export function EditorCanvasHost({
   const liveStageWarning = useMemo(() => {
     const bySlide = new Map<number, string>();
     for (const frame of allHostSlides) {
-      if ("reason" in frame) {
+      if ("reason" in frame && !frame.evictedFromCache) {
         bySlide.set(frame.slideIndex, formatUnavailableSlide(frame.slideIndex, frame.reason));
       }
     }
@@ -1036,6 +1039,7 @@ export function EditorCanvasHost({
         ...(hostStage.epoch !== undefined && { epoch: hostStage.epoch }),
         ...(hostStage.attemptId !== undefined && { attemptId: hostStage.attemptId }),
         slides: drawableHostSlides,
+        evictedSlideIndexes: allHostSlides.filter(slide => slide.evictedFromCache).map(slide => slide.slideIndex),
         camera,
         statusText: beingDrawnLabel,
         ...(liveStageWarning && { warningText: liveStageWarning }),
@@ -1327,8 +1331,10 @@ export function EditorCanvasHost({
   const concealDraft = observedLifecycle?.phase === "native" ||
     (draft?.suite === "slides" && (coverLayers.some(layer => layer.visible) || (!useNativeLiveStage && hasHostSlides)));
   const canceled = stageTask?.outcome === "stopped";
-  const omissionCount = frameLoss && [hostStageKey, workbookStageKey, documentStageKey].includes(frameLoss.key)
-    ? frameLoss.losses.length : 0;
+  const currentIssues = previewIssues?.filter(issue => issue.taskId === stageTaskId) ?? [];
+  const cacheEvicted = currentIssues.some(issue => issue.kind === "cache");
+  const omissionCount = (frameLoss && [hostStageKey, workbookStageKey, documentStageKey].includes(frameLoss.key)
+    ? frameLoss.losses.length : 0) + currentIssues.filter(issue => issue.kind !== "cache").length;
   const canInspect = Boolean(renderDraft && !stageTask?.outcome);
   const completedSlides = draft?.suite === "slides" ? draft.slides.filter(slide => slide.state === "ready").length : 0;
   const completedBlocks = draft?.suite === "doc" ? Math.floor(draft.blocks.length / 5) * 5 : 0;
@@ -1364,8 +1370,9 @@ export function EditorCanvasHost({
       {draftActive && pendingArtifact && !file && <p className="dx-live-stage-notice" role="status">
         {openingArtifactLabel}
       </p>}
-      {draftActive && (canceled || omissionCount > 0) && <p className="dx-live-stage-notice" role="status">
-        {canceled ? t("shell.liveStage.canceled") : t("shell.liveStage.pendingInFinal", { count: omissionCount })}
+      {draftActive && (canceled || omissionCount > 0 || cacheEvicted) && <p className="dx-live-stage-notice" role="status">
+        {canceled ? t("shell.liveStage.canceled") : omissionCount > 0
+          ? t("shell.liveStage.pendingInFinal", { count: omissionCount }) : t("shell.liveStage.cacheEvicted")}
       </p>}
       {canInspect && <div className="dx-live-stage-camera">
         {concealDraft && draft?.suite === "sheet" && draft.sheets.length > 1 &&

@@ -1,10 +1,13 @@
 import { attachmentEditTimeoutMs, isAttachmentEditId, isEditorClientToolName, parseEditorClientTool, type EditorClientTool } from "@officedex/contracts/editor-bridge";
 import {
   hostStreamProtocol,
+  isLivePreviewCursor,
   isValidPreviewSlideIndex,
+  liveContentFrameBytes,
   maxPresentationPreviewFrameChars,
   maxPresentationPreviewSvgBytes,
   parseDocStreamBlock,
+  parseLiveFrameEnvelope,
   parseSheetRegionV2,
   validateSlidePreviewImages,
   type ClientStreamMsg,
@@ -12,10 +15,11 @@ import {
   type DocStreamBlock,
   type PresentationPreviewFrame,
   type PresentationPreviewResetFrame,
-  type PreviewReplayCursor,
+  type LegacyPreviewReplayCursor,
   type SheetRegionV2,
 } from "@officedex/contracts/stream-protocol";
 import type { FileMeta } from "../shared/uiPort";
+import { createLivePreviewReplay, type PreviewIssue } from "./livePreviewReplay";
 import { beginHostConnectionLookup, checkedHostOrigin, currentHostGeneration, observeHostConnection, onHostConnectionChange, type HostConnection } from "./hostHttp";
 import {
   clearHostSessionReasoning,
@@ -36,8 +40,8 @@ export type ActiveClientEditor = Pick<FileMeta, "id" | "type"> & { execute: Exec
 export type HostSlide = PresentationPreviewFrame;
 export type HostSlideReset = PresentationPreviewResetFrame;
 export type SheetRegion = Exclude<SheetRegionV2, { kind: "reset" }>;
-export type WorkbookFrame = { sessionId: string; taskId: string; attemptId: string; region: SheetRegionV2 };
-export type DocumentBlockFrame = { sessionId: string; taskId: string; attemptId?: string; op: DocStreamBlock };
+export type WorkbookFrame = { sessionId: string; taskId: string; attemptId: string; seq?: number; region: SheetRegionV2 };
+export type DocumentBlockFrame = { sessionId: string; taskId: string; attemptId?: string; seq?: number; op: DocStreamBlock };
 
 function sheetRegion(value: unknown): SheetRegionV2 | null {
   return parseSheetRegionV2(value);
@@ -91,6 +95,7 @@ interface SubscribeOptions {
   onSlide?: (slide: HostSlide) => void;
   onSheetRegion?: (frame: WorkbookFrame) => void;
   onDocBlock?: (frame: DocumentBlockFrame) => void;
+  onPreviewIssue?: (issue: PreviewIssue) => void;
   onSlideReset?: (reset: HostSlideReset) => void;
   onSlideArtifact?: (taskId: string) => void;
   onSlideEnd?: (taskId: string, completed: boolean) => void;
@@ -100,7 +105,7 @@ interface SubscribeOptions {
 
 /** On navigation, finish acknowledged work on its original socket before unsubscribing. */
 export function subscribeHostEditorTools({ connection, sessionId: conversationId, activeEditor, attachmentEditor, seenCalls,
-  onSlide, onSheetRegion, onDocBlock, onSlideReset, onSlideArtifact, onSlideEnd, onArtifact, onAttachmentChange }: SubscribeOptions): () => void {
+  onSlide, onSheetRegion, onDocBlock, onPreviewIssue, onSlideReset, onSlideArtifact, onSlideEnd, onArtifact, onAttachmentChange }: SubscribeOptions): () => void {
   if (conversationId === workspaceSubscription || (conversationId !== null && !validSessionId(conversationId))) return () => {};
   const sessionId = conversationId ?? workspaceSubscription;
   let disposed = false;
@@ -109,7 +114,7 @@ export function subscribeHostEditorTools({ connection, sessionId: conversationId
   let reconnect: ReturnType<typeof setTimeout> | undefined;
   let retryMs = reconnectMinMs;
   let afterSeq = 0;
-  let previewCursor: PreviewReplayCursor | undefined;
+  let previewCursor: LegacyPreviewReplayCursor | undefined;
   let previousHost: HostConnection | undefined;
   const running = new Map<string, number>();
   let retireTimer: ReturnType<typeof setTimeout> | undefined;
@@ -118,6 +123,20 @@ export function subscribeHostEditorTools({ connection, sessionId: conversationId
   function send(stream: WebSocket, message: ClientStreamMsg) {
     if (current(stream)) stream.send(JSON.stringify(message));
   }
+  const replay = createLivePreviewReplay({
+    request(cursor) {
+      const stream = socket;
+      if (!stream || !current(stream) || disposed) return false;
+      try {
+        send(stream, { type: "preview.replay", sessionId, taskId: cursor.taskId, attemptId: cursor.attemptId, fromSeq: cursor.lastSeq + 1 });
+        return true;
+      } catch {
+        stream.close();
+        return false;
+      }
+    },
+    onIssue: issue => onPreviewIssue?.(issue),
+  });
 
   function scheduleReconnect() {
     if (disposed || reconnect !== undefined) return;
@@ -201,6 +220,7 @@ export function subscribeHostEditorTools({ connection, sessionId: conversationId
       if (previousHost?.origin !== credentials.origin || previousHost.token !== credentials.token) {
         afterSeq = 0;
         previewCursor = undefined;
+        replay.reset();
       }
       previousHost = credentials;
       const stream = socket = new WebSocket(url, [hostStreamProtocol, credentials.token]);
@@ -222,11 +242,12 @@ export function subscribeHostEditorTools({ connection, sessionId: conversationId
         }
         try {
           // Replay the last known frame on reconnect, even when nothing new happened.
+          const cursor = replay.cursor() ?? previewCursor;
           send(stream, {
             type: "session.subscribe",
             sessionId,
             ...(afterSeq > 1 && { afterSeq: afterSeq - 1 }),
-            ...(previewCursor && { previewCursor }),
+            ...(cursor && { previewCursor: cursor }),
           });
           subscribed = true;
         } catch {
@@ -252,14 +273,41 @@ export function subscribeHostEditorTools({ connection, sessionId: conversationId
           return;
         }
         if (!conversationId || msg.sessionId !== conversationId) return;
-        if ((msg.type === "xlsx.region" || msg.type === "xlsx.sheet_region") && event.data.length <= 128 * 1024) {
+        if (msg.type === "preview.replayed") {
+          const { complete, evictedFromCache } = msg;
+          if (isLivePreviewCursor(msg) && typeof complete === "boolean") {
+            replay.receipt({ ...msg, type: "preview.replayed", sessionId: conversationId, complete,
+              ...(evictedFromCache === true && { evictedFromCache: true }) });
+          }
+          return;
+        }
+        if (msg.liveProtocol !== undefined &&
+            (msg.type === "xlsx.region" || msg.type === "docx.doc_block" || msg.type === "preview.warning")) {
+          const envelope = parseLiveFrameEnvelope(msg);
+          if (!envelope) return;
+          const suite = msg.type === "xlsx.region" ? "sheet" : msg.type === "docx.doc_block" ? "doc" : msg.suite;
+          if (suite !== "sheet" && suite !== "doc") return;
+          const ref = typeof msg.ref === "string" && msg.ref.length <= 128 ? msg.ref : `frame:${envelope.seq}`;
+          const bytes = event.data.length > liveContentFrameBytes ? event.data.length : encoder.encode(event.data).byteLength;
+          const tooLarge = bytes > liveContentFrameBytes;
+          const region = suite === "sheet" && !tooLarge ? sheetRegion(msg.region) : null;
+          const op = suite === "doc" && !tooLarge ? parseDocStreamBlock(msg.op) : null;
+          const issueKind = tooLarge || msg.kind === "oversize" ? "oversize" : "gap";
+          replay.accept(envelope, suite, msg.replayed === true, () => {
+            if (region) onSheetRegion?.({ sessionId: conversationId, ...envelope, region });
+            else if (op) onDocBlock?.({ sessionId: conversationId, ...envelope, op });
+            else onPreviewIssue?.({ taskId: envelope.taskId, key: ref, kind: issueKind });
+          }, region || op ? bytes : 0);
+          return;
+        }
+        if ((msg.type === "xlsx.region" || msg.type === "xlsx.sheet_region") && event.data.length <= liveContentFrameBytes) {
           const region = sheetRegion(msg.region);
           if (region && typeof msg.taskId === "string" && typeof msg.attemptId === "string") {
             onSheetRegion?.({ sessionId: conversationId, taskId: msg.taskId, attemptId: msg.attemptId, region });
           }
           return;
         }
-        if (msg.type === "docx.doc_block" && event.data.length <= 128 * 1024) {
+        if (msg.type === "docx.doc_block" && event.data.length <= liveContentFrameBytes) {
           const op = parseDocStreamBlock(msg.op);
           if (op && typeof msg.taskId === "string") {
             onDocBlock?.({
@@ -349,6 +397,10 @@ export function subscribeHostEditorTools({ connection, sessionId: conversationId
               return;
             }
             if (isValidPreviewSlideIndex(slideIndex) && (phase === "draft" || phase === "ready" || phase === "repairing")) {
+              if (msg.evictedFromCache === true && msg.reason === "preview-budget-exceeded" && svg === undefined) {
+                updateCursor();
+                return;
+              }
               const slide = {
                 type: "pptx.vibe_ops",
                 sessionId,
@@ -452,6 +504,7 @@ export function subscribeHostEditorTools({ connection, sessionId: conversationId
         closed();
         if (socket !== stream) return;
         socket = undefined;
+        replay.disconnect();
         running.clear();
         clearTimeout(retireTimer);
         scheduleReconnect();
@@ -475,6 +528,7 @@ export function subscribeHostEditorTools({ connection, sessionId: conversationId
   return () => {
     if (disposed) return;
     disposed = true;
+    replay.reset();
     releaseScope?.();
     clearTimeout(reconnect);
     if (socket && socketClosure) {

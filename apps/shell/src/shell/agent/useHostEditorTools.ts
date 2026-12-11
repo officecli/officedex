@@ -5,27 +5,62 @@ import type { HostConnection } from "../../services/hostHttp";
 import type { FileMeta } from "../../shared/uiPort";
 import type { DocStreamBlock, SheetRegionV2 } from "@officedex/contracts/stream-protocol";
 import type { CanvasAdapter } from "../editor/canvasContract";
-import type { SheetRegion, WorkbookFrame } from "../../services/hostEditorTools";
+import type { DocumentBlockFrame, WorkbookFrame } from "../../services/hostEditorTools";
+import type { PreviewIssue } from "../../services/livePreviewReplay";
 
-type SheetHeaderRegion = Extract<SheetRegionV2, { kind: "header" }>;
+type SnapshotIdentity = { sessionId: string; taskId: string; attemptId?: string };
+type Snapshot<T> = SnapshotIdentity & { sequence: number; entries: Map<string, T> };
+type SheetEntry = { sequence: number; region: SheetRegionV2 };
+type DocEntry = { sequence: number; op: DocStreamBlock };
+type LiveBook = SnapshotIdentity & { all: SheetEntry[] };
+type LiveDoc = SnapshotIdentity & { blocks: DocEntry[] };
 
-type LiveBook = Omit<WorkbookFrame, "region"> & {
-  sequence: number;
-  sheetNames?: string[];
-  headers: Record<number, SheetHeaderRegion>;
-  recent: { sequence: number; region: SheetRegion }[];
-  all: { sequence: number; region: SheetRegion }[];
-  history?: { sequence: number; region: SheetRegion; previous?: LiveBook["history"] };
-};
+function matchesSnapshot(snapshot: SnapshotIdentity | undefined, frame: SnapshotIdentity) {
+  return snapshot?.sessionId === frame.sessionId && snapshot.taskId === frame.taskId && snapshot.attemptId === frame.attemptId;
+}
 
-type LiveDoc = {
-  sessionId: string;
-  taskId: string;
-  attemptId?: string;
-  sequence: number;
-  blocks: { sequence: number; op: DocStreamBlock }[];
-};
-export type { LiveBook, LiveDoc };
+function snapshotFor<T>(current: Snapshot<T> | undefined, frame: SnapshotIdentity): Snapshot<T> {
+  if (current && matchesSnapshot(current, frame)) return current;
+  return { sessionId: frame.sessionId, taskId: frame.taskId, attemptId: frame.attemptId, sequence: 0, entries: new Map() };
+}
+
+function rememberRegion(snapshot: Snapshot<SheetEntry>, frame: WorkbookFrame) {
+  let { region } = frame;
+  const sequence = frame.seq ?? snapshot.sequence + 1;
+  snapshot.sequence = Math.max(snapshot.sequence, sequence);
+  const key = "index" in region ?
+    `${region.kind}:${region.index}:${region.kind === "rows" ? region.start : ""}` : region.kind;
+  if (region.kind === "reset") snapshot.entries.clear();
+  const previous = snapshot.entries.get(key);
+  if (region.kind === "workbook_meta" && previous?.region.kind === "workbook_meta") {
+    region = { ...region, sheetNames: [...new Set([...previous.region.sheetNames, ...region.sheetNames])] };
+  }
+  if (!previous || previous.sequence < sequence) snapshot.entries.set(key, { sequence, region });
+}
+
+function rememberBlock(snapshot: Snapshot<DocEntry>, frame: DocumentBlockFrame) {
+  let { op } = frame;
+  const sequence = frame.seq ?? snapshot.sequence + 1;
+  snapshot.sequence = Math.max(snapshot.sequence, sequence);
+  const key = op.kind === "block" ? `block:${op.blockId}` : op.kind;
+  if (op.kind === "reset") snapshot.entries.clear();
+  const previous = snapshot.entries.get(key);
+  if (previous && previous.sequence >= sequence) return;
+  if (op.kind === "block" && op.fragment !== undefined && op.fragment > 0) {
+    const prior = previous?.op;
+    if (prior?.kind !== "block" || prior.fragment !== op.fragment - 1) return;
+    if (op.block.type === "paragraph" && prior.block.type === "paragraph") {
+      op = { ...op, block: { ...op.block, text: prior.block.text + op.block.text } };
+    } else if (op.block.type === "table" && prior.block.type === "table") {
+      op = { ...op, block: { ...op.block, rows: [...prior.block.rows, ...op.block.rows] } };
+    } else return;
+  }
+  snapshot.entries.set(key, { sequence, op });
+}
+
+function ordered<T extends { sequence: number }>(snapshot: Snapshot<T>) {
+  return [...snapshot.entries.values()].sort((a, b) => a.sequence - b.sequence);
+}
 
 const encoder = new TextEncoder();
 
@@ -66,14 +101,15 @@ export function useHostEditorSession(
   canvas: CanvasAdapter | null,
   taskId?: string,
   watchedTaskId?: string,
-): { book?: LiveBook; doc?: LiveDoc; slide: HostSlide | undefined; slides: readonly HostSlide[]; epoch?: number; attemptId?: string } {
+): { book?: LiveBook; doc?: LiveDoc; previewIssues: readonly PreviewIssue[]; slide: HostSlide | undefined;
+  slides: readonly HostSlide[]; epoch?: number; attemptId?: string } {
   const activeEditor = useRef<ActiveClientEditor | null>(null);
   const activeCanvas = useRef<CanvasAdapter | null>(null);
   const watchedTask = useRef(watchedTaskId);
   const seenCalls = useRef(new Map<string, number>());
   const [slides, setSlides] = useState<ReadonlyMap<string, CachedSlide>>(() => new Map());
-  const [book, setBook] = useState<LiveBook>();
-  const [doc, setDoc] = useState<LiveDoc>();
+  const office = useRef<{ book?: Snapshot<SheetEntry>; doc?: Snapshot<DocEntry>; issues: Map<string, PreviewIssue> }>({ issues: new Map() });
+  const [officeVersion, pulseOffice] = useState(0);
 
   useLayoutEffect(() => {
     activeCanvas.current = canvas;
@@ -99,41 +135,34 @@ export function useHostEditorSession(
 
   useLayoutEffect(() => {
     setSlides(new Map());
-    setBook(undefined);
-    setDoc(undefined);
+    office.current = { issues: new Map() };
+    let renderFrame: number | undefined;
+    const scheduleOfficeRender = () => {
+      if (renderFrame !== undefined) return;
+      renderFrame = requestAnimationFrame(() => {
+        renderFrame = undefined;
+        pulseOffice(version => version + 1);
+      });
+    };
+    pulseOffice(version => version + 1);
     if (!connection) return;
-    return subscribeHostEditorTools({
+    const unsubscribe = subscribeHostEditorTools({
       connection, sessionId, seenCalls: seenCalls.current, activeEditor: () => activeEditor.current,
-      onSheetRegion: ({ sessionId, taskId, attemptId, region }) => setBook(prev => {
-        if (region.kind === "reset") return undefined;
-        const same = prev?.sessionId === sessionId && prev.taskId === taskId && prev.attemptId === attemptId ? prev : undefined;
-        const sequence = (same?.sequence ?? 0) + 1;
-        const headers = same?.headers ?? {};
-        const sheetNames = region.kind === "workbook_meta" ? region.sheetNames : same?.sheetNames;
-        return {
-          sessionId,
-          taskId,
-          attemptId,
-          sequence,
-          ...(sheetNames ? { sheetNames } : {}),
-          headers: region.kind === "header" ? { ...headers, [region.index]: region } : headers,
-          history: { sequence, region, previous: same?.history },
-          recent: [...(same?.recent.slice(-63) ?? []), { sequence, region }],
-          all: [...(same?.all.slice(-511) ?? []), { sequence, region }],
-        };
-      }),
-      onDocBlock: ({ sessionId, taskId, attemptId, op }) => setDoc(prev => {
-        if (op.kind === "reset") return undefined;
-        const same = prev?.sessionId === sessionId && prev.taskId === taskId && prev.attemptId === attemptId ? prev : undefined;
-        const sequence = (same?.sequence ?? 0) + 1;
-        return {
-          sessionId,
-          taskId,
-          ...(attemptId ? { attemptId } : {}),
-          sequence,
-          blocks: [...(same?.blocks.slice(-511) ?? []), { sequence, op }],
-        };
-      }),
+      onSheetRegion: frame => {
+        office.current.book = snapshotFor(office.current.book, frame);
+        rememberRegion(office.current.book, frame);
+        scheduleOfficeRender();
+      },
+      onDocBlock: frame => {
+        office.current.doc = snapshotFor(office.current.doc, frame);
+        rememberBlock(office.current.doc, frame);
+        scheduleOfficeRender();
+      },
+      onPreviewIssue: issue => {
+        office.current.issues.set(`${issue.taskId}:${issue.key}`, issue);
+        if (office.current.issues.size > 256) office.current.issues.delete(office.current.issues.keys().next().value!);
+        scheduleOfficeRender();
+      },
       attachmentEditor: async (id, callId, operation, stillCurrent) => {
         const canvas = activeCanvas.current;
         if (!canvas?.executeAttachmentEdit) throw new Error("Attachment editor unavailable");
@@ -170,6 +199,7 @@ export function useHostEditorSession(
         });
       }),
       onSlide: frame => setSlides(current => {
+        if (frame.evictedFromCache) return current;
         // A slide can arrive while the current task's REST projection is loading.
         const existing = current.get(frame.taskId);
         // A new server cache epoch or a new generation attemptId starts a fresh snapshot.
@@ -213,6 +243,7 @@ export function useHostEditorSession(
                 ...(epoch !== undefined && { epoch }),
                 ...(revision !== undefined && { revision }),
                 reason: "preview-budget-exceeded",
+                evictedFromCache: true,
               },
               bytes: 0,
             });
@@ -229,6 +260,7 @@ export function useHostEditorSession(
               ...(epoch !== undefined && { epoch }),
               ...(revision !== undefined && { revision }),
               reason: "preview-budget-exceeded",
+              evictedFromCache: true,
             };
             nextBytes = 0;
           }
@@ -245,8 +277,21 @@ export function useHostEditorSession(
         });
       }),
     });
+    return () => {
+      if (renderFrame !== undefined) cancelAnimationFrame(renderFrame);
+      unsubscribe();
+    };
   }, [connection, sessionId]);
 
+  const { book, doc, previewIssues } = useMemo(() => {
+    void officeVersion;
+    const { book, doc, issues } = office.current;
+    return {
+      book: book && { taskId: book.taskId, sessionId: book.sessionId, attemptId: book.attemptId, all: ordered(book) },
+      doc: doc && { taskId: doc.taskId, sessionId: doc.sessionId, attemptId: doc.attemptId, blocks: ordered(doc) },
+      previewIssues: Array.from(issues.values()),
+    };
+  }, [officeVersion]);
   const entry = taskId ? slides.get(taskId) : undefined;
   const active = entry?.frame && entry.frame.sessionId === sessionId && (!entry.handingOff || taskId === watchedTaskId)
     ? entry : undefined;
@@ -260,6 +305,7 @@ export function useHostEditorSession(
   return {
     ...(book && book.sessionId === sessionId && { book }),
     ...(doc && doc.sessionId === sessionId && { doc }),
+    previewIssues,
     slide: active?.frame,
     slides: orderedSlides,
     ...(active?.epoch !== undefined && { epoch: active.epoch }),

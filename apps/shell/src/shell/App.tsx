@@ -170,7 +170,7 @@ function Workspace({ hostConnection }: { hostConnection?: () => Promise<HostConn
   const watchedStageTaskId = state.page === "editor" && state.stage && !state.activeFileId &&
     !workspaceClosed(state) && !state.demo && !importFailed ? stageTaskId : undefined;
   const [dismissedStage, dismissStage] = useState<string>();
-  const { book, doc, slide: stageSlide, slides: stageSlides, epoch: stageEpoch, attemptId: stageAttemptId } = useHostEditorSession(hostConnection, hostSessionId,
+  const { book, doc, previewIssues, slide: stageSlide, slides: stageSlides, epoch: stageEpoch, attemptId: stageAttemptId } = useHostEditorSession(hostConnection, hostSessionId,
     workspaceClosed(state) || state.demo ? null : activeFile, canvas, stageTaskId, watchedStageTaskId);
   useCanvasDirty(canvas, activeFile?.id ?? null);
   useDocumentDraft(canvas, agent.task, activeFile?.id ?? null, agent.applySuggestion);
@@ -266,7 +266,10 @@ function Workspace({ hostConnection }: { hostConnection?: () => Promise<HostConn
         dismissedStage === docStageKey || (!running && taskRunState !== "failed" && taskRunState !== "complete")) {
       return undefined;
     }
-    const lastBlock = [...docStageBlocks].reverse().find(item => item.op.kind === "block");
+    let lastBlock = docStageBlocks.at(-1);
+    for (let i = docStageBlocks.length - 2; lastBlock && lastBlock.op.kind !== "block" && i >= 0; i--) {
+      lastBlock = docStageBlocks[i];
+    }
     const section = lastBlock?.op.kind === "block"
       ? (lastBlock.op.section || (lastBlock.op.block.type === "heading" ? lastBlock.op.block.text : undefined))
       : undefined;
@@ -377,6 +380,7 @@ function Workspace({ hostConnection }: { hostConnection?: () => Promise<HostConn
                 : undefined}
               hostWorkbookStage={hostConnection && !closed ? hostWorkbookStage : undefined}
               hostDocumentStage={hostConnection && !closed ? hostDocumentStage : undefined}
+              previewIssues={previewIssues}
               stageTask={hostConnection && agent.task?.conversationId === hostSessionId && !state.demo &&
                 (!activeFile || activeFile.artifactTaskId === agent.task?.id ||
                   (agent.task?.outcome === "completed" && agent.task.artifact?.fileId === activeFile.id))

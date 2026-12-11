@@ -135,6 +135,53 @@ test("negotiates only officedex and can subscribe immediately after a successful
   assert.deepEqual(client.messages, [stored(event("deck", 1))]);
 });
 
+test("live workbook replays compact current content and preserves early metadata beyond 512 frames",
+  { timeout: 5_000 }, async t => {
+    const { base, publish } = await setup(t);
+    const identity = { sessionId: "book", taskId: "turn", attemptId: "attempt", liveProtocol: 2 };
+    const region = (seq, acts) => ({ type: "xlsx.region", ...identity, seq, region: acts });
+    publish(region(1, { kind: "workbook_meta", title: "Order report", sheetNames: ["Orders"] }));
+    publish(region(2, { kind: "header", sheet: "Orders", index: 0, start: 0, rows: [["Order"]] }));
+    for (let i = 1; i <= 520; i++) {
+      publish(region(i + 2, { kind: "rows", sheet: "Orders", index: 0, start: i, rows: [[`Order ${i}`]] }));
+    }
+    publish(region(523, { kind: "rows", sheet: "Orders", index: 0, start: 1, rows: [["Corrected"]] }));
+    const client = await connect(base, ["officedex", token]);
+    subscribe(client.ws, "book");
+    await waitForMessages(client, 523);
+    assert.deepEqual(client.messages.slice(0, 2).map(frame => frame.region.kind), ["workbook_meta", "header"]);
+    assert.equal(client.messages.filter(frame => frame.region?.start === 1).length, 1);
+    assert.equal(client.messages.at(-1).type, "preview.replayed");
+    assert.equal(client.messages.at(-1).lastSeq, 523);
+  });
+
+test("targeted Word preview replay keeps the newest block and does not advance over a missing input",
+  { timeout: 5_000 }, async t => {
+    const { base, publish } = await setup(t);
+    const identity = { sessionId: "doc", taskId: "turn", attemptId: "attempt", liveProtocol: 2 };
+    const block = (seq, text) => ({ type: "docx.doc_block", ...identity, seq,
+      op: { kind: "block", blockId: "p0", index: 0, block: { type: "paragraph", text } } });
+    publish(block(1, "first"));
+    publish(block(2, "second"));
+    const client = await connect(base, ["officedex", token]);
+    send(client.ws, { type: "session.subscribe", sessionId: "doc",
+      previewCursor: { taskId: "turn", attemptId: "attempt", suite: "doc", lastSeq: 2 } });
+    await waitForMessages(client, 1);
+    assert.deepEqual(client.messages.map(frame => [frame.type, frame.lastSeq]), [["preview.replayed", 2]]);
+    client.messages.length = 0;
+    publish(block(4, "fourth"));
+    send(client.ws, { type: "preview.replay", ...identity, fromSeq: 3 });
+    await waitForMessages(client, 2);
+    assert.equal(client.messages.at(-1).lastSeq, 2);
+    assert.equal(client.messages.at(-1).complete, false);
+    publish(block(3, "third, arrives late"));
+    send(client.ws, { type: "preview.replay", ...identity, fromSeq: 3 });
+    await waitForMessages(client, 5);
+    assert.equal(client.messages.at(-2).op?.block.text, "fourth");
+    assert.equal(client.messages.at(-1).lastSeq, 4);
+    assert.equal(client.messages.at(-1).complete, true);
+  });
+
 test("queues live frames during replay and delivers overlapping persisted events once", { timeout: 5_000 }, async t => {
   const reading = Promise.withResolvers();
   const snapshot = Promise.withResolvers();
