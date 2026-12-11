@@ -115,7 +115,7 @@ process.once("message", boot => {
         try { message = JSON.parse(bytes); } catch { return client.close(1003); }
         if (message.type === "session.subscribe" && message.sessionId === task.conversationId) {
           client.send(JSON.stringify({ type: "pptx.vibe_ops", sessionId: task.conversationId, taskId: task.id,
-            slideIndex: 1, phase: "ready",
+            attemptId: "audit-drawing", liveProtocol: 2, seq: 2, revision: 1, slideIndex: 1, phase: "ready",
             svg: '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"><rect width="320" height="180" fill="#107940"/></svg>' }));
         }
       });
