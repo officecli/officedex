@@ -8,12 +8,6 @@
  * HTML/XSS injection by construction.
  */
 
-const PRESET_ACCENTS = {
-  executive: { accent: "#2B4C7E", warning: "#B45309", ink: "#1F2937", muted: "#5B6778" },
-  editorial: { accent: "#7C4D3A", warning: "#B45309", ink: "#1F2937", muted: "#6B5E57" },
-  modern: { accent: "#2F5E4E", warning: "#B45309", ink: "#1F2937", muted: "#586B64" },
-};
-
 export function escapeHtml(raw) {
   return String(raw ?? "")
     .replaceAll("&", "&amp;")
@@ -60,20 +54,23 @@ export function parseInlineRuns(raw) {
   return runs.length ? runs : [{ text }];
 }
 
-function applyParagraphStyle(paragraph, style) {
+function applyParagraphStyle(paragraph, style = {}) {
   if (!paragraph) return;
+  // Scratch Writer has native lists but no named ListParagraph style.
+  if (style.styleName && style.styleName !== "ListParagraph") paragraph.styleBuiltIn = style.styleName;
   if (paragraph.font) {
     if (style.bold !== undefined) paragraph.font.bold = style.bold;
     if (style.italic !== undefined) paragraph.font.italic = style.italic;
-    if (style.size !== undefined) paragraph.font.size = style.size;
+    if (style.fontSizePt !== undefined) paragraph.font.size = style.fontSizePt;
+    if (style.fontFamily !== undefined) paragraph.font.name = style.fontFamily;
     if (style.color !== undefined) paragraph.font.color = style.color;
   }
-  if (style.leftIndent !== undefined) paragraph.leftIndent = style.leftIndent;
-  if (style.spaceBefore !== undefined) paragraph.spaceBefore = style.spaceBefore;
-  if (style.spaceAfter !== undefined) paragraph.spaceAfter = style.spaceAfter;
+  if (style.leftIndentPt !== undefined) paragraph.leftIndent = style.leftIndentPt;
+  if (style.spaceBeforePt !== undefined) paragraph.spaceBefore = style.spaceBeforePt;
+  if (style.spaceAfterPt !== undefined) paragraph.spaceAfter = style.spaceAfterPt;
 }
 
-function insertFormattedParagraph(body, rawText, location, baseStyle) {
+function insertFormattedParagraph(body, rawText, location, baseStyle = {}) {
   const runs = parseInlineRuns(rawText);
   const plainOnly = runs.length === 1 && !runs[0].bold && !runs[0].italic && !runs[0].code;
   if (plainOnly) {
@@ -94,7 +91,8 @@ function insertFormattedParagraph(body, rawText, location, baseStyle) {
     if (typeof p.insertText === "function") {
       const range = p.insertText(seg.text, "End");
       if (range?.font) {
-        if (baseStyle.size !== undefined) range.font.size = baseStyle.size;
+        if (baseStyle.fontSizePt !== undefined) range.font.size = baseStyle.fontSizePt;
+        if (baseStyle.fontFamily !== undefined) range.font.name = baseStyle.fontFamily;
         if (baseStyle.color !== undefined) range.font.color = baseStyle.color;
         range.font.bold = Boolean(seg.bold || baseStyle.bold);
         range.font.italic = Boolean(seg.italic || baseStyle.italic);
@@ -105,7 +103,7 @@ function insertFormattedParagraph(body, rawText, location, baseStyle) {
 }
 
 export function createWordLiveStage() {
-  let palette = PRESET_ACCENTS.executive;
+  let styles;
   let metaApplied = false;
   const appliedBlocks = new Map();
   let metaAnchor;
@@ -115,7 +113,7 @@ export function createWordLiveStage() {
   let lastSection = "";
 
   function resetState() {
-    palette = PRESET_ACCENTS.executive;
+    styles = undefined;
     metaApplied = false;
     appliedBlocks.clear();
     metaAnchor = undefined;
@@ -216,7 +214,7 @@ export function createWordLiveStage() {
             : body.insertTable(rows, columns, "End", values);
         },
       };
-      render(sink);
+      await render(sink, context);
       await syncWrite(context, signal);
       const after = layout ? await readAnchors(context, signal) : undefined;
       const span = layout && after ? after.paragraphs.length - layout.paragraphs.length : textCount + tableCells;
@@ -261,25 +259,16 @@ export function createWordLiveStage() {
     }
 
     if (op.kind === "meta") {
-      if (op.themePreset && PRESET_ACCENTS[op.themePreset]) {
-        palette = PRESET_ACCENTS[op.themePreset];
-      }
+      if (op.styleTokens) styles = op.styleTokens;
       const fingerprint = JSON.stringify(op);
       if (metaAnchor?.fingerprint !== fingerprint && (op.title || op.subtitle || metaAnchor)) {
         const anchor = await writeAtAnchor(word, metaAnchor, -1, body => {
           if (op.title) {
             const titleP = body.insertParagraph(op.title, "End");
-            applyParagraphStyle(titleP, {
-              bold: true,
-              size: 20,
-              color: palette.accent,
-              spaceAfter: op.subtitle ? 4 : 12,
-            });
+            applyParagraphStyle(titleP, styles?.title ?? { styleName: "Title", bold: true });
           }
           if (op.subtitle) {
-            applyParagraphStyle(body.insertParagraph(op.subtitle, "End"), {
-              size: 11.5, color: palette.muted, italic: true, spaceAfter: 12,
-            });
+            applyParagraphStyle(body.insertParagraph(op.subtitle, "End"), styles?.subtitle ?? { styleName: "Subtitle" });
           }
         }, signal);
         metaAnchor = anchor.span > 0 ? { ...anchor, fingerprint } : undefined;
@@ -291,7 +280,7 @@ export function createWordLiveStage() {
     }
 
     if (op.kind === "block") {
-      const fingerprint = JSON.stringify([op.index, op.block]);
+      const fingerprint = JSON.stringify([op.index, op.block, styles]);
       const prior = appliedBlocks.get(op.blockId);
       if (prior?.fingerprint === fingerprint) {
         prior.partial = op.partial === true;
@@ -300,79 +289,50 @@ export function createWordLiveStage() {
       const plain = op.block.type === "paragraph" && !op.block.source && !/[\r\n*_`]/.test(op.block.text);
       const inPlace = prior?.partial && prior.plain && plain && prior.index === op.index &&
         prior.span === 1 && await replacePlainParagraph(word, prior, op.block.text, signal);
-      const anchor = inPlace ? prior : await writeAtAnchor(word, prior, op.index, body => {
+      const anchor = inPlace ? prior : await writeAtAnchor(word, prior, op.index, async (body, context) => {
         switch (op.block.type) {
           case "heading": {
             const level = op.block.level === 1 || op.block.level === 2 || op.block.level === 3 ? op.block.level : 1;
-            const size = level === 1 ? 16 : level === 2 ? 13.5 : 12;
-            const spaceBefore = level === 1 ? 14 : level === 2 ? 10 : 8;
-            insertFormattedParagraph(body, op.block.text, "End", {
-              bold: true,
-              size,
-              color: palette.accent,
-              spaceBefore,
-              spaceAfter: 5,
-            });
+            insertFormattedParagraph(body, op.block.text, "End", styles?.heading[level] ?? { styleName: `Heading${level}` });
             break;
           }
           case "paragraph": {
-            insertFormattedParagraph(body, op.block.text, "End", {
-              size: 11,
-              color: palette.ink,
-              spaceAfter: op.block.source ? 2 : 7,
-            });
+            insertFormattedParagraph(body, op.block.text, "End", styles?.paragraph);
             if (op.block.source) {
-              applyParagraphStyle(body.insertParagraph(op.block.source, "End"), {
-                size: 9,
-                italic: true,
-                color: palette.muted,
-                spaceAfter: 7,
-              });
+              applyParagraphStyle(body.insertParagraph(op.block.source, "End"), styles?.source);
             }
             break;
           }
           case "bullets": {
-            for (let i = 0; i < op.block.items.length; i++) {
-              const prefix = op.block.ordered ? `${i + 1}. ` : "• ";
-              insertFormattedParagraph(body, `${prefix}${op.block.items[i]}`, "End", {
-                size: 11,
-                color: palette.ink,
-                leftIndent: 18,
-                spaceAfter: i === op.block.items.length - 1 ? 8 : 3,
-              });
+            const style = op.block.ordered ? styles?.list.ordered : styles?.list.bullet;
+            const items = op.block.items.map(text => insertFormattedParagraph(body, text, "End",
+              style?.text ?? { styleName: "ListParagraph" }));
+            const list = items[0]?.startNewList?.();
+            if (list) {
+              if (op.block.ordered) {
+                list.setLevelNumbering(0, { lowerLetter: "LowerLetter", upperRoman: "UpperRoman" }[style?.format] ?? "Arabic");
+              } else if (style?.glyph) {
+                list.setLevelBullet(0, "Custom", style.glyph.codePointAt(0), style.text.fontFamily);
+              } else list.setLevelBullet(0, "Solid");
+              if (style?.indentPt !== undefined) list.setLevelIndents?.(0, style.indentPt, -style.indentPt / 2);
+              list.load("id");
+              await syncWrite(context, signal);
+              for (const item of items.slice(1)) item.attachToList(list.id, 0);
             }
             break;
           }
           case "callout": {
-            const accentColor = op.block.tone === "warning" ? palette.warning : palette.accent;
+            const style = styles?.callout[op.block.tone] ?? styles?.callout.info;
             if (op.block.title) {
-              insertFormattedParagraph(body, `▎ ${op.block.title}`, "End", {
-                bold: true,
-                size: 10.5,
-                color: accentColor,
-                leftIndent: 14,
-                spaceBefore: 6,
-                spaceAfter: 2,
-              });
+              insertFormattedParagraph(body, op.block.title, "End", style?.title);
             }
-            insertFormattedParagraph(body, `▎ ${op.block.text}`, "End", {
-              size: 10.5,
-              color: palette.ink,
-              leftIndent: 14,
-              spaceAfter: 8,
-            });
+            insertFormattedParagraph(body, op.block.text, "End", style?.text);
             break;
           }
           case "table": {
             if (op.block.title) {
               const caption = body.insertParagraph(op.block.title, "End");
-              applyParagraphStyle(caption, {
-                bold: true,
-                size: 10,
-                color: palette.muted,
-                spaceBefore: 6,
-                spaceAfter: 4,
-              });
+              applyParagraphStyle(caption, styles?.table.caption);
             }
             const values = [
               op.block.columns,

@@ -26,6 +26,26 @@ test("real Kit Writer applies live-stage content that can be read back", { timeo
     assert.equal(text.match(/Typing preview/g)?.length, 1);
     assert.match(text, /Typing preview complete/);
     assert.equal(text.match(/Read this from the real document\./g)?.length, 1);
+    await doc.apply({ kind: "meta", title: "Kit writer fixture", styleTokens: {
+      title: { styleName: "Title" },
+      heading: { 1: { styleName: "Heading1", color: "#6495ED", fontSizePt: 19 } },
+      list: { bullet: { glyph: "\u2022", indentPt: 24, text: { styleName: "ListParagraph", fontFamily: "Arial" } },
+        ordered: { format: "decimal", indentPt: 24, text: { styleName: "ListParagraph" } } },
+    } });
+    await doc.apply({ kind: "block", blockId: "h1", index: 11, block: { type: "heading", level: 1, text: "Native heading" } });
+    await doc.apply({ kind: "block", blockId: "list", index: 12, block: { type: "bullets", items: ["First item", "Second item"] } });
+    await doc.apply({ kind: "block", blockId: "ordered", index: 13, block: { type: "bullets", ordered: true, items: ["Numbered item"] } });
+    const styles = await doc.inspect(() => window.fixtureWriter.editor.api.writer.Word.run(async context => {
+      const paragraphs = context.document.body.paragraphs;
+      paragraphs.load("items/text,items/styleBuiltIn");
+      await context.sync();
+      const heading = paragraphs.items.find(p => p.text === "Native heading");
+      const items = paragraphs.items.filter(p => p.text.endsWith(" item"));
+      for (const item of items) item.listItem.load("level");
+      await context.sync();
+      return { heading: heading?.styleBuiltIn, items: items.map(p => [p.text, p.listItem.level]) };
+    }));
+    assert.deepEqual(styles, { heading: "Heading1", items: [["First item", 0], ["Second item", 0], ["Numbered item", 0]] });
     await doc.close();
   });
 });
@@ -47,6 +67,22 @@ test("real Kit Sheet applies live-stage content that can be read back", { timeou
     assert.equal(await sheet.focus(2), true);
     assert.equal(await sheet.focus(0), true);
     assert.deepEqual(await sheet.read("Forecast", 1, 0, 1, 2), [["Forecast", "25"]]);
+    await sheet.apply({ kind: "workbook_meta", title: "Kit sheet fixture", sheetNames: ["Revenue", "Orders", "Forecast"],
+      styleTokens: {
+        version: 1, defaultFont: { family: "Arial", sizePt: 12 },
+        columnWidth: { charToPx: 9, minPx: 64, maxPx: 350, defaultChars: 10 },
+        layout: { titleRows: 1, subtitleRows: 1, kpiRows: 1, gapAfterTable: 2 },
+        numberFormats: { currency: '"€"0.00', percent: "0.00%" }, freezeHeader: true,
+      },
+    });
+    await sheet.apply({ kind: "header", sheet: "Forecast", index: 2, start: 0,
+      columns: [{ label: "Budget", format: "currency" }, { label: "Growth", format: "percent" }],
+      rows: [["Budget", "Growth"]],
+    }, { follow: false });
+    const formatted = await sheet.apply({ kind: "rows", sheet: "Forecast", index: 2, start: 1,
+      rows: [["€12", "2.5%"]],
+    }, { follow: false });
+    assert.deepEqual(await sheet.read("Forecast", formatted.startRow, 0, 1, 2), [["€12.00", "2.50%"]]);
     await sheet.close();
     assert.deepEqual(sheet.errors(), []);
   });

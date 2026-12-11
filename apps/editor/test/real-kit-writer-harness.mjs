@@ -153,6 +153,7 @@ export async function withRealKitWriters(run) {
         apply: (op, camera) => page.evaluate(({ op, camera }) => window.fixtureWriter.apply(op, camera), { op, camera }),
         focus: index => page.evaluate(index => window.fixtureWriter.focus(index), index),
         read: (...args) => page.evaluate(args => window.fixtureWriter.read(...args), args),
+        inspect: fn => page.evaluate(fn),
         errors: () => [...pageErrors],
         async close() {
           await page.evaluate(() => window.fixtureWriter.editor.destroy());

@@ -38,3 +38,15 @@ coverage. Trace data is local to the renderer and test harness.
 The preview does not provide editable draft inputs or a guarantee of offline
 generation. Replay across a runtime reconnect, richer streaming frames and visual
 parity against final artifacts are separate milestones.
+
+## Style consistency exceptions
+
+The writers consume the runtime metadata tokens. Theme and number-format
+values are not duplicated in OfficeDex.
+
+| Surface | Live-stage exception |
+| --- | --- |
+| Writer lists | The scratch Writer does not register the named `ListParagraph` style. It uses native numbering or bullets and applies the supplied text style and indentation directly. The final DOCX retains its named style. |
+| Writer page and script-specific fonts | The scratch document keeps its existing page geometry and font fallback. It applies the token's main font without changing the page preset or East Asian run properties. |
+| Writer callouts and tables | The stage applies text and caption tokens but uses Kit's native table appearance and omits callout paragraph borders and fills. The final DOCX contains the complete OOXML decoration. |
+| Sheet layout | The live stage estimates widths before it has all rows and cannot reproduce the final workbook's value-dependent width calculations until handoff. |

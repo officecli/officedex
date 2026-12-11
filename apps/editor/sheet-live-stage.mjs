@@ -8,13 +8,6 @@
  * tracking so the user watches the real spreadsheet take shape live.
  */
 
-const DEFAULT_THEME = {
-  primaryHex: "#2F5E4E",
-  headerBgHex: "#2F5E4E",
-  headerFgHex: "#FFFFFF",
-  zebraBgHex: "#F5F8F6",
-};
-
 const NUMERIC_PATTERN = /^[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?$/;
 const CURRENCY_PATTERN = /^[$¥€£]\s*[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?$/;
 const PERCENT_PATTERN = /^[+-]?(?:\d+(?:\.\d+)?)%$/;
@@ -36,30 +29,51 @@ function parseA1Range(a1) {
   return { row: r1, column: c1, rowCount: r2 - r1 + 1, columnCount: c2 - c1 + 1 };
 }
 
-function coerceCellValue(raw, format) {
+function semanticCell(raw, type, formats) {
   if (raw === undefined || raw === null) return { value: null };
   const text = String(raw);
   const trimmed = text.trim();
   if (!trimmed) return { value: null };
   if (trimmed.startsWith("=")) {
-    return { value: trimmed };
+    return { value: trimmed, ...(formats?.[type] && { format: formats[type] }) };
   }
-  if (format === "text") {
+  if (type === "text") {
     return { value: text, formatCategory: "text" };
   }
-  if (NUMERIC_PATTERN.test(trimmed)) {
-    const num = Number(trimmed.replaceAll(",", ""));
+  const percent = PERCENT_PATTERN.test(trimmed);
+  const currency = CURRENCY_PATTERN.test(trimmed);
+  const number = currency ? trimmed.slice(1).trim() : percent ? trimmed.slice(0, -1) : trimmed;
+  if (NUMERIC_PATTERN.test(number)) {
+    const num = Number(number.replaceAll(",", ""));
     if (Number.isFinite(num)) {
-      return { value: num, align: "right" };
+      const format = formats?.[type ?? (percent ? "percent" : currency ? "currency" : "number")];
+      if ((percent || currency) && !format) return { value: text };
+      return { value: percent ? num / 100 : num, align: "right", ...(format && { format }) };
     }
   }
-  if (CURRENCY_PATTERN.test(trimmed)) {
-    return { value: trimmed, align: "right" };
-  }
-  if (PERCENT_PATTERN.test(trimmed)) {
-    return { value: trimmed, align: "right" };
+  if (type === "date" && formats?.date && /^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    const timestamp = Date.parse(`${trimmed}T00:00:00Z`);
+    if (Number.isFinite(timestamp) && new Date(timestamp).toISOString().startsWith(trimmed)) {
+      const days = (timestamp - Date.UTC(1899, 11, 31)) / 86_400_000;
+      if (days >= 1) return { value: days + Number(days >= 60), format: formats.date };
+    }
   }
   return { value: text };
+}
+
+function cellStyle(token, font) {
+  const { fontFamily, fontSizePt, fill, border, numberFormat, ...attributes } = token ?? {};
+  const family = fontFamily ?? font?.family;
+  const size = fontSizePt ?? font?.sizePt;
+  return {
+    ...attributes,
+    ...(family && { fontFamily: family }),
+    ...(size !== undefined && { fontSize: size }),
+    ...(fill && { background: fill }),
+    ...(numberFormat && { format: numberFormat }),
+    ...Object.fromEntries(Object.entries(border ?? {}).map(([side, value]) =>
+      [`border${side[0].toUpperCase()}${side.slice(1)}`, value])),
+  };
 }
 
 function formatAlignForColumn(colMeta, inferredAlign) {
@@ -91,7 +105,7 @@ async function ensureGridCapacity(sheet, requiredRows, requiredCols, signal) {
 }
 
 export function createSheetLiveStage() {
-  let theme = { ...DEFAULT_THEME };
+  let styles;
   const sheetIdByIndex = new Map();
   const sheetStateByIndex = new Map();
   let defaultSheetClaimed = false;
@@ -101,7 +115,7 @@ export function createSheetLiveStage() {
   let sheetSwitches = 0;
 
   function resetState() {
-    theme = { ...DEFAULT_THEME };
+    styles = undefined;
     sheetIdByIndex.clear();
     sheetStateByIndex.clear();
     defaultSheetClaimed = false;
@@ -205,14 +219,7 @@ export function createSheetLiveStage() {
     if (region.kind === "sheet_done") return { ok: true, kind: "sheet_done", ...getStats() };
 
     if (region.kind === "workbook_meta") {
-      if (region.theme) {
-        theme = {
-          primaryHex: region.theme.primaryHex || DEFAULT_THEME.primaryHex,
-          headerBgHex: region.theme.headerBgHex || DEFAULT_THEME.headerBgHex,
-          headerFgHex: region.theme.headerFgHex || DEFAULT_THEME.headerFgHex,
-          zebraBgHex: region.theme.zebraBgHex || DEFAULT_THEME.zebraBgHex,
-        };
-      }
+      if (region.styleTokens) styles = region.styleTokens;
       for (let i = 0; i < region.sheetNames.length; i++) {
         const ws = await ensureWorksheet(workbook, i, region.sheetNames[i]);
         signal?.throwIfAborted();
@@ -260,55 +267,39 @@ export function createSheetLiveStage() {
       let cursorRow = 0;
       const hasTitle = Boolean(region.title);
       const hasSummary = Array.isArray(region.summary) && region.summary.length > 0;
-      const estimatedRows = (hasTitle ? 2 : 0) + (hasSummary ? 2 : 0) + 1;
+      const estimatedRows = (hasTitle ? 2 : 0) + (hasSummary ? region.summary.length + 2 : 0) + 2;
       await ensureGridCapacity(sheet, Math.max(estimatedRows + 4, 20), Math.max(colCount + 2, 10), signal);
 
       if (hasTitle) {
         const titleRow = Array.from({ length: colCount }, (_, c) => ({
           value: c === 0 ? region.title : null,
           bold: true,
-          fontSize: 14,
-          color: theme.headerFgHex,
-          background: theme.primaryHex,
-          vertical: "middle",
+          ...cellStyle(styles?.title, styles?.defaultFont),
         }));
         await sheet.getRange({ type: "cells", row: cursorRow, column: 0, rowCount: 1, columnCount: colCount }).setData([titleRow]);
         signal?.throwIfAborted();
-        cursorRow += 1;
+        cursorRow += styles?.layout.titleRows ?? 1;
         if (region.subtitle) {
           const subRow = Array.from({ length: colCount }, (_, c) => ({
             value: c === 0 ? region.subtitle : null,
-            italic: true,
-            fontSize: 10,
-            color: "#4B5563",
-            background: theme.zebraBgHex,
+            ...cellStyle(styles?.subtitle, styles?.defaultFont),
           }));
           await sheet.getRange({ type: "cells", row: cursorRow, column: 0, rowCount: 1, columnCount: colCount }).setData([subRow]);
           signal?.throwIfAborted();
-          cursorRow += 1;
+          cursorRow += styles?.layout.subtitleRows ?? 1;
         }
       }
 
       if (hasSummary) {
-        const kpiCols = Math.min(colCount, Math.max(region.summary.length, 1));
-        const labelRow = Array.from({ length: kpiCols }, (_, i) => ({
-          value: region.summary[i]?.label ?? null,
-          fontSize: 9,
-          color: "#6B7280",
-          background: theme.zebraBgHex,
-          bold: true,
-        }));
-        const valueRow = Array.from({ length: kpiCols }, (_, i) => ({
-          value: region.summary[i]?.value ?? null,
-          fontSize: 12,
-          color: theme.primaryHex,
-          background: theme.zebraBgHex,
-          bold: true,
-        }));
-        await sheet.getRange({ type: "cells", row: cursorRow, column: 0, rowCount: 2, columnCount: kpiCols }).setData([labelRow, valueRow]);
+        const rows = region.summary.map(item => [
+          { value: item.label, ...cellStyle(styles?.kpiLabel, styles?.defaultFont) },
+          { ...semanticCell(item.value, undefined, styles?.numberFormats), ...cellStyle(styles?.kpiValue, styles?.defaultFont) },
+        ]);
+        await sheet.getRange({ type: "cells", row: cursorRow, column: 0, rowCount: rows.length, columnCount: 2 }).setData(rows);
         signal?.throwIfAborted();
-        cursorRow += 2;
+        cursorRow += rows.length * (styles?.layout.kpiRows ?? 1);
       }
+      if (styles) cursorRow += 1;
 
       state.headerRow = cursorRow;
       state.dataStartRow = cursorRow + 1;
@@ -320,8 +311,7 @@ export function createSheetLiveStage() {
         return {
           value: label,
           bold: true,
-          background: theme.headerBgHex,
-          color: theme.headerFgHex,
+          ...cellStyle(styles?.header, styles?.defaultFont),
           align: formatAlignForColumn(meta, "left"),
           vertical: "middle",
         };
@@ -333,19 +323,19 @@ export function createSheetLiveStage() {
       const widths = Array.from({ length: colCount }, (_, c) => {
         const metaWidth = colMeta[c]?.width;
         const labelLen = String(headerCells[c] ?? colMeta[c]?.label ?? "").length;
-        const px = metaWidth
-          ? Math.max(72, Math.min(340, Math.round(metaWidth * 8.5)))
-          : Math.max(96, Math.min(240, labelLen * 11 + 32));
+        const width = styles?.columnWidth;
+        const px = width ? Math.round(Math.max(width.minPx, Math.min(width.maxPx,
+          (metaWidth || Math.max(width.defaultChars, labelLen + 3)) * width.charToPx))) : undefined;
         return { column: c, width: px };
-      });
+      }).filter(column => column.width !== undefined);
       try {
-        await sheet.setColumnsWidth(widths);
+        if (widths.length) await sheet.setColumnsWidth(widths);
       } catch {
         // Non-fatal if Kit skips column width update.
       }
       signal?.throwIfAborted();
 
-      const freeze = region.freezeRow ?? (cursorRow + 1);
+      const freeze = region.freezeRow ?? ((styles?.freezeHeader ?? true) ? cursorRow + 1 : 0);
       if (freeze > 0 && freeze < sheet.rowCount) {
         try {
           await sheet.setFrozenRowCount(freeze);
@@ -374,25 +364,17 @@ export function createSheetLiveStage() {
       await ensureGridCapacity(sheet, targetRow + region.rows.length + 4, Math.max(colCount + 2, 10), signal);
 
       const matrix = region.rows.map((cells, rIdx) => {
-        const absoluteRow = targetRow + rIdx;
         const isTotals = Boolean(region.isTotalsRow && rIdx === region.rows.length - 1);
         const isZebra = !isTotals && ((semanticOffset + rIdx) % 2 === 1);
         return Array.from({ length: colCount }, (_, cIdx) => {
           const meta = state.columns[cIdx];
-          const coerced = coerceCellValue(cells[cIdx] ?? "", meta?.format);
+          const value = semanticCell(cells[cIdx] ?? "", meta?.format, styles?.numberFormats);
           return {
-            ...coerced,
-            align: formatAlignForColumn(meta, coerced.align),
-            ...(isZebra ? { background: theme.zebraBgHex } : {}),
-            ...(isTotals
-              ? {
-                  bold: true,
-                  background: theme.zebraBgHex,
-                  borderTop: { style: "thin", color: theme.primaryHex },
-                  borderBottom: { style: "double", color: theme.primaryHex },
-                }
-              : {}),
-            ...(absoluteRow < 0 ? {} : {}),
+            ...(isTotals && { bold: true }),
+            ...cellStyle(isTotals ? styles?.totals : styles?.body, styles?.defaultFont),
+            ...value,
+            align: formatAlignForColumn(meta, value.align),
+            ...(isZebra && styles?.zebraFill && { background: styles.zebraFill }),
           };
         });
       });
@@ -416,14 +398,13 @@ export function createSheetLiveStage() {
     }
 
     if (region.kind === "result") {
-      const targetRow = Math.max(state.maxRow + 2, state.dataStartRow + 1);
+      const targetRow = Math.max(state.maxRow + (styles?.layout.gapAfterTable ?? 2), state.dataStartRow + 1);
       const colCount = Math.max(2, state.colCount);
       await ensureGridCapacity(sheet, targetRow + region.rows.length + 4, colCount + 2, signal);
       const matrix = region.rows.map(([label, val]) => {
-        const coerced = coerceCellValue(val ?? "");
         return [
-          { value: label ?? "", bold: true, background: theme.zebraBgHex, color: theme.primaryHex },
-          { ...coerced, bold: true, background: theme.zebraBgHex },
+          { value: label ?? "", ...cellStyle(styles?.resultLabel, styles?.defaultFont) },
+          { ...semanticCell(val ?? "", undefined, styles?.numberFormats), ...cellStyle(styles?.resultValue, styles?.defaultFont) },
         ];
       });
       await sheet.getRange({

@@ -71,7 +71,14 @@ test("sheet-live-stage applies workbook_meta, rich header with KPI summary, form
     title: "Q4 Financial Model",
     subtitle: "Regional Breakdown",
     sheetNames: ["Summary", "Orders"],
-    theme: { primaryHex: "#1E4D3B", headerBgHex: "#1E4D3B", headerFgHex: "#FFFFFF", zebraBgHex: "#F2F7F5" },
+    styleTokens: {
+      version: 1, defaultFont: { family: "Arial", sizePt: 12 }, title: { bold: true },
+      subtitle: {}, kpiLabel: {}, kpiValue: {}, header: { fill: "#6495ED" }, body: {},
+      totals: { bold: true }, resultLabel: {}, resultValue: {},
+      numberFormats: { currency: '"€"0.00', percent: "0.00%", number: "0.0", date: "yyyy-mm-dd" },
+      columnWidth: { charToPx: 8, minPx: 64, maxPx: 480, defaultChars: 8 },
+      layout: { titleRows: 1, subtitleRows: 1, kpiRows: 1, gapAfterTable: 2 }, freezeHeader: true,
+    },
   });
   assert.deepEqual(api.sheets.map(s => s.name), ["Summary", "Orders"]);
 
@@ -101,7 +108,7 @@ test("sheet-live-stage applies workbook_meta, rich header with KPI summary, form
     index: 0,
     start: 1,
     rows: [
-      ["North", "75000"],
+      ["North", "€75,000"],
       ["Total", "=SUM(B6:B6)"],
     ],
     isTotalsRow: true,
@@ -109,6 +116,7 @@ test("sheet-live-stage applies workbook_meta, rich header with KPI summary, form
 
   const lastWrite = summarySheet.writes.at(-1);
   assert.equal(lastWrite.matrix[0][1].value, 75000);
+  assert.equal(lastWrite.matrix[0][1].format, '"€"0.00');
   assert.equal(lastWrite.matrix[0][1].align, "right");
   assert.equal(lastWrite.matrix[1][1].value, "=SUM(B6:B6)");
   assert.equal(lastWrite.matrix[1][1].bold, true);
