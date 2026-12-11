@@ -280,6 +280,7 @@ export function EditorCanvasHost({
   );
   const anyNativeLiveStage = useNativeLiveStage || useNativeWorkbookLiveStage || useNativeDocumentLiveStage;
   const [lifecycle, setLifecycle] = useState<LiveStageLifecycle>();
+  const [wordFallbackPainted, setWordFallbackPainted] = useState<{ key: string; sequence: number }>();
   const lastDraft = useRef<{ taskId: string; model: DraftModel } | undefined>(undefined);
   const draftActive = visible && stage && !file && !fileless;
   const stageTaskId = stageTask?.id ?? hostStage?.taskId ?? hostWorkbookStage?.taskId ?? hostDocumentStage?.taskId;
@@ -335,6 +336,9 @@ export function EditorCanvasHost({
   }), [allHostSlides, hostDocumentStage, hostStage, hostWorkbookStage, stageTask?.documentType, stageTask?.outline]);
   const retainedDraft = lastDraft.current?.taskId === stageTaskId ? lastDraft.current?.model : undefined;
   const draft = receivedDraft ?? (retainedDraft?.suite === "slides" && !allHostSlides.length ? undefined : retainedDraft);
+  const wordReset = hostDocumentStage?.blocks.find(({ op }) => op.kind === "reset" && op.reason === "fallback");
+  const rewritingWord = wordReset !== undefined && !(wordFallbackPainted?.key === documentStageKey &&
+    wordFallbackPainted.sequence >= wordReset.sequence);
   const currentLifecycle = stageTaskId ? lifecycle?.taskId === stageTaskId ? lifecycle : initialLiveStage(stageTaskId) : undefined;
   const observedLifecycle = currentLifecycle && receivedDraft
     ? liveStageLifecycle(currentLifecycle, { kind: "content", taskId: currentLifecycle.taskId })
@@ -1339,6 +1343,7 @@ export function EditorCanvasHost({
           if (stageRecovery?.key === key && hostRef.current) liveStageTraceFor(hostRef.current.ownerDocument).mark(hostDocumentStage.taskId, "stage.recovered");
           observeStage(hostDocumentStage.taskId, "nativeFrame");
         },
+        onFallbackPainted: sequence => setWordFallbackPainted({ key, sequence }),
         onSessionFallback: () => recoverStage(hostDocumentStage.taskId, key),
       });
     } else if (prewarmTaskId && prewarmType === "docx" && !hostDocumentStage?.blocks.length) {
@@ -1352,7 +1357,8 @@ export function EditorCanvasHost({
   const renderDraft = (draftActive || Boolean(handoffTask && adapter?.supportsLiveStage)) && draft;
   const showAdvisory = draft?.suite === "slides" && Boolean(draft.slides[draft.currentIndex]?.advisory?.draft) &&
     camera.mode === "following" && !stageTask?.outcome;
-  const concealDraft = !showAdvisory && (observedLifecycle?.phase === "native" ||
+  const coverWordReset = rewritingWord && receivedDraft?.suite === "doc";
+  const concealDraft = !showAdvisory && !coverWordReset && (observedLifecycle?.phase === "native" ||
     (draft?.suite === "slides" && (coverLayers.some(layer => layer.visible) || (!useNativeLiveStage && hasHostSlides))));
   const canceled = stageTask?.outcome === "stopped";
   const currentIssues = previewIssues?.filter(issue => issue.taskId === stageTaskId) ?? [];
@@ -1393,6 +1399,9 @@ export function EditorCanvasHost({
       {draftActive && <span className="dx-live-stage-announcement" aria-live="polite" aria-atomic="true">{announcement}</span>}
       {draftActive && rewritingWorkbook && !stageTask?.outcome && <p className="dx-live-stage-notice" role="status">
         {t("shell.liveStage.rewritingWorkbook")}
+      </p>}
+      {draftActive && rewritingWord && !stageTask?.outcome && <p className="dx-live-stage-notice" role="status">
+        {t("shell.liveStage.rewriting")}
       </p>}
       {draftActive && pendingArtifact && !file && <p className="dx-live-stage-notice" role="status">
         {openingArtifactLabel}

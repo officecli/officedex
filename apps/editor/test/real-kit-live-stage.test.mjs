@@ -113,3 +113,24 @@ test("real Kit Writer replaces blocks in order and anchors a late title", { time
     await doc.close();
   });
 });
+
+test("real Kit Writer orders staged sections by index and clears their anchors on fallback", { timeout: 60_000 }, async t => {
+  await runIfAvailable(t, async open => {
+    const doc = await open("docx");
+    const paragraph = (section, offset, text) => ({
+      kind: "block", blockId: `s${section}-b${offset}`, index: section * 1000 + offset, block: { type: "paragraph", text },
+    });
+    await doc.apply({ kind: "meta", title: "Staged report" });
+    for (const block of [
+      paragraph(3, 1, "Last anchor"), paragraph(1, 0, "Middle anchor"),
+      paragraph(3, 0, "Last section"), paragraph(0, 0, "First anchor"),
+    ]) await doc.apply(block);
+    assert.match(await doc.read(), /Staged report\s+First anchor\s+Middle anchor\s+Last section\s+Last anchor/);
+    await doc.apply({ kind: "reset", reason: "fallback" });
+    await doc.apply({ kind: "meta", title: "Replacement report" });
+    await doc.apply(paragraph(0, 0, "Replacement content"));
+    assert.match(await doc.read(), /^\s*Replacement report\s+Replacement content\s*$/);
+    await doc.close();
+    assert.deepEqual(doc.errors(), []);
+  });
+});

@@ -53,6 +53,14 @@ describe("live stream v2 contract", () => {
     expect(parseDocStreamBlock({ ...block, partial: "false" })).toBeNull();
   });
 
+  it("validates staged Word section coordinates independently of wire sequence", () => {
+    const op = { kind: "block", blockId: "s39-b999", index: 39999, block: { type: "paragraph", text: "Last" } };
+    expect(parseDocStreamBlock(op)).toEqual(op);
+    expect(parseDocStreamBlock({ ...op, index: 39000 })).toBeNull();
+    expect(parseDocStreamBlock({ ...op, blockId: "s40-b0", index: 40000 })).toBeNull();
+    expect(parseDocStreamBlock({ ...op, blockId: "legacy", index: 2001 })).toBeNull();
+  });
+
   it("rejects invalid style tokens before the frame can reach a writer", () => {
     expect(parseSheetRegionV2({
       kind: "workbook_meta", title: "Report", sheetNames: ["Report"],

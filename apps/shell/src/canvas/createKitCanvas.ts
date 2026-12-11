@@ -1582,6 +1582,7 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
     firstFrameWritten?: boolean;
     wake?: () => void;
     enqueuedSeq: number;
+    onFallbackPainted?: CanvasLiveDocumentStage["onFallbackPainted"];
     // Sheet-specific bucketed queue (prevents multi-sheet tab thrashing).
     sheetPriority: Array<{ sequence: number; region: SheetRegionV2 }>;
     sheetBuckets: Map<number, Array<{ sequence: number; region: SheetRegionV2 }>>;
@@ -1878,6 +1879,7 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
       onClose?: () => void;
       onSessionFallback?: (info?: { recoverable?: boolean }) => void;
       onFirstFrame?: () => void;
+      onFallbackPainted?: CanvasLiveDocumentStage["onFallbackPainted"];
     },
     seed: (state: OfficeLiveStageState) => void,
   ) {
@@ -1939,6 +1941,7 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
       failed: false,
       onSessionFallback: bannerOpts.onSessionFallback,
       onFirstFrame: bannerOpts.onFirstFrame,
+      onFallbackPainted: bannerOpts.onFallbackPainted,
       enqueuedSeq: 0,
       sheetPriority: [],
       sheetBuckets: new Map(),
@@ -1985,6 +1988,7 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
             state.activeSessionId = session.sessionId;
             if (state.recovering) await assertScratchSnapshot(session.sessionId, suite);
             let appliedFrame = false;
+            let docFallbackSequence: number | undefined;
             const recordFirstFrame = () => {
               appliedFrame = true;
               if (state.recovering) return;
@@ -2044,7 +2048,10 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
                     await new Promise<void>(resolve => setTimeout(resolve, pauseMs));
                   }
                 } else {
-                  const next = state.docQueue.shift();
+                  const pending = state.docQueue[0];
+                  const waitForReplacement = pending?.op.kind === "reset" && pending.op.reason === "fallback" &&
+                    !state.docQueue.some(({ op }) => op.kind === "block" || op.kind === "meta" && (op.title || op.subtitle));
+                  const next = waitForReplacement ? undefined : state.docQueue.shift();
                   if (!next) {
                     if (state.recovering && appliedFrame) { state.recovering = false; recordFirstFrame(); }
                     await new Promise<void>(resolve => {
@@ -2062,6 +2069,15 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
                     ...(state.camera && { camera: { follow: state.camera.mode === "following" } }),
                   });
                   if (stop.signal.aborted || writeStop.signal.aborted) break;
+                  if (isLiveStageEnvelope(envelope) && envelope.ok) {
+                    if (next.op.kind === "reset" && next.op.reason === "fallback") {
+                      docFallbackSequence = next.sequence;
+                    } else if (docFallbackSequence !== undefined &&
+                      (next.op.kind === "block" || next.op.kind === "meta" && (next.op.title || next.op.subtitle))) {
+                      state.onFallbackPainted?.(docFallbackSequence);
+                      docFallbackSequence = undefined;
+                    }
+                  }
                   if (isLiveStageEnvelope(envelope) && envelope.ok && next.op.kind !== "reset") {
                     recordFirstFrame();
                   }
@@ -2146,6 +2162,7 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
       officeLiveStage.stageKey = stageKey;
       officeLiveStage.stage.dataset.liveStageTask = stageKey;
       officeLiveStage.onFirstFrame = next.onFirstFrame;
+      officeLiveStage.onFallbackPainted = next.onFallbackPainted;
       officeLiveStage.onFrameOmitted = next.onFrameOmitted;
       officeLiveStage.onSessionFallback = next.onSessionFallback;
       if (officeLiveStage.camera !== next.camera) {

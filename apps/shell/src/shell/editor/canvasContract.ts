@@ -350,6 +350,7 @@ export interface CanvasLiveDocumentStage {
   }>;
   statusText: string;
   onFirstFrame?: () => void;
+  onFallbackPainted?: (resetSequence: number) => void;
   openingFinalText?: string;
   failureText?: string;
   retryLabel?: string;

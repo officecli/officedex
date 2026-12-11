@@ -511,7 +511,10 @@ export function parseDocStreamBlock(raw: unknown, assembled = false): DocStreamB
   if (fragment !== undefined && (typeof fragment !== "number" || !isNonNegativeInt(fragment) ||
       fragment > 4_096 || partial === undefined)) return null;
   const blockId = typeof raw.blockId === "string" && raw.blockId.trim() && raw.blockId.length <= 128 ? raw.blockId.trim() : null;
-  if (!blockId || !isNonNegativeInt(raw.index) || raw.index > 2_000 || !isRecord(raw.block)) return null;
+  if (!blockId || !isNonNegativeInt(raw.index) || !isRecord(raw.block)) return null;
+  const staged = /^s(0|[1-9][0-9]?)-b(0|[1-9][0-9]{0,2})$/.exec(blockId);
+  if (staged ? Number(staged[1]) >= 40 || raw.index !== Number(staged[1]) * 1000 + Number(staged[2])
+    : raw.index > 2_000) return null;
   const section = typeof raw.section === "string" && raw.section ? raw.section.slice(0, 240) : undefined;
   const b = raw.block;
   const assembledFragment = assembled && fragment !== undefined;

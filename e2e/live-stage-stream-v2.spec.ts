@@ -335,6 +335,74 @@ test("S20 live-stage warns about an oversized row and writes the next row", asyn
   } finally { await app.close(); }
 });
 
+test("S22 live-stage orders staged Word sections and keeps the same native session through fallback", async ({ userData }, info) => {
+  const doc = (payload: unknown) => ({ kind: "doc_block" as const, payload });
+  const block = (section: number, offset: number, text: string) => doc({
+    kind: "block", blockId: `s${section}-b${offset}`, index: section * 1000 + offset, block: { type: "paragraph", text },
+  });
+  const scenario = await createLiveStageScenario(userData, { liveProtocol: 2, steps: [
+    doc({ kind: "meta", title: "Staged report", outline: ["Start", "Finish"] }),
+    block(3, 1, "Last paragraph"), block(3, 0, "Last section"),
+    { kind: "checkpoint", payload: { name: "late-section" } },
+    block(0, 0, "First section"),
+    { kind: "checkpoint", payload: { name: "ordered" } },
+    doc({ kind: "reset", reason: "fallback" }),
+    { kind: "checkpoint", payload: { name: "rewriting" } },
+    doc({ kind: "meta", title: "Replacement report" }),
+    block(0, 0, "Replacement paragraph"),
+    { kind: "checkpoint", payload: { name: "replacement" } },
+    { kind: "output" }, { kind: "completed" },
+  ] });
+  const app = await launchDesktop(userData, { OFFICEDEX_DEV_OFFICECLI_BINARY: fixture });
+  try {
+    const page = await app.firstWindow();
+    await page.waitForURL("https://workspace.officedex.local/");
+    const host = requestDesktopHost(page);
+    await host("PUT", "/v1/models", { type: "openai", protocol: "chat", baseUrl: "https://offline-smoke.invalid/v1",
+      model: "fixture", apiKey: "fixture" });
+    await host("PUT", "/v1/models/selection", { id: "custom" });
+    const { id } = await host<{ id: string }>("POST", "/v1/sessions", { title: "Staged Word report", folderId: "folder:default" });
+    await page.reload();
+    await page.locator(`[data-act="open-chat"][data-id="${id}"]`).click();
+    await host("POST", `/v1/sessions/${id}/turns`, { messageId: randomUUID(),
+      text: `Create a Word report ${scenario.promptFlag}`,
+      generation: { kind: "document", documentType: "docx", generationMode: "plan" },
+    });
+    const draft = page.locator('[data-live-stage-draft="doc"]');
+    const stage = page.getByTestId("shell-live-doc");
+    const owner = stage.locator("iframe");
+    const native = owner.contentFrame().locator("html");
+    let session: string | null;
+    await scenario.atCheckpoint("late-section", async () => {
+      await expect(native).toHaveAttribute("data-live-stage-doc-stats", /"blocks":2/);
+      await expect(draft.locator("article p")).toHaveText(["Last section", "Last paragraph"]);
+      session = await owner.getAttribute("src");
+      expect(session).toContain("session=");
+    });
+    await scenario.atCheckpoint("ordered", async () => {
+      await expect(native).toHaveAttribute("data-live-stage-doc-stats", /"blocks":3/);
+      await expect(draft.locator("article p")).toHaveText(["First section", "Last section", "Last paragraph"]);
+      await stage.screenshot({ path: info.outputPath("staged-order.png") });
+    });
+    await scenario.atCheckpoint("rewriting", async () => {
+      await expect(page.getByRole("status").filter({ hasText: /Rewriting another way|正在换一种方式重写/ })).toBeVisible();
+      await expect(native).toHaveAttribute("data-live-stage-doc-stats", /"blocks":3/);
+      expect(await owner.getAttribute("src")).toBe(session);
+      await page.locator("[data-canvas-host]").screenshot({ path: info.outputPath("staged-rewriting.png") });
+    });
+    await scenario.atCheckpoint("replacement", async () => {
+      await expect(native).toHaveAttribute("data-live-stage-doc-stats", /"blocks":1/);
+      await expect(draft.locator("article p")).toHaveText(["Replacement paragraph"]);
+      await expect(draft).toHaveAttribute("data-draft-concealed", "true");
+      expect(await owner.getAttribute("src")).toBe(session);
+      await stage.screenshot({ path: info.outputPath("staged-replacement.png") });
+    });
+    await generatedFile(page, host, id, "docx");
+  } finally {
+    await app.close();
+  }
+});
+
 for (const suite of ["xlsx", "docx"] as const) {
   test(`S13 live-stage reconnects and replays ${suite} content through Host`, async ({ userData }) => {
     const spreadsheet = suite === "xlsx";
