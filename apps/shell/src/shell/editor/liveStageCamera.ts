@@ -1,4 +1,4 @@
-type SheetActivity = { first: number; latest: number };
+type SheetActivity = { first: number; latest: number; done?: boolean };
 export type LiveStageCamera = {
   mode: "following" | "paused" | "handoff";
   sheet?: number;
@@ -9,6 +9,8 @@ export type LiveStageCamera = {
 };
 export type LiveStageCameraEvent =
   | { kind: "rows"; sheet: number; at: number }
+  | { kind: "sheet_done"; sheet: number; at: number }
+  | { kind: "reset" }
   | { kind: "tick"; at: number }
   | { kind: "inspect"; sheet?: number; programmatic?: boolean }
   | { kind: "resume" | "handoff" };
@@ -25,22 +27,35 @@ export function nextLiveSlide(ready: Iterable<number>, visited: ReadonlySet<numb
 
 export function liveStageCamera(state: LiveStageCamera, event: LiveStageCameraEvent): LiveStageCamera {
   if (state.mode === "handoff") return state;
+  if (event.kind === "reset") return { ...initialLiveStageCamera(), mode: state.mode, inspectingSheet: state.inspectingSheet };
   if (event.kind === "handoff") return { ...state, mode: "handoff" };
   if (event.kind === "inspect") return event.programmatic ? state : {
     ...state, mode: "paused", inspectingSheet: event.sheet ?? state.inspectingSheet,
   };
   if (event.kind === "resume") return { ...state, mode: "following", inspectingSheet: undefined };
-  if (event.kind !== "rows" && event.kind !== "tick") return state;
+  if (event.kind !== "rows" && event.kind !== "sheet_done" && event.kind !== "tick") return state;
   const at = event.at;
   if (event.kind === "rows") {
     const activity = new Map(state.activity);
-    activity.set(event.sheet, { first: activity.get(event.sheet)?.first ?? at, latest: at });
+    const previous = activity.get(event.sheet);
+    activity.set(event.sheet, { ...previous, first: previous?.first ?? at, latest: at });
+    state = { ...state, activity };
+  } else if (event.kind === "sheet_done") {
+    const activity = new Map(state.activity);
+    activity.set(event.sheet, { first: at, latest: at, ...activity.get(event.sheet), done: true });
     state = { ...state, activity };
   }
-  const focus = state.sheet === undefined ? undefined : state.activity.get(state.sheet);
-  if (focus && (at - state.switchedAt < 2000 || at - focus.latest < 2000)) return state;
-  const next = [...state.activity].filter(([index]) => !state.visited.has(index))
-    .sort((a, b) => a[1].first - b[1].first)[0];
+  const next = nextWritingSheet(state);
   if (!next) return state;
-  return { ...state, sheet: next[0], switchedAt: at, visited: new Set([...state.visited, next[0]]) };
+  if (at < next.at) return state;
+  return { ...state, sheet: next.sheet, switchedAt: at, visited: new Set([...state.visited, next.sheet]) };
+}
+
+export function nextWritingSheet(state: LiveStageCamera) {
+  const next = [...state.activity].filter(([index, activity]) => !state.visited.has(index) && !activity.done)
+    .sort((a, b) => a[1].first - b[1].first)[0];
+  if (!next) return undefined;
+  const focus = state.sheet === undefined ? undefined : state.activity.get(state.sheet);
+  const at = focus ? Math.max(state.switchedAt, focus.done ? 0 : focus.latest) + 2000 : 0;
+  return { sheet: next[0], at };
 }

@@ -1736,6 +1736,11 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
       const entry = regions[i]!;
       state.enqueuedSeq = entry.sequence;
       added = true;
+      if (entry.region.kind === "reset") {
+        state.sheetPriority.length = 0;
+        state.sheetBuckets.clear();
+        state.activeSheetBucket = undefined;
+      }
       if (entry.region.kind === "reset" || entry.region.kind === "workbook_meta" || entry.region.kind === "header") {
         state.sheetPriority.push(entry);
       } else {
@@ -1975,7 +1980,8 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
                       ("index" in next.item.region ? next.item.region.index === (state.camera.sheet ?? 0) : state.camera.sheet === undefined) } }),
                   });
                   if (stop.signal.aborted || writeStop.signal.aborted) break;
-                  if (isLiveStageEnvelope(envelope) && envelope.ok && next.item.region.kind !== "reset") {
+                  if (isLiveStageEnvelope(envelope) && envelope.ok &&
+                      next.item.region.kind !== "reset" && next.item.region.kind !== "sheet_done") {
                     recordFirstFrame();
                   }
                   if (isLiveStageEnvelope(envelope) && !envelope.ok) {

@@ -71,6 +71,7 @@ export function draftModelFromTask(task: DraftInput, stage: StageInput): DraftMo
         for (const name of region.sheetNames) ensure(name);
       } else {
         const sheet = ensure(region.sheet);
+        if (region.kind === "sheet_done") sheet.state = "done";
         if (sheet.state !== "done") sheet.state = "writing";
         if (region.kind === "header") sheet.columns = region.columns?.map(column => column.label) ?? region.rows.at(-1) ?? [];
         if (region.kind === "rows" || region.kind === "result") {

@@ -8,6 +8,98 @@ import { expect, test } from "./support/v2-desktop";
 import { editorReady, generatedFile, partText, submitOffice } from "./support/v2-generation";
 import { readLiveStageTrace } from "./support/live-stage-trace";
 
+test("S17 live-stage keeps the workbook visible while OfficeCLI streams a staged fallback", async ({ page, hostRequest }, info) => {
+  test.setTimeout(100_000);
+  const blueprint = Promise.withResolvers<void>();
+  const fallback = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  const received: SheetRegionV2[] = [];
+  const modelSteps: string[] = [];
+  page.on("websocket", socket => {
+    if (new URL(socket.url()).pathname !== "/v1/stream") return;
+    socket.on("framereceived", ({ payload }) => {
+      const frame = JSON.parse(payload.toString());
+      if (frame.type === "xlsx.region") received.push(frame.region);
+    });
+  });
+  await page.reload();
+  const server = createServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const body = JSON.parse(Buffer.concat(chunks).toString());
+    const prompt = JSON.stringify(body.messages ?? []);
+    const step = prompt.includes("Plan the structure of a professional Excel workbook") ? "plan" :
+      prompt.includes("Write the data for one sheet") ? "fill" :
+      prompt.includes("Generate a JSON structure for a professional Excel workbook") ? "fallback" : "other";
+    modelSteps.push(`${step}:${Boolean(body.stream)}`);
+    if (!body.stream) {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ choices: [{ message: { content: '{"title":"Sales workbook"}' } }] }));
+      return;
+    }
+    res.writeHead(200, { "Content-Type": "text/event-stream" });
+    const send = (content: string) => res.write(`data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\n`);
+    if (step === "plan") {
+      send('{"title":"Sales workbook","sheets":[{"name":"Staged","columns":[{"label":"Original header"}],');
+      await blueprint.promise;
+      send('"showTotals":false}]}');
+    } else if (step === "fill") {
+      send('{"summary":[]}');
+    } else if (step === "fallback") {
+      await fallback.promise;
+      send('{"title":"Sales workbook","sheets":[{"name":"Replacement","columns":[{"label":"Region"}],"rows":[["North"],');
+      await finish.promise;
+      send('["South"]]}]}');
+    } else {
+      send('{"title":"Sales workbook"}');
+    }
+    res.end("data: [DONE]\n\n");
+  });
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  try {
+    await hostRequest("PUT", "/v1/models", { type: "openai", protocol: "chat", baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`,
+      model: "fixture-workbook-fallback", apiKey: "local-only" });
+    await hostRequest("PUT", "/v1/models/selection", { id: "custom" });
+    const session = await submitOffice(page, "xlsx", "Create a new Excel workbook that lists sales by region.");
+    const stage = page.getByTestId("shell-live-sheet");
+    const draft = page.locator('[data-live-stage-draft="sheet"]');
+    const native = stage.locator("iframe").contentFrame().locator("html");
+    await expect.poll(() => modelSteps, { timeout: 30_000 }).toContain("plan:true");
+    await expect(draft).toContainText("Original header", { timeout: 30_000 });
+    await expect(stage).toHaveCSS("opacity", "1");
+    const frame = await stage.locator("iframe").elementHandle();
+    await stage.screenshot({ path: info.outputPath("staged-header.png") });
+    blueprint.resolve();
+    await expect(page.getByText("Rewriting the workbook a different way", { exact: true })).toBeVisible();
+    await expect(draft).toContainText("Original header");
+    await expect(stage).toHaveCSS("opacity", "1");
+    expect(await frame?.evaluate(node => node.isConnected)).toBe(true);
+    await stage.screenshot({ path: info.outputPath("fallback-waiting.png") });
+    fallback.resolve();
+    await expect(draft).toContainText("North");
+    await expect(draft).not.toContainText("South");
+    await expect(native).toHaveAttribute("data-live-stage-sheet-stats", /"rows":1/);
+    expect(await hostRequest("GET", "/v1/files")).toEqual([]);
+    const reset = received.findIndex(region => region.kind === "reset" && region.reason === "fallback");
+    expect(reset).toBeGreaterThan(0);
+    expect(received.slice(reset + 1).map(region => region.kind)).toEqual(["workbook_meta", "header", "rows"]);
+    await stage.screenshot({ path: info.outputPath("fallback-first-row.png") });
+    finish.resolve();
+    await generatedFile(page, hostRequest, session, "xlsx");
+    expect(received.slice(reset + 3)).toEqual([
+      expect.objectContaining({ kind: "rows", index: 0, start: 1, rows: [["North"]] }),
+      expect.objectContaining({ kind: "rows", index: 0, start: 2, rows: [["South"]] }),
+      expect.objectContaining({ kind: "sheet_done", index: 0, sheet: "Replacement" }),
+    ]);
+  } finally {
+    blueprint.resolve();
+    fallback.resolve();
+    finish.resolve();
+    server.closeAllConnections();
+    await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+  }
+});
+
 test("OfficeCLI streams the first worksheet row to Electron while the provider is still writing", async ({ page, hostRequest }, info) => {
   test.setTimeout(100_000);
   let release!: () => void;

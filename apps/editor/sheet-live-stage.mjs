@@ -202,6 +202,7 @@ export function createSheetLiveStage() {
       publishStats();
       return { ok: true, kind: "reset", ...getStats() };
     }
+    if (region.kind === "sheet_done") return { ok: true, kind: "sheet_done", ...getStats() };
 
     if (region.kind === "workbook_meta") {
       if (region.theme) {

@@ -696,6 +696,7 @@
   "shell.liveStage.announceBlocks": "{count} blocs dans l’aperçu",
   "shell.liveStage.resumeFollow": "Revenir à la position en direct",
   "shell.liveStage.canceled": "Génération arrêtée",
+  "shell.liveStage.rewritingWorkbook": "Réécriture du classeur d’une autre manière",
   "dx.turn.error.generationProvider": "La génération avec OfficeCLI nécessite un modèle hébergé ou un fournisseur compatible avec OpenAI.",
   "dx.turn.error.hostedCredits": "Les crédits du modèle hébergé sont épuisés.",
   "shell.liveStage.openingFinal": "Ouverture du fichier final",

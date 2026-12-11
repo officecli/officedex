@@ -27,4 +27,17 @@ describe("liveStageCamera", () => {
     state = liveStageCamera(state, { kind: "handoff" });
     expect(liveStageCamera(state, { kind: "inspect" })).toBe(state);
   });
+
+  it("honors dwell on sheet_done, skips completed sheets, and clears activity on fallback", () => {
+    let state = liveStageCamera(initialLiveStageCamera(), { kind: "rows", sheet: 0, at: 100 });
+    state = liveStageCamera(state, { kind: "rows", sheet: 1, at: 400 });
+    state = liveStageCamera(state, { kind: "rows", sheet: 2, at: 600 });
+    state = liveStageCamera(state, { kind: "sheet_done", sheet: 1, at: 800 });
+    state = liveStageCamera(state, { kind: "rows", sheet: 0, at: 1800 });
+    state = liveStageCamera(state, { kind: "sheet_done", sheet: 0, at: 1900 });
+    expect(state.sheet).toBe(0);
+    state = liveStageCamera(state, { kind: "tick", at: 2100 });
+    expect(state.sheet).toBe(2);
+    expect(liveStageCamera(state, { kind: "reset" })).toEqual(initialLiveStageCamera());
+  });
 });

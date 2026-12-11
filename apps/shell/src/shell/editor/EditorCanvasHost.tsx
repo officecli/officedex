@@ -17,7 +17,7 @@ import { liveStageTraceFor } from "./liveStageTrace";
 import { initialLiveStage, liveStageLifecycle, type LiveStageEvent, type LiveStageLifecycle } from "./liveStageLifecycle";
 import { draftModelFromTask, type DraftModel } from "./draftStage/draftModel";
 import { DraftStage } from "./draftStage/DraftStage";
-import { initialLiveStageCamera, liveStageCamera, type LiveStageCamera, type LiveStageCameraEvent } from "./liveStageCamera";
+import { initialLiveStageCamera, liveStageCamera, nextWritingSheet, type LiveStageCamera, type LiveStageCameraEvent } from "./liveStageCamera";
 import { PresentationStage } from "../../canvas/PresentationStage";
 import type { HostSlide } from "../../services/hostEditorTools";
 import type { PreviewIssue } from "../../services/livePreviewReplay";
@@ -302,9 +302,27 @@ export function EditorCanvasHost({
     for (const { region, sequence } of hostWorkbookStage?.regions ?? []) {
       if (sequence <= seenCameraRows.current.sequence) continue;
       seenCameraRows.current.sequence = sequence;
-      if (region.kind === "rows") sendCamera({ kind: "rows", sheet: region.index, at: performance.now() });
+      if (region.kind === "rows" || region.kind === "sheet_done") {
+        sendCamera({ kind: region.kind, sheet: region.index, at: performance.now() });
+      } else if (region.kind === "reset") sendCamera({ kind: "reset" });
     }
   }, [hostWorkbookStage, sendCamera, workbookStageKey]);
+  useEffect(() => {
+    const next = nextWritingSheet(camera);
+    if (!workbookStageKey || !next || camera.mode === "handoff") return;
+    const timer = setTimeout(() => sendCamera({ kind: "tick", at: performance.now() }),
+      Math.max(1, Math.ceil(next.at - performance.now())));
+    return () => clearTimeout(timer);
+  }, [camera, sendCamera, workbookStageKey]);
+  const rewritingWorkbook = useMemo(() => {
+    const regions = hostWorkbookStage?.regions ?? [];
+    for (let i = regions.length - 1; i >= 0; i--) {
+      const { region } = regions[i]!;
+      if (region.kind === "rows") return false;
+      if (region.kind === "reset") return region.reason === "fallback";
+    }
+    return false;
+  }, [hostWorkbookStage]);
   const receivedDraft = useMemo(() => draftModelFromTask({
     documentType: stageTask?.documentType ?? (hostStage ? "pptx" : hostWorkbookStage ? "xlsx" : hostDocumentStage ? "docx" : undefined),
     outline: stageTask?.outline,
@@ -1368,6 +1386,9 @@ export function EditorCanvasHost({
         quiet={documentHidden || !canInspect || Boolean(stageTask?.question) || camera.mode === "paused"}
         camera={camera} onInspectSheet={sheet => sendCamera({ kind: "inspect", sheet })} />}
       {draftActive && <span className="dx-live-stage-announcement" aria-live="polite" aria-atomic="true">{announcement}</span>}
+      {draftActive && rewritingWorkbook && !stageTask?.outcome && <p className="dx-live-stage-notice" role="status">
+        {t("shell.liveStage.rewritingWorkbook")}
+      </p>}
       {draftActive && pendingArtifact && !file && <p className="dx-live-stage-notice" role="status">
         {openingArtifactLabel}
       </p>}

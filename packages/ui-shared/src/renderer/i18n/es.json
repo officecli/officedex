@@ -696,6 +696,7 @@
   "shell.liveStage.announceBlocks": "{count} bloques en la vista previa",
   "shell.liveStage.resumeFollow": "Volver a la posición en directo",
   "shell.liveStage.canceled": "Generación detenida",
+  "shell.liveStage.rewritingWorkbook": "Reescribiendo el libro de otra manera",
   "dx.turn.error.generationProvider": "Para generar con OfficeCLI, usa un modelo alojado o un proveedor compatible con OpenAI.",
   "dx.turn.error.hostedCredits": "Se agotaron los créditos del modelo alojado.",
   "shell.liveStage.openingFinal": "Abriendo el archivo final",
