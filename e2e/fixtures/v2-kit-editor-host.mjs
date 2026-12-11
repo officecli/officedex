@@ -30,7 +30,7 @@ process.once("message", async ({ userData, HOST_AUTH_TOKEN }) => {
       return {
         async generatePptx({ outputDir }, { signal, onSlide }) {
           await once(delivery, "preview", { signal });
-          onSlide({ slideIndex: 0, phase: "ready",
+          onSlide({ slideIndex: 0, phase: "ready", seq: 1, revision: 1, liveProtocol: 2,
             svg: '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="18"><rect width="32" height="18" fill="#23784f"/></svg>' });
           await once(delivery, "complete", { signal });
           const filePath = path.join(outputDir, "generated.pptx");
