@@ -11,6 +11,7 @@ import { DeepSeekAdapter } from "../../../packages/harness-llm/src/deepseek.ts";
 import { analyzeTemplateWithModel, requireTemplateAssets, validateTemplateHandbook } from "./template-learning.mjs";
 import { requestTemplateFacts } from "./template-facts-client.mjs";
 import { resolveHostOfficeCli, readHostOfficeCliProvider } from "./hosted-model.mjs";
+import { liveContentFrameBytes, parseLiveFrameEnvelope, workbookPreviewFrameType } from "../../../packages/contracts/src/stream-protocol.ts";
 
 const typeFor = { report: "docx" };
 
@@ -107,6 +108,30 @@ function reviewResponse(gate, { optionId, answer }) {
 }
 
 export function createGeneration({ library, templates, openRunner, publish }) {
+  function publishContent({ suite, content, sessionId, liveAttempt, signal }) {
+    if (signal.aborted) return;
+    const envelope = parseLiveFrameEnvelope(content);
+    if (content.liveProtocol !== undefined && (!envelope ||
+        envelope.attemptId !== liveAttempt.attemptId || envelope.taskId !== liveAttempt.taskId)) {
+      console.warn("[live-stage] invalid content frame identity");
+      return;
+    }
+    const { seq: _seq, taskId: _taskId, attemptId: _attemptId, liveProtocol: _liveProtocol, ...payload } = content;
+    const metadata = { sessionId, ...liveAttempt, ...envelope };
+    const frame = suite === "sheet"
+      ? { type: workbookPreviewFrameType, ...metadata, region: payload }
+      : { type: "docx.doc_block", ...metadata, op: payload };
+    if (payload.kind === "oversize" || Buffer.byteLength(JSON.stringify(frame)) > liveContentFrameBytes) {
+      const fallback = suite === "sheet"
+        ? `sheet:${Number.isSafeInteger(payload.index) ? payload.index : 0}:${Number.isSafeInteger(payload.start) ? payload.start : 0}`
+        : "doc";
+      const ref = [payload.ref, payload.blockId].find(value => typeof value === "string" && value.length > 0 && value.length <= 128) ?? fallback;
+      publish({ type: "preview.warning", suite, kind: "oversize", ref, ...metadata });
+      return;
+    }
+    publish(frame);
+  }
+
   async function generate({ options, prompt, outputLanguage, folderId, sessionId, turnId, signal, requestInput, onProgress, onOutline, draftPayload, validateDraft }) {
     signal.throwIfAborted();
     const { kind, fileName, slideCount, includeImages, enableWebSearch, templateId, ratio, size, style, fps, generationMode } = options;
@@ -175,26 +200,24 @@ export function createGeneration({ library, templates, openRunner, publish }) {
           } else if (documentType === "docx" && draftPayload) {
             output = await runner.renderWordDraft(input, draftPayload, officeOptions);
           } else if (documentType === "xlsx") {
-            const attemptId = randomUUID();
+            const liveAttempt = { taskId: turnId, attemptId: randomUUID() };
             let appendReady = false;
             output = await runner.generateDocument({ ...input, documentType, generationMode, appendWorkbook: stage.appendWorkbook }, {
               ...officeOptions,
+              liveAttempt,
               onSheetRegion(region) {
                 if (region.kind === "append-ready") { appendReady = true; return; }
-                if (!signal.aborted && JSON.stringify(region).length <= 128 * 1024) {
-                  publish({ type: "xlsx.region", sessionId, taskId: turnId, attemptId, region });
-                }
+                publishContent({ suite: "sheet", content: region, sessionId, liveAttempt, signal });
               },
             });
             if (options.appendFileId && !appendReady) throw new Error("OfficeCLI did not confirm the workbook merge. Update the generation engine and try again.");
           } else if (documentType === "docx") {
-            const attemptId = randomUUID();
+            const liveAttempt = { taskId: turnId, attemptId: randomUUID() };
             output = await runner.generateDocument({ ...input, documentType, generationMode }, {
               ...officeOptions,
+              liveAttempt,
               onDocBlock(op) {
-                if (!signal.aborted && JSON.stringify(op).length <= 128 * 1024) {
-                  publish({ type: "docx.doc_block", sessionId, taskId: turnId, attemptId, op });
-                }
+                publishContent({ suite: "doc", content: op, sessionId, liveAttempt, signal });
               },
             });
           } else output = await runner.generateDocument({ ...input, documentType, generationMode }, officeOptions);

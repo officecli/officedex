@@ -66,3 +66,30 @@ test("a revision without a total, an unsteered request, and plan mode retain the
     assert.equal(request.prompt, prompt);
   }
 });
+
+test("generation forwards a runtime sequence and warns on an indivisible UTF-8 oversized region", async () => {
+  const published = [];
+  const generate = createGeneration({
+    library: { stageGeneration: () => ({
+      directory: "/staged", register: () => ({ artifact: { id: "file" } }), close() {},
+    }) },
+    publish: frame => published.push(frame),
+    openRunner: async () => ({
+      async generateDocument(input, { liveAttempt, onSheetRegion }) {
+        assert.equal(liveAttempt.taskId, "turn-1");
+        const base = { ...liveAttempt, liveProtocol: 2, kind: "rows", index: 0, sheet: "Orders", start: 1 };
+        onSheetRegion({ ...base, seq: 1, rows: [["Ordinary"]] });
+        onSheetRegion({ ...base, seq: 2, start: 2, rows: [["文".repeat(50_000)]] });
+        onSheetRegion({ ...base, seq: 3, kind: "oversize", ref: "sheet:0:3" });
+        return { documentType: input.documentType, filePath: "/staged/book.xlsx" };
+      },
+    }),
+  });
+  await generate({ options: { kind: "document", documentType: "xlsx" }, prompt: "Workbook",
+    sessionId: "session-1", turnId: "turn-1", signal: new AbortController().signal });
+  assert.deepEqual(published.map(({ type, seq }) => [type, seq]),
+    [["xlsx.region", 1], ["preview.warning", 2], ["preview.warning", 3]]);
+  assert.ok(published.every(frame => frame.liveProtocol === 2 && frame.attemptId === published[0].attemptId));
+  assert.deepEqual(published.slice(1).map(({ kind, suite, ref }) => [kind, suite, ref]),
+    [["oversize", "sheet", "sheet:0:2"], ["oversize", "sheet", "sheet:0:3"]]);
+});

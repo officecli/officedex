@@ -82,6 +82,7 @@ export type ClientToolResult = {
 
 /** Offer this protocol followed by the bootstrap token; the Host selects only this protocol. */
 export const hostStreamProtocol = "officedex";
+export const liveContentFrameBytes = 128 * 1024;
 
 export type LiveFrameEnvelope = {
   taskId: string;
@@ -282,6 +283,7 @@ export type DocStreamBlock =
       section?: string;
       block: DocBlockPayload;
       partial?: boolean;
+      fragment?: number;
     };
 
 export type DocumentPreviewFrame = TransitionalLiveMetadata & {
@@ -476,8 +478,10 @@ export function parseDocStreamBlock(raw: unknown): DocStreamBlock | null {
     };
   }
   if (raw.kind !== "block") return null;
-  const { partial } = raw;
+  const { partial, fragment } = raw;
   if (partial !== undefined && typeof partial !== "boolean") return null;
+  if (fragment !== undefined && (typeof fragment !== "number" || !isNonNegativeInt(fragment) ||
+      fragment > 4_096 || partial === undefined)) return null;
   const blockId = typeof raw.blockId === "string" && raw.blockId.trim() && raw.blockId.length <= 128 ? raw.blockId.trim() : null;
   if (!blockId || !isNonNegativeInt(raw.index) || raw.index > 2_000 || !isRecord(raw.block)) return null;
   const section = typeof raw.section === "string" && raw.section ? raw.section.slice(0, 240) : undefined;
@@ -529,9 +533,15 @@ export function parseDocStreamBlock(raw: unknown): DocStreamBlock | null {
     }
   }
   if (!block) return null;
+  if (fragment !== undefined && block.type !== "paragraph" && block.type !== "table") return null;
   return { kind: "block", blockId, index: raw.index, ...(section ? { section } : {}), block,
-    ...(partial === undefined ? {} : { partial }) };
+    ...(partial === undefined ? {} : { partial }), ...(fragment === undefined ? {} : { fragment }) };
 }
+
+export type LivePreviewWarning = Partial<LiveFrameEnvelope> & {
+  type: "preview.warning"; suite: "sheet" | "doc"; kind: "oversize"; ref: string;
+  sessionId: string; taskId: string; attemptId: string;
+};
 
 export type ServerStreamMsg =
   | { type: "session.event"; sessionId: string; event: SessionEvent }
@@ -541,5 +551,6 @@ export type ServerStreamMsg =
   | PresentationPreviewResetFrame
   | WorkbookPreviewFrame
   | DocumentPreviewFrame
+  | LivePreviewWarning
   | { type: "client_tool.request"; sessionId: string; callId: string; targetFileId: string; tool: EditorClientToolName; args: Record<string, unknown>; timeoutMs: number; attachmentEditId?: string }
   | { type: "artifact.changed"; fileId: string; filePath: string; sha256: string; source: "harness" | "officecli" | "sandbox" };

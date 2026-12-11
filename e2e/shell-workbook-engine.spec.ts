@@ -18,7 +18,7 @@ test("OfficeCLI streams the first worksheet row to Electron while the provider i
   const frameTypes = new Set<string>();
   let outcome: { outcome?: string; error?: string } | undefined;
   let session: string | undefined;
-  const regions: Array<{ taskId: string; region: SheetRegionV2 }> = [];
+  const regions: Array<{ taskId: string; attemptId: string; seq: number; liveProtocol: number; region: SheetRegionV2 }> = [];
   page.on("websocket", socket => {
     if (new URL(socket.url()).pathname !== "/v1/stream") return;
     socket.on("framereceived", ({ payload }) => {
@@ -85,6 +85,11 @@ test("OfficeCLI streams the first worksheet row to Electron while the provider i
     await expect(native).toHaveAttribute("data-live-stage-sheet-stats", /"activeSheet":"Overview"/);
     release();
     const artifact = await generatedFile(page, hostRequest, session, "xlsx");
+    const initialFrames = regions.filter(frame => frame.taskId === initialTask);
+    expect(initialFrames.length).toBeGreaterThan(1);
+    expect(new Set(initialFrames.map(frame => frame.attemptId)).size).toBe(1);
+    expect(initialFrames.every(frame => frame.liveProtocol === 2)).toBe(true);
+    expect(initialFrames.map(frame => frame.seq)).toEqual(initialFrames.map((_, i) => i + 1));
     expect(regions.some(frame => frame.taskId === initialTask && frame.region.kind === "chart" &&
       frame.region.sheet === "Sales" && frame.region.title === "Regional sales")).toBe(true);
     expect(await partText(artifact.file.path, /^xl\/charts\/chart\d+\.xml$/)).toContain("Regional sales");

@@ -622,6 +622,7 @@ async function openBridge(
   operation,
   {
     signal,
+    liveAttempt,
     onSlide,
     onSheetRegion,
     onDocBlock,
@@ -1082,8 +1083,10 @@ async function openBridge(
     if (settled || completedResult) return;
     if (!record(message) || message.jsonrpc !== "2.0") throw new Error("Invalid OfficeCLI message.");
     const isAdvisoryPreview = message.method === "event" && message.params?.type === "task.vibe_ops";
+    const progress = message.params?.payload;
     const isAdvisoryProgress = message.method === "event" && message.params?.type === "task.progress" &&
-      !(templateBound && templateStages.has(message.params?.payload?.content));
+      !record(progress?.sheet_region) && !record(progress?.doc_block) &&
+      !(templateBound && templateStages.has(progress?.content));
     if (isAdvisoryPreview) {
       // Advisory preview frames have a separate discardable byte budget so verbose previews
       // (before OR after ack) can NEVER exhaust the critical protocol stdout budget.
@@ -1164,6 +1167,7 @@ async function openBridge(
       invokeId = send("task/invoke", {
         session_id: sessionId, tool: operation.tool ?? "office.generate", interactive,
         output_format: "bundle", args: operation.args,
+        ...(liveAttempt && { metadata: { live_task_id: liveAttempt.taskId, live_attempt_id: liveAttempt.attemptId } }),
       }, task => {
         if (!bridgeId(task.task_id) || task.session_id !== sessionId ||
             !["running", "completed", "failed", "cancelled", "waiting_input"].includes(task.status)) {
