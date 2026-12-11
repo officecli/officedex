@@ -104,6 +104,7 @@ export function useAppUpdate(api: UpdatePort): UseAppUpdateValue {
 
   const download = useCallback(async () => {
     setPhase("downloading");
+    setProgress({ bytesDone: 0, bytesTotal: 0 });
     setError(null);
     try {
       await api.download();
@@ -117,6 +118,7 @@ export function useAppUpdate(api: UpdatePort): UseAppUpdateValue {
 
   const install = useCallback(async () => {
     setPhase("installing");
+    setError(null);
     try {
       await api.install();
     } catch (err) {

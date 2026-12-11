@@ -1,3 +1,4 @@
+import { chooseWorkspaceValue } from "./support/workspace-choice";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { strFromU8, unzipSync } from "fflate";
@@ -19,7 +20,7 @@ test("adjusts a live five-slide deck and sends the queued deck only after it com
   const projection = () => hostRequest<AgentTask>("GET", `/v1/sessions/${session}/projection`);
   const composer = page.locator('#dx-conversation textarea[data-draft="chat"]');
   const mode = page.locator('#dx-conversation [data-act="running-input-intent"]');
-  await expect(mode).toHaveValue("steer");
+  await expect(mode).toHaveAttribute("value", "steer");
   const first = await projection();
   const steering = page.waitForResponse(response => response.request().method() === "POST" &&
     new URL(response.url()).pathname === `/v1/sessions/${session}/turns/${first.id}/intervene`);
@@ -28,7 +29,7 @@ test("adjusts a live five-slide deck and sends the queued deck only after it com
   expect((await steering).status()).toBe(202);
   await expect(composer).toHaveValue("");
 
-  await mode.selectOption("queue");
+  await chooseWorkspaceValue(mode, "queue");
   const queued = page.waitForResponse(response => response.request().method() === "POST" &&
     new URL(response.url()).pathname === `/v1/sessions/${session}/turns`);
   const followup = "Create a separate new PowerPoint presentation with exactly five slides and no images. Use Orchard Dispatch Ledger as the first slide title. Cover harvest routing on the other slides.";

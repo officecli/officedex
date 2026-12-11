@@ -50,7 +50,8 @@ const chartTypes = choice(
   "line", "lineStacked", "lineStacked100", "lineMarkers", "lineMarkersStacked", "lineMarkersStacked100",
   "area", "areaStacked", "areaStacked100", "stockOHLC", "xyScatter", "bubble", "histogram", "waterfall", "combination",
 );
-const border = object({}, { color, line_style: choice("none", "thin", "medium", "dashed", "dotted", "thick", "double") });
+export const sheetBorderStyles = ["none", "thin", "medium", "dashed", "dotted", "thick", "double"] as const;
+const border = object({}, { color, line_style: choice(...sheetBorderStyles) });
 const styles = object({}, {
   background: color, color, bold: bool, italic: bool, underline: bool, strike: bool,
   font_family: text(128, 1), font_size: integer(1, 409), align: choice("left", "center", "right", "justify"),

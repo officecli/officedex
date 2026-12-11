@@ -11,6 +11,7 @@ import {
 } from "react";
 
 import { translate } from "@officedex/ui-shared/i18n";
+import { readNotificationsEnabled } from "../../renderer/notifications";
 import { usePort } from "../port/PortContext";
 import { logShellEvent } from "../port/shellLog";
 import type { AgentTaskSummary, FileMeta, Folder } from "../../shared/uiPort";
@@ -180,6 +181,7 @@ export function ShellProvider({
   const [failedPreviewImport, setFailedPreviewImport] = useState<ShellContextValue["failedPreviewImport"]>(null);
   /** Read inside the agent subscription, which must not resubscribe on every navigation. */
   const stateRef = useRef(state);
+  const activeNotifications = useRef(new Set<string>());
   const readingWordTask = useRef<string | null>(null);
   stateRef.current = state;
 
@@ -224,6 +226,14 @@ export function ShellProvider({
     const unsubscribe = port.agent.subscribe((event) => {
       if (event.kind !== "task") return;
       const { task } = event;
+      if (RUNNING.has(task.status)) {
+        activeNotifications.current.add(task.id);
+      } else if (activeNotifications.current.delete(task.id) && readNotificationsEnabled()) {
+        const key = task.status === "awaiting-review" ? "shell.agentStatus.awaitingReview"
+          : task.outcome === "failed" ? "notification.taskFailed"
+          : task.status === "done" && (!task.outcome || task.outcome === "completed") ? "notification.taskCompleted" : null;
+        if (key) void port.system.notify?.({ title: translate("notification.title"), body: translate(key) }).catch(() => {});
+      }
 
       // The tree's rows are per conversation; any run moving changes one of them.
       clearTimeout(refresh);

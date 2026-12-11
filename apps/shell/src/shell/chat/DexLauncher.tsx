@@ -62,6 +62,7 @@ export function DexLauncher({ unread }: { unread: boolean }) {
       {state.focusPeek && <FocusPeek key={draftKey} draftKey={draftKey} reduceMotion={reduceMotion}
         context={activeFile?.name ?? currentChat?.name} />}
       <button ref={button} className="dx-focus-launcher" type="button" data-act="toggle-focus-peek"
+        aria-keyshortcuts="Meta+J Control+J"
         data-status={status} data-motion={reduceMotion ? "off" : "on"}
         aria-expanded={state.focusPeek} aria-controls={state.focusPeek ? "dx-focus-panel" : undefined}
         aria-label={statusLabel ? `${label}: ${statusLabel}` : label}
@@ -112,6 +113,7 @@ function FocusPeek({ draftKey, reduceMotion, context }: { draftKey: string; redu
           <AnchorIcon className="dx-icon" size={16} aria-hidden="true" />
         </button>
         <button type="button" className="dx-btn" data-act="expand-focus"
+          aria-keyshortcuts={"Meta+\\ Control+\\"}
           onClick={() => dispatch({ type: "toggle-focus", narrow: window.innerWidth <= 960 })}>
           <PanelRightOpen className="dx-icon" size={16} aria-hidden="true" />{t("dx.focus.expand")}
         </button>

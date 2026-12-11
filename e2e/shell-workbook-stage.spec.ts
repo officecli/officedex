@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { expect, launchDesktop, requestDesktopHost, test } from "./support/v2-desktop";
 import { editorReady, generatedFile, submitOffice } from "./support/v2-generation";
 import XLSX from "xlsx";
+import { expectStageEdge } from "./support/stage-edge";
 
 test("E2E-T2-X1: mounts real Kit Sheet live stage before XLSX registration, locks input, then hands off smoothly", async ({ userData }) => {
   test.setTimeout(120_000);
@@ -30,6 +31,7 @@ test("E2E-T2-X1: mounts real Kit Sheet live stage before XLSX registration, lock
     await expect(liveSheet).toHaveAttribute("data-stage-kind", "sheet");
     await expect(page.getByTestId("workbook-stage")).toHaveCount(0);
     await expect(liveSheet.getByTestId("shell-live-stage-lock")).toBeVisible();
+    await expectStageEdge(page);
 
     // Real Kit Sheet iframe receives live rows BEFORE any .xlsx file exists in `/v1/files`.
     const sheetFrame = liveSheet.locator("iframe").first();

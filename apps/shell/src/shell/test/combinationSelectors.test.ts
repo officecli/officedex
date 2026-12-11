@@ -90,13 +90,7 @@ function reachableClassSets(): Set<string> {
     const id = JSON.stringify(state);
     if (seen.has(id)) continue;
     seen.add(id);
-    // The two facts that are not shell state vary freely; `workspaceClasses`
-    // is what decides when each of them can show.
-    for (const peek of [false, true]) {
-      for (const hasWorkspaceToggle of [false, true]) {
-        out.add(workspaceClasses(state, { peek, hasWorkspaceToggle }).join(" "));
-      }
-    }
+    out.add(workspaceClasses(state).join(" "));
     for (const move of MOVES) queue.push(shellReducer(state, move));
   }
   return out;
@@ -105,9 +99,7 @@ function reachableClassSets(): Set<string> {
 /** What a reviewed shell puts on `#dx-workspace`, at rest. */
 function classesOf(name: ShellCombination): string[] {
   const state = hydrateShellState({ ...SHELL_COMBINATIONS[name], openFileIds: ["file"], activeFileId: "file" });
-  // At rest: nothing is being hovered, and a conversation with a document or
-  // its Assets beside it has its switch.
-  return workspaceClasses(state, { peek: false, hasWorkspaceToggle: state.chat !== null });
+  return workspaceClasses(state);
 }
 
 /* ---------------------------------------------------------------- selectors */
@@ -170,11 +162,6 @@ const REGISTRY: Record<string, readonly ShellCombination[]> = {
   // ---- the sidebar, hidden -------------------------------------------------
   "#dx-workspace.dx-compact": ["C2", "C6", "C7", "C9"],
   "#dx-workspace:not(.dx-compact)": ["C1", "C3", "C4", "C5", "C8", "C10"],
-  // Shown while the pointer is at the window's edge. A hover, so no shell at rest.
-  "#dx-workspace.dx-compact.dx-sidebar-peek": [],
-  // The same reveal as the band of global controls sees it (1.0.12 sidebar
-  // resize); peek implies compact, so this too is a hover, never at rest.
-  "#dx-workspace.dx-sidebar-peek": [],
   "#dx-workspace.dx-compact:not(.dx-with-chat)": ["C2", "C7", "C9"],
   "#dx-workspace.dx-compact:not(.dx-chat-right)": ["C2", "C7", "C9"],
   "#dx-workspace.dx-compact.dx-with-chat:not(.dx-workspace-closed)": ["C6"],
@@ -193,14 +180,11 @@ const REGISTRY: Record<string, readonly ShellCombination[]> = {
   "#dx-workspace.dx-with-chat:not(.dx-workspace-closed)": ["C4", "C5", "C6"],
   "#dx-workspace.dx-with-chat.dx-workspace-closed": ["C8"],
   "#dx-workspace.dx-workspace-closed": ["C8"],
-  "#dx-workspace.dx-has-workspace-toggle": ["C4", "C5", "C6", "C8"],
-  "#dx-workspace.dx-workspace-closed.dx-has-workspace-toggle": ["C8"],
 
   // ---- on the right --------------------------------------------------------
   "#dx-workspace.dx-chat-right": ["C6"],
   "#dx-workspace.dx-with-chat.dx-chat-right": ["C6"],
   "#dx-workspace.dx-with-chat.dx-chat-right:not(.dx-workspace-closed)": ["C6"],
-  "#dx-workspace.dx-chat-right.dx-has-workspace-toggle": ["C6"],
   // The conversation alone, on the right. Reachable and outside the ten.
   "#dx-workspace.dx-with-chat.dx-chat-right.dx-workspace-closed": [],
 
@@ -229,7 +213,10 @@ const PHASES = [
 ];
 
 describe("workspace state selectors", () => {
-  const rules = scopedRules(cssFiles("src/shell"));
+  // Generated prototype styles still include the retired switch and hover preview.
+  const rules = scopedRules(cssFiles("src/shell")).filter(({ file, root }) =>
+    !(file.endsWith("workspace-v12.css") && root.includes(".dx-has-workspace-toggle")) &&
+    !((file.endsWith("workspace-v12.css") || file.endsWith("sidebar-resize.css")) && root.includes(".dx-sidebar-peek")));
   const roots = [...new Set(rules.map((rule) => rule.root))];
   const reachable = [...reachableClassSets()].map((set) => (set ? set.split(" ") : []));
 

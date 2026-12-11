@@ -310,10 +310,7 @@ export function EditorCanvasHost({
       resizeObserver?.disconnect();
     };
   }, [anyNativeLiveStage]);
-  // Publish editor chrome for the live presentation/workbook/document stage so Shell's outer
-  // `AttentionBorder` glows tightly around the Kit editor below the status banner and above its
-  // 32px / 36px status bar without cutting across any text. Depend ONLY on primitive booleans/numbers
-  // so fresh object literals from App.tsx never re-trigger `useEditorChrome` in a loop.
+  // Floating controls clear the native banner and footer; the light frames the whole stage.
   const hasHostStage = Boolean(hostStage);
   const hasHostSlides = allHostSlides.length > 0;
   const hasFile = Boolean(file);
@@ -330,7 +327,7 @@ export function EditorCanvasHost({
           left: 0,
         },
         ownsStatusBar: true,
-        attentionInset: 5,
+        frameStageEdge: true,
       };
     }
     if (useNativeWorkbookLiveStage) {
@@ -342,7 +339,7 @@ export function EditorCanvasHost({
           left: 0,
         },
         ownsStatusBar: true,
-        attentionInset: 5,
+        frameStageEdge: true,
       };
     }
     if (useNativeDocumentLiveStage) {
@@ -354,7 +351,7 @@ export function EditorCanvasHost({
           left: 0,
         },
         ownsStatusBar: true,
-        attentionInset: 5,
+        frameStageEdge: true,
       };
     }
     if (visible && isStage && !hasFile && !isFileless && ((hasHostStage && hasHostSlides) || hasPreStreamStage)) {

@@ -1,3 +1,4 @@
+import { chooseWorkspaceValue } from "../support/workspace-choice";
 import { expect, test, type Page } from "@playwright/test";
 import { COMBINATIONS, capture, open } from "../ui-audit-helpers";
 
@@ -32,9 +33,9 @@ test("representative layouts fit four widths in both colour schemes", async ({ p
 test("the theme switch changes the rendered workspace colour", async ({ page }) => {
   await open(page, "C10", session);
   const colour = () => page.locator("#dx-content").evaluate(el => getComputedStyle(el).backgroundColor);
-  await page.locator('[data-pref="theme"]').selectOption("light");
+  await chooseWorkspaceValue(page.locator('[data-pref="theme"]'), "light");
   const light = await colour();
-  await page.locator('[data-pref="theme"]').selectOption("dark");
+  await chooseWorkspaceValue(page.locator('[data-pref="theme"]'), "dark");
   await expect(page.locator("#shell")).toHaveAttribute("data-theme", "dark");
   await expect.poll(colour).not.toBe(light);
 });

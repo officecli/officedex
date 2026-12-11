@@ -1,11 +1,8 @@
 import { useEffect, useMemo, useRef, type DragEvent, type KeyboardEvent } from "react";
-import { ExternalLink } from "lucide-react";
+import { Cloud, CloudCheck, ExternalLink, Maximize, Minimize, Share } from "lucide-react";
 
 import { useT } from "@officedex/ui-shared/i18n";
-import followIcon from "../assets/titlebar/follow.svg";
 import moreIcon from "../assets/titlebar/more.svg";
-import savedIcon from "../assets/titlebar/saved.svg";
-import shareIcon from "../assets/titlebar/share.svg";
 import { useCanvas } from "../canvas/CanvasContext";
 import { useCanvasFileFailures } from "../canvas/useCanvasFileFailures";
 import { useCanvasContentSync } from "../canvas/useCanvasContentSync";
@@ -15,7 +12,7 @@ import { usePort } from "../port/PortContext";
 import { fileFailureMessageKey } from "@officedex/contracts/fileFailure";
 import type { FileMeta } from "../../shared/uiPort";
 import { useShell } from "../state/ShellContext";
-import { showsTabStrip, tabIsChat } from "../state/shellReducer";
+import { hasChat, showsFocusLauncher, showsTabStrip, tabIsChat } from "../state/shellReducer";
 import { closeTabShortcutLabel, isCloseTabShortcut } from "./closeTabShortcut";
 import { statusKeyOf, useFileActions } from "./useFileActions";
 import { notice } from "../kit/layers";
@@ -118,6 +115,25 @@ export function DocumentTabs({ workingFileIds }: { workingFileIds: ReadonlySet<s
   if (!showsTabStrip(state)) return <div className="dx-home-top" />;
 
   const activeStatus = activeFile ? fileActions.statusOf(activeFile, workingFileIds, NO_REVIEW) : "saved";
+  const statusLabel = activeFile ? t(statusKeyOf(activeStatus, activeFile)) : "";
+  const saveHint = activeFile?.failure ? t(fileFailureMessageKey(activeFile.failure))
+    : activeStatus === "unsaved" ? t("dx.status.unsavedSaveHint") : statusLabel;
+  const maximized = showsFocusLauncher(state);
+  const paneLabel = t(maximized ? "dx.focus.restorePane" : "dx.focus.maximizePane");
+  const PaneIcon = maximized ? Minimize : Maximize;
+  const paneButton = (hasChat(state) || maximized) && (
+    <button
+      type="button"
+      className="dx-source-title-button"
+      data-act="toggle-focus"
+      aria-label={paneLabel}
+      data-tooltip={paneLabel}
+      aria-keyshortcuts="Meta+\ Control+\"
+      onClick={() => dispatch({ type: "toggle-focus", narrow: window.innerWidth <= 960 })}
+    >
+      <PaneIcon size={16} aria-hidden="true" />
+    </button>
+  );
 
   const onTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
     if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
@@ -209,6 +225,7 @@ export function DocumentTabs({ workingFileIds }: { workingFileIds: ReadonlySet<s
                 type="button"
                 className="dx-ib"
                 aria-label={t("dx.tab.close", { name: file.name })}
+                aria-keyshortcuts={active ? "Meta+W Control+W" : undefined}
                 title={active ? `${t("dx.tab.close", { name: file.name })} (${closeShortcut})` : t("dx.tab.close", { name: file.name })}
                 data-act="close-file"
                 data-id={file.id}
@@ -225,11 +242,13 @@ export function DocumentTabs({ workingFileIds }: { workingFileIds: ReadonlySet<s
       </div>
 
       {activeFile ? (
-        <div className="dx-source-header-actions">
+        <div className="dx-source-header-actions dx-source-action-icons">
           <button
             type="button"
-            className={activeFile.failure ? "dx-source-saved dx-failed" : "dx-source-saved"}
+            className={activeFile.failure ? "dx-save-failure" : "dx-source-title-button"}
             data-act="save"
+            aria-keyshortcuts={activeFile.failure ? undefined : "Meta+S Control+S"}
+            data-tooltip={saveHint}
             data-id={activeFile.id}
             data-status={activeStatus}
             aria-label={
@@ -237,11 +256,7 @@ export function DocumentTabs({ workingFileIds }: { workingFileIds: ReadonlySet<s
                 ? t(fileFailureMessageKey(activeFile.failure))
                 : t("dx.file.saveAria", { name: activeFile.name })
             }
-            title={
-              activeFile.failure
-                ? t(fileFailureMessageKey(activeFile.failure))
-                : t(statusKeyOf(activeStatus, activeFile))
-            }
+            title={saveHint}
             onClick={() => void (activeFile.failure ? fileActions.retry(activeFile) : fileActions.save(activeFile))}
           >
             {activeFile.failure ? (
@@ -249,11 +264,11 @@ export function DocumentTabs({ workingFileIds }: { workingFileIds: ReadonlySet<s
             ) : activeStatus === "working" ? (
               <span className="dx-spinner" aria-hidden="true" />
             ) : activeStatus === "unsaved" ? (
-              <i className="dx-unsaved-dot" aria-hidden="true" />
+              <Cloud size={16} aria-hidden="true"><circle cx="12" cy="14" r="2" fill="currentColor" stroke="none" /></Cloud>
             ) : (
-              <img src={savedIcon} alt="" />
+              <CloudCheck size={16} aria-hidden="true" />
             )}
-            <span>{t(activeFile.failure ? "dx.status.failed" : statusKeyOf(activeStatus, activeFile))}</span>
+            {activeFile.failure && <span>{statusLabel}</span>}
           </button>
           {activeFile.failure ? (
             <button
@@ -271,35 +286,25 @@ export function DocumentTabs({ workingFileIds }: { workingFileIds: ReadonlySet<s
           ) : null}
           <button
             type="button"
-            className="dx-source-share"
+            className="dx-source-title-button"
             data-act="share"
+            aria-label={t("dx.menu.share")}
+            data-tooltip={t("dx.menu.share")}
             data-id={activeFile.id}
             onClick={() => fileActions.share(activeFile)}
           >
-            <img src={shareIcon} alt="" />
-            {t("dx.menu.share")}
+            <Share size={16} aria-hidden="true" />
           </button>
-          <span className="dx-source-action-icons">
             {activeFile.type !== "image" && canvas?.popOut ? <button
               type="button"
               className="dx-source-title-button"
               data-act="pop-out-document"
               aria-label={t("dx.document.popOut")}
               title={t("dx.document.popOut")}
+              data-tooltip={activeFile.failure || activeFile.dirty ? `${t("dx.document.popOut")} · ${t(activeFile.failure ? fileFailureMessageKey(activeFile.failure) : "dx.status.unsavedChanges")}` : undefined}
               disabled={activeFile.dirty || Boolean(activeFile.failure)}
               onClick={() => void canvas.popOut!(activeFile.id).catch(() => notice(t("dx.document.popOutError")))}
             ><ExternalLink size={16} /></button> : null}
-            <button
-              type="button"
-              className="dx-source-title-button"
-              data-act="editor-command"
-              data-id="fullscreen"
-              aria-label={t("dx.editor.fullscreen")}
-              title={t("dx.editor.fullscreen")}
-              onClick={() => port.window.toggleFullscreen()}
-            >
-              <img src={followIcon} alt="" />
-            </button>
             <button
               type="button"
               className="dx-source-title-button"
@@ -315,9 +320,11 @@ export function DocumentTabs({ workingFileIds }: { workingFileIds: ReadonlySet<s
             >
               <img src={moreIcon} alt="" />
             </button>
-          </span>
+            {paneButton}
         </div>
-      ) : null}
+      ) : paneButton && (
+        <div className="dx-source-header-actions">{paneButton}</div>
+      )}
     </div>
   );
 }

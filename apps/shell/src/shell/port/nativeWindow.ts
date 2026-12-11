@@ -25,6 +25,7 @@ export interface DesktopPreload {
   writeImageEditDraft?(key: string, raw: string | null): boolean;
   window: NativeWindow;
   connection(): Promise<HostConnection>;
+  prepareUpdate(): Promise<void>;
   takeOpenFiles?(): Promise<string[]>;
   notify?(input: { title: string; body: string }): Promise<void>;
   pickAssets(kind: "attachments" | "references"): Promise<string[] | null>;

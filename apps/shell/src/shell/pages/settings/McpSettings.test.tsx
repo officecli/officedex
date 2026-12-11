@@ -1,3 +1,4 @@
+import { chooseWorkspaceValue } from "../../test/chooseWorkspaceValue";
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { createHostHttp } from "../../../services/hostHttp";
@@ -81,7 +82,7 @@ it("manages Stdio and HTTP servers from the normal Settings navigation", async (
   dialog = within(await screen.findByRole("dialog", { name: "Add server" }));
   fireEvent.change(dialog.getByRole("textbox", { name: "Name" }), { target: { value: "Remote catalog" } });
   fireEvent.change(dialog.getByRole("textbox", { name: "Command" }), { target: { value: "unused-command" } });
-  fireEvent.change(dialog.getByRole("combobox", { name: "Transport" }), { target: { value: "http" } });
+  chooseWorkspaceValue(dialog.getByRole("combobox", { name: "Transport" }), "http");
   expect(dialog.queryByRole("textbox", { name: "Command" })).not.toBeInTheDocument();
   fireEvent.change(dialog.getByRole("textbox", { name: "Server URL" }), { target: { value: "https://example.test/mcp" } });
   fireEvent.click(dialog.getByRole("button", { name: "Save" }));
@@ -109,7 +110,7 @@ it("validates HTTP configuration and keeps the same draft and ID after a failed 
   fireEvent.click(section.getByRole("button", { name: "Add server" }));
   const dialog = within(await screen.findByRole("dialog", { name: "Add server" }));
   fireEvent.change(dialog.getByRole("textbox", { name: "Name" }), { target: { value: "Index" } });
-  fireEvent.change(dialog.getByRole("combobox", { name: "Transport" }), { target: { value: "http" } });
+  chooseWorkspaceValue(dialog.getByRole("combobox", { name: "Transport" }), "http");
   const url = dialog.getByRole("textbox", { name: "Server URL" });
   for (const invalid of ["https://user:password@example.test/mcp", "https://example.test/mcp?token=test", "http://example.test/mcp"]) {
     fireEvent.change(url, { target: { value: invalid } });

@@ -55,7 +55,7 @@
   line-height: 20px;
 }
 
-.dx-context-output select {
+.dx-context-output .dx-select-trigger {
   width: auto;
   min-width: 160px;
   height: 36px;
@@ -227,7 +227,12 @@
  * This is the third state, in the error token, with the Retry control the
  * design keeps beside the status rather than inside it.
  */
-#dx-workspace .dx-source-saved.dx-failed {
+#dx-workspace .dx-save-failure {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 32px;
+  white-space: nowrap;
   color: var(--dx-error);
 }
 
@@ -299,6 +304,10 @@
 
 .dx-review-diff { max-height: 45vh; overflow: auto; }
 .dx-review-diff pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; padding: 8px; background: var(--dx-canvas); }
+
+#dx-workspace .dx-tabs-strip {
+  padding-right: 8px;
+}
 
 /* A control with no backend yet looks unavailable before it is pressed (UX28-04). */
 #dx-workspace .dx-source-title-button[aria-disabled="true"] {
@@ -462,7 +471,11 @@
   flex: none;
   max-width: 220px;
 }
-#shell .dx-setting-select select {
+#shell .dx-setting-select .dx-select-trigger {
+  border: 1px solid var(--dx-control);
+  border-radius: 6px;
+  background: var(--dx-surface);
+  justify-content: flex-start;
   -webkit-appearance: none;
   appearance: none;
   box-sizing: border-box;
@@ -476,7 +489,7 @@
   color: var(--dx-text);
   cursor: pointer;
 }
-#shell .dx-setting-select select:disabled {
+#shell .dx-setting-select .dx-select-trigger:disabled {
   cursor: default;
   color: var(--dx-muted);
 }
@@ -2040,22 +2053,6 @@
   padding-left: 164px;
 }
 
-/* Accurate save-status indicator dot for unsaved documents + never hide failure */
-.dx-unsaved-dot {
-  display: inline-block;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--dx-warning);
-  flex: none;
-}
-
-@media (max-width: 900px) {
-  #dx-workspace .dx-source-saved.dx-failed {
-    display: inline-flex;
-  }
-}
-
 /* Clickable table column sort headers in LocalPage */
 .dx-sort-col-btn {
   display: inline-flex;
@@ -2113,10 +2110,12 @@
   background: var(--dx-pressed);
 }
 
+#shell .dx-menu[role="listbox"] button:focus-visible,
 #dx-layers .dx-menu button:focus-visible {
   outline: none;
 }
 
+#shell .dx-menu[role="listbox"][data-keyboard-nav="true"] button:focus-visible,
 #dx-layers .dx-menu[data-keyboard-nav="true"] button:focus-visible {
   background: var(--dx-hover);
 }
@@ -2340,4 +2339,34 @@
   height: 7px;
   border-radius: 50%;
   background: var(--dx-error);
+}
+#dx-sidebar [data-act="update-app"] { position: relative; flex: 0 0 28px; height: 28px; }
+#dx-sidebar .shell-update-dot {
+  position: absolute; top: 1px; right: 1px; width: 6px; height: 6px;
+  border-radius: 50%; background: var(--dx-blue);
+}
+#dx-sidebar .shell-update-ring {
+  position: absolute; inset: 0; width: 100%; height: 100%; fill: none; stroke-width: 2;
+}
+#dx-sidebar .shell-update-ring-track { stroke: var(--dx-line); }
+#dx-sidebar .shell-update-ring-head { stroke: var(--dx-blue); }
+.dx-control-tooltip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  border-radius: 14px;
+}
+.dx-control-tooltip kbd {
+  flex: none;
+  padding: 0 6px;
+  border-radius: 8px;
+  background: var(--dx-toast-line);
+  color: inherit;
+  font: inherit;
+  white-space: nowrap;
+}
+
+#shell [data-ui-scope=officedex] button:disabled:is([aria-label], [data-tooltip], [aria-keyshortcuts]) {
+  pointer-events: auto;
 }

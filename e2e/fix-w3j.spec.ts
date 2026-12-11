@@ -184,7 +184,7 @@ test.describe("zh-CN renders the shell in Chinese", () => {
 
     // The conversation column beside it, and the divider between the two.
     expect(await attr(page, "#dx-splitter [role=separator]", "aria-label")).toBe("调整对话栏宽度");
-    expect(await attr(page, "#dx-workspace-toggle", "aria-label")).toMatch(/^(打开|关闭)工作区$/);
+    await expect(page.locator("#dx-workspace-toggle")).toHaveCount(0);
   });
 
   test("the project and chat menus behind the sidebar's ⋯", async ({ page }) => {
@@ -271,7 +271,7 @@ test.describe("en-US is the English the prototype wrote", () => {
   test("the band, the sidebar and the Settings door", async ({ page }) => {
     await open(page, "C1");
 
-    expect(await attr(page, "#dx-global-controls [data-act=toggle-sidebar]", "aria-label")).toBe("Hide sidebar");
+    expect(await attr(page, "#dx-global-controls [data-act=toggle-sidebar]", "aria-label")).toBe("Toggle sidebar");
     expect(await attr(page, "[data-act=window-close]", "title")).toBe("Close window");
     expect(await attr(page, "[data-act=home]", "aria-label")).toBe("OfficeDex Home");
 
@@ -310,7 +310,7 @@ test.describe("en-US is the English the prototype wrote", () => {
     expect(await text(page, "[data-act=share]")).toBe("Share");
     expect(await text(page, "[data-act=save]")).toMatch(/^(Saved|Unsaved)$/);
     expect(await attr(page, "#dx-splitter [role=separator]", "aria-label")).toBe("Resize conversation");
-    expect(await attr(page, "#dx-workspace-toggle", "aria-label")).toMatch(/^(Open|Close) workspace$/);
+    await expect(page.locator("#dx-workspace-toggle")).toHaveCount(0);
   });
 
   test("the Settings page keeps its English section names", async ({ page }) => {

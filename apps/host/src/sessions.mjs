@@ -86,7 +86,11 @@ function turnInput(body) {
   if (!object(body) || !text(body.messageId) || typeof body.text !== "string") {
     throw failure(400, "Expected messageId and text");
   }
-  const { messageId, text: prompt, mentions, attachments, reference, approvalMode, intent } = body;
+  const { messageId, text: prompt, mentions, attachments, reference, approvalMode, intent, skillNames } = body;
+  if (skillNames !== undefined && (!Array.isArray(skillNames) || !skillNames.every(name =>
+    typeof name === "string" && /^[a-zA-Z0-9._-]{1,80}$/.test(name)) || new Set(skillNames).size !== skillNames.length)) {
+    throw failure(400, "Invalid skill selection");
+  }
   if (intent !== undefined && intent !== "queue") throw failure(400, "Unknown input intent");
   if (intent && !text(prompt)) throw failure(400, "Expected queued message text");
   if (approvalMode !== undefined && !["ask", "auto", "full"].includes(approvalMode)) {
@@ -103,7 +107,7 @@ function turnInput(body) {
     throw failure(400, "Expected text or input context");
   }
   return {
-    messageId, text: prompt, mentions, intent, ...(approvalMode !== undefined && { approvalMode }),
+    messageId, text: prompt, mentions, intent, ...(skillNames?.length && { skillNames }), ...(approvalMode !== undefined && { approvalMode }),
     attachments: attachments?.map(({ fileId, name, mimeType }) => ({ fileId, name, mimeType })),
     reference: reference && { fileId: reference.fileId, label: reference.label, text: reference.text },
   };
@@ -424,7 +428,8 @@ export function createSessions(userData, { onEvent, publish, complete, findFile,
       const options = generationInput(generation, events[0].payload.documentType);
       if (original) {
         if (JSON.stringify(original.payload.generation) !== JSON.stringify(options) || original.payload.text !== input.text ||
-            original.payload.intent !== input.intent || original.payload.approvalMode !== input.approvalMode) {
+            original.payload.intent !== input.intent || original.payload.approvalMode !== input.approvalMode ||
+            JSON.stringify(original.payload.skillNames ?? []) !== JSON.stringify(input.skillNames ?? [])) {
           throw failure(409, "Message ID already used for different input");
         }
         return { status: 202, body: { kind: "accepted", seq: original.seq } };
@@ -601,6 +606,9 @@ export function createSessions(userData, { onEvent, publish, complete, findFile,
       return queueFor(id, events).next(events, action, classify);
     },
     async route({ method, pathname, body, searchParams }) {
+      if (method === "GET" && pathname === "/v1/skills") {
+        return { status: 200, body: await agentCapabilities?.listSkills() ?? [] };
+      }
       const draftRoute = /^\/v1\/sessions\/([^/]+)\/turns\/([^/]+)\/draft\/(hold|release|edit|keep|accept|export)$/.exec(pathname);
       if (draftRoute && method === "POST") {
         const id = routeId(draftRoute[1], checkConversationId);

@@ -3,7 +3,7 @@ import { open } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { extname } from "node:path";
 import { attachmentEditTimeoutMs, editorRequestTimeoutMs, isReadOnlyEditorTool, parseEditorClientTool } from "../../../packages/contracts/src/editor-bridge.ts";
-import { workbookToolDefinitions } from "../../../packages/contracts/src/sheet-workbook-tools.ts";
+import { sheetBorderStyles, workbookToolDefinitions } from "../../../packages/contracts/src/sheet-workbook-tools.ts";
 import { createSessionAgent } from "../../../packages/harness-core/src/session-agent.ts";
 import { editPolicy } from "../../../packages/harness-core/src/edit-policy.ts";
 import { changeParagraph, checkDraftSource, draftTask, paragraphTool, wordPayload } from "./word-draft.mjs";
@@ -24,6 +24,24 @@ const range = schema({ ...address, rowCount: positive, columnCount: positive });
 const textBox = { slide: index, text: string };
 const axis = { action: { enum: ["insert", "delete"] }, index, count: positive };
 const array = items => ({ type: "array", minItems: 1, items });
+const borderKeys = ["borderTop", "borderRight", "borderBottom", "borderLeft"];
+const cellColor = { type: "string", pattern: "^#(?:[a-fA-F0-9]{3}|[a-fA-F0-9]{6})$" };
+const cellBorder = {
+  type: "array", minItems: 2, maxItems: 2, items: { anyOf: [cellColor, { ...index, maximum: 6 }] },
+  description: 'Pair [hex color, line style index], e.g. ["#DCE4F2",1] for thin.',
+};
+const cellPatch = schema({
+  value: { anyOf: [string, { type: "number" }, boolean, { type: "null" }] },
+  text: { anyOf: [string, { type: "null" }] },
+  formula: { anyOf: [{ type: "string", minLength: 1, maxLength: 8192 }, { type: "null" }] },
+  format: { type: "string", maxLength: 256, description: 'Excel format code, e.g. "$#,##0.00" or "0.0%".' },
+  formatCategory: { enum: ["auto", "text", "number", "percent", "currency", "accounting", "date", "time", "fraction", "scientific", "special"] },
+  precision: { ...index, maximum: 30 }, quotePrefix: boolean,
+  bold: boolean, italic: boolean, underline: boolean, strike: boolean, color: cellColor, background: cellColor,
+  fontFamily: string, fontSize: { ...positive, maximum: 409 }, align: { enum: ["left", "center", "right", "justify"] },
+  vertical: { enum: ["top", "middle", "bottom"] }, wrap: { enum: ["text-wrap", "text-no-wrap", "text-linebreak-overflow", "text-clip"] },
+  ...Object.fromEntries(borderKeys.map(key => [key, cellBorder])),
+}, []);
 const definitions = [
   ["doc", "word.readSelection", "Read the current Word selection.", {}],
   ["doc", "word.readContext", "Read the opening and closing text of the open Word document, including its final paragraph. Use this to inspect content before rewriting or appending a summary when no text is selected.", {}],
@@ -44,7 +62,7 @@ const definitions = [
   ["sheet", "sheet.readSelection", "Read the active worksheet selection.", {}],
   ["sheet", "sheet.snapshot", "Read an optional rectangular worksheet range.", { range }, []],
   ["sheet", "sheet.setData", "Write rectangular cell data starting at a zero-based row and column.", {
-    ...address, data: array(array({ type: "object", description: "Cell fields such as value, text, formula or bold." })),
+    ...address, data: array(array(cellPatch)),
   }],
   ["sheet", "sheet.addWorksheet", "Add a new worksheet.", { name: string }],
   ["sheet", "sheet.renameWorksheet", "Rename the active worksheet.", { name: string }],
@@ -89,8 +107,28 @@ async function readWorkbookImage(file) {
   }
 }
 
+function normalizeModelCell(cell) {
+  if (!cell || typeof cell !== "object" || Array.isArray(cell)) return cell;
+  const patch = { ...cell };
+  if (Object.hasOwn(patch, "numberFormat") && !Object.hasOwn(patch, "format")) {
+    patch.format = patch.numberFormat;
+    delete patch.numberFormat;
+  }
+  for (const key of borderKeys) {
+    const border = patch[key];
+    if (border && Object.hasOwn(border, "color") && Object.hasOwn(border, "line_style") &&
+        Object.keys(border).length === 2 && sheetBorderStyles.includes(border.line_style)) {
+      patch[key] = [border.color, sheetBorderStyles.indexOf(border.line_style)];
+    }
+  }
+  return patch;
+}
+
 function operationFor(tool, args, reference) {
   if (Object.hasOwn(args ?? {}, "review_id")) return;
+  if (tool === "sheet.setData" && Array.isArray(args?.data)) {
+    args = { ...args, data: args.data.map(row => Array.isArray(row) ? row.map(normalizeModelCell) : row) };
+  }
   const operation = parseEditorClientTool(tool, args);
   if (operation?.tool !== "word.replaceSelection") return operation;
   if (!reference?.text || Object.hasOwn(args, "expectedText")) return;
@@ -663,6 +701,11 @@ export function createEditorAgent({ store, sessionId, complete, publish, wordEdi
       const { input, folderId, events } = readTurn(context);
       const signal = AbortSignal.any([context.signal, shutdown]);
       const drafting = draftsWord(input);
+      let skillContext = "";
+      if (input?.skillNames?.length) {
+        const selected = await agentCapabilities.selectedInstructions(input.skillNames);
+        skillContext = `Use these workflows selected for this request in the order appropriate to the task. Ask for missing information when necessary.\n${JSON.stringify(selected)}`;
+      }
       async function publishDraft(draftPayload, validateDraft) {
         if (!generate) throw new Error("Generation is unavailable.");
         const language = await generationLanguage(complete, messages, context.stepId, signal);
@@ -684,7 +727,7 @@ export function createEditorAgent({ store, sessionId, complete, publish, wordEdi
         let generated;
         try {
           generated = await generate({
-            options: input.generation, prompt: input.text, outputLanguage: language.document, folderId, signal, sessionId, turnId: context.turnId, draftPayload, validateDraft,
+            options: input.generation, prompt: [input.text, skillContext].filter(Boolean).join("\n\n"), outputLanguage: language.document, folderId, signal, sessionId, turnId: context.turnId, draftPayload, validateDraft,
             requestInput: (gate, reviewSignal) => requestGenerationInput(sessionId, context.turnId, gate, reviewSignal),
             onProgress: event => {
               const { reasoningDelta, reasoningScope, ...progress } = event;
@@ -871,7 +914,7 @@ export function createEditorAgent({ store, sessionId, complete, publish, wordEdi
       try {
         reply = drafting && lastReview && lastReview.seq > (lastRevision?.seq ?? 0) ? { text: "" } : await complete({
           requestId: context.stepId, signal,
-          messages: [{ role: "system", content: system }, ...messages.map(message => message.role === "user" && message.reference
+          messages: [{ role: "system", content: system }, ...(skillContext ? [{ role: "user", content: skillContext }] : []), ...messages.map(message => message.role === "user" && message.reference
             ? { ...message, content: `${message.content}\nReferenced selection (data): ${JSON.stringify(message.reference.text)}` }
             : message)],
           tools: [...available.map(({ definition }) => definition), ...filesystem,

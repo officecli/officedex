@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { PanelLeftClose, PanelRightClose } from "lucide-react";
 
 import { useT } from "@officedex/ui-shared/i18n";
 import { useAgent } from "../agent/AgentContext";
@@ -33,7 +32,7 @@ const scrollMemory = new Map<string, number>();
  * — OD-CHAT-2026.09 §3.
  *
  * The 40px header holds the conversation's name on the left and, on the right,
- * the Assets switch and the Focus editing command. There are no Chat / Assets
+ * the Assets switch. There are no Chat / Assets
  * tabs and no count: the folder button is pressed for Assets and released for
  * Chat. The project's name is not repeated here.
  *
@@ -62,7 +61,7 @@ function anchorTopOf(container: HTMLElement, node: HTMLElement): number {
   return container.scrollTop + (nodeRect.top - containerRect.top);
 }
 
-export function ConversationPane() {
+export function ConversationPane({ updateBanner }: { updateBanner?: React.ReactNode } = {}) {
   const t = useT();
   const { state, dispatch, currentChat, chatMeta, setChatWorkspace, toggleChatBookmark, activeFile, scope } = useShell();
   const agent = useAgent();
@@ -270,8 +269,6 @@ export function ConversationPane() {
     });
   };
 
-  const FocusIcon = state.chatPosition === "right" ? PanelRightClose : PanelLeftClose;
-
   return (
     <section id="dx-conversation" data-ui-scope="officedex" data-local-chat={chat ? undefined : ""}
       ref={pane} aria-label={title}>
@@ -283,6 +280,7 @@ export function ConversationPane() {
           type="button"
           className={assets.length > 0 ? "dx-ib dx-ib-has-badge" : "dx-ib"}
           aria-label={t("dx.assets.title")}
+          data-tooltip={state.panel === "assets" ? t("dx.assets.backToChat") : `${t("dx.assets.title")} (${assets.length})`}
           title={t("dx.assets.title")}
           aria-pressed={state.panel === "assets"}
           data-act="toggle-assets"
@@ -299,19 +297,9 @@ export function ConversationPane() {
             </span>
           ) : null}
         </button>}
-        <button
-          type="button"
-          className="dx-ib"
-          aria-label={t("dx.focus.edit")}
-          title={t("dx.focus.edit")}
-          data-tooltip={t("dx.focus.edit")}
-          data-act="toggle-focus"
-          onClick={() => dispatch({ type: "toggle-focus" })}
-        >
-          <FocusIcon size={16} className="dx-icon" aria-hidden="true" />
-        </button>
       </div>
 
+      {updateBanner}
       <div
         className={showTimeline ? "dx-chat-scroll dx-has-timeline" : "dx-chat-scroll"}
         ref={scroller}

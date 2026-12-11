@@ -1,3 +1,4 @@
+import { chooseWorkspaceValue } from "../support/workspace-choice";
 import { expect, test, type Page } from "@playwright/test";
 import { COMBINATIONS, open, expectNoClip } from "../ui-audit-helpers";
 
@@ -79,14 +80,16 @@ test("the local list reaches the final file beyond the old 40-row page", async (
   await expect(act(page, "open-tab", "file-bulk-45")).toHaveAttribute("aria-selected", "true");
 });
 
-test("compact navigation reveals actionable icons on hover and withdraws on Escape", async ({ page }) => {
+test("compact navigation shows only a tooltip until clicked", async ({ page }) => {
   await open(page, "C2", session);
   await expect(page.locator("#dx-sidebar")).toHaveAttribute("inert", "");
   await toggle(page).hover();
-  await expect(page.locator("#dx-workspace")).toHaveClass(/dx-sidebar-peek/);
+  await expect(page.getByRole("tooltip")).toHaveText("Toggle sidebar");
+  await expect(page.locator("#dx-sidebar")).toBeHidden();
+  await toggle(page).click();
   await expect(act(page, "local")).toBeInViewport({ ratio: 1 });
-  await page.keyboard.press("Escape");
-  await expect(toggle(page)).toBeFocused();
+  await toggle(page).click();
+  await expect(page.locator("#dx-sidebar")).toBeHidden();
   await expect(page.locator("#dx-sidebar")).toHaveAttribute("inert", "");
 });
 
@@ -125,9 +128,9 @@ test("hover and keyboard focus can move from global controls into a file tab", a
 
 test("the navigation labels follow the language setting", async ({ page }) => {
   await open(page, "C10", session);
-  await page.locator('[data-pref="language"]').selectOption("zh");
+  await chooseWorkspaceValue(page.locator('[data-pref="language"]'), "zh");
   await expect(page.locator('#dx-sidebar [data-act="settings"]')).toHaveAccessibleName(/设置/);
-  await page.locator('[data-pref="language"]').selectOption("en");
+  await chooseWorkspaceValue(page.locator('[data-pref="language"]'), "en");
   await expect(page.locator('#dx-sidebar [data-act="settings"]')).toHaveAccessibleName("Settings");
 });
 

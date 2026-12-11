@@ -23,7 +23,7 @@
 
 ### 结构（与 `state/shellReducer.ts` 的常量同源）
 
-- 没有 Agent / Editor 模式。三栏：侧栏 244px 或隐藏（贴边悬停临时显示）、会话栏 320–520px（默认 360，
+- 没有 Agent / Editor 模式。三栏：侧栏 244px 或隐藏（点击侧栏开关立即切换）、会话栏 320–520px（默认 360，
   可左右互换、可浮动）、内容区（Home / Local / Projects / Assets / Settings / 图像创作 / 文档）。
 - 项目 = 非默认文件夹，会话 = conversation，Assets = 项目内文件，Local / Unfiled = 默认文件夹。
 - 标签页记住自己是从会话还是从 Local 打开的（`tabContexts`），激活时恢复那个上下文。

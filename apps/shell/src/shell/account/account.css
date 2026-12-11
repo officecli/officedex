@@ -13,6 +13,13 @@
  * report a failed sign-in the same way it reports a pending one.
  */
 .shell-account {
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  border: 0;
+  margin: 0;
   position: fixed;
   inset: 0;
   z-index: var(--shell-z-gate);

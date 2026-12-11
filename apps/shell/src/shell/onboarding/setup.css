@@ -2,7 +2,7 @@
 #shell .setup-overlay { position:fixed; inset:0; z-index:var(--shell-z-gate); background:var(--setup-color-fff); color:var(--setup-color-17181a); font:400 14px/20px var(--dx-font); overflow:auto; }
 .setup-drag { position:absolute; inset:0 0 auto; height:40px; -webkit-app-region:drag; }
 .setup-language { position:absolute; top:16px; right:24px; }
-#shell .setup-language select { background:transparent; border:0; color:var(--setup-color-73767a); font:inherit; padding:6px; }
+#shell .setup-language .dx-select-trigger { background:transparent; border:0; color:var(--setup-color-73767a); font:inherit; padding:6px; }
 #shell .setup-overlay button { font:400 14px/20px var(--dx-font); cursor:pointer; border:1px solid var(--setup-color-e5e6e8); background:var(--setup-color-fff); color:var(--setup-color-17181a); border-radius:8px; min-height:40px; padding:9px 24px; }
 #shell .setup-overlay button.setup-primary { background:var(--setup-color-000); color:var(--setup-color-fff); border-color:var(--setup-color-000); }
 #shell .setup-overlay button:disabled { background:var(--setup-color-e5e6e8); color:var(--setup-color-73767a); cursor:wait; }

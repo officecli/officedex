@@ -1,4 +1,5 @@
 import { useCallback } from "react";
+import { Archive, Pencil, RotateCcw, SquarePen, Trash2 } from "lucide-react";
 
 import { useT } from "@officedex/ui-shared/i18n";
 import { openConfirmDialog, openNameDialog } from "../kit/dialogs";
@@ -138,21 +139,21 @@ export function useWorkspaceMenus() {
 
   const projectMenu = useCallback(
     (project: Project, anchor: HTMLElement) => {
+      const restore = { label: t("dx.menu.restore"), leading: <RotateCcw size={16} />, onSelect: () => restoreProject(project) };
       if (project.deleted) {
-        openMenu(anchor, [{ label: t("dx.menu.restore"), onSelect: () => restoreProject(project) }]);
+        openMenu(anchor, [restore]);
         return;
       }
       openMenu(anchor, [
-        ...(project.archived
-          ? [{ label: t("dx.menu.restore"), onSelect: () => restoreProject(project) }]
-          : [{ label: t("dx.menu.newChat"), onSelect: () => newChat(project.id) }]),
-        { label: t("dx.menu.rename"), onSelect: () => renameProject(project) },
+        project.archived ? restore : { label: t("dx.menu.newChat"), leading: <SquarePen size={16} />, onSelect: () => newChat(project.id) },
+        { label: t("dx.menu.rename"), leading: <Pencil size={16} />, onSelect: () => renameProject(project) },
         "-",
         ...(project.archived
           ? []
           : [
               {
                 label: t("dx.menu.archive"),
+                leading: <Archive size={16} />,
                 onSelect: () => {
                   setProjectMeta(project.id, { archived: true });
                   leaveChatIfOpen((chat) => chat.folderId === project.id);
@@ -164,7 +165,7 @@ export function useWorkspaceMenus() {
                 },
               },
             ]),
-        { label: t("dx.menu.delete"), onSelect: () => deleteProject(project) },
+        { label: t("dx.menu.delete"), leading: <Trash2 size={16} />, onSelect: () => deleteProject(project) },
       ]);
     },
     [t, newChat, renameProject, restoreProject, deleteProject, setProjectMeta, leaveChatIfOpen],

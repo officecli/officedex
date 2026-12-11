@@ -21,6 +21,12 @@
 
 #dx-sidebar .dx-project-group-heading {
   padding-inline-start: 0;
+  color: color-mix(in srgb, var(--dx-muted) 75%, var(--dx-text));
+}
+
+#dx-sidebar .dx-project-library-link,
+#dx-sidebar .dx-project-empty-hint {
+  padding-inline: 12px;
 }
 
 #dx-sidebar .dx-project-library-link {
@@ -28,7 +34,6 @@
   width: auto;
   min-width: 0;
   justify-content: flex-start;
-  padding-inline: 12px;
   text-align: start;
   color: inherit;
   font: inherit;
@@ -128,6 +133,11 @@
 
 #dx-modal.dx-conversation-search {
   width: min(450px, calc(100% - 32px));
+}
+
+#dx-modal.dx-conversation-search .dx-modal-body {
+  /* Leave room for the first field's 2px outline and 2px offset. */
+  padding-top: 4px;
 }
 
 .dx-conversation-search .dx-conversation-search-input {

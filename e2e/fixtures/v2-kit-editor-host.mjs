@@ -63,6 +63,15 @@ process.once("message", async ({ userData, HOST_AUTH_TOKEN }) => {
           name: "sheet_setData",
           args: { row: 1, column: 1, data: [[{ formula: "=A2*3" }, { formula: "=B2+5" }]] },
         },
+        "Add a regional average row.": {
+          name: "sheet_setData",
+          args: { row: 12, column: 0, data: [[
+            { value: "Average" }, { formula: "=AVERAGE(B5:B11)", numberFormat: "$#,##0.00" },
+            { formula: "=AVERAGE(C5:C11)", numberFormat: "0.0%" }, { formula: "=AVERAGE(D5:D11)", numberFormat: "0.0" },
+          ].map(cell => ({ ...cell, bold: true, background: "#DBEAFE",
+            ...Object.fromEntries(["borderTop", "borderRight", "borderBottom", "borderLeft"].map(key =>
+              [key, { color: "#DCE4F2", line_style: "thin" }])) }))] },
+        },
       };
       const findPrompt = message => Object.keys(prompts).find(prompt => typeof message.content === "string" &&
         (message.content === prompt || message.content.startsWith(prompt + "\n")));
@@ -90,7 +99,9 @@ process.once("message", async ({ userData, HOST_AUTH_TOKEN }) => {
   const fixtures = {};
   const sessionId = "e2e-editing";
   const { body: [folder] } = await library.route({ method: "GET", pathname: "/v1/folders" });
-  store.append(sessionId, { type: "session.created", payload: { title: "Kit editing", folderId: folder.id } });
+  if (!store.read(sessionId).length) {
+    store.append(sessionId, { type: "session.created", payload: { title: "Kit editing", folderId: folder.id } });
+  }
   for (const name of fs.readdirSync(path.join(userData, "workspace"))) {
     const { body: file } = await library.route({
       method: "POST", pathname: "/v1/files", body: { path: path.join(userData, "workspace", name) },

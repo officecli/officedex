@@ -83,7 +83,7 @@ export async function discoverSkills(skillRoots = []) {
         if (!isInsideRoot(rootReal, fileReal)) continue;
         const raw = await readFile(fileReal, "utf8");
         const parsed = parseFrontmatter(raw.slice(0, MAX_SKILL_BYTES), entry.name);
-        if (!discovered.has(parsed.name)) {
+        if (SKILL_NAME_RE.test(parsed.name) && !discovered.has(parsed.name)) {
           discovered.set(parsed.name, {
             name: parsed.name,
             description: parsed.description,
@@ -101,13 +101,24 @@ export async function discoverSkills(skillRoots = []) {
 
 export function createSkillTools({ skillRoots = [] } = {}) {
   let cache;
-  async function catalog() {
-    if (!cache) cache = await discoverSkills(skillRoots);
+  async function catalog(refresh = false) {
+    if (!cache || refresh) cache = discoverSkills(skillRoots);
     return cache;
   }
 
   return {
     definitions: skillToolDefinitions,
+    async list() {
+      return Array.from((await catalog(true)).values(), ({ name, description }) => ({ name, description }));
+    },
+    async selectedInstructions(names) {
+      const map = await catalog(true);
+      return names.map(name => {
+        const skill = map.get(name);
+        if (!skill?.instructions) throw new Error(`Skill unavailable: ${name}`);
+        return { name, instructions: skill.instructions };
+      });
+    },
     async summary() {
       const map = await catalog();
       if (!map.size) return "";

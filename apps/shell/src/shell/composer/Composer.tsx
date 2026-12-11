@@ -1,3 +1,4 @@
+import { WorkspaceSelect } from "../kit/WorkspaceSelect";
 import { ArrowUp, Hand, ShieldAlert, ShieldCheck, Square } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
 
@@ -95,6 +96,7 @@ interface Draft {
   image: ImageDraft;
   /** The PPT template `/Name` in the text stands for (1.0.12 §五). */
   template?: TemplateReference | null;
+  skillNames?: string[];
 }
 
 const EMPTY_DRAFT: Draft = { text: "", mentions: [], attachments: [], output: "auto", mode: "agent", image: EMPTY_IMAGE_DRAFT, template: null };
@@ -221,7 +223,7 @@ const sameMessage = (left: Draft, right: Draft) =>
 /** Everything the composer gathers; the caller adds model and permission. */
 export type ComposerSubmission = Pick<
   SendInput,
-  "text" | "folderId" | "mentions" | "attachments" | "activeFileId" | "reference" | "documentType" | "imageGeneration" | "pptxTemplate" | "generationMode" | "approvalMode" | "messageId" | "inputIntent" | "steerTurnId"
+  "text" | "folderId" | "mentions" | "attachments" | "activeFileId" | "reference" | "documentType" | "imageGeneration" | "pptxTemplate" | "skillNames" | "generationMode" | "approvalMode" | "messageId" | "inputIntent" | "steerTurnId"
 >;
 
 export interface ComposerProps {
@@ -400,6 +402,17 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
   const ready = readyTemplates(templateSnapshot);
   const [slash, setSlash] = useState<{ start: number; query: string } | null>(null);
   const template = draft.template ?? null;
+  const skillNames = mode === "agent" ? draft.skillNames ?? [] : [];
+  const [skills, setSkills] = useState<Array<{ name: string; description: string }>>([]);
+  const slashOpen = slash !== null;
+  useEffect(() => {
+    if (!slashOpen || !port.listSkills) return;
+    let active = true;
+    port.listSkills().then(items => { if (active) setSkills(items); }, error => {
+      if (active) { setSkills([]); notice(String(error)); }
+    });
+    return () => { active = false; };
+  }, [slashOpen, port.listSkills]);
 
   const mirrorRef = useRef<HTMLDivElement>(null);
   const tokenAt = template ? templateTokenIndex(text, template) : -1;
@@ -453,7 +466,7 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
   function patchDraft(patch: (current: Draft) => Partial<Draft>) {
     const next = { ...latestDraft.current, ...patch(latestDraft.current) };
     latestDraft.current = next;
-    const empty = !next.text && next.mentions.length === 0 && next.attachments.length === 0 && next.output === "auto" && next.mode === "agent" && !next.template;
+    const empty = !next.text && next.mentions.length === 0 && next.attachments.length === 0 && next.output === "auto" && next.mode === "agent" && !next.template && !next.skillNames?.length;
     if (empty && !recoveryKey) drafts.delete(memoryKey);
     else drafts.set(memoryKey, next);
     if (recoveryKey) {
@@ -528,7 +541,7 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
   /** What the message asks for, without the `/Name` token: a template alone is not a task. */
   const reference = placement === "home" ? null : selectionForFile(selection, state.activeFileId);
   const body = promptWithoutTemplate(text, template);
-  const canSend = template ? body.length > 0 : text.trim().length > 0;
+  const canSend = Boolean(skillNames.length || (template ? body.length : text.trim().length));
   const [chosenIntent, setChosenIntent] = useState<"steer" | "queue">();
   const lastUserInput = useRef("");
   const requestIdentity = useRef<{ key: string; id: string } | undefined>(undefined);
@@ -538,7 +551,7 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
     Boolean(task.question && canDeclineWithText(task.question));
   const running = placement !== "home" && !answeringApproval && Boolean(busy || task?.status === "paused" || task?.question);
   const canSteer = Boolean(task?.acceptsSteering && mode !== "image" && output === "auto" &&
-    !template && !reference && !attachments.length && !mentions.length);
+    !skillNames.length && !template && !reference && !attachments.length && !mentions.length);
   const intent = running ? canSteer ? chosenIntent ?? settings.value.runningInputDefault ?? "steer" : "queue" : undefined;
   const steeringApproval = intent === "steer"
     ? approvalOptions.find(option => option.value === task?.activeApprovalMode)
@@ -546,17 +559,17 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
   const queue = task && queueControls ? <ComposerQueue key={task.conversationId ?? task.id} task={task} controls={queueControls} running={running} /> : null;
   const intentControl = running && queueControls ? (
     <label className="dx-compose-intent">
-      <select
+      <WorkspaceSelect
         data-act="running-input-intent"
         aria-label={t("shell.cx.runningDefault")}
-        value={intent}
+        value={intent ?? "queue"}
         disabled={!canSteer || submitting}
         title={t(canSteer ? "shell.cx.runningDefault" : "shell.cx.queueOnly")}
-        onChange={event => setChosenIntent(event.target.value === "queue" ? "queue" : "steer")}
+        onValueChange={value => setChosenIntent(value === "queue" ? "queue" : "steer")}
       >
         <option value="steer" disabled={!canSteer}>{t("shell.cx.steer")}</option>
         <option value="queue">{t(canSteer ? "shell.cx.queue" : "shell.cx.queueOnly")}</option>
-      </select>
+      </WorkspaceSelect>
       <Icon name="ChevronDown" size={12} />
     </label>
   ) : null;
@@ -811,9 +824,24 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
     const before = value.slice(0, caret);
     const match = /(?:^|\s)@([^@\n]{0,100})$/.exec(before);
     setMentionQuery(match ? match[1] : null);
-    const typed = templatesHere && mode !== "image" && !match ? slashQueryAt(value, caret) : null;
+    const typed = (templatesHere || port.listSkills) && mode !== "image" && !answeringApproval && !match ? slashQueryAt(value, caret) : null;
     // The caret just past the existing token is not a new `/`.
     setSlash(typed && !(template && typed.start === templateTokenIndex(value, template)) ? typed : null);
+  }
+
+  function pickSkill(name: string) {
+    if (!slash) return;
+    const start = slash.start;
+    const end = start + 1 + slash.query.length;
+    patchDraft(current => ({
+      text: current.text.slice(0, start) + current.text.slice(end),
+      skillNames: [...new Set([...(current.skillNames ?? []), name])],
+    }));
+    setSlash(null);
+    queueMicrotask(() => {
+      inputRef.current?.focus();
+      inputRef.current?.setSelectionRange(start, start);
+    });
   }
 
   /** Puts `/Name` where the `/` was typed — or at the caret, from Skills' Use. */
@@ -910,7 +938,7 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
     if (!settings.value.enterToSend && !event.metaKey && !event.ctrlKey) return;
     event.preventDefault();
     // A template with nothing to make from it: say what is missing.
-    if (template && !body && !stopping) {
+    if (template && !body && !skillNames.length && !stopping) {
       notice(t("dx.composer.templateNeedsTask"));
       return;
     }
@@ -971,7 +999,8 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
       ...(hostEditorSessions(port.agent) && mode !== "image" && { approvalMode }),
       ...(queueControls && intent && { inputIntent: intent }),
       ...(queueControls && intent === "steer" && task && { steerTurnId: task.id }),
-      text: answeringApproval ? text.trim() : template ? body : text.trim(),
+      text: answeringApproval ? text.trim() : body,
+      ...(skillNames.length && !answeringApproval ? { skillNames } : {}),
       folderId: scope?.id ?? "",
       mentions,
       attachments,
@@ -1036,6 +1065,7 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
     if (placement === "home") setMode("agent");
     setMentionQuery(null);
     setTemplate(null);
+    patchDraft(() => ({ skillNames: undefined }));
     setSlash(null);
     // The quote went with the message; leaving it up would make the next one
     // look like it is about the same passage.
@@ -1272,6 +1302,8 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
       type="button"
       className={imageMode ? "shell-cx-send" : "dx-send"}
       data-act={stopping ? "task-stop" : "send"}
+      aria-keyshortcuts={stopping || slash !== null || mentionQuery !== null ? undefined
+        : settings.value.enterToSend ? "Enter" : "Meta+Enter Control+Enter"}
       disabled={submitting || ((!canSend || Boolean(draft.missing?.length)) && !stopping)}
       aria-label={t(stopping ? "shell.cx.stop" : intent && queueControls ? `shell.cx.${intent}` : "shell.cx.send")}
       title={t(stopping ? "shell.cx.stop" : intent && queueControls ? `shell.cx.${intent}` : "shell.cx.send")}
@@ -1475,6 +1507,15 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
         {placement !== "home" && imageAside ? <ImageAsideNotice aside={imageAside} /> : null}
 
         {kind === "dex" ? null : quote}
+        {skillNames.map(name => (
+          <span key={name} className="dx-reference-chip" data-skill={name}>
+            <span className="dx-reference-label dx-ellipsis" title={name}>/{name}</span>
+            <button type="button" className="dx-ib" aria-label={t("shell.cx.chip.remove", { name })}
+              onClick={() => patchDraft(current => ({ skillNames: current.skillNames?.filter(item => item !== name) }))}>
+              <Icon name="X" />
+            </button>
+          </span>
+        ))}
 
         {mentions.map((mention) => {
           const file = mention.kind === "file" ? files.find((entry) => entry.id === mention.id) : undefined;
@@ -1646,11 +1687,14 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
           onPick={pickMention}
           onClose={() => setMentionQuery(null)}
         />
-        {templatesHere ? (
+        {templatesHere || port.listSkills ? (
           <SlashTemplateMenu
             open={slash !== null}
             query={slash?.query ?? ""}
-            templates={ready}
+            templates={templatesHere ? ready : []}
+            skills={skills}
+            selectedSkills={skillNames}
+            onSkill={pickSkill}
             selectedId={template?.id ?? null}
             inputId={inputId}
             onPick={(picked) => pickTemplate(picked)}

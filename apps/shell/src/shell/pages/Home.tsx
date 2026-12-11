@@ -212,7 +212,7 @@ function HomeRecent({ files }: { files: FileMeta[] }) {
     return (
       <div className="dx-empty">
         <h2>{t("dx.home.recentEmpty")}</h2>
-        <button type="button" className="dx-btn dx-primary" data-act="open-picker" onClick={() => void library.openFromDisk()}>
+        <button type="button" className="dx-btn dx-primary" data-act="open-picker" aria-keyshortcuts="Meta+O Control+O" onClick={() => void library.openFromDisk()}>
           {t("dx.action.open")}
         </button>
       </div>

@@ -184,9 +184,13 @@ test("the normal Host entry delivers specialist artifacts through the authentica
       assert.match(indexed.path, /\/workspace\//);
       const slides = frames.filter(frame => frame.type === "pptx.vibe_ops");
       if (documentType === "pptx") {
-        assert.deepEqual(slides.map(frame => [frame.sessionId, frame.taskId, frame.slideIndex, frame.phase]),
+        const [reset, ...pages] = slides;
+        assert.equal(reset.reset, true);
+        assert.ok(reset.attemptId);
+        assert.ok(slides.every(frame => frame.attemptId === reset.attemptId && frame.taskId === end.turnId && frame.sessionId === id));
+        assert.deepEqual(pages.map(frame => [frame.sessionId, frame.taskId, frame.slideIndex, frame.phase]),
           [[id, end.turnId, 0, "ready"], [id, end.turnId, 2, "ready"]]);
-        assert.ok(frames.indexOf(slides[1]) < frames.indexOf(artifact));
+        assert.ok(frames.indexOf(pages[1]) < frames.indexOf(artifact));
       } else assert.deepEqual(slides, []);
     } finally {
       socket.off("message", receive);
@@ -370,7 +374,7 @@ test("stopping generation cancels its specialist and leaves queued input and art
     const frame = JSON.parse(data);
     frames.push(frame);
     if (frame.event?.type === "session.created") ready();
-    if (frame.type === "pptx.vibe_ops") streaming(frame);
+    if (frame.type === "pptx.vibe_ops" && frame.phase === "ready") streaming(frame);
     if (frame.event?.type === "turn.end") stopped(frame.event.payload);
   });
   socket.send(JSON.stringify({ type: "session.subscribe", sessionId: id }));

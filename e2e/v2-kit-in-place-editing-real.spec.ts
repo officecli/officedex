@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import type { EditorClientTool } from "../packages/contracts/src/editor-bridge";
 import type { WorkbookToolName } from "../packages/contracts/src/sheet-workbook-tools";
+import { expectStageEdge } from "./support/stage-edge";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const kinds = { docx: "document", pptx: "presentation", xlsx: "sheet" } as const;
@@ -256,7 +257,7 @@ test("P2-08 delivers a live slide, opens the registered deck and protects unsave
     const chat = page.locator("#dx-conversation");
     const composer = chat.locator("textarea[data-draft]");
     await composer.fill("Unsent follow-up to the generated deck.");
-    await page.locator('[data-act="toggle-workspace"]').click();
+    await page.locator(`[data-tab="${artifact.id}"] [data-act="close-file"]`).click();
     await chat.locator(`.dx-agent-results [data-act="open-file"][data-id="${artifact.id}"]`).click();
     await expect(owner).toBeVisible();
     await expect(chat).toContainText("Create a new PowerPoint presentation about quarterly results without images.");
@@ -920,6 +921,37 @@ test("a saved document opens in a read-only preview window without moving the co
   });
 });
 
+test("the local Sheet assistant persists a formatted regional average row", async () => {
+  await withKit("xlsx", async ({ page, names, openLocal, close, bytes, editorCommand }) => {
+    const control = await bytes(names.control);
+    await openLocal(names.target);
+    await editorCommand(names.target, { tool: "sheet.setData", args: {
+      row: 4, column: 1, data: Array.from({ length: 7 }, (_, i) =>
+        [{ value: (i + 1) * 100 }, { value: (i + 1) / 16 }, { value: i + 1 }]),
+    } }, true);
+    const composer = page.getByLabel("Message Dex about this document");
+    if (!await composer.isVisible()) await page.locator('button.dx-dex[data-act="dex"]').click();
+    await expect(page.getByRole("button", { name: "Approve for me" })).toBeVisible();
+    await composer.fill("Add a regional average row.");
+    await page.getByTitle("Send message").click();
+    await expectStageEdge(page);
+    await page.screenshot({ path: test.info().outputPath("sheet-editor-edge.png") });
+    await expect(page.locator(".dx-dex-log")).toContainText("Finished the test edit.");
+    await expect.poll(async () => ooxml(await bytes(names.target), "xlsx")).toContain("AVERAGE(D5:D11)");
+    await close(names.target);
+    await openLocal(names.target);
+    await expect.poll(() => editorCommand(names.target, { tool: "sheet.snapshot", args: { range: {
+      row: 12, column: 0, rowCount: 1, columnCount: 4,
+    } } }), { timeout: 10_000 }).toMatchObject({ data: [[
+      { text: "Average", borderTop: ["#DCE4F2", 1] },
+      { formula: expect.stringContaining("AVERAGE(B5:B11)"), text: "$400.00" },
+      { formula: expect.stringContaining("AVERAGE(C5:C11)"), text: "25.0%" },
+      { formula: expect.stringContaining("AVERAGE(D5:D11)"), text: "4.0" },
+    ]] });
+    expect(await bytes(names.control)).toEqual(control);
+  }, "local");
+});
+
 test("Excel review reverts one formula, preserves adjacent cells, and resolves a conflicting edit", async () => {
   await withKit("xlsx", async ({ app, page, names, openLocal, bytes, editorCommand, close }) => {
     await openLocal(names.target);
@@ -934,8 +966,11 @@ test("Excel review reverts one formula, preserves adjacent cells, and resolves a
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(800, 680));
     await expect.poll(() => page.evaluate(() => innerWidth)).toBeLessThanOrEqual(800);
     const conversation = page.locator("#dx-conversation");
-    const workspaceToggle = page.locator('[data-act="toggle-workspace"]');
-    if (await workspaceToggle.getAttribute("aria-pressed") === "true") await workspaceToggle.click();
+    if (!(await page.locator("#dx-workspace").evaluate(el => el.classList.contains("dx-workspace-closed")))) {
+      const focusButton = page.locator('[data-act="toggle-focus"]').first();
+      await focusButton.click();
+      await focusButton.click();
+    }
     await expect(conversation).toBeVisible();
     const review = conversation.locator("[data-act=document-review-toggle]");
     await review.focus();

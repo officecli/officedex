@@ -680,6 +680,9 @@ function Help({ onModels }: { onModels: () => void }) {
         <button type="button" className="dx-btn" onClick={() => open("https://github.com/officecli/officedex/issues")}>
           {t("dx.settings.helpFeedback")}
         </button>
+        <button type="button" className="dx-btn" onClick={() => open("mailto:support@officedex.ai")}>
+          {t("dx.settings.helpEmail")}
+        </button>
       </div>
       <hr className="dx-divider" />
       <p>{t("dx.settings.helpBody")}</p>

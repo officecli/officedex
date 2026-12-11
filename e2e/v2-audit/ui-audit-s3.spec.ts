@@ -1,3 +1,4 @@
+import { chooseWorkspaceValue } from "../support/workspace-choice";
 import { expect, test, type Page } from "@playwright/test";
 import { open } from "../ui-audit-helpers";
 
@@ -29,7 +30,7 @@ test("Home headings follow the workspace language", async ({ page }) => {
   await open(page, "C1", session);
   const title = await page.locator(".dx-home h1").innerText();
   await page.locator('#dx-sidebar [data-act="settings"]').click();
-  await page.locator('[data-pref="language"]').selectOption("zh");
+  await chooseWorkspaceValue(page.locator('[data-pref="language"]'), "zh");
   await act(page, "home").click();
   await expect(page.locator(".dx-home h1")).not.toHaveText(title);
   await expect(page.locator(".dx-home h1")).toHaveText(/\p{Script=Han}/u);
@@ -126,7 +127,7 @@ for (const layout of ["list", "grid"]) {
     await open(page, "C3", session);
     await act(page, "local-layout", layout).click();
     await expect(act(page, "local-layout", layout)).toHaveAttribute("aria-pressed", "true");
-    await page.locator("[data-local-sort]").selectOption("name");
+    await chooseWorkspaceValue(page.locator("[data-local-sort]"), "name");
     await expect(act(page, "local-folder", "folder-empty")).toBeVisible();
     await expect(rows(page)).toHaveCount(53);
   });
@@ -146,7 +147,7 @@ test("favoriting a recent file is reflected when its menu is reopened", async ({
 });
 test("compact navigation reaches the local file table", async ({ page }) => {
   await open(page, "C2", session);
-  await act(page, "toggle-sidebar").hover();
+  await act(page, "toggle-sidebar").click();
   await act(page, "local").click();
   await expect(rows(page).first()).toBeVisible();
 });

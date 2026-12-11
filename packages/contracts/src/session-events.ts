@@ -23,7 +23,7 @@ export interface SessionPayloads {
   "turn.end": { turnId: string; outcome: SessionOutcome; error?: string; checkpoint?: SessionCheckpoint | null; edit?: SessionEditResult };
   "edit.reviewed": { turnId: string; suggestionId: string; fileId: string; action: "apply" | "undo" | "reject" };
   "system.message": { text: string };
-  "user.message": { messageId: string; text: string; intent?: "queue"; approvalMode?: "ask" | "auto" | "full"; mentions?: string[]; attachments?: SessionAttachment[]; reference?: AgentReference };
+  "user.message": { messageId: string; text: string; skillNames?: string[]; intent?: "queue"; approvalMode?: "ask" | "auto" | "full"; mentions?: string[]; attachments?: SessionAttachment[]; reference?: AgentReference };
   "queue.edited": { messageId: string; text: string; operationId: string };
   "queue.moved": { messageId: string; beforeId: string | null; operationId: string };
   "queue.removed": { messageId: string };

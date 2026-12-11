@@ -1,5 +1,5 @@
 import { useEffect, useState, type KeyboardEvent, type ReactNode } from "react";
-import { ChevronDown, ChevronRight, CircleAlert, SquarePen } from "lucide-react";
+import { ChevronDown, ChevronRight, CircleAlert, Settings, SquarePen } from "lucide-react";
 
 import { useLocale, useT } from "@officedex/ui-shared/i18n";
 import type { Account } from "../account/useAccount";
@@ -35,17 +35,11 @@ export function avatarUrl(id: AvatarId): string {
 
 export function Sidebar({
   account,
-  peek,
-  onPeekHold,
-  onPeekEnd,
   onOpenFeatures,
   featuresExpanded,
   children,
 }: {
   account: Account;
-  peek: boolean;
-  onPeekHold: () => void;
-  onPeekEnd: () => void;
   onOpenFeatures: () => void;
   featuresExpanded: boolean;
   children?: ReactNode;
@@ -257,10 +251,7 @@ export function Sidebar({
     <aside
       id="dx-sidebar"
       data-ui-scope="officedex"
-      // Hidden and not peeking: out of the tab order as well as out of sight.
-      inert={state.navCollapsed && !peek ? true : undefined}
-      onPointerEnter={onPeekHold}
-      onPointerLeave={onPeekEnd}
+      inert={state.navCollapsed || undefined}
     >
       <div className="dx-sidebar-cap" />
       <div className="dx-sidebar-main">
@@ -268,6 +259,7 @@ export function Sidebar({
           type="button"
           className="dx-nav-item"
           data-act="new-conversation"
+          aria-keyshortcuts="Meta+N Control+N"
           title={t("dx.new.newChat")}
           onClick={() => entry.startChat(null)}
         >
@@ -345,7 +337,7 @@ export function Sidebar({
             {visibleProjects.length > 0 ? (
               visibleProjects.map(projectItem)
             ) : loaded ? (
-              <p className="dx-metadata">{t("dx.project.emptyHint")}</p>
+              <p className="dx-metadata dx-project-empty-hint">{t("dx.project.emptyHint")}</p>
             ) : null}
           </div>
           {unfiled.length > 0 || unfiledPending ? (
@@ -411,12 +403,13 @@ export function Sidebar({
           type="button"
           className={state.page === "settings" ? "dx-footer-item dx-selected" : "dx-footer-item"}
           data-act="settings"
+          aria-keyshortcuts="Meta+, Control+,"
           aria-label={t("dx.nav.settings")}
           title={t("dx.nav.settings")}
           onClick={() => dispatch({ type: "go", page: "settings" })}
         >
           <span className="dx-footer-leading">
-            <Icon name="Settings2" />
+            <Settings className="dx-icon" size={16} aria-hidden="true" />
           </span>
         </button>
       </div>

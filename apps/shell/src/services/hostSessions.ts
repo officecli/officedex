@@ -600,7 +600,7 @@ type OfficeGeneration =
   | (GenerationMode & { kind: "document"; documentType: "docx" | "xlsx"; appendFileId?: string })
   | { kind: "image"; documentType: "img"; ratio?: "square" | "landscape" | "portrait"; size?: string; style?: string; baseFileId?: string }
   | { kind: "gif"; documentType: "gif"; fps?: number };
-type SubmissionIdentity = Pick<SendInput, "messageId" | "inputIntent" | "approvalMode">;
+type SubmissionIdentity = Pick<SendInput, "messageId" | "inputIntent" | "approvalMode" | "skillNames">;
 type Turn = Pick<SendInput, "text" | "mentions" | "attachments" | "reference"> & SubmissionIdentity;
 type Answer = Parameters<AgentPort["answer"]>[0];
 type ProjectionListener = (event: AgentEvent) => void;
@@ -2085,6 +2085,7 @@ export function createHostSessions(request: HostRequest, legacy: AgentPort) {
   function inputFields(turn: SubmissionIdentity) {
     return {
       ...(turn.messageId && { messageId: turn.messageId }),
+      ...(turn.skillNames?.length && { skillNames: turn.skillNames }),
       ...(turn.inputIntent === "queue" && { intent: turn.inputIntent }),
       ...(turn.approvalMode && { approvalMode: turn.approvalMode }),
     };

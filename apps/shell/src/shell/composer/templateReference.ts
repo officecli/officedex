@@ -41,7 +41,7 @@ export function templateTokenIndex(text: string, reference: Pick<TemplateReferen
 
 /** The `/query` being typed at the caret, if any: its start and the query. */
 export function slashQueryAt(text: string, caret: number): { start: number; query: string } | null {
-  const match = /(?:^|\s)\/([^\n/]{0,60})$/.exec(text.slice(0, caret));
+  const match = /(?:^|\s)\/([^\n/]{0,80})$/.exec(text.slice(0, caret));
   if (!match) return null;
   return { start: caret - match[1]!.length - 1, query: match[1]! };
 }

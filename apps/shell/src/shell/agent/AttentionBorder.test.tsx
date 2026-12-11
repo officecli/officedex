@@ -202,27 +202,22 @@ describe("AttentionBorder as the hero composer's focus glow", () => {
     expect(frame).toHaveBeenCalled();
   });
 
-  it("honors chrome.attentionInset and top inset for the live PPT stage without overriding explicit inset={0}", () => {
+  it("frames the entire live stage while its banner and footer reserve space for floating controls", () => {
     withSize(1000, 700);
     publishCanvasBox({ left: 0, top: 0, right: 1000, bottom: 700 });
     publishEditorChrome({
       insets: { top: 31, right: 0, bottom: 32, left: 0 },
       ownsStatusBar: true,
-      attentionInset: 5,
+      frameStageEdge: true,
     });
     const { container, unmount } = render(<AttentionBorder active />);
     const rect = overlay(container)?.querySelector("g rect");
-    expect(rect?.getAttribute("x")).toBe("5");
-    expect(rect?.getAttribute("y")).toBe("36");
-    expect(rect?.getAttribute("width")).toBe("990");
-    expect(rect?.getAttribute("height")).toBe("627");
+    expect(rect?.getAttribute("x")).toBe("0");
+    expect(rect?.getAttribute("y")).toBe("0");
+    expect(rect?.getAttribute("width")).toBe("1000");
+    expect(rect?.getAttribute("height")).toBe("700");
     unmount();
 
-    // Explicit inset={0} (e.g. Home hero composer) still takes precedence over chrome.attentionInset.
-    const hero = render(<AttentionBorder active inset={0} radius={20} />);
-    const heroRect = overlay(hero.container)?.querySelector("g rect");
-    expect(heroRect?.getAttribute("x")).toBe("0");
-    expect(heroRect?.getAttribute("y")).toBe("31");
   });
 });
 

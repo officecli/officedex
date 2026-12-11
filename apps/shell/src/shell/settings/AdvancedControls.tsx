@@ -5,15 +5,14 @@ import {
   Button,
   Empty,
   Modal,
-  Select,
   Switch,
   Table,
   Tag,
-  Tooltip,
   toast,
   type TableColumn,
 } from "@officedex/ui-shared/ui";
 import { ImeInput, ImePasswordInput } from "@officedex/ui-shared/ime";
+import { Select } from "../pages/settings/kit";
 import { ReportIssueDialog } from "../../renderer/components/ReportIssueDialog";
 import { useT } from "@officedex/ui-shared/i18n";
 import { defaultProxySettings, isValidProxyUrl } from "../../renderer/defaults";
@@ -204,10 +203,10 @@ function ProviderFields({
   return (
     <>
       <Select
-        ariaLabel={t("settings.row.provider.title")}
+        aria-label={t("settings.row.provider.title")}
         value={displayType}
         disabled={isCustom && !customProviderEnabled}
-        onChange={(value: string) => {
+        onValueChange={value => {
           if (value === "custom" && !customProviderEnabled) return;
           if (value === "official") {
             onChange({ type: "official", baseUrl: "", apiKey: "", model: "" });
@@ -219,11 +218,10 @@ function ProviderFields({
             model: provider.model || providerPresets.custom.defaultModel,
           });
         }}
-        options={[
-          { value: "official", label: t("onboarding.provider.official") },
-          { value: "custom", label: t("onboarding.provider.custom"), disabled: !customProviderEnabled },
-        ]}
-      />
+      >
+        <option value="official">{t("onboarding.provider.official")}</option>
+        <option value="custom" disabled={!customProviderEnabled}>{t("onboarding.provider.custom")}</option>
+      </Select>
       {isCustom ? (
         <>
           <ImeInput
@@ -490,18 +488,12 @@ export function RuntimeRunsControl() {
       dataIndex: "workflow",
       render: (workflow, run) => (
         <span className="shell-settings-runtime-run">
-          <Tooltip title={run.id}>
-            <strong>{String(workflow)}</strong>
-          </Tooltip>
+          <strong tabIndex={0} data-tooltip={run.id}>{String(workflow)}</strong>
           {isHistoricalRuntimeRun(run) ? (
-            <Tooltip title={t("tasks.runtime.historical.tooltip")}>
-              <Tag color="gray">{t("tasks.runtime.historical.label")}</Tag>
-            </Tooltip>
+            <Tag tabIndex={0} data-tooltip={t("tasks.runtime.historical.tooltip")} color="gray">{t("tasks.runtime.historical.label")}</Tag>
           ) : null}
           {isExternalAgentRuntimeRun(run) ? (
-            <Tooltip title={t("tasks.runtime.externalAgent.tooltip")}>
-              <Tag color="blue">{t("tasks.runtime.externalAgent.label")}</Tag>
-            </Tooltip>
+            <Tag tabIndex={0} data-tooltip={t("tasks.runtime.externalAgent.tooltip")} color="blue">{t("tasks.runtime.externalAgent.label")}</Tag>
           ) : null}
         </span>
       ),

@@ -205,7 +205,7 @@ test("a timed-out transfer cannot publish or install a late result", async t => 
   };
   await service.request("download", grant);
   const timedOut = await settled(service, grant);
-  assert.match(timedOut.lastError, /Unable to download/);
+  assert.match(timedOut.lastError, /timed out/);
   assert.ok(record.includes("cancel"));
   finish.resolve();
   assert.equal((await settled(service, grant)).downloadedPath, null);

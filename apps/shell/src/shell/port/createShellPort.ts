@@ -59,7 +59,7 @@ export function createShellPort(): UiPort {
           : library.files.restoreDraftCopy },
       setup: { ...desktop.setup, takeNativeOpenFiles: host.takeOpenFiles ?? desktop.setup.takeNativeOpenFiles },
       account: createHostAccount(request, desktop.system),
-      update: createHostUpdate(request),
+      update: createHostUpdate(request, () => host.prepareUpdate()),
       officeCliUpdates: createHostOfficeCliUpdates(request),
       models: createHostModels(request, preferences),
       mcp: createHostMcp(request),

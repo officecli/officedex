@@ -17,8 +17,11 @@ interface FormValues {
   contactEmail?: string;
 }
 
+const SUPPORT_EMAIL = "support@officedex.ai";
+const SUPPORT_EMAIL_URL = `mailto:${SUPPORT_EMAIL}`;
+
 export function ReportIssueDialog({ open, taskId, onClose }: ReportIssueDialogProps) {
-  const { support } = usePort();
+  const { support, system } = usePort();
   const [form] = Form.useForm<FormValues>();
   const t = useT();
   const [submitting, setSubmitting] = useState(false);
@@ -171,6 +174,19 @@ export function ReportIssueDialog({ open, taskId, onClose }: ReportIssueDialogPr
             {t("report.dialog.submit")}
           </Button>
         </div>
+        <p style={{ margin: "12px 0 0", fontSize: 12, opacity: 0.78 }}>
+          {t("report.dialog.supportHint")}{" "}
+          <a
+            href={SUPPORT_EMAIL_URL}
+            onClick={(event) => {
+              if (!system?.openExternal) return;
+              event.preventDefault();
+              void system.openExternal(SUPPORT_EMAIL_URL).catch(() => undefined);
+            }}
+          >
+            {SUPPORT_EMAIL}
+          </a>
+        </p>
       </Form>
     </Modal>
   );

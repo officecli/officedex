@@ -587,6 +587,7 @@ export interface SendInput {
   inputIntent?: "queue" | "steer";
   steerTurnId?: string;
   pptxTemplate?: { id: string; version: number; localAssetDir: string };
+  skillNames?: string[];
   generationMode?: "fast" | "plan";
   text: string;
   /** The scope chip in the composer. Decision 2: scope is a property of the
@@ -946,6 +947,7 @@ export interface UiPort {
   setup: import("@officedex/contracts/services").SetupPort;
   account: import("@officedex/contracts/services").AccountPort;
   pptxTemplates?: PptxTemplatePort;
+  listSkills?(): Promise<Array<{ name: string; description: string }>>;
   folders: FolderPort;
   files: FilePort;
   agent: AgentPort;

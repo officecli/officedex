@@ -109,14 +109,13 @@ test.describe("S1-008: nothing is rendered where nothing can reach it", () => {
       }
     });
 
-    test(`${combination}: resting on the switch brings the sidebar back, whole`, async ({ page }) => {
+    test(`${combination}: clicking the switch brings the sidebar back, whole`, async ({ page }) => {
       await open(page, combination);
 
-      // §03: "悬停开关临时覆盖展开" — the temporary reveal, which is the r10
-      // replacement for pressing a folder on the rail. Everything it holds has to
-      // come back reachable, not just visible.
-      await page.locator("#dx-global-controls [data-act=toggle-sidebar]").hover();
-      await expect(page.locator("#dx-workspace")).toHaveClass(/dx-sidebar-peek/);
+      const toggle = page.locator("#dx-global-controls [data-act=toggle-sidebar]");
+      await toggle.hover();
+      await expect(page.locator("#dx-sidebar")).toBeHidden();
+      await toggle.click();
       await settle(page);
 
       const shown = await page.evaluate(() => {
@@ -142,12 +141,7 @@ test.describe("S1-008: nothing is rendered where nothing can reach it", () => {
       // The 0×0 rows are what made the original finding a P1.
       expect(shown.boxless, `revealed controls with no box: ${shown.boxless.join(", ")}`).toEqual([]);
 
-      // The sidebar covers the content region rather than pushing it: the column
-      // itself is still 0 (§03), which is why the reveal is temporary.
-      const nav = await page.evaluate(() =>
-        getComputedStyle(document.querySelector("#dx-workspace")!).getPropertyValue("--dx-nav").trim(),
-      );
-      expect(nav).toBe("0px");
+      await expect(toggle).toHaveAttribute("aria-expanded", "true");
     });
   }
 

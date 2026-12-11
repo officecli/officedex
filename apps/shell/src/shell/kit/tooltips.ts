@@ -13,36 +13,72 @@
  * buttons in layouts that must not gain a wrapper.
  */
 
+import { isMacHost } from "../chrome/closeTabShortcut";
+
 const DELAY_MS = 500;
+const tipId = "dx-control-tooltip";
+const selector = "[data-tooltip],[aria-keyshortcuts],button,[role=button],[role=img][aria-label],i[title]";
+
+export function shortcutKeycap(shortcuts: string, mac = isMacHost()) {
+  const chord = shortcuts.split(/\s+/).find(key => key && !key.includes(mac ? "Control+" : "Meta+"));
+  if (!chord) return "";
+  return chord.replace("Meta+", "⌘").replace("Control+", "Ctrl+").replace("Escape", "Esc");
+}
+
+function labelFor(control: HTMLElement) {
+  if (control.dataset.tooltip) return control.dataset.tooltip;
+  if (control.matches(".dx-ib, .dx-traffic, .dx-source-title-button")) return control.getAttribute("aria-label") || control.title;
+  const text = (control.innerText ?? control.textContent ?? "").trim();
+  if (text && !control.hasAttribute("aria-keyshortcuts") && !control.matches("i[title]")) return "";
+  return control.getAttribute("aria-label") || control.title || text;
+}
 
 export function mountTooltips(host: HTMLElement): () => void {
   let tip: HTMLDivElement | null = null;
   let target: HTMLElement | null = null;
+  let described: HTMLElement | null = null;
   let pending: HTMLElement | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let nativeTitle: string | undefined;
 
   const hide = () => {
     clearTimeout(timer);
     pending = null;
     tip?.remove();
     tip = null;
-    target?.removeAttribute("aria-describedby");
+    if (described) {
+      const ids = (described.getAttribute("aria-describedby") ?? "").split(/\s+/).filter(id => id && id !== tipId);
+      if (ids.length) described.setAttribute("aria-describedby", ids.join(" "));
+      else described.removeAttribute("aria-describedby");
+    }
+    if (target && nativeTitle && target.title === "") target.title = nativeTitle;
+    described = null;
+    nativeTitle = undefined;
     target = null;
   };
 
-  const show = (next: HTMLElement) => {
-    if (next === target) return;
+  const show = (next: HTMLElement, owner = next) => {
+    if (next === target && owner === described) return;
     hide();
-    const text = next.dataset.tooltip;
+    const text = labelFor(next);
     if (!text) return;
     target = next;
     tip = document.createElement("div");
-    tip.id = "dx-control-tooltip";
+    tip.id = tipId;
     tip.setAttribute("role", "tooltip");
     tip.className = "dx-control-tooltip";
     tip.textContent = text;
-    host.append(tip);
-    next.setAttribute("aria-describedby", tip.id);
+    const shortcut = next.matches(":disabled,[aria-disabled=true]") ? "" : shortcutKeycap(next.getAttribute("aria-keyshortcuts") ?? "");
+    if (shortcut) {
+      const kbd = document.createElement("kbd");
+      kbd.textContent = shortcut;
+      tip.append(" ", kbd);
+    }
+    nativeTitle = next.title;
+    if (nativeTitle) next.title = "";
+    (next.closest("dialog[open], [popover]") ?? host).append(tip);
+    described = owner;
+    owner.setAttribute("aria-describedby", [owner.getAttribute("aria-describedby"), tip.id].filter(Boolean).join(" "));
     const rect = next.getBoundingClientRect();
     const left = Math.max(
       8,
@@ -53,8 +89,11 @@ export function mountTooltips(host: HTMLElement): () => void {
     tip.style.top = `${below ? rect.bottom + 8 : rect.top - tip.offsetHeight - 8}px`;
   };
 
-  const closestTip = (node: EventTarget | null) =>
-    node instanceof Element ? node.closest<HTMLElement>("[data-tooltip]") : null;
+  const closestTip = (node: EventTarget | null) => {
+    if (!(node instanceof Element) || !host.contains(node) || node.closest(".od-tooltip-anchor")) return null;
+    const control = node.closest<HTMLElement>(selector);
+    return control && (control === target || labelFor(control)) ? control : null;
+  };
 
   const onPointerOver = (event: PointerEvent) => {
     const next = closestTip(event.target);
@@ -67,7 +106,7 @@ export function mountTooltips(host: HTMLElement): () => void {
     pending = next;
     timer = setTimeout(() => {
       pending = null;
-      if (next.isConnected && next.matches(":hover")) show(next);
+      if (next.isConnected) show(next);
     }, DELAY_MS);
   };
   const onPointerOut = (event: PointerEvent) => {
@@ -75,18 +114,21 @@ export function mountTooltips(host: HTMLElement): () => void {
     if (current && !(event.relatedTarget instanceof Node && current.contains(event.relatedTarget))) hide();
   };
   const onFocusIn = (event: FocusEvent) => {
-    const next = closestTip(event.target);
-    if (next) show(next);
-    else hide();
+    const next = closestTip(event.target) ?? (event.target instanceof HTMLElement && host.contains(event.target)
+      ? event.target.querySelector<HTMLElement>(".dx-sidebar-status-icon[data-tooltip]") : null);
+    if (next) show(next, event.target instanceof HTMLElement ? event.target : next);
+    else if (!pending) hide();
   };
+  const onFocusOut = () => { if (!pending) hide(); };
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.key === "Escape") hide();
   };
 
   document.addEventListener("pointerover", onPointerOver);
+  document.addEventListener("pointermove", onPointerOver);
   document.addEventListener("pointerout", onPointerOut);
   document.addEventListener("focusin", onFocusIn);
-  document.addEventListener("focusout", hide);
+  document.addEventListener("focusout", onFocusOut);
   document.addEventListener("pointerdown", hide);
   document.addEventListener("keydown", onKeyDown);
   document.addEventListener("scroll", hide, true);
@@ -96,9 +138,10 @@ export function mountTooltips(host: HTMLElement): () => void {
   return () => {
     hide();
     document.removeEventListener("pointerover", onPointerOver);
+    document.removeEventListener("pointermove", onPointerOver);
     document.removeEventListener("pointerout", onPointerOut);
     document.removeEventListener("focusin", onFocusIn);
-    document.removeEventListener("focusout", hide);
+    document.removeEventListener("focusout", onFocusOut);
     document.removeEventListener("pointerdown", hide);
     document.removeEventListener("keydown", onKeyDown);
     document.removeEventListener("scroll", hide, true);

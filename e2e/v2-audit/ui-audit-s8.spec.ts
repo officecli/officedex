@@ -50,7 +50,7 @@ test("Share opens a local copy dialog only for an active file", async ({ page })
 test("sidebar Settings has a real page in expanded and compact layouts", async ({ page }) => {
   for (const combo of ["C1", "C2"] as const) {
     await open(page, combo, session);
-    if (combo === "C2") await act(page, "toggle-sidebar").hover();
+    if (combo === "C2") await act(page, "toggle-sidebar").click();
     await page.locator('#dx-sidebar [data-act="settings"]').click();
     await expect(page.locator(".dx-settings-nav button[aria-current=page]")).toBeVisible();
     await expect(page.getByRole("menu")).toHaveCount(0);

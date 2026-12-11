@@ -30,6 +30,8 @@ export interface AttentionBorderProps {
    * made the second caller lie about the first.
    */
   active: boolean;
+  /** Trace the rectangular editor viewport, including its ribbon and footer. */
+  frameEditorEdge?: boolean;
   /**
    * Where, in the host's pixels. Null frames the whole host.
    *
@@ -91,6 +93,7 @@ export interface AttentionBorderProps {
  */
 export function AttentionBorder({
   active,
+  frameEditorEdge = false,
   box = null,
   inset,
   radius,
@@ -126,8 +129,9 @@ export function AttentionBorder({
    * missing is silence.
    */
   const { box: canvasBox, chrome } = useCanvasSurface();
-  const insets = canvasBox ? chrome?.insets : undefined;
-  const effectiveInset = inset ?? (canvasBox ? chrome?.attentionInset : undefined) ?? INSET;
+  const frameEdge = frameEditorEdge || Boolean(canvasBox && chrome?.frameStageEdge);
+  const insets = canvasBox && !frameEdge ? chrome?.insets : undefined;
+  const effectiveInset = inset ?? (frameEdge ? 0 : INSET);
 
   useEffect(() => {
     const host = hostRef.current;
@@ -174,7 +178,7 @@ export function AttentionBorder({
         overlay.hide(true);
         return;
       }
-      overlay.focus({ left, top, width, height, radius });
+      overlay.focus({ left, top, width, height, radius: frameEditorEdge ? 0 : radius });
     };
 
     paint();
@@ -186,6 +190,7 @@ export function AttentionBorder({
     active,
     box,
     effectiveInset,
+    frameEditorEdge,
     radius,
     reducedMotion,
     insets?.bottom,
@@ -194,5 +199,5 @@ export function AttentionBorder({
     insets?.top,
   ]);
 
-  return <div ref={hostRef} className="shell-attention" aria-hidden="true" />;
+  return <div ref={hostRef} className="shell-attention" style={frameEdge ? { overflow: "hidden" } : undefined} aria-hidden="true" />;
 }

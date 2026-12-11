@@ -25,7 +25,7 @@ afterEach(() => {
  * or open is written against the file, shown as Failed with a Retry, kept
  * dirty, and cleared only by a retry that goes through.
  */
-const saveButton = (container: HTMLElement) => container.querySelector<HTMLButtonElement>(".dx-source-saved")!;
+const saveButton = (container: HTMLElement) => container.querySelector<HTMLButtonElement>("[data-act=save]")!;
 const retryButton = (container: HTMLElement) =>
   container.querySelector<HTMLButtonElement>("[data-act=retry-save], [data-act=reopen]");
 const tab = (container: HTMLElement) => container.querySelector<HTMLElement>(`.dx-file-tab[data-tab="${SEED_ACTIVE_FILE_ID}"]`)!;
@@ -37,7 +37,7 @@ async function openEditor() {
   const canvas = createTestCanvasAdapter();
   const shell = await renderShell({ canvas: canvas.adapter });
   await shell.dispatch({ type: "open-file", fileId: SEED_ACTIVE_FILE_ID });
-  await waitFor(() => expect(saveButton(shell.view.container).textContent).toContain("Saved"));
+  await waitFor(() => expect(saveButton(shell.view.container).dataset.tooltip).toContain("Saved"));
   return { canvas, shell, container: shell.view.container };
 }
 
@@ -47,14 +47,14 @@ describe("file status", () => {
     await act(async () => {
       canvas.report(true);
     });
-    await waitFor(() => expect(saveButton(container).textContent).toContain("Unsaved"));
+    await waitFor(() => expect(saveButton(container).dataset.tooltip).toContain("Unsaved"));
 
     canvas.save.mockRejectedValueOnce(new Error("save docx: write: open /Users/qa/readonly.docx: permission denied"));
     await act(async () => {
       fireEvent.click(saveButton(container));
     });
 
-    await waitFor(() => expect(saveButton(container).textContent).toContain("Failed"));
+    await waitFor(() => expect(saveButton(container).textContent).toMatch(/failed/i));
     expect(saveButton(container).textContent).not.toContain("Saved");
     expect(retryButton(container)?.dataset.act).toBe("retry-save");
     expect(dirtyMark(container)).not.toBeNull();
@@ -73,7 +73,7 @@ describe("file status", () => {
     await act(async () => {
       fireEvent.click(retryButton(container)!);
     });
-    await waitFor(() => expect(saveButton(container).textContent).toContain("Saved"));
+    await waitFor(() => expect(saveButton(container).dataset.tooltip).toContain("Saved"));
     expect(retryButton(container)).toBeNull();
     expect(dirtyMark(container)).toBeNull();
     expect(tab(container).dataset.failed).toBeUndefined();
@@ -96,7 +96,7 @@ describe("file status", () => {
       });
     });
 
-    await waitFor(() => expect(saveButton(container).textContent).toContain("Failed"));
+    await waitFor(() => expect(saveButton(container).textContent).toMatch(/failed/i));
     expect(retryButton(container)?.dataset.act).toBe("retry-save");
     expect(dirtyMark(container)).not.toBeNull();
     expect((await shell.port.files.list()).find((entry) => entry.id === SEED_ACTIVE_FILE_ID)?.failure).toMatchObject({
@@ -108,7 +108,7 @@ describe("file status", () => {
       canvas.failFile(SEED_ACTIVE_FILE_ID, null);
       canvas.report(false);
     });
-    await waitFor(() => expect(saveButton(container).textContent).toContain("Saved"));
+    await waitFor(() => expect(saveButton(container).dataset.tooltip).toContain("Saved"));
     expect(retryButton(container)).toBeNull();
   });
 
@@ -123,8 +123,7 @@ describe("file status", () => {
       });
     });
 
-    await waitFor(() => expect(saveButton(container).textContent).toContain("Failed"));
-    expect(saveButton(container).textContent).not.toContain("Saved");
+    await waitFor(() => expect(saveButton(container).textContent).toBe("Could not open"));
     expect(saveButton(container).title).toContain("damaged or is not a valid Word document");
     expect(retryButton(container)?.dataset.act).toBe("reopen");
     // The status line carries our sentence; the converter's text stays in Details.
@@ -139,13 +138,13 @@ describe("file status", () => {
       fireEvent.click(retryButton(container)!);
     });
     expect(canvas.reopen).toHaveBeenCalledWith(expect.objectContaining({ id: SEED_ACTIVE_FILE_ID }));
-    expect(saveButton(container).textContent).toContain("Failed");
+    expect(saveButton(container).textContent).toBe("Could not open");
     await waitFor(() => expect(failureToast()).toBeNull());
 
     await act(async () => {
       canvas.failFile(SEED_ACTIVE_FILE_ID, null);
     });
-    await waitFor(() => expect(saveButton(container).textContent).toContain("Saved"));
+    await waitFor(() => expect(saveButton(container).dataset.tooltip).toContain("Saved"));
     expect(retryButton(container)).toBeNull();
     expect((await shell.port.files.list()).find((entry) => entry.id === SEED_ACTIVE_FILE_ID)?.failure).toBeUndefined();
   });
@@ -155,7 +154,7 @@ describe("file status", () => {
     await act(async () => {
       canvas.failFile(SEED_ACTIVE_FILE_ID, { kind: "save", reason: "unknown", detail: "boom", at: 1 });
     });
-    await waitFor(() => expect(saveButton(container).textContent).toContain("Failed"));
+    await waitFor(() => expect(saveButton(container).textContent).toMatch(/failed/i));
 
     await shell.dispatch({ type: "go", page: "home" });
     await waitFor(() => {

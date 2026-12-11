@@ -1,7 +1,51 @@
+import { chooseWorkspaceValue } from "./support/workspace-choice";
 import path from "node:path";
 import { copyFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "./support/v2-desktop";
+
+test("aligns the empty project hint with its heading in both themes", async ({ page }, info) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const group = page.locator("#dx-project-group");
+  const hint = group.getByText("No projects", { exact: true });
+  await page.locator("#dx-sidebar [data-act=settings]").click();
+  for (const theme of ["light", "dark"]) {
+    await chooseWorkspaceValue(page.locator('[data-pref="theme"]'), theme);
+    await expect(page.locator("#shell")).toHaveAttribute("data-theme", theme);
+    await expect(hint).toBeVisible();
+    const metrics = await group.evaluate((element) => {
+      const heading = element.querySelector(".dx-project-library-link")!;
+      const hint = element.querySelector(".dx-project-empty-hint")!;
+      function textStart(node: Element) {
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        return range.getBoundingClientRect().left;
+      }
+      const ctx = document.createElement("canvas").getContext("2d")!;
+      function luminance(color: string) {
+        ctx.fillStyle = color;
+        ctx.fillRect(0, 0, 1, 1);
+        const [r, g, b] = Array.from(ctx.getImageData(0, 0, 1, 1).data, (channel) => {
+          const s = channel / 255;
+          return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+        });
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      }
+      const bg = luminance(getComputedStyle(element.closest("#dx-sidebar")!).backgroundColor);
+      function contrast(node: Element) {
+        const fg = luminance(getComputedStyle(node).color);
+        return (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05);
+      }
+      return { offset: textStart(hint) - textStart(heading), hint: contrast(hint), heading: contrast(heading) };
+    });
+    expect(Math.abs(metrics.offset)).toBeLessThan(0.5);
+    expect(metrics.hint).toBeGreaterThanOrEqual(4.5);
+    expect(metrics.hint).toBeLessThan(metrics.heading);
+    const screenshot = info.outputPath(`empty-projects-${theme}.png`);
+    await group.screenshot({ path: screenshot });
+    await info.attach(`empty-projects-${theme}`, { path: screenshot, contentType: "image/png" });
+  }
+});
 
 test("finds the correct conversation among four similar titles in Electron", async ({ page, app, hostRequest, userData }, info) => {
   test.setTimeout(90_000);
@@ -109,8 +153,8 @@ test("keeps keyboard search usable in a narrow, dark Chinese workspace", async (
   await expect(page.locator(`#dx-recent-conversations [data-id="${id}"][data-act=open-chat]`)).toBeVisible();
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(810, 650));
   await page.locator("#dx-sidebar [data-act=settings]").click();
-  await page.locator('[data-pref="theme"]').selectOption("dark");
-  await page.locator('[data-pref="language"]').selectOption("zh");
+  await chooseWorkspaceValue(page.locator('[data-pref="theme"]'), "dark");
+  await chooseWorkspaceValue(page.locator('[data-pref="language"]'), "zh");
   const search = page.locator("#dx-sidebar [data-act=search-conversations]");
   await expect(search).toHaveText("搜索会话");
   await search.press("Enter");

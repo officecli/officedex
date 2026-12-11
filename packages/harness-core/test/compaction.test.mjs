@@ -175,7 +175,8 @@ test("reopening the append-only journal restores the same context, pending gate,
   const restored = compactSession(replay, options);
   assert.equal(restored.event, undefined);
   assert.deepEqual(restored.messages, compacted.messages);
-  assert.deepEqual(projectUiTask(replay), projectUiTask(events));
+  assert.equal(replay.at(-1).seq, events.at(-1).seq + 1);
+  assert.deepEqual(projectUiTask(replay), { ...projectUiTask(events), journalSeq: replay.at(-1).seq });
   assert.equal(projectUiTask(replay).question.id, "gate");
   assert.ok(!restored.messages.some(message => message.content === "After this"));
   restarted.append("case", { type: "gate.resolved", payload: { turnId: "live", gateId: "gate", answer: "Sheet 2" } });

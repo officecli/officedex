@@ -351,8 +351,13 @@ export function useFileActions() {
                     className="dx-ib dx-meta-copy-btn"
                     aria-label={t("dx.file.copyPath")}
                     title={t("dx.file.copyPath")}
-                    onClick={() => {
-                      void navigator.clipboard?.writeText(location).then(() => notice(t("dx.file.copiedPath")), () => undefined);
+                    onClick={async () => {
+                      try {
+                        await navigator.clipboard.writeText(location);
+                        notice(t("dx.file.copiedPath"));
+                      } catch {
+                        notice(t("report.toast.copyFailed"));
+                      }
                     }}
                   >
                     <Icon name="Copy" size={13} />
@@ -475,7 +480,7 @@ export function useFileActions() {
           label: t("dx.menu.saveCopy"),
           onSelect: () => void saveCopy(file),
         },
-        ...(canPrint ? [{ label: t("dx.menu.print"), onSelect: () => port.window.printActive?.() }] : []),
+        ...(canPrint ? [{ label: t("dx.menu.print"), shortcut: "Meta+P Control+P", onSelect: () => port.window.printActive?.() }] : []),
         { label: t("dx.menu.share"), onSelect: () => share(file) },
         "-",
         {

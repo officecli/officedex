@@ -30,14 +30,16 @@ import {
 import { useT } from "@officedex/ui-shared/i18n";
 import { toast, type ToastOptions } from "@officedex/ui-shared/ui";
 import { Icon } from "./Icon";
+import { shortcutKeycap } from "./tooltips";
 
 /* -------------------------------------------------------------------- store */
 
 export interface MenuEntry {
+  value?: string;
   label: string;
   description?: string;
   onSelect: () => void;
-  /** Shown right-aligned, e.g. "⌘S". */
+  /** Bound chords in aria-keyshortcuts notation, e.g. "Meta+S Control+S". */
   shortcut?: string;
   disabled?: boolean;
   /**
@@ -288,7 +290,11 @@ export function resetLayers() {
 
 /* --------------------------------------------------------------- components */
 
-function MenuLayer({ request }: { request: MenuRequest }) {
+export function MenuLayer({ request, dismiss = closeMenu, id }: {
+  request: MenuRequest;
+  dismiss?: (returnFocus?: boolean) => void;
+  id?: string;
+}) {
   const panel = useRef<HTMLDivElement>(null);
   const [keyboardNav, setKeyboardNav] = useState(request.initialKeyboardNav);
 
@@ -318,7 +324,10 @@ function MenuLayer({ request }: { request: MenuRequest }) {
       element.style.top = `${top}px`;
     };
     place();
-    if (request.takeFocus) element.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
+    if (request.takeFocus) {
+      const current = element.querySelector<HTMLButtonElement>('[aria-selected="true"]:not(:disabled)');
+      (current ?? element.querySelector<HTMLButtonElement>("button:not(:disabled)"))?.focus({ preventScroll: true });
+    }
     window.addEventListener("resize", place);
     return () => window.removeEventListener("resize", place);
   }, [request]);
@@ -327,15 +336,15 @@ function MenuLayer({ request }: { request: MenuRequest }) {
     const onPointerDown = (event: PointerEvent) => {
       const target = event.target as Node;
       if (panel.current?.contains(target) || request.anchor.contains(target)) return;
-      closeMenu();
+      dismiss();
     };
-    const onBlur = () => closeMenu();
+    const onBlur = () => dismiss();
     // A menu belongs to the control that opened it. When that control is
     // scrolled away the menu goes with it, rather than staying open over
     // whatever has moved underneath. Scrolling the menu's own list is not that.
     const onScroll = (event: Event) => {
       if (event.target instanceof Node && panel.current?.contains(event.target)) return;
-      closeMenu();
+      dismiss();
     };
     document.addEventListener("pointerdown", onPointerDown, true);
     document.addEventListener("scroll", onScroll, true);
@@ -345,7 +354,7 @@ function MenuLayer({ request }: { request: MenuRequest }) {
       document.removeEventListener("scroll", onScroll, true);
       window.removeEventListener("blur", onBlur);
     };
-  }, [request]);
+  }, [request, dismiss]);
 
   const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     const buttons = [...(panel.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? [])];
@@ -361,9 +370,9 @@ function MenuLayer({ request }: { request: MenuRequest }) {
     } else if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
-      closeMenu(true);
+      dismiss(true);
     } else if (event.key === "Tab") {
-      closeMenu();
+      dismiss(request.role === "listbox");
     }
   };
 
@@ -372,6 +381,8 @@ function MenuLayer({ request }: { request: MenuRequest }) {
   return (
     <div
       ref={panel}
+      id={id}
+      data-ui-scope="officedex"
       className={request.className ? `dx-menu ${request.className}` : "dx-menu"}
       role={request.role}
       aria-label={request.label ?? request.heading}
@@ -390,12 +401,16 @@ function MenuLayer({ request }: { request: MenuRequest }) {
           <button
             key={`${item.label}-${index}`}
             type="button"
-            role={item.checked === undefined ? itemRole : "menuitemradio"}
-            aria-checked={item.checked}
+            role={request.role === "listbox" || item.checked === undefined ? itemRole : "menuitemradio"}
+            aria-selected={request.role === "listbox" ? item.checked : undefined}
+            data-value={item.value}
+            aria-checked={request.role === "menu" ? item.checked : undefined}
             disabled={item.disabled}
+            aria-keyshortcuts={item.disabled ? undefined : item.shortcut}
+            data-tooltip={item.shortcut ? item.label : undefined}
             title={item.unavailable?.reason}
             onClick={() => {
-              closeMenu(request.takeFocus);
+              dismiss(request.takeFocus);
               item.onSelect();
             }}
           >
@@ -414,7 +429,7 @@ function MenuLayer({ request }: { request: MenuRequest }) {
             ) : (
               item.label
             )}
-            {item.shortcut ? <span className="dx-key">{item.shortcut}</span> : null}
+            {item.shortcut && !item.disabled ? <kbd className="dx-key" aria-hidden="true">{shortcutKeycap(item.shortcut)}</kbd> : null}
             {item.unavailable ? <span className="dx-key">{item.unavailable.hint}</span> : null}
             {item.checked ? (
               <span className="dx-selection-mark" aria-hidden="true">

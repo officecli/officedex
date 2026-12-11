@@ -1,0 +1,96 @@
+import { expect, test } from "./support/v2-desktop";
+import type { AgentTaskSummary } from "../apps/shell/src/shared/uiPort";
+
+test("shows failed conversation status and describes the project chat actions", async ({ page, hostRequest }) => {
+  const project = await hostRequest<{ id: string }>("POST", "/v1/folders", { name: "Tooltip project" });
+  const chat = await hostRequest<{ id: string }>("POST", "/v1/sessions", { title: "Tooltip task", folderId: project.id });
+  // Keep the normal Host rows and supply a failed outcome without starting a paid model run.
+  await page.route(/\/v1\/sessions(?:\?.*)?$/, async route => {
+    const response = await route.fetch();
+    const rows: AgentTaskSummary[] = await response.json();
+    await route.fulfill({ response, json: rows.map(row => (row.conversationId ?? row.id) === chat.id
+      ? { ...row, outcome: "failed", status: "done" } : row) });
+  });
+  await page.reload();
+  const tip = page.getByRole("tooltip");
+  const tree = page.locator(`[data-project="${project.id}"]`);
+  const expand = tree.locator("[data-act=toggle-project]");
+  if (await expand.getAttribute("aria-expanded") !== "true") await expand.click();
+  const newChat = tree.locator("[data-act=new-chat]");
+  await tree.hover();
+  await newChat.focus();
+  await expect(tip).toHaveText("New conversation in Tooltip project");
+  await expect(tip.locator("kbd")).toHaveCount(0);
+  const row = tree.locator(`[data-act=open-chat][data-id="${chat.id}"]`);
+  const status = row.locator("[data-status=failed]");
+  await status.hover();
+  await expect(tip).toContainText("Failed");
+  await row.focus();
+  await expect(row).toHaveAccessibleDescription(/Failed/);
+  await row.press("Escape");
+  await expect(tip).toHaveCount(0);
+  await row.click();
+  const assets = page.locator("[data-act=toggle-assets]");
+  await assets.hover();
+  await expect(tip).toHaveText(/^Assets \(\d+\)$/);
+  await assets.click();
+  await assets.focus();
+  await assets.press("Tab");
+  await page.keyboard.press("Shift+Tab");
+  await expect(tip).toHaveText("Return to conversation");
+});
+
+test("shows actionable tooltips and platform shortcuts in the Electron workspace", async ({ page, app }, info) => {
+  test.setTimeout(60_000);
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].focus());
+  await page.bringToFront();
+  const tip = page.getByRole("tooltip");
+  const project = page.locator("#dx-sidebar [data-act=new-project]");
+  await project.hover();
+  await expect(tip).toHaveText("New project", { timeout: 5000 });
+  await expect(tip.locator("kbd")).toHaveCount(0);
+  const search = page.locator("#dx-sidebar [data-act=search-conversations]");
+  await search.hover();
+  await expect(tip).toContainText("Search conversations");
+  await expect(tip.locator("kbd")).toHaveText(process.platform === "darwin" ? "⌘K" : "Ctrl+K");
+  const screenshot = info.outputPath("search-tooltip.png");
+  await page.screenshot({ path: screenshot });
+  await info.attach("search-tooltip", { path: screenshot, contentType: "image/png" });
+  await page.keyboard.press("Escape");
+  await expect(tip).toHaveCount(0);
+  await project.focus();
+  await expect(tip).toHaveText("New project", { timeout: 5000 });
+  await page.locator("#dx-sidebar [data-act=new-conversation]").focus();
+  await page.keyboard.press("Tab");
+  await expect(search).toBeFocused();
+  await expect(tip.locator("kbd")).toBeVisible();
+  await page.keyboard.press(process.platform === "darwin" ? "Meta+k" : "Control+k");
+  await expect(page.locator("#dx-modal [role=combobox]")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#dx-modal")).toHaveCount(0);
+});
+
+test("document controls distinguish actions with and without a shortcut", async ({ page, openFixture }) => {
+  const file = await openFixture("qa26/original.docx");
+  await expect(page.frameLocator(`iframe[title="${file.name}"]`).locator('html[data-ready="document"]')).toBeAttached();
+  const tip = page.getByRole("tooltip");
+  const bar = page.locator(".dx-source-header-actions");
+  const save = bar.locator("[data-act=save]");
+  await save.hover();
+  await expect(tip.locator("kbd")).toHaveText(process.platform === "darwin" ? "⌘S" : "Ctrl+S");
+  const close = page.locator(`[data-act=close-file][data-id="${file.id}"]`);
+  await close.focus();
+  await expect(tip.locator("kbd")).toHaveText(process.platform === "darwin" ? "⌘W" : "Ctrl+W");
+  for (const action of ["share", "pop-out-document", "file-menu"]) {
+    const button = page.locator(`[data-act="${action}"]`).first();
+    await button.hover();
+    await expect(tip).toHaveText((await button.getAttribute("aria-label"))!);
+    await expect(tip.locator("kbd")).toHaveCount(0);
+  }
+  await bar.locator("[data-act=file-menu]").click();
+  const print = page.getByRole("menuitem", { name: "Print", exact: true });
+  const chord = process.platform === "darwin" ? "⌘P" : "Ctrl+P";
+  await expect(print.locator("kbd")).toHaveText(chord);
+  await print.hover();
+  await expect(tip.locator("kbd")).toHaveText(chord);
+});

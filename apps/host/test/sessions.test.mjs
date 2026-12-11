@@ -490,7 +490,9 @@ test("presentation plan journals reviews and sends edited outlines in original s
   assert.equal(store.read("plan").find(event => event.type === "user.message").payload.generation.generationMode, "plan");
   assert.deepEqual(first.question.details, [{ label: "Audience", value: "Board" }, { label: "Pages", value: "3" }]);
   assert.deepEqual(answers, []);
-  assert.deepEqual(published, []);
+  const reset = { type: "pptx.vibe_ops", sessionId: "plan", taskId: first.turnId, attemptId: published[0]?.attemptId, reset: true };
+  assert.ok(reset.attemptId);
+  assert.deepEqual(published, [reset]);
   const briefReply = { messageId: "brief-reply", text: '{"audience":"Investors"}' };
   const append = SessionStore.prototype.append;
   const failSave = t.mock.method(SessionStore.prototype, "append", function (id, input, seq) {
@@ -512,7 +514,7 @@ test("presentation plan journals reviews and sends edited outlines in original s
   const secondRoute = `/plan/gates/${encodeURIComponent(second.gateId)}/resolve`;
   const projection = (await request(sessions, "GET", "/plan/projection")).body;
   assert.deepEqual(projection.outline.map(page => page.title), ["Intro", "Costs", "Decisions"]);
-  assert.deepEqual(published, []);
+  assert.deepEqual(published, [reset]);
   await assert.rejects(request(sessions, "POST", secondRoute, {
     messageId: "invalid", optionId: "approve", outline: [{ slide: 4, title: "Unknown" }],
   }), { status: 400 });
@@ -527,7 +529,7 @@ test("presentation plan journals reviews and sends edited outlines in original s
     ] }),
   });
   assert.equal(runs, 1);
-  assert.equal(published[0].type, "artifact.changed");
+  assert.deepEqual(published.map(frame => frame.type), ["pptx.vibe_ops", "artifact.changed"]);
   assert.equal(store.read("plan").filter(event => event.type === "gate.resolved").length, 2);
 });
 

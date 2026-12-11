@@ -1,6 +1,27 @@
+import { chooseWorkspaceValue } from "./support/workspace-choice";
 import { expect, test } from "./support/v2-desktop";
 
 const TRANSPARENT = "rgba(0, 0, 0, 0)";
+
+test("project actions show aligned leading icons", async ({ page, hostRequest }, info) => {
+  const project = await hostRequest<{ id: string }>("POST", "/v1/folders", { name: "Menu Icons" });
+  await page.reload();
+  const row = page.locator(`[data-project="${project.id}"]`);
+  await row.hover();
+  await row.locator("[data-act=project-menu]").click();
+  const menu = page.getByRole("menu");
+  const labelOffsets = [];
+  for (const name of ["New Chat", "Rename", "Archive", "Delete"]) {
+    const item = menu.getByRole("menuitem", { name, exact: true });
+    const icon = await item.locator(".dx-menu-leading svg").boundingBox();
+    const label = await item.locator(".dx-ellipsis").boundingBox();
+    expect(icon).toMatchObject({ width: 16, height: 16 });
+    expect(icon!.x + icon!.width).toBeLessThan(label!.x);
+    labelOffsets.push(label!.x);
+  }
+  expect(new Set(labelOffsets).size).toBe(1);
+  await menu.screenshot({ path: info.outputPath("project-menu.png") });
+});
 
 test("redesigned approval, model, and project menus render clean single-line options without selected fill or mouse-open focus box", async ({
   page,
@@ -95,7 +116,7 @@ test("redesigned approval, model, and project menus render clean single-line opt
 
   // Switch to Chinese and verify single-line Chinese descriptions & headings.
   await page.locator("#dx-sidebar [data-act=settings]").click();
-  await page.locator('[data-pref="language"]').selectOption("zh");
+  await chooseWorkspaceValue(page.locator('[data-pref="language"]'), "zh");
   await page.locator(`#dx-recent-conversations [data-act=open-recent-chat][data-id="${session.id}"]`).click();
   await page.locator("#dx-conversation [data-act=approval-picker]").click();
   await expect(approvalMenu.locator(".dx-menu-heading")).toHaveText("权限模式");

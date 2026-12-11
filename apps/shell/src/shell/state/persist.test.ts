@@ -82,7 +82,7 @@ describe("bootPersisted", () => {
   it("migrates legacy floating state and only saves the new fields", () => {
     localStorage.setItem("officedex.shell.v2", JSON.stringify({ chatFloating: true, navCollapsed: false, chatWidth: 415 }));
     const boot = hydrateShellState(bootPersisted({}, ""));
-    expect(boot).toMatchObject({ page: "home", chatMode: "focus", focusPeek: false, navCollapsed: true });
+    expect(boot).toMatchObject({ page: "home", chatMode: "focus", focusPeek: false, navCollapsed: false });
     expect(toPersisted(boot)).not.toHaveProperty("chatFloating");
     expect(shellReducer(boot, { type: "toggle-focus" })).toMatchObject({ chatMode: "docked", navCollapsed: false, chatWidth: 415 });
   });

@@ -1,3 +1,4 @@
+import { WorkspaceSelect } from "../kit/WorkspaceSelect";
 import { useCallback, useMemo, useRef, useState, type KeyboardEvent } from "react";
 
 import { useT } from "@officedex/ui-shared/i18n";
@@ -145,7 +146,7 @@ export function LocalPage() {
             {t("dx.local.clearSearch")}
           </button>
         ) : (
-          <button type="button" className="dx-btn" data-act="open-picker" onClick={() => void library.openFromDisk()}>
+          <button type="button" className="dx-btn" data-act="open-picker" aria-keyshortcuts="Meta+O Control+O" onClick={() => void library.openFromDisk()}>
             {t("dx.action.open")}
           </button>
         )}
@@ -250,7 +251,7 @@ export function LocalPage() {
             <Icon name="Plus" />
             {t("dx.sidebar.createFile")}
           </button>
-          <button type="button" className="dx-btn" data-act="open-picker" onClick={() => void library.openFromDisk()}>
+          <button type="button" className="dx-btn" data-act="open-picker" aria-keyshortcuts="Meta+O Control+O" onClick={() => void library.openFromDisk()}>
             <Icon name="FolderOpen" />
             {t("dx.action.open")}
           </button>
@@ -309,15 +310,15 @@ export function LocalPage() {
           <div className="dx-actions">
             <label className="dx-local-sort">
               <span>{t("dx.local.sortBy")}</span>
-              <select
+              <WorkspaceSelect
                 data-local-sort
                 aria-label={t("dx.local.sortAria")}
                 value={sort}
-                onChange={(event) => setSort(event.target.value as Sort)}
+                onValueChange={value => setSort(value as Sort)}
               >
                 <option value="modified">{t("dx.local.sortModified")}</option>
                 <option value="name">{t("dx.column.name")}</option>
-              </select>
+              </WorkspaceSelect>
               {/* One chevron says it opens; the direction is the column header's (UX28-12). */}
               <Icon name="ChevronDown" size={14} />
             </label>
