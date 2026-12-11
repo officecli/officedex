@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { FileMeta } from "../../apps/shell/src/shared/uiPort";
+import { attachLiveStageTrace } from "./live-stage-trace";
 
 const fixtures = fileURLToPath(new URL("../fixtures/", import.meta.url));
 const entry = fileURLToPath(new URL("../../apps/desktop/main.mjs", import.meta.url));
@@ -64,7 +65,7 @@ export const test = base.extend<{
     try { await use(app); } finally { await app.close(); }
   },
   dismissUsageNotice: [true, { option: true }],
-  page: async ({ app, dismissUsageNotice }, use) => {
+  page: async ({ app, dismissUsageNotice }, use, testInfo) => {
     const page = await app.firstWindow();
     await page.waitForURL("https://workspace.officedex.local/");
     await expect(page.locator("#dx-sidebar")).toBeVisible();
@@ -73,6 +74,7 @@ export const test = base.extend<{
       if (await notice.isVisible()) await notice.click();
     }
     await use(page);
+    if (!page.isClosed()) await attachLiveStageTrace(page, testInfo);
   },
   hostRequest: async ({ page }, use) => { await use(requestDesktopHost(page)); },
   openFixture: async ({ app, hostRequest, userData }, use) => {

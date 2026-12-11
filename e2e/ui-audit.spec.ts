@@ -23,7 +23,7 @@ test.describe("UI audit harness", () => {
       C1: ["home"], C2: ["home", "compact"], C3: ["local"],
       C4: ["assets", "with-chat"], C5: ["editor", "with-chat"],
       C6: ["editor", "compact", "with-chat", "chat-right"],
-      C7: ["editor", "compact", "with-chat", "chat-floating"],
+      C7: ["editor", "compact", "focus"],
       C8: ["assets", "with-chat", "workspace-closed"],
       C9: ["editor", "compact"], C10: ["settings"],
     };
@@ -34,10 +34,14 @@ test.describe("UI audit harness", () => {
       await page.evaluate(() => localStorage.clear());
       await open(page, combination, SESSION);
       const layout = await page.locator("#dx-workspace").evaluate((element) =>
-        ["compact", "with-chat", "chat-right", "chat-floating", "workspace-closed"]
+        ["compact", "with-chat", "chat-right", "focus", "workspace-closed"]
           .filter((axis) => element.classList.contains(`dx-${axis}`)));
       expect([await page.locator("#shell").getAttribute("data-page"), ...layout], combination)
         .toEqual(expected[combination]);
+      if (combination === "C7") {
+        await expect(page.locator("#dx-conversation")).toBeHidden();
+        await expect(page.locator('[data-act="toggle-focus"]')).toBeVisible();
+      }
       await capture(page, combination, "workspace", SESSION);
     }
   });

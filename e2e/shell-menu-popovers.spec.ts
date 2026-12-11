@@ -3,7 +3,10 @@ import { expect, test } from "./support/v2-desktop";
 
 const TRANSPARENT = "rgba(0, 0, 0, 0)";
 
+test.use({ dismissUsageNotice: false });
+
 test("project actions show aligned leading icons", async ({ page, hostRequest }, info) => {
+  await page.locator(".shell-usage-notice").getByRole("button", { name: "Got it", exact: true }).click();
   const project = await hostRequest<{ id: string }>("POST", "/v1/folders", { name: "Menu Icons" });
   await page.reload();
   const row = page.locator(`[data-project="${project.id}"]`);
@@ -28,6 +31,7 @@ test("redesigned approval, model, and project menus render clean single-line opt
   hostRequest,
 }, info) => {
   test.setTimeout(90_000);
+  await page.locator(".shell-usage-notice").getByRole("button", { name: "Got it", exact: true }).click();
   const project = await hostRequest<{ id: string }>("POST", "/v1/folders", { name: "Menu Audit Project" });
   const session = await hostRequest<{ id: string }>("POST", "/v1/sessions", {
     title: "Menu Audit Chat",
@@ -132,6 +136,7 @@ test("redesigned approval, model, and project menus render clean single-line opt
 
 test("image model/style popovers and Local NewPopover use clean selected and pointer-focus states", async ({ page }, info) => {
   test.setTimeout(60_000);
+  await page.locator(".shell-usage-notice").getByRole("button", { name: "Got it", exact: true }).click();
 
   // 1. Local NewPopover: mouse open should not draw a focus ring; ArrowRight activates keyboard nav.
   await page.locator("#dx-sidebar [data-act=local]").click();

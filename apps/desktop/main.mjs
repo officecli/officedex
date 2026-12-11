@@ -25,6 +25,7 @@ import {
   closeSessionAndDirectory,
   createLiveStageController,
   createLiveStageSessionHandlers,
+  sheetQuota,
   sweepStaleScratchDirs,
 } from "./live-stage-session.mjs";
 import {
@@ -37,6 +38,7 @@ import {
   parseLiveStageClearSlideCommand,
   parseLiveStageDocApplyCommand,
   parseLiveStageDrawCommand,
+  parseLiveStageResetCommand,
   parseLiveStageSheetApplyCommand,
 } from "../../packages/contracts/src/editor-bridge.ts";
 import { commandTimeout, editorCommand, libraryPath, libraryRecord, recordId } from "./workspace-editor.mjs";
@@ -810,6 +812,7 @@ async function start() {
     const untouched = error?.untouched === true ? true : undefined;
     const coverAckTimeout = error?.coverAckTimeout === true ? true : undefined;
     const staticPreviewFallback = error?.staticPreviewFallback === true ? true : undefined;
+    const key = code === liveStageErrorCodes.quotaExceeded && typeof error?.key === "string" ? error.key : undefined;
     return {
       ok: false,
       error: {
@@ -820,7 +823,8 @@ async function start() {
         ...(slideCleared ? { slideCleared: true } : {}),
         ...(untouched ? { untouched: true } : {}),
         ...(coverAckTimeout ? { coverAckTimeout: true } : {}),
-        ...(staticPreviewFallback ? { staticPreviewFallback: true } : {}),
+        ...(key && { key }),
+        ...(staticPreviewFallback || key ? { staticPreviewFallback: true } : {}),
       },
     };
   }
@@ -844,15 +848,52 @@ async function start() {
       if (
         command?.method === "stage.drawSlide" ||
         command?.method === "stage.cancel" ||
+        command?.method === "stage.reset" ||
         command?.method === "stage.clearSlide" ||
         command?.method === "stage.applySheetRegion" ||
-        command?.method === "stage.applyDocBlock"
+        command?.method === "stage.applyDocBlock" ||
+        command?.method === "stage.camera" ||
+        command?.method === "stage.snapshot"
       ) {
         return { ok: false, error: { code: liveStageErrorCodes.sessionClosed, message: "Live stage session is closed" } };
       }
       throw new Error("Invalid document command");
     }
     if (doc.liveStage) {
+      if (command?.method === "stage.captureCamera") {
+        return editorCommand(ports.get(id), { method: "stage.captureCamera" }, 2_000);
+      }
+      if (command?.method === "stage.snapshot") {
+        try {
+          const result = await editorCommand(ports.get(id), { method: "stage.snapshot" }, 2_000);
+          return { ok: true, result };
+        } catch (error) { return serializeLiveStageError(error); }
+      }
+      const reset = parseLiveStageResetCommand(command);
+      if (reset && reset.suite === doc.opened.suite) {
+        try {
+          const result = await liveStageController.runDraw(id, generation =>
+            editorCommand(ports.get(id), { ...reset, generation }), { reset: true });
+          return { ok: true, result };
+        } catch (error) { return serializeLiveStageError(error); }
+      }
+      if (command?.method === "stage.camera") {
+        const suite = doc.opened.suite;
+        const sheet = command.sheet;
+        const slide = command.slide;
+        const validIndex = (index, min) => Number.isSafeInteger(index) && index >= min && index <= 200;
+        if (!(suite === "sheet" && validIndex(sheet, 0)) &&
+            !(suite === "presentation" && validIndex(slide, 1)) && suite !== "document") {
+          return { ok: false, error: { code: liveStageErrorCodes.slideError, message: "Invalid camera position" } };
+        }
+        try {
+          const result = await editorCommand(ports.get(id), {
+            method: "stage.camera", ...(suite === "sheet" && { sheet }),
+            ...(suite === "presentation" && { slide }),
+          }, 2_000);
+          return { ok: true, result: { positioned: result === true } };
+        } catch (error) { return serializeLiveStageError(error); }
+      }
       const ackCoverCmd = parseLiveStageAckCoverCommand(command);
       if (ackCoverCmd) {
         const entry = pendingLiveStageCoverAcks.get(ackCoverCmd.drawId);
@@ -884,7 +925,7 @@ async function start() {
           const result = await liveStageController.runDraw(
             id,
             generation => editorCommand(ports.get(id), { ...clearCmd, generation }, 5_000),
-            { approxBytes: 0, countTowardQuota: false },
+            { remove: `slide:${clearCmd.slide}` },
           );
           return { ok: true, result };
         } catch (error) {
@@ -893,12 +934,11 @@ async function start() {
       }
       const sheetCmd = parseLiveStageSheetApplyCommand(command);
       if (sheetCmd) {
-        const approxBytes = Buffer.byteLength(JSON.stringify(sheetCmd.region));
         try {
           const result = await liveStageController.runDraw(
             id,
             generation => editorCommand(ports.get(id), { ...sheetCmd, generation }),
-            { approxBytes, countTowardQuota: false },
+            { ...sheetQuota(sheetCmd.region), pace: true },
           );
           return { ok: true, result };
         } catch (error) {
@@ -912,7 +952,9 @@ async function start() {
           const result = await liveStageController.runDraw(
             id,
             generation => editorCommand(ports.get(id), { ...docCmd, generation }),
-            { approxBytes, countTowardQuota: false },
+            docCmd.op.kind === "reset" ? { reset: true } : {
+              key: docCmd.op.kind === "block" ? `block:id:${docCmd.op.blockId}` : "block:metadata", approxBytes, pace: true,
+            },
           );
           return { ok: true, result };
         } catch (error) {
@@ -932,7 +974,7 @@ async function start() {
         const result = await liveStageController.runDraw(
           id,
           generation => editorCommand(ports.get(id), { ...drawCmd, generation }),
-          { approxBytes },
+          { key: `slide:${drawCmd.slide}`, approxBytes, pace: true },
         );
         return { ok: true, result };
       } catch (error) {
@@ -940,8 +982,33 @@ async function start() {
       }
     }
     if (doc.demo) {
-      if (command?.method !== "demo.step") throw new Error("Invalid recording command");
-      return editorCommand(ports.get(id), command);
+      if (command?.method === "demo.step") return editorCommand(ports.get(id), command);
+      // Recording inspection uses the same argument and access validation as
+      // regular documents; no other editor tool can run in this session.
+      if (doc.opened.suite === "presentation" && command?.method === "agent.exec" && command.tool === "presentation.inspect") {
+        return editorCommand(ports.get(id), command);
+      }
+      throw new Error("Invalid recording command");
+    }
+    if (command?.method === "view.restoreCamera" && !doc.preview) {
+      const value = command.position;
+      const bounded = (n, max) => Number.isSafeInteger(n) && n >= 0 && n <= max;
+      if (value?.suite !== doc.opened.suite) throw new Error("Camera position belongs to another suite");
+      const suite = value.suite;
+      const position = suite === "presentation" && bounded(value.slide, 200) && value.slide > 0
+        ? { suite, slide: value.slide }
+        : suite === "sheet" && typeof value.sheet === "string" && value.sheet.length > 0 && value.sheet.length <= 31 &&
+          bounded(value.row, 1_048_575) && bounded(value.column, 16_383) &&
+          (value.topRow === undefined || bounded(value.topRow, 1_048_575)) &&
+          (value.leftColumn === undefined || bounded(value.leftColumn, 16_383))
+          ? { suite, sheet: value.sheet, row: value.row, column: value.column,
+            topRow: value.topRow, leftColumn: value.leftColumn }
+          : suite === "document" && Number.isFinite(value.scroll) && value.scroll >= 0 && value.scroll <= 1 &&
+            (value.paragraph === undefined || bounded(value.paragraph, 100_000))
+            ? { suite, paragraph: value.paragraph, scroll: value.scroll }
+            : undefined;
+      if (!position) throw new Error("Invalid camera position");
+      return editorCommand(ports.get(id), { method: "view.restoreCamera", position }, 2_000);
     }
     if (!["resolveSelection", "saveIntent", "undo", "redo", "setZoom", "setToolbar", "setLanguage", "agent.exec", "review.locate"].includes(command?.method)) {
       throw new Error("Invalid document command");

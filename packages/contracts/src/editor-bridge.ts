@@ -38,11 +38,17 @@ export interface KitViewSession {
 
 export type KitViewEvent =
   | { sessionId: string; type: "state"; dirty: boolean; zoom?: number }
+  | { sessionId: string; type: "firstPaint" }
   | { sessionId: string; type: "selection"; hasSelection: boolean; summary: string; revision: number }
   | { sessionId: string; type: "stageProgress"; drawId: string; slide: number; phase?: "preparing" | "selected" | "firstChunk" }
   | { sessionId: string; type: "failure"; detail: string };
 
 export type LiveStageSuite = "presentation" | "sheet" | "document";
+
+export type LiveStageViewPosition =
+  | { suite: "presentation"; slide: number }
+  | { suite: "sheet"; sheet: string; row: number; column: number; topRow?: number; leftColumn?: number }
+  | { suite: "document"; paragraph?: number; scroll: number };
 
 export type OpenLiveStageRequest = string | { requestId?: string; suite?: LiveStageSuite };
 
@@ -306,6 +312,7 @@ export type LiveStageCancelResult = {
 export type LiveStageCommandError = {
   code: LiveStageErrorCode;
   message: string;
+  key?: string;
   selectedSlide?: number;
   selectedSlideBlank?: boolean;
   slideCleared?: boolean;
@@ -320,12 +327,18 @@ export function isLiveStageErrorCode(value: unknown): value is LiveStageErrorCod
   return typeof value === "string" && (Object.values(liveStageErrorCodes) as string[]).includes(value);
 }
 
+export type LiveStagePace = "full" | "compressed" | "instant";
+export type LiveStageFollow = { follow: boolean };
+
 export type LiveStageDrawCommand = {
   method: "stage.drawSlide";
   slide: number;
   drawId: string;
   svg: string;
   assets?: Record<string, PreviewImageAsset>;
+  pace?: LiveStagePace;
+  cover?: boolean;
+  camera?: LiveStageFollow;
   generation?: number;
 };
 
@@ -333,6 +346,20 @@ export type LiveStageCancelCommand = {
   method: "stage.cancel";
   generation?: number;
 };
+
+export type LiveStageResetCommand = {
+  method: "stage.reset";
+  suite: LiveStageSuite;
+  reason: "fallback" | "retry";
+};
+
+export function parseLiveStageResetCommand(value: unknown): LiveStageResetCommand | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const { method, suite, reason } = value as Record<string, unknown>;
+  if (method !== "stage.reset" || (reason !== "fallback" && reason !== "retry")) return undefined;
+  if (suite !== "sheet" && suite !== "document" && suite !== "presentation") return undefined;
+  return { method, suite, reason };
+}
 
 export type LiveStageClearSlideCommand = {
   method: "stage.clearSlide";
@@ -349,16 +376,22 @@ export type LiveStageAckCoverCommand = {
 export type LiveStageSheetApplyCommand = {
   method: "stage.applySheetRegion";
   region: SheetRegionV2;
+  camera?: LiveStageFollow;
   generation?: number;
 };
 
 export type LiveStageDocApplyCommand = {
   method: "stage.applyDocBlock";
   op: DocStreamBlock;
+  camera?: LiveStageFollow;
   generation?: number;
 };
 
 const utf8ByteLength = (value: string) => new TextEncoder().encode(value).byteLength;
+function parseLiveStageFollow(value: unknown): LiveStageFollow | undefined {
+  if (!value || typeof value !== "object" || !("follow" in value) || typeof value.follow !== "boolean") return undefined;
+  return { follow: value.follow };
+}
 
 /** Validate and rebuild a `stage.drawSlide` command DTO at the Main IPC boundary. */
 export function parseLiveStageDrawCommand(raw: unknown): LiveStageDrawCommand | undefined {
@@ -392,11 +425,19 @@ export function parseLiveStageDrawCommand(raw: unknown): LiveStageDrawCommand | 
   if (generation !== undefined && (typeof generation !== "number" || !Number.isSafeInteger(generation) || generation < 0)) {
     return undefined;
   }
+  const { pace, cover } = record;
+  const camera = parseLiveStageFollow(record.camera);
+  if (record.camera !== undefined && !camera) return undefined;
+  if (pace !== undefined && pace !== "full" && pace !== "compressed" && pace !== "instant") return undefined;
+  if (cover !== undefined && typeof cover !== "boolean") return undefined;
   return {
     method: "stage.drawSlide",
     slide,
     drawId,
     svg: normalizedSvg,
+    ...(pace !== undefined && { pace }),
+    ...(cover !== undefined && { cover }),
+    ...(camera && { camera }),
     ...(parsedAssets.assets ? { assets: parsedAssets.assets } : {}),
     ...(generation !== undefined ? { generation } : {}),
   };
@@ -465,6 +506,8 @@ export function parseLiveStageSheetApplyCommand(raw: unknown): LiveStageSheetApp
   if (record.method !== "stage.applySheetRegion") return undefined;
   const region = parseSheetRegionV2(record.region);
   if (!region) return undefined;
+  const camera = parseLiveStageFollow(record.camera);
+  if (record.camera !== undefined && !camera) return undefined;
   const generation = record.generation;
   if (generation !== undefined && (typeof generation !== "number" || !Number.isSafeInteger(generation) || generation < 0)) {
     return undefined;
@@ -472,6 +515,7 @@ export function parseLiveStageSheetApplyCommand(raw: unknown): LiveStageSheetApp
   return {
     method: "stage.applySheetRegion",
     region,
+    ...(camera && { camera }),
     ...(generation !== undefined ? { generation } : {}),
   };
 }
@@ -481,8 +525,10 @@ export function parseLiveStageDocApplyCommand(raw: unknown): LiveStageDocApplyCo
   if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return undefined;
   const record = raw as Record<string, unknown>;
   if (record.method !== "stage.applyDocBlock") return undefined;
-  const op = parseDocStreamBlock(record.op);
+  const op = parseDocStreamBlock(record.op, true);
   if (!op) return undefined;
+  const camera = parseLiveStageFollow(record.camera);
+  if (record.camera !== undefined && !camera) return undefined;
   const generation = record.generation;
   if (generation !== undefined && (typeof generation !== "number" || !Number.isSafeInteger(generation) || generation < 0)) {
     return undefined;
@@ -490,6 +536,7 @@ export function parseLiveStageDocApplyCommand(raw: unknown): LiveStageDocApplyCo
   return {
     method: "stage.applyDocBlock",
     op,
+    ...(camera && { camera }),
     ...(generation !== undefined ? { generation } : {}),
   };
 }
@@ -499,10 +546,15 @@ export type HostToEditorCommand =
   | { id: string; method: "demo.step"; slide: number; seq: number; background?: string; shape?: unknown; image?: string }
   | ({ id: string } & LiveStageDrawCommand)
   | ({ id: string } & LiveStageCancelCommand)
+  | ({ id: string } & LiveStageResetCommand)
   | ({ id: string } & LiveStageClearSlideCommand)
   | ({ id: string } & LiveStageAckCoverCommand)
   | ({ id: string } & LiveStageSheetApplyCommand)
   | ({ id: string } & LiveStageDocApplyCommand)
+  | { id: string; method: "stage.camera"; sheet?: number; slide?: number }
+  | { id: string; method: "stage.snapshot" }
+  | { id: string; method: "stage.captureCamera" }
+  | { id: string; method: "view.restoreCamera"; position: LiveStageViewPosition }
   | { id: string; method: "exportCopy"; copyToken: string }
   | { id: string; method: "reload"; content: string; nextChangeSetRevision?: number }
   | { id: string; method: "setToolbar"; mode: ToolbarMode }

@@ -302,8 +302,10 @@ export function MenuLayer({ request, dismiss = closeMenu, id }: {
     const element = panel.current;
     if (!element) return;
     setKeyboardNav(request.initialKeyboardNav);
+    let anchorAtPlacement: DOMRect;
     const place = () => {
       const rect = request.anchor.getBoundingClientRect();
+      anchorAtPlacement = rect;
       const pad = 8;
       const gap = request.side === "above" ? 12 : 4;
       const spaceBelow = Math.max(0, window.innerHeight - rect.bottom - pad - gap);
@@ -328,9 +330,19 @@ export function MenuLayer({ request, dismiss = closeMenu, id }: {
       const current = element.querySelector<HTMLButtonElement>('[aria-selected="true"]:not(:disabled)');
       (current ?? element.querySelector<HTMLButtonElement>("button:not(:disabled)"))?.focus({ preventScroll: true });
     }
+    const onScroll = (event: Event) => {
+      if (!(event.target instanceof Node) || !event.target.contains(request.anchor)) return;
+      const rect = request.anchor.getBoundingClientRect();
+      // Focus can queue a scroll event before the menu is positioned.
+      if (!request.anchor.isConnected || rect.left !== anchorAtPlacement.left || rect.top !== anchorAtPlacement.top) dismiss();
+    };
+    document.addEventListener("scroll", onScroll, true);
     window.addEventListener("resize", place);
-    return () => window.removeEventListener("resize", place);
-  }, [request]);
+    return () => {
+      document.removeEventListener("scroll", onScroll, true);
+      window.removeEventListener("resize", place);
+    };
+  }, [request, dismiss]);
 
   useEffect(() => {
     const onPointerDown = (event: PointerEvent) => {
@@ -339,19 +351,10 @@ export function MenuLayer({ request, dismiss = closeMenu, id }: {
       dismiss();
     };
     const onBlur = () => dismiss();
-    // A menu belongs to the control that opened it. When that control is
-    // scrolled away the menu goes with it, rather than staying open over
-    // whatever has moved underneath. Scrolling the menu's own list is not that.
-    const onScroll = (event: Event) => {
-      if (event.target instanceof Node && panel.current?.contains(event.target)) return;
-      dismiss();
-    };
     document.addEventListener("pointerdown", onPointerDown, true);
-    document.addEventListener("scroll", onScroll, true);
     window.addEventListener("blur", onBlur);
     return () => {
       document.removeEventListener("pointerdown", onPointerDown, true);
-      document.removeEventListener("scroll", onScroll, true);
       window.removeEventListener("blur", onBlur);
     };
   }, [request, dismiss]);

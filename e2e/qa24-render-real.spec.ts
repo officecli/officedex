@@ -47,11 +47,8 @@ for (const suspended of [false, true]) for (const [name, file, suite, text] of [
         const content = await editorTool(page, editor.id, { tool: "presentation.inspect", args: {} });
         expect(JSON.stringify(content)).toContain(text);
       } else {
-        await canvas.click({ position: { x: 240, y: 260 } });
-        await page.keyboard.press("ControlOrMeta+a");
-        const content = await editorTool(page, editor.id, { tool: "word.readSelection", args: {} });
+        const content = await editorTool(page, editor.id, { tool: "word.readContext", args: {} });
         expect(JSON.stringify(content)).toContain(text);
-        await page.keyboard.press("ArrowRight");
       }
       await expect.poll(async () => {
         const png = await canvas.screenshot({ timeout: 3000 });

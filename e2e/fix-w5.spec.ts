@@ -383,7 +383,11 @@ test.describe("S3-001 / S3-002: a page is one column", () => {
 
     // §03: "常规页面边距 24；宽页面可用 32；窄窗 16 | 同一页面同一轴线一致". Was
     // highlights at 126 against 100 and 100 — a 26px step.
-    const home = await box(page, ".dx-home");
+    const home = await page.locator(".dx-home").evaluate(element => {
+      const { left, right, width } = element.getBoundingClientRect();
+      const style = getComputedStyle(element);
+      return { left: left + parseFloat(style.paddingLeft), right: right - parseFloat(style.paddingRight), width };
+    });
     const bands: Record<string, Awaited<ReturnType<typeof box>>> = {
       quickStart: await box(page, ".dx-quick-start"),
       features: await box(page, ".dx-feature-highlights"),
@@ -392,19 +396,15 @@ test.describe("S3-001 / S3-002: a page is one column", () => {
     };
     for (const [name, rect] of Object.entries(bands)) {
       expect(rect, `${name} is not on Home`).not.toBeNull();
-      expect(Math.abs(rect!.left - home!.left), `${name} left edge`).toBeLessThanOrEqual(ALIGN);
-      expect(Math.abs(rect!.right - home!.right), `${name} right edge`).toBeLessThanOrEqual(ALIGN);
+      expect(Math.abs(rect!.left - home.left), `${name} left edge`).toBeLessThanOrEqual(ALIGN);
+      expect(Math.abs(rect!.right - home.right), `${name} right edge`).toBeLessThanOrEqual(ALIGN);
     }
 
-    /*
-     * The composer is the one band that is deliberately narrower — `max-width:
-     * 780px` inside Home's 1120 (§"首页居中展示，最大宽 780") — so it is checked
-     * for being centred on the same axis rather than for sharing the edge.
-     */
+    // The current composer fills the same centered content axis, not the gutters.
     const composer = await box(page, ".dx-home-composer");
-    const centre = (rect: NonNullable<Awaited<ReturnType<typeof box>>>) => (rect.left + rect.right) / 2;
-    expect(Math.abs(centre(composer!) - centre(home!)), "the composer is off Home's axis").toBeLessThanOrEqual(ALIGN);
-    expect(composer!.width, "the composer is narrower than the page").toBeLessThan(home!.width);
+    expect(Math.abs(composer!.left - home.left), "composer left edge").toBeLessThanOrEqual(ALIGN);
+    expect(Math.abs(composer!.right - home.right), "composer right edge").toBeLessThanOrEqual(ALIGN);
+    expect(composer!.width, "the composer must leave the Home gutters").toBeLessThan(home.width);
   });
 
   test("C3: Local's heading row and its actions match the table under them", async ({ page }) => {
@@ -415,7 +415,7 @@ test.describe("S3-001 / S3-002: a page is one column", () => {
     // overhang. Local is the r10 page with the same shape: a page header, a
     // heading row carrying the sort and view controls, and a table below.
     const results = await box(page, "#dx-local-results");
-    for (const selector of [".dx-local-page > .dx-page-header", ".dx-local-files-heading", ".dx-local-recent"]) {
+    for (const selector of [".dx-local-page .dx-page-header", ".dx-local-files-heading", ".dx-local-recent"]) {
       const rect = await box(page, selector);
       expect(rect, `${selector} is not on Local`).not.toBeNull();
       expect(Math.abs(rect!.left - results!.left), `${selector} left edge`).toBeLessThanOrEqual(ALIGN);

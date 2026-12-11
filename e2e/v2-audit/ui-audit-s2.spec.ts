@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { open, expectNoClip } from "../ui-audit-helpers";
+import { acknowledgeUsageNotice, open, expectNoClip } from "../ui-audit-helpers";
 
 const session = { session: "S2" };
 const menu = (page: Page) => page.getByRole("menu");
@@ -13,6 +13,7 @@ async function rename(page: Page) {
 }
 async function dex(page: Page) {
   await open(page, "C9", session);
+  await acknowledgeUsageNotice(page);
   await page.locator("button.dx-dex").click();
   const panel = page.locator(".dx-dex-panel");
   await expect(panel).toBeVisible();

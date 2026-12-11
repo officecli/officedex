@@ -15,6 +15,8 @@ const outlineGate = { id: "pptx-outline-gate", kind: "pptx_outline_gate", option
 const outlineAnswer = JSON.stringify({ slides: [{ slide: 1, title: "Quarterly financial results" }] });
 let input = Buffer.alloc(0);
 let reviewing;
+let liveAttempt;
+let liveSeq = 0;
 
 function frame(message) {
   const body = Buffer.from(JSON.stringify({ jsonrpc: "2.0", ...message }));
@@ -22,9 +24,17 @@ function frame(message) {
 }
 
 const reply = (id, result) => frame({ id, result });
-const event = (id, type, payload, other) => frame({
-  method: "event", params: { task_id: taskId, session_id: sessionId, request_id: id, type, payload, ...other },
-});
+const event = (id, type, payload, other) => {
+  if (liveAttempt && type === "task.vibe_ops" && Array.isArray(payload.ops)) {
+    payload = { ...payload, ops: payload.ops.map(op => op && ({
+      ...op, taskId: liveAttempt.live_task_id, attemptId: liveAttempt.live_attempt_id,
+      seq: ++liveSeq, liveProtocol: 2, ...(op.op === "slide.svg" && { revision: op.revision ?? 1 }),
+    })) };
+  }
+  return frame({
+    method: "event", params: { task_id: taskId, session_id: sessionId, request_id: id, type, payload, ...other },
+  });
+};
 
 function handle(request) {
   appendFileSync(logPath, `${JSON.stringify({ request, runtimeDir, pid: process.pid })}\n`);
@@ -34,6 +44,7 @@ function handle(request) {
       process.stdout.write(reply(id, {
         ...(scenario !== "unsupported" && {
           methods: ["capabilities/get", "pptx/analyze-template"],
+          live_stream: 2,
           pptx_svg_design: { v1: true, backend: "svg-design", contract: "svg-design/v1" },
         }),
       }));
@@ -91,6 +102,8 @@ function handle(request) {
   }
 
   assert.equal(params.session_id, sessionId);
+  liveAttempt = params.metadata?.live_task_id && params.metadata?.live_attempt_id ? params.metadata : undefined;
+  liveSeq = 0;
   assert.equal(params.tool, "office.generate");
   assert.equal(params.interactive, scenario === "review" || params.args.generation_mode === "plan");
   assert.equal(params.output_format, "bundle");

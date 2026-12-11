@@ -135,6 +135,96 @@ test("negotiates only officedex and can subscribe immediately after a successful
   assert.deepEqual(client.messages, [stored(event("deck", 1))]);
 });
 
+test("live workbook replays compact current content and preserves early metadata beyond 512 frames",
+  { timeout: 5_000 }, async t => {
+    const { base, publish } = await setup(t);
+    const identity = { sessionId: "book", taskId: "turn", attemptId: "attempt", liveProtocol: 2 };
+    const region = (seq, acts) => ({ type: "xlsx.region", ...identity, seq, region: acts });
+    publish(region(1, { kind: "workbook_meta", title: "Order report", sheetNames: ["Orders"] }));
+    publish(region(2, { kind: "header", sheet: "Orders", index: 0, start: 0, rows: [["Order"]] }));
+    for (let i = 1; i <= 520; i++) {
+      publish(region(i + 2, { kind: "rows", sheet: "Orders", index: 0, start: i, rows: [[`Order ${i}`]] }));
+    }
+    publish(region(523, { kind: "rows", sheet: "Orders", index: 0, start: 1, rows: [["Corrected"]] }));
+    const client = await connect(base, ["officedex", token]);
+    subscribe(client.ws, "book");
+    await waitForMessages(client, 523);
+    assert.deepEqual(client.messages.slice(0, 2).map(frame => frame.region.kind), ["workbook_meta", "header"]);
+    assert.equal(client.messages.filter(frame => frame.region?.start === 1).length, 1);
+    assert.equal(client.messages.at(-1).type, "preview.replayed");
+    assert.equal(client.messages.at(-1).lastSeq, 523);
+  });
+
+test("targeted Word preview replay keeps the newest block and does not advance over a missing input",
+  { timeout: 5_000 }, async t => {
+    const { base, publish } = await setup(t);
+    const identity = { sessionId: "doc", taskId: "turn", attemptId: "attempt", liveProtocol: 2 };
+    const block = (seq, text) => ({ type: "docx.doc_block", ...identity, seq,
+      op: { kind: "block", blockId: "p0", index: 0, block: { type: "paragraph", text } } });
+    publish(block(1, "first"));
+    publish(block(2, "second"));
+    const client = await connect(base, ["officedex", token]);
+    send(client.ws, { type: "session.subscribe", sessionId: "doc",
+      previewCursor: { taskId: "turn", attemptId: "attempt", suite: "doc", lastSeq: 2 } });
+    await waitForMessages(client, 1);
+    assert.deepEqual(client.messages.map(frame => [frame.type, frame.lastSeq]), [["preview.replayed", 2]]);
+    client.messages.length = 0;
+    publish(block(4, "fourth"));
+    send(client.ws, { type: "preview.replay", ...identity, fromSeq: 3 });
+    await waitForMessages(client, 2);
+    assert.equal(client.messages.at(-1).lastSeq, 2);
+    assert.equal(client.messages.at(-1).complete, false);
+    publish(block(3, "third, arrives late"));
+    send(client.ws, { type: "preview.replay", ...identity, fromSeq: 3 });
+    await waitForMessages(client, 5);
+    assert.equal(client.messages.at(-2).op?.block.text, "fourth");
+    assert.equal(client.messages.at(-1).lastSeq, 4);
+    assert.equal(client.messages.at(-1).complete, true);
+  });
+
+test("PPT keeps per-page revisions independent of the replay cursor", { timeout: 5_000 }, async t => {
+  const { base, publish } = await setup(t, { readEvents: () => [turnStart("deck", 1)] });
+  publish(stored(turnStart("deck", 1)));
+  const ready = (slideIndex, seq, revision) =>
+    slideFrame("deck", slideIndex, { liveProtocol: 2, attemptId: "attempt", seq, revision });
+  publish(ready(2, 2, 1));
+  publish(ready(0, 4, 1));
+  publish(ready(0, 6, 1));
+  publish(ready(0, 8, 2));
+  const client = await connect(base, ["officedex", token]);
+  subscribe(client.ws, "deck");
+  await waitForMessages(client, 3);
+  const received = client.messages.filter(frame => frame.type === "pptx.vibe_ops");
+  assert.deepEqual(received.map(({ slideIndex, seq, revision, cacheRevision }) =>
+    [slideIndex, seq, revision, cacheRevision]), [[2, 2, 1, 1], [0, 8, 2, 3]]);
+});
+
+test("PPT draft and repair are live only and never advance the ready replay cursor", { timeout: 5_000 }, async t => {
+  const { base, publish } = await setup(t, { readEvents: () => [turnStart("deck", 1)] });
+  const client = await connect(base, ["officedex", token]);
+  subscribe(client.ws, "deck");
+  await waitForMessages(client, 1);
+  publish(stored(turnStart("deck", 1)));
+  const frame = (seq, fields) => slideFrame("deck", 0, { liveProtocol: 2, attemptId: "attempt", seq, ...fields });
+  const { svg: _svg, ...repair } = frame(3, { phase: "repairing", round: 1 });
+  publish(frame(2, { phase: "draft", round: 0 }));
+  publish(repair);
+  publish(frame(4, { phase: "draft", round: 1, svg: "<not-svg/>" }));
+  publish(frame(5, { revision: 1 }));
+  publish(frame(6, { phase: "draft", round: 1 }));
+  await waitForMessages(client, 4);
+  await roundTrip(client.ws);
+  const live = client.messages.filter(frame => frame.type === "pptx.vibe_ops");
+  assert.deepEqual(live.map(({ phase, round, seq, cacheRevision }) => [phase, round, seq, cacheRevision]),
+    [["draft", 0, 2, undefined], ["repairing", 1, 3, undefined], ["ready", undefined, 5, 1]]);
+
+  const reconnect = await connect(base, ["officedex", token]);
+  subscribe(reconnect.ws, "deck");
+  await waitForMessages(reconnect, 2);
+  await roundTrip(reconnect.ws);
+  assert.deepEqual(reconnect.messages.filter(frame => frame.type === "pptx.vibe_ops"), [live[2]]);
+});
+
 test("queues live frames during replay and delivers overlapping persisted events once", { timeout: 5_000 }, async t => {
   const reading = Promise.withResolvers();
   const snapshot = Promise.withResolvers();

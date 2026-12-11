@@ -49,6 +49,7 @@ const receive = (socket: Socket, data: unknown) => act(async () => { socket.rece
 const journal = (seq: number) => ({ type: "session.event", sessionId, event: { schemaVersion: 1, sessionId, seq } });
 const slide = (text: string, overrides: Record<string, unknown> = {}) => ({
   type: "pptx.vibe_ops", sessionId, taskId: "deck-turn", slideIndex: 2, phase: "ready",
+  liveProtocol: 2, seq: 1, revision: 1, attemptId: "fixture-attempt",
   svg: `<svg xmlns="http://www.w3.org/2000/svg"><text>${text}</text></svg>`, ...overrides,
 });
 const disposers: Array<() => void> = [];
@@ -159,6 +160,7 @@ it("renders a preview received before the projected task is known", async () => 
   await receive(stream, slide("unrelated conversation", { sessionId: "elsewhere" }));
   await receive(stream, slide("invalid page", { slideIndex: -1 }));
   await receive(stream, slide("invalid phase", { phase: "completed" }));
+  await receive(stream, slide("legacy preview", { liveProtocol: undefined, seq: undefined, slideIndex: 3 }));
   expect(shell.canvasHost().querySelector("img.shell-streamed-slide")).toBeNull();
   await act(async () => projection.resolve(task));
   await waitFor(() => expect(decodeURIComponent(shell.canvasHost().querySelector("img.shell-streamed-slide")?.getAttribute("src") ?? ""))

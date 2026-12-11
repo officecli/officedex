@@ -1,0 +1,11 @@
+{
+  "title": "Quarterly operations report",
+  "subtitle": "July to September",
+  "theme": { "preset": "executive" },
+  "blocks": [
+    { "type": "heading", "level": 1, "text": "Quarter in review" },
+    { "type": "paragraph", "text": "All sites hit their service target. Response times improved as the new queue came online." },
+    { "type": "heading", "level": 2, "text": "Next quarter" },
+    { "type": "paragraph", "text": "Expand the pilot to the western region and review results in November." }
+  ]
+}

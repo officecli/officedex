@@ -9,13 +9,21 @@ import type { WordDraft } from "@officedex/contracts/word-draft";
  */
 export function wordDraftToDocBlocks(
   draft: WordDraft | undefined,
-): Array<{ sequence: number; op: DocStreamBlock }> {
+): Array<{ sequence: number; key: string; op: DocStreamBlock }> {
   if (!draft) return [];
-  const frames: Array<{ sequence: number; op: DocStreamBlock }> = [];
+  const frames: Array<{ sequence: number; key: string; op: DocStreamBlock }> = [];
   let seq = 0;
+  function keyFor(id: string, content: unknown) {
+    let hash = 0x811c9dc5;
+    for (const unit of JSON.stringify(content)) {
+      hash = Math.imul(hash ^ unit.codePointAt(0)!, 0x01000193);
+    }
+    return `${id}:${(hash >>> 0).toString(36)}`;
+  }
   if (draft.title) {
     frames.push({
       sequence: ++seq,
+      key: "meta",
       op: { kind: "meta", title: draft.title },
     });
   }
@@ -26,6 +34,7 @@ export function wordDraftToDocBlocks(
       lastSection = p.section;
       frames.push({
         sequence: ++seq,
+        key: keyFor(`section:${p.id}`, p.section),
         op: {
           kind: "block",
           blockId: `section:${p.id}`,
@@ -37,6 +46,7 @@ export function wordDraftToDocBlocks(
     }
     frames.push({
       sequence: ++seq,
+      key: keyFor(p.id, [p.text, p.source, p.section]),
       op: {
         kind: "block",
         blockId: p.id,

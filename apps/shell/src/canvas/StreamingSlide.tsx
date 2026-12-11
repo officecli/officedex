@@ -2130,13 +2130,14 @@ async function renderSvg(
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(serialized)}`;
 }
 
-export function StreamingSlide({ page, api, onError, placeholderOnMissingAsset = false, renderKey, onImageReady }: {
+export function StreamingSlide({ page, api, onError, placeholderOnMissingAsset = false, renderKey, onImageReady, imageClass = "shell-streamed-slide" }: {
   page: NonNullable<ReturnType<typeof latestSlide>>;
   api: Pick<DesktopAPI, "readDrawingAsset">;
   onError: (message: string) => void;
   placeholderOnMissingAsset?: boolean;
   renderKey?: string;
   onImageReady?: (key: string) => void;
+  imageClass?: string;
 }) {
   const t = useT();
   const { op, assetsDir, slide } = page;
@@ -2191,7 +2192,7 @@ export function StreamingSlide({ page, api, onError, placeholderOnMissingAsset =
     {error && <p role="alert">{error}</p>}
     {image && !error && <img
       ref={imgRef}
-      className="shell-streamed-slide"
+      className={imageClass}
       alt={t("pptx.stage.slideNumber", { slide: image.slide })}
       src={image.src}
       onError={() => {

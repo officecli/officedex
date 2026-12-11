@@ -17,6 +17,7 @@ import type { EditorClientTool } from "@officedex/contracts/editor-bridge";
 import type { DocumentReviewLocation } from "@officedex/contracts/document-review";
 import type { PreviewImageAsset } from "@officedex/contracts/stream-protocol";
 import type { FileMeta } from "../../shared/uiPort";
+import type { LiveStageCamera } from "./liveStageCamera";
 
 /** A span the user selected inside the document, offered to the agent as a reference. */
 export interface CanvasSelection {
@@ -228,6 +229,13 @@ export interface CanvasShowOptions {
    * may have changed it since.
    */
   zoom?: CanvasZoom;
+  liveStageHandoff?: {
+    taskId: string;
+    replacesWorkbook?: boolean;
+    openingText: string;
+    stillOpeningText: string;
+    onReady: () => void;
+  };
 }
 
 export interface CanvasLivePresentationSlide {
@@ -279,13 +287,22 @@ export interface CanvasLiveSlideFailureMeta {
 }
 
 export interface CanvasLivePresentationStage {
+  prewarm?: boolean;
+  recovering?: boolean;
+  onFrameOmitted?: (loss: LiveStageFrameLoss) => void;
+  camera?: LiveStageCamera;
   taskId: string;
   epoch?: number;
   attemptId?: string;
   slides: readonly CanvasLivePresentationSlide[];
+  /** Local cache no longer holds SVG for these pages; leave native slides intact. */
+  evictedSlideIndexes?: readonly number[];
+  reset?: boolean;
+  orderedCamera?: boolean;
   statusText: string;
+  onFirstFrame?: () => void;
   warningText?: string;
-  onSessionFallback?: (info?: { recoverable?: boolean }) => void;
+  onSessionFallback?: (info?: { recoverable?: boolean; retrySession?: boolean }) => void;
   onSessionRecovered?: () => void;
   onDisplayChange?: (state: CanvasLiveDisplayState) => void;
   /** Called once the in-flight draw associated with `ackId` settles (completed, failed, or cancelled). */
@@ -298,6 +315,10 @@ export interface CanvasLivePresentationStage {
 }
 
 export interface CanvasLiveWorkbookStage {
+  prewarm?: boolean;
+  recovering?: boolean;
+  onFrameOmitted?: (loss: LiveStageFrameLoss) => void;
+  camera?: LiveStageCamera;
   taskId: string;
   attemptId?: string;
   regions: ReadonlyArray<{
@@ -305,6 +326,7 @@ export interface CanvasLiveWorkbookStage {
     region: import("@officedex/contracts/stream-protocol").SheetRegionV2;
   }>;
   statusText: string;
+  onFirstFrame?: () => void;
   openingFinalText?: string;
   failureText?: string;
   retryLabel?: string;
@@ -315,13 +337,20 @@ export interface CanvasLiveWorkbookStage {
 }
 
 export interface CanvasLiveDocumentStage {
+  prewarm?: boolean;
+  recovering?: boolean;
+  onFrameOmitted?: (loss: LiveStageFrameLoss) => void;
+  camera?: LiveStageCamera;
   taskId: string;
   attemptId?: string;
   blocks: ReadonlyArray<{
     sequence: number;
+    key?: string;
     op: import("@officedex/contracts/stream-protocol").DocStreamBlock;
   }>;
   statusText: string;
+  onFirstFrame?: () => void;
+  onFallbackPainted?: (resetSequence: number) => void;
   openingFinalText?: string;
   failureText?: string;
   retryLabel?: string;
@@ -331,6 +360,8 @@ export interface CanvasLiveDocumentStage {
   onSessionFallback?: (info?: { recoverable?: boolean }) => void;
 }
 
+export type LiveStageFrameLoss = { seq: number | string; key: string; code: string };
+
 export interface CanvasAdapter {
   executeClientTool?(
     targetFileId: string, callId: string, operation: import("@officedex/contracts/editor-bridge").EditorClientTool,
@@ -338,6 +369,7 @@ export interface CanvasAdapter {
   executeAttachmentEdit?(id: string, callId: string, operation: EditorClientTool, stillCurrent: () => boolean): Promise<unknown>;
   /** True when the adapter can draw streamed `slide.svg` pages natively via `__presentationSvgSlide`. */
   supportsLiveStage?: boolean;
+  supportsLiveStagePrewarm?: boolean;
   /** Opens, feeds, or closes the native live-drawing presentation stage. */
   showLiveStage?(stage: CanvasLivePresentationStage | null): void;
   /** Opens, feeds, or closes the native live-writing Kit Sheet workbook stage. */

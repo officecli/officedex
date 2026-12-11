@@ -67,7 +67,7 @@ process.once("message", boot => {
       case "/v1/update/check": return send(200, { currentVersion: "2.0.0", mandatory: false, updateAvailable: false });
       case "/v1/setup": return send(200, { version: 1, status: "completed", step: "defaults", startMode: "editor" });
       case "/v1/setup/window": return send(204);
-      case "/v1/settings": return send(200, { defaults: {}, llmProvider: {}, workspaceDir: boot.userData });
+      case "/v1/settings": return send(200, { defaults: {}, llmProvider: {}, workspaceDir: boot.userData, usageAnalyticsEnabled: false });
       case "/v1/files": return send(200, Array.from(fixtures.keys(), record));
       case "/v1/files/sample.pptx/timeline": return send(200, [{ id: "node-1", label: "First draft" }]);
       case "/v1/files/sample.pptx/timeline/node-1/path": return send(200, path.join(boot.userData, "timeline", "draft.pptx"));
@@ -115,7 +115,7 @@ process.once("message", boot => {
         try { message = JSON.parse(bytes); } catch { return client.close(1003); }
         if (message.type === "session.subscribe" && message.sessionId === task.conversationId) {
           client.send(JSON.stringify({ type: "pptx.vibe_ops", sessionId: task.conversationId, taskId: task.id,
-            slideIndex: 1, phase: "ready",
+            attemptId: "audit-drawing", liveProtocol: 2, seq: 2, revision: 1, slideIndex: 1, phase: "ready",
             svg: '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"><rect width="320" height="180" fill="#107940"/></svg>' }));
         }
       });

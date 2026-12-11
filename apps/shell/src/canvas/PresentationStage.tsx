@@ -69,6 +69,7 @@ const ignoreStreamError = () => {}; // StreamingSlide already renders the failur
 export function PresentationStage(
   props: PresentationStageProps | {
     streamedSlide: HostSlide | undefined;
+    previewImageClass?: string;
     warningText?: string;
     renderKey?: string;
     onImageReady?: (key: string) => void;
@@ -79,6 +80,7 @@ export function PresentationStage(
     return (
       <HostSlidePreview
         frame={props.streamedSlide}
+        previewImageClass={props.previewImageClass}
         warningText={props.warningText}
         renderKey={props.renderKey}
         onImageReady={props.onImageReady}
@@ -89,8 +91,9 @@ export function PresentationStage(
   return <LegacyPresentationStage {...props} />;
 }
 
-function HostSlidePreview({ frame, warningText, renderKey, onImageReady, onImageError }: {
+function HostSlidePreview({ frame, previewImageClass, warningText, renderKey, onImageReady, onImageError }: {
   frame?: HostSlide;
+  previewImageClass?: string;
   warningText?: string;
   renderKey?: string;
   onImageReady?: (key: string) => void;
@@ -139,7 +142,7 @@ function HostSlidePreview({ frame, warningText, renderKey, onImageReady, onImage
   if (!frame) return <CanvasPlaceholder type="slides" />;
   if ("reason" in frame) {
     const fallbackAlert = frame.reason === "invalid-assets"
-      ? `${t("pptx.stage.slideNumber", { slide })}: Preview contains invalid image assets and was not updated.`
+      ? `${t("pptx.stage.slideNumber", { slide })}: ${t("shell.liveStage.invalidAssets")}`
       : t("pptx.stage.previewTooLarge", { slide });
     return <div className="shell-live-deck"><p role="alert">{warningText ?? fallbackAlert}</p></div>;
   }
@@ -151,6 +154,7 @@ function HostSlidePreview({ frame, warningText, renderKey, onImageReady, onImage
         api={assetApi}
         onError={onImageError ? handleStreamError : ignoreStreamError}
         placeholderOnMissingAsset
+        imageClass={previewImageClass}
         renderKey={renderKey}
         onImageReady={onImageReady}
       />

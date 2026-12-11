@@ -74,6 +74,7 @@ const V12 = "src/shell/styles/workspace-v12.css";
 const ATTENTION = "src/shell/styles/attention.css";
 const SIDEBAR_RESIZE = "src/shell/styles/sidebar-resize.css";
 const PPT_SKILLS = "src/shell/styles/ppt-skills.css";
+const LIVE_DRAFT = "src/shell/editor/draftStage/draftStage.css";
 
 /**
  * The ladder, copied from `tokens.css` — and asserted equal to it below, so the
@@ -442,6 +443,13 @@ const Z_INDEX_SITES: ZIndexSite[] = [
     note: "Setup covers the inert workspace; it is a sibling inside #shell. Its confirmation sorts within this overlay by document order.",
   },
   // ---- the design's workspace, bottom to top ------------------------------
+  {
+    file: LIVE_DRAFT,
+    selector: '.dx-live-draft[data-ui-scope="officedex"]',
+    rung: "--dx-z-raised",
+    context: "root",
+    note: "The draft sits over the canvas base and below native presentation covers and workspace chrome.",
+  },
   {
     file: V12,
     selector: "#dx-workspace .dx-file-tab .dx-tab-title, #dx-workspace .dx-file-tab>.dx-ib",

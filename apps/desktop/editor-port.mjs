@@ -48,6 +48,9 @@ export function attachEditorPort(port, service, doc, fontCatalog, probe, notify 
         doc.state = { dirty: data.dirty === true, undoable: data.undoable === true, redoable: data.redoable === true, zoom: data.zoom };
         notify({ ...doc.state, sessionId, type: "state" });
         return {};
+      case "reportFirstPaint":
+        if (!doc.liveStage && !doc.demo) notify({ sessionId, type: "firstPaint" });
+        return {};
       case "reportStageProgress": {
         if (!doc.liveStage) throw new Error("Stage progress is only valid for live stage sessions");
         const phase = data.phase === undefined ? "firstChunk" : data.phase;

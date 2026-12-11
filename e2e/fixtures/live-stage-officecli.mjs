@@ -1,10 +1,12 @@
 #!/usr/bin/env node
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { setTimeout as sleep } from "node:timers/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { deflateSync } from "node:zlib";
 import XLSX from "xlsx";
+import { playLiveStageScenario } from "./live-stage-scenario.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const blankPptx = path.resolve(here, "../../apps/host/assets/blank.pptx");
@@ -59,6 +61,17 @@ function reply(id, result) {
 }
 
 function event(requestId, type, payload) {
+  const envelope = () => ({ taskId: liveAttempt.live_task_id, attemptId: liveAttempt.live_attempt_id,
+    seq: ++liveSeq, liveProtocol: 2 });
+  if (liveAttempt && type === "task.progress") {
+    const key = payload.sheet_region ? "sheet_region" : payload.doc_block ? "doc_block" : undefined;
+    if (key) payload = { ...payload, [key]: { ...payload[key], ...envelope() } };
+  }
+  if (liveAttempt && type === "task.vibe_ops") {
+    payload = { ...payload, ops: payload.ops.map(op => ({
+      ...op, ...(op.op === "slide.svg" && { revision: op.revision ?? 1 }), ...envelope(),
+    })) };
+  }
   return frame({
     method: "event",
     params: { session_id: sessionId, request_id: requestId, task_id: taskId, type, payload },
@@ -67,6 +80,9 @@ function event(requestId, type, payload) {
 
 let buffer = Buffer.alloc(0);
 let cancelRequested = false;
+let liveAttempt;
+let liveSeq = 0;
+const scenarioStop = new AbortController();
 
 process.stdin.on("data", chunk => {
   buffer = Buffer.concat([buffer, chunk]);
@@ -88,6 +104,7 @@ function handle(message) {
   if (method === "capabilities/get") {
     process.stdout.write(reply(id, {
       methods: ["session/open", "task/invoke", "task/cancel", "pptx/analyze-template"],
+      live_stream: 2,
       pptx_svg_design: { v1: true, backend: "svg-design", contract: "svg-design/v1" },
     }));
     return;
@@ -98,6 +115,7 @@ function handle(message) {
   }
   if (method === "task/cancel") {
     cancelRequested = true;
+    scenarioStop.abort();
     process.stdout.write(reply(id, { accepted: true, task_id: taskId }));
     process.stdout.write(event(id, "task.cancelled", {}));
     return;
@@ -107,6 +125,8 @@ function handle(message) {
     return;
   }
 
+  liveAttempt = params.metadata?.live_task_id && params.metadata?.live_attempt_id ? params.metadata : undefined;
+  liveSeq = 0;
   const promptText = String(params?.args?.prompt ?? "");
   const quotaBurst = /\[quota-burst\]/.test(promptText);
   const slide2GateMatch = /\[slide2-gate:([^\]]+)\]/.exec(promptText);
@@ -115,6 +135,16 @@ function handle(message) {
   const gateFile = gateMatch?.[1] || process.env.OFFICEDEX_LIVE_STAGE_GATE_FILE;
 
   const out = params.args.out;
+  const scenarioFile = /\[live-stage-scenario:([^\]]+)\]/.exec(promptText)?.[1];
+  if (scenarioFile) {
+    process.stdout.write(reply(id, { session_id: sessionId, task_id: taskId, status: "running" }));
+    void runScenario(id, scenarioFile, out, params.args.document_type).catch(error => {
+      if (scenarioStop.signal.aborted) return;
+      process.stderr.write(`Invalid live-stage fixture scenario: ${error.message}\n`);
+      process.stdout.write(event(id, "task.failed", { message: "Invalid live-stage fixture scenario" }));
+    });
+    return;
+  }
   if (params.args.document_type === "xlsx") {
     process.stdout.write(reply(id, { session_id: sessionId, task_id: taskId, status: "running" }));
     process.stdout.write(event(id, "task.progress", {
@@ -278,4 +308,43 @@ function handle(message) {
       finish();
     }
   }, 60);
+}
+
+async function runScenario(id, filename, out, suite) {
+  if (!path.isAbsolute(filename) || !["pptx", "xlsx", "docx"].includes(suite)) throw new Error("Invalid fixture scenario request");
+  const scenario = JSON.parse(readFileSync(filename, "utf8"));
+  const artifactName = `LiveStageFixture.${suite}`;
+  const signal = scenarioStop.signal;
+  await playLiveStageScenario(scenario, {
+    signal,
+    sleep: ms => sleep(ms, undefined, { signal }),
+    emit(type, payload) {
+      process.stdout.write(event(id, type, payload));
+    },
+    output() {
+      const outputPath = path.join(out, artifactName);
+      if (suite === "xlsx" && scenario.workbookRows) {
+        const book = XLSX.utils.book_new();
+        if (scenario.firstWorksheet) {
+          XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet([["Wrong sheet"]]), scenario.firstWorksheet);
+        }
+        XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet(scenario.workbookRows), scenario.workbookSheet ?? "Sheet1");
+        XLSX.writeFile(book, outputPath);
+      } else {
+        const source = scenario.artifact ?? path.resolve(here, `../../apps/host/assets/blank.${suite}`);
+        if (!path.isAbsolute(source) || path.extname(source) !== `.${suite}`) throw new Error("Artifact must match scenario suite");
+        copyFileSync(source, outputPath);
+      }
+      return { file_path: outputPath, document_type: suite, document_name: artifactName };
+    },
+    async checkpoint(name) {
+      const base = `${filename}.${name}`;
+      writeFileSync(`${base}.ready`, "");
+      const deadline = Date.now() + 60_000;
+      while (!existsSync(`${base}.continue`)) {
+        if (Date.now() >= deadline) throw new Error(`Checkpoint ${name} was not released`);
+        await sleep(25, undefined, { signal });
+      }
+    },
+  });
 }

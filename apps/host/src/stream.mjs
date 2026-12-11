@@ -2,14 +2,18 @@ import { STATUS_CODES } from "node:http";
 import { WebSocket, WebSocketServer } from "ws";
 import {
   hostStreamProtocol,
+  isLivePreviewCursor,
   isValidPreviewCursor,
+  isValidPreviewReplayRequest,
   isValidPreviewSlideIndex,
   maxPresentationPreviewSvgBytes,
   maxPresentationPreviewTaskBytes,
   maxPresentationPreviewWireBytes,
+  parseLivePresentationFrameHeader,
   validateSlidePreviewImages,
 } from "../../../packages/contracts/src/stream-protocol.ts";
 import { checkConversationId, workspaceArtifactsSubscription } from "./session-id.mjs";
+import { createLivePreviewCache } from "./live-preview-cache.mjs";
 
 /** @typedef {import("../../../packages/contracts/src/stream-protocol").ServerStreamMsg} ServerStreamMsg */
 /** @typedef {import("../../../packages/contracts/src/stream-protocol").ClientToolResult} ClientToolResult */
@@ -79,6 +83,7 @@ export function attachStream(server, { authorizeRequest, validToken, readEvents,
   const toolRequests = new Map();
   const presentationTurns = new Map();
   const sessionPreviews = new Map();
+  const officePreviews = createLivePreviewCache();
   let nextPreviewEpoch = 0;
   let closing;
 
@@ -149,7 +154,21 @@ export function attachStream(server, { authorizeRequest, validToken, readEvents,
     }
     if (!isValidPreviewSlideIndex(slideIndex)) return undefined;
     if (phase !== "draft" && phase !== "ready" && phase !== "repairing") return undefined;
-    const base = { type: "pptx.vibe_ops", sessionId, taskId, ...(attemptId && { attemptId }), slideIndex, phase };
+    const { totalSlides } = message;
+    const runtimeHeader = message.liveProtocol === 2 ? parseLivePresentationFrameHeader(message) : undefined;
+    if (message.liveProtocol !== undefined && !runtimeHeader) return undefined;
+    const base = { type: "pptx.vibe_ops", sessionId, taskId, ...(attemptId && { attemptId }), slideIndex, phase,
+      ...runtimeHeader,
+      ...(typeof totalSlides === "number" && isValidPreviewSlideIndex(totalSlides - 1) && { totalSlides }) };
+    if (phase !== "ready" && !runtimeHeader) return undefined;
+    if (phase === "repairing") return { kind: "advisory", frame: base };
+    if (phase === "draft") {
+      if (typeof message.svg !== "string" || Buffer.byteLength(message.svg) > maxPresentationPreviewSvgBytes) return undefined;
+      const validated = validateSlidePreviewImages(message.svg, undefined);
+      if (!validated.ok || Buffer.byteLength(validated.svg) > maxPresentationPreviewSvgBytes) return undefined;
+      const frame = { ...base, svg: validated.svg };
+      return serializedSize(frame) <= maxPresentationPreviewWireBytes ? { kind: "advisory", frame } : undefined;
+    }
     if (
       message.reason === "svg-too-large" ||
       message.reason === "preview-budget-exceeded" ||
@@ -195,6 +214,12 @@ export function attachStream(server, { authorizeRequest, validToken, readEvents,
   }
 
   function recordPreviewSlide(sessionId, normalized) {
+    if (normalized.kind === "advisory") {
+      const { frame } = normalized;
+      const deck = sessionPreviews.get(sessionId);
+      if (deck?.taskId === frame.taskId && deck.attemptId === frame.attemptId && deck.slides.has(frame.slideIndex)) return null;
+      return { stamped: frame, evictedFrames: [] };
+    }
     if (normalized.kind === "reset") {
       const resetFrame = normalized.frame;
       const deck = {
@@ -238,6 +263,8 @@ export function attachStream(server, { authorizeRequest, validToken, readEvents,
     storeDeck(sessionId, deck);
 
     const existing = deck.slides.get(slideIndex);
+    if (baseFrame.liveProtocol === 2 && existing?.frame.liveProtocol === 2 &&
+        baseFrame.revision <= existing.frame.revision) return null;
     if (existing) {
       deck.totalBytes -= existing.bytes;
       deck.slides.delete(slideIndex);
@@ -250,6 +277,7 @@ export function attachStream(server, { authorizeRequest, validToken, readEvents,
       ...(attemptId && { attemptId }),
       slideIndex,
       phase: baseFrame.phase,
+      ...(baseFrame.liveProtocol === 2 && { liveProtocol: 2, seq: baseFrame.seq, revision: baseFrame.revision }),
       reason,
     });
 
@@ -285,6 +313,9 @@ export function attachStream(server, { authorizeRequest, validToken, readEvents,
         epoch: deck.epoch,
         revision: evictRevision,
         reason: "preview-budget-exceeded",
+        evictedFromCache: true,
+        ...(oldEntry.frame.liveProtocol === 2 && { liveProtocol: 2, seq: oldEntry.frame.seq,
+          revision: oldEntry.frame.revision, cacheRevision: evictRevision }),
       };
       const evictedBytes = serializedSize(evictedFrame);
       deck.slides.delete(oldIndex);
@@ -312,7 +343,9 @@ export function attachStream(server, { authorizeRequest, validToken, readEvents,
     }
 
     const revision = ++deck.nextRevision;
-    const stamped = { ...frame, epoch: deck.epoch, revision };
+    const stamped = frame.liveProtocol === 2
+      ? { ...frame, epoch: deck.epoch, cacheRevision: revision }
+      : { ...frame, epoch: deck.epoch, revision };
     const finalBytes = serializedSize(stamped);
     deck.slides.set(slideIndex, { frame: stamped, bytes: finalBytes, revision });
     deck.totalBytes += finalBytes;
@@ -346,7 +379,8 @@ export function attachStream(server, { authorizeRequest, validToken, readEvents,
     const text = JSON.stringify(message);
     const size = Buffer.byteLength(text);
     return { text, size, seq: message.type === "session.event" ? message.event.seq : undefined,
-      droppable: message.type === "assistant.delta" || message.type === "step.progress" || message.type === "xlsx.region",
+      droppable: message.type === "assistant.delta" ||
+        (message.type === "step.progress" && (message.heartbeat === true || typeof message.reasoningDelta === "string")),
       request: message.type === "client_tool.request" ? trackToolRequest(message) : undefined };
   }
 
@@ -392,13 +426,14 @@ export function attachStream(server, { authorizeRequest, validToken, readEvents,
   }
 
   function updateSubPreviewCursor(sub, outbound) {
+    const cacheRevision = outbound?.cacheRevision ?? outbound?.revision;
     if (
       sub &&
       typeof outbound?.taskId === "string" &&
       typeof outbound?.epoch === "number" &&
-      typeof outbound?.revision === "number"
+      typeof cacheRevision === "number"
     ) {
-      sub.previewCursor = { taskId: outbound.taskId, epoch: outbound.epoch, revision: outbound.revision };
+      sub.previewCursor = { taskId: outbound.taskId, epoch: outbound.epoch, revision: cacheRevision };
     }
   }
 
@@ -406,7 +441,7 @@ export function attachStream(server, { authorizeRequest, validToken, readEvents,
     const deck = sessionPreviews.get(sessionId);
     if (!deck || deck.taskId !== outbound.taskId || deck.epoch !== outbound.epoch) return true;
     const entries = collectPreviewReplayEntries(deck, sub.previewCursor);
-    return entries.length > 0 && entries[0].revision < outbound.revision;
+    return entries.length > 0 && entries[0].revision < (outbound.cacheRevision ?? outbound.revision);
   }
 
   function scheduleDeferredPreviewResume(socket, state, sessionId, sub) {
@@ -682,10 +717,33 @@ export function attachStream(server, { authorizeRequest, validToken, readEvents,
       // reconnect replay enforces the exact same `previewSendLimit` (preserving 25% headroom
       // for `turn.end` / `client_tool.request`), resets cleanly on epoch switch, and aborts
       // immediately if the presentation turn ends while waiting for socket capacity.
-      if (previewCursor) sub.previewCursor = previewCursor;
+      if (previewCursor && !isLivePreviewCursor(previewCursor)) sub.previewCursor = previewCursor;
+      const latest = officePreviews.latest(sessionId);
+      const officeCursor = isLivePreviewCursor(previewCursor) && latest?.taskId === previewCursor.taskId &&
+        latest?.attemptId === previewCursor.attemptId && latest?.suite === previewCursor.suite ? previewCursor : undefined;
+      await replayOfficePreview(socket, sub, current, { sessionId }, officeCursor?.lastSeq ?? 0);
       await drainPreviews(socket, state, sessionId, sub);
     } catch {
       if (current()) socket.close(1011);
+    }
+  }
+
+  async function replayOfficePreview(socket, sub, current, identity, after) {
+    if (sub.officeReplay) return;
+    sub.officeReplay = true;
+    try {
+      for (const message of officePreviews.replay(identity, after)) {
+        if (!current()) return;
+        const frame = encode(message);
+        if (socket.bufferedAmount + frame.size > highWaterBytes &&
+            !await waitForSocketCapacity(socket, sub, frame.size, current)) {
+          if (current()) socket.close(1013);
+          return;
+        }
+        if (!current() || !send(socket, sub, frame)) return;
+      }
+    } finally {
+      sub.officeReplay = false;
     }
   }
 
@@ -698,6 +756,14 @@ export function attachStream(server, { authorizeRequest, validToken, readEvents,
 
     try {
       switch (message.type) {
+        case "preview.replay": {
+          if (!isValidPreviewReplayRequest(message)) return socket.close(1008);
+          const { sessionId, fromSeq } = message;
+          const sub = state.subscriptions.get(sessionId);
+          if (!sub || sub.pending) return socket.close(1008);
+          const current = () => socket.readyState === WebSocket.OPEN && state.subscriptions.get(sessionId) === sub;
+          return await replayOfficePreview(socket, sub, current, message, fromSeq - 1);
+        }
         case "session.subscribe":
         case "session.unsubscribe": {
           const { sessionId, afterSeq = 0, afterPreviewRevision = 0, previewCursor } = message;
@@ -766,6 +832,7 @@ export function attachStream(server, { authorizeRequest, validToken, readEvents,
       if (message.type === "session.event") {
         if (message.event.sessionId !== sessionId) return;
         trackPresentation(message.event);
+        if (message.event.type === "turn.start") officePreviews.forgetOtherTurns(sessionId, message.event.payload.turnId);
       }
       if (message.type === "client_tool.request") {
         let recipient;
@@ -789,12 +856,20 @@ export function attachStream(server, { authorizeRequest, validToken, readEvents,
         return;
       }
       const isPreview = message.type === "pptx.vibe_ops";
+      if (message.liveProtocol === 2 && (message.type === "xlsx.region" || message.type === "docx.doc_block" || message.type === "preview.warning")) {
+        if (!sessionIdIsValid(sessionId)) return;
+        const recorded = officePreviews.record(message);
+        if (!recorded) return;
+        message = recorded;
+      }
       let previewBatch;
       if (isPreview) {
         if (presentationTurns.get(sessionId) !== message.taskId) return;
         const normalized = normalizePreviewMessage(sessionId, message);
         if (!normalized) return;
-        const { stamped, evictedFrames } = recordPreviewSlide(sessionId, normalized);
+        const result = recordPreviewSlide(sessionId, normalized);
+        if (!result) return;
+        const { stamped, evictedFrames } = result;
         previewBatch = [...evictedFrames, stamped];
       }
       const messagesToSend = previewBatch ?? [message];
@@ -819,7 +894,11 @@ export function attachStream(server, { authorizeRequest, validToken, readEvents,
             sub.queuedBytes += frame.size;
             state.queuedBytes += frame.size;
           } else if (isPreview && sub) {
-            sendLivePreview(socket, state, sessionId, sub, outbound, frame);
+            if (outbound.phase === "draft" || outbound.phase === "repairing") {
+              if (canFitLivePreview(socket, frame.size)) socket.send(frame.text);
+            } else {
+              sendLivePreview(socket, state, sessionId, sub, outbound, frame);
+            }
           } else {
             send(socket, sub, frame);
           }
@@ -832,6 +911,7 @@ export function attachStream(server, { authorizeRequest, validToken, readEvents,
       closing = new Promise(resolve => wss.close(resolve));
       presentationTurns.clear();
       sessionPreviews.clear();
+      officePreviews.clear();
       for (const request of toolRequests.values()) forgetToolRequest(request);
       for (const [socket, state] of clients) {
         for (const sub of state.subscriptions.values()) {

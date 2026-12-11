@@ -11,8 +11,8 @@ afterEach(cleanup);
 let sheetStage: Record<string, unknown> | null = null;
 let sheetCanvas: Record<string, unknown> | null = null;
 
-vi.mock("./SheetStage", () => ({
-  SheetStage: (props: Record<string, unknown>) => {
+vi.mock("../shell/editor/CanvasPlaceholder", () => ({
+  CanvasPlaceholder: (props: Record<string, unknown>) => {
     sheetStage = props;
     return null;
   },
@@ -96,6 +96,7 @@ describe("workbook stage routing", () => {
 
     expect(sheetStage).not.toBeNull();
     expect((sheetStage!.task as { id: string }).id).toBe("task-book");
+    expect(sheetStage).toMatchObject({ type: "sheet", mode: "generating" });
   });
 
   it("preserves the explicitly opened workbook during background generation", () => {

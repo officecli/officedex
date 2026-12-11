@@ -34,3 +34,24 @@ it("hands the native port to its requesting frame even after switching tabs", ()
     container.remove();
   }
 });
+
+it("keeps scratch editors inert and busy, and unlocks the final frame once ready", () => {
+  const container = document.body.appendChild(document.createElement("main"));
+  const scratch = container.appendChild(document.createElement("div"));
+  const frames = new KitFrames(container, vi.fn());
+  try {
+    frames.add({ sessionId: "scratch", suite: "sheet" }, "Live workbook", "en", scratch);
+    expect(scratch).toHaveAttribute("inert");
+    expect(scratch).toHaveAttribute("aria-busy", "true");
+    const final = frames.add({ sessionId: "final", suite: "sheet" }, "Final.xlsx", "en");
+    frames.setPending("final", true);
+    expect(final).toHaveAttribute("inert");
+    expect(final).toHaveAttribute("aria-busy", "true");
+    frames.setPending("final", false);
+    expect(final).not.toHaveAttribute("inert");
+    expect(final).not.toHaveAttribute("aria-busy");
+  } finally {
+    frames.dispose();
+    container.remove();
+  }
+});

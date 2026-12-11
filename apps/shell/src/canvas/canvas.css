@@ -92,6 +92,43 @@
   min-height: 0;
 }
 
+.shell-live-deck--prewarm {
+  position: absolute;
+  inset: 0;
+  opacity: 1;
+  transition: opacity 200ms ease;
+}
+
+.shell-live-deck--prewarm[data-live-stage-prewarming="true"] {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.shell-live-deck[data-live-stage-handoff],
+.shell-kit-frame[data-live-stage-incoming] {
+  position: absolute;
+  inset: 0;
+}
+.shell-live-deck[data-live-stage-handoff] {
+  z-index: 2;
+  background: var(--dx-canvas);
+  transition: opacity 200ms ease;
+}
+.shell-live-deck[data-live-stage-handoff="leaving"],
+.shell-kit-frame[data-live-stage-incoming] {
+  opacity: 0;
+  pointer-events: none;
+}
+.dx-reduced .shell-live-deck[data-live-stage-handoff] { transition: none; }
+@media (prefers-reduced-motion: reduce) {
+  .shell-live-deck[data-live-stage-handoff] { transition: none; }
+}
+
+.dx-reduced .shell-live-deck--prewarm { transition: none; }
+@media (prefers-reduced-motion: reduce) {
+  .shell-live-deck--prewarm { transition: none; }
+}
+
 .shell-streamed-slide {
   display: block;
   width: 100%;

@@ -439,9 +439,9 @@ test.describe("W2-F the top row and the keyboard", () => {
   test("S1-013 the tab strip never starts on top of the global controls band", async ({ page }) => {
     // The window bar is gone, and with it the two rules that fought over its
     // width. What the deleted comment described is still real: the top-left band
-    // — traffic lights, sidebar switch, Logo tab — is 244px and stays put whether
-    // or not the sidebar is showing, so whatever is in the content region's own
-    // top row has to start clear of it.
+    // — traffic lights, sidebar switch, Logo tab — follows the sidebar when
+    // expanded and fits the controls when collapsed. The content row must start
+    // clear of the controls in either case.
     for (const combination of COMBINATIONS) {
       await open(page, combination);
       const measured = await page.evaluate(() => {
@@ -451,7 +451,10 @@ test.describe("W2-F the top row and the keyboard", () => {
         const firstTab = document.querySelector<HTMLElement>(".dx-file-tab");
         return {
           bandWidth: Math.round(band.width),
+          bandRight: Math.round(band.right),
           bandBottom: Math.round(band.bottom),
+          compact: document.querySelector("#dx-workspace")!.classList.contains("dx-compact"),
+          controlsPadding: parseFloat(getComputedStyle(controls.querySelector(".dx-window-controls")!).paddingRight),
           controlsRight: Math.round(
             document.querySelector<HTMLElement>("#dx-global-controls [data-act=home]")!.getBoundingClientRect().right,
           ),
@@ -466,8 +469,13 @@ test.describe("W2-F the top row and the keyboard", () => {
       // eslint-disable-next-line no-console
       console.log(`W2F band ${combination} ${JSON.stringify(measured)}`);
 
-      // §03: 244 × 40, in every combination, sidebar or no sidebar.
-      expect(measured.bandWidth, `${combination}: the band is not 244px`).toBe(244);
+      if (measured.compact) {
+        expect(measured.bandWidth, `${combination}: the compact band must fit its controls and padding`)
+          .toBe(measured.controlsRight + measured.controlsPadding);
+        expect(measured.bandWidth).toBeLessThanOrEqual(244);
+      } else {
+        expect(measured.bandWidth, `${combination}: the expanded band is not 244px`).toBe(244);
+      }
       expect(measured.bandBottom).toBe(TOP_ROW);
       if (measured.closed) {
         expect(measured.topRowHeight, `${combination}: a closed region still takes a row`).toBe(0);
@@ -477,8 +485,8 @@ test.describe("W2-F the top row and the keyboard", () => {
       if (measured.firstTabWidth) {
         expect(
           measured.firstTabLeft,
-          `${combination}: the first tab starts at ${measured.firstTabLeft}, inside the ${measured.controlsRight}px band`,
-        ).toBeGreaterThanOrEqual(measured.controlsRight);
+          `${combination}: the first tab starts at ${measured.firstTabLeft}, inside the ${measured.bandRight}px band`,
+        ).toBeGreaterThanOrEqual(measured.bandRight);
       }
     }
   });

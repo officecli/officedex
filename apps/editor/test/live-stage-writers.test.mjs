@@ -71,7 +71,14 @@ test("sheet-live-stage applies workbook_meta, rich header with KPI summary, form
     title: "Q4 Financial Model",
     subtitle: "Regional Breakdown",
     sheetNames: ["Summary", "Orders"],
-    theme: { primaryHex: "#1E4D3B", headerBgHex: "#1E4D3B", headerFgHex: "#FFFFFF", zebraBgHex: "#F2F7F5" },
+    styleTokens: {
+      version: 1, defaultFont: { family: "Arial", sizePt: 12 }, title: { bold: true },
+      subtitle: {}, kpiLabel: {}, kpiValue: {}, header: { fill: "#6495ED" }, body: {},
+      totals: { bold: true }, resultLabel: {}, resultValue: {},
+      numberFormats: { currency: '"€"0.00', percent: "0.00%", number: "0.0", date: "yyyy-mm-dd" },
+      columnWidth: { charToPx: 8, minPx: 64, maxPx: 480, defaultChars: 8 },
+      layout: { titleRows: 1, subtitleRows: 1, kpiRows: 1, gapAfterTable: 2 }, freezeHeader: true,
+    },
   });
   assert.deepEqual(api.sheets.map(s => s.name), ["Summary", "Orders"]);
 
@@ -101,7 +108,7 @@ test("sheet-live-stage applies workbook_meta, rich header with KPI summary, form
     index: 0,
     start: 1,
     rows: [
-      ["North", "75000"],
+      ["North", "€75,000"],
       ["Total", "=SUM(B6:B6)"],
     ],
     isTotalsRow: true,
@@ -109,6 +116,7 @@ test("sheet-live-stage applies workbook_meta, rich header with KPI summary, form
 
   const lastWrite = summarySheet.writes.at(-1);
   assert.equal(lastWrite.matrix[0][1].value, 75000);
+  assert.equal(lastWrite.matrix[0][1].format, '"€"0.00');
   assert.equal(lastWrite.matrix[0][1].align, "right");
   assert.equal(lastWrite.matrix[1][1].value, "=SUM(B6:B6)");
   assert.equal(lastWrite.matrix[1][1].bold, true);
@@ -127,6 +135,56 @@ test("sheet-live-stage applies workbook_meta, rich header with KPI summary, form
   assert.equal(summarySheet.chartsAdded.length, 1);
   assert.equal(stage.getStats().charts, 1);
   assert.equal(stage.getStats().rows, 2);
+});
+
+test("sheet writes to the target without changing the current sheet or selected cell when camera is paused", async () => {
+  const api = makeFakeSheetApi();
+  const stage = createSheetLiveStage();
+  await stage.applyRegion(api, { kind: "workbook_meta", title: "Plan", sheetNames: ["A", "B"] });
+  await stage.applyRegion(api, { kind: "rows", sheet: "B", index: 1, start: 1, rows: [["New row"]] },
+    { follow: false });
+  assert.equal(api.workbook.getActiveWorksheet().name, "A");
+  assert.equal(api.sheets[1].activeCell, null);
+  assert.equal(api.sheets[1].writes.at(-1).matrix[0][0].value, "New row");
+});
+
+test("sheet camera waits for the target tab before selecting its active cell", async () => {
+  const api = makeFakeSheetApi();
+  const stage = createSheetLiveStage();
+  await stage.applyRegion(api, { kind: "workbook_meta", title: "Plan", sheetNames: ["A", "B"] });
+  const setActiveWorksheet = api.workbook.setActiveWorksheet;
+  api.workbook.setActiveWorksheet = async id => {
+    await new Promise(resolve => setTimeout(resolve, 0));
+    setActiveWorksheet(id);
+  };
+  const target = api.sheets[1];
+  const setActiveCell = target.setActiveCell;
+  let activeAtSelection;
+  target.setActiveCell = async cell => {
+    activeAtSelection = api.workbook.getActiveWorksheet().id;
+    await Promise.resolve();
+    setActiveCell(cell);
+  };
+  assert.equal(await stage.focusSheet(api, 1), true);
+  assert.equal(activeAtSelection, target.id);
+  assert.deepEqual(target.activeCell, { row: 0, column: 0 });
+});
+
+test("sheet camera failure does not discard a successfully written region", async () => {
+  const api = makeFakeSheetApi();
+  const stage = createSheetLiveStage();
+  await stage.applyRegion(api, { kind: "workbook_meta", title: "Plan", sheetNames: ["A", "B"] });
+  api.workbook.setActiveWorksheet = async () => {
+    assert.equal(api.sheets[1].writes[0].matrix[0][0].value, "Still written");
+    throw new Error("Tab transition rejected");
+  };
+  const result = await stage.applyRegion(api, {
+    kind: "rows", sheet: "B", index: 1, start: 1, rows: [["Still written"]],
+  });
+  assert.equal(result.ok, true);
+  assert.equal(api.sheets[1].writes[0].matrix[0][0].value, "Still written");
+  assert.equal(await stage.focusSheet(api, 1), false);
+  assert.equal(api.workbook.getActiveWorksheet().name, "A");
 });
 
 test("word-live-stage renders rich blocks natively via Word.run, stays idempotent, and prevents XSS", async () => {
@@ -171,8 +229,9 @@ test("word-live-stage renders rich blocks natively via Word.run, stays idempoten
     themePreset: "executive",
   });
   assert.equal(paragraphs.length, 2);
-  assert.equal(paragraphs[1].text, "Launch Plan");
-  assert.equal(paragraphs[1].font.bold, true);
+  assert.equal(paragraphs[0].text, "Launch Plan");
+  assert.equal(paragraphs[0].font.bold, true);
+  assert.equal(paragraphs[1].text, "Q4 Rollout");
 
   await stage.applyBlock(writerApi, {
     kind: "block",

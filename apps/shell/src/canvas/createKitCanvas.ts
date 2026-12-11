@@ -10,9 +10,11 @@ import {
   type LiveStageCommandEnvelope,
   type LiveStageDrawResult,
   type LiveStageErrorCode,
+  type LiveStageViewPosition,
   type ToolbarMode,
 } from "@officedex/contracts/editor-bridge";
 import { describeFailure } from "@officedex/contracts/fileFailure";
+import { translate } from "@officedex/ui-shared/i18n";
 import type { DocStreamBlock, PreviewImageAsset, SheetRegionV2 } from "@officedex/contracts/stream-protocol";
 import type { FileMeta, ImagePort } from "../shared/uiPort";
 import type {
@@ -28,6 +30,8 @@ import type {
   CanvasZoom,
 } from "../shell/editor/canvasContract";
 import { canvasLocaleTag, readCanvasLocale, subscribeCanvasLocale } from "../shell/editor/canvasLocale";
+import { liveStageTraceFor } from "../shell/editor/liveStageTrace";
+import { nextLiveSlide } from "../shell/editor/liveStageCamera";
 import { KitFrames } from "./KitFrames";
 import { loadNexaEdgeOps, readNexaEdgeImage } from "../renderer/presentation/bundledPptxDemo";
 import "./canvas.css";
@@ -50,6 +54,7 @@ interface View {
   imageBlob?: Blob;
   url?: string;
   ready: boolean;
+  painted?: boolean;
   dirty: boolean;
   selection: CanvasSelection | null;
   revision: number;
@@ -86,6 +91,12 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
     epoch?: number;
     attemptId?: string;
     stageKey: string;
+    prewarmPending?: boolean;
+    recovering?: boolean;
+    handingOff?: boolean;
+    pendingReset?: boolean;
+    camera?: CanvasLivePresentationStage["camera"];
+    resumeCamera?: boolean;
     stage: HTMLElement;
     note: HTMLElement;
     warning: HTMLElement;
@@ -100,6 +111,8 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
     /** Receipt key of the content currently physically rendered in Kit on each slide (chunk 1 or full draw). */
     kitRenderedReceiptBySlide: Map<number, string>;
     dirtySlides: Set<number>;
+    evictedSlides: ReadonlySet<number>;
+    orderedCamera?: boolean;
     pendingClears: Set<number>;
     clearRetries: Map<number, number>;
     inFlightSlide?: {
@@ -116,7 +129,10 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
     cancelOpenPromise?: Promise<void>;
     activeSessionId?: string;
     wake?: () => void;
-    onSessionFallback?: (info?: { recoverable?: boolean }) => void;
+    onSessionFallback?: CanvasLivePresentationStage["onSessionFallback"];
+    onFrameOmitted?: CanvasLivePresentationStage["onFrameOmitted"];
+    onFirstFrame?: () => void;
+    firstFrameWritten?: boolean;
     onSessionRecovered?: () => void;
     onDisplayChange?: (display: CanvasLiveDisplayState) => void;
     onCoverAckSettled?: (ackId: string) => void;
@@ -212,6 +228,15 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
           readySettled = true;
           reject(signal.reason);
         };
+        const onSessionLost = (detail: string) => {
+          const err = new Error(`${liveStageErrorCodes.sessionClosed}: ${detail}`);
+          if (!readySettled) {
+            readySettled = true;
+            clearTimeout(timeout);
+            signal.removeEventListener("abort", onAbort);
+            reject(err);
+          } else failSession(err);
+        };
         const unsubscribeLifecycle = editor!.onEvent(event => {
           if (event.sessionId !== session.sessionId) return;
           if (event.type === "state" && !readySettled) {
@@ -221,26 +246,20 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
             resolve();
             return;
           }
-          if (event.type === "failure") {
-            const err = new Error(`${liveStageErrorCodes.sessionClosed}: ${event.detail}`);
-            if (!readySettled) {
-              readySettled = true;
-              clearTimeout(timeout);
-              signal.removeEventListener("abort", onAbort);
-              reject(err);
-            } else {
-              // Full-lifecycle disconnect/failure monitoring even while idle between slides.
-              failSession(err);
-            }
-          }
+          if (event.type === "failure") onSessionLost(event.detail);
         });
+        const frame = scratchFrames.add(session, title, canvasLocaleTag(readCanvasLocale()) ?? "en", container);
+        const observer = new MutationObserver(() => {
+          if (!signal.aborted && !container.contains(frame)) onSessionLost("Editor frame disconnected");
+        });
+        observer.observe(container, { childList: true });
         releaseLifecycle = () => {
           clearTimeout(timeout);
           signal.removeEventListener("abort", onAbort);
           unsubscribeLifecycle();
+          observer.disconnect();
         };
         signal.addEventListener("abort", onAbort, { once: true });
-        scratchFrames.add(session, title, canvasLocaleTag(readCanvasLocale()) ?? "en", container);
       });
       signal.throwIfAborted();
       return await run(session, sessionFailure);
@@ -291,9 +310,17 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
   function stopLiveStage() {
     stopOfficeLiveStage();
     finishHandoffLiveStage();
+    stopPresentationLiveStage();
+  }
+
+  function stopPresentationLiveStage() {
     if (!liveStage) return;
     const current = liveStage;
     liveStage = undefined;
+    teardownPresentationLiveStage(current);
+  }
+
+  function teardownPresentationLiveStage(current: LiveStageState) {
     if (current.activeSessionId && editor) {
       void editor.command(current.activeSessionId, { id: crypto.randomUUID(), method: "stage.cancel" }).catch(() => {});
     } else if (current.openRequestId && editor?.cancelLiveStageOpen) {
@@ -316,6 +343,23 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
     current.stop.abort();
     current.wake?.();
     current.stage.remove();
+  }
+
+  let prewarmFailedTask: string | undefined;
+
+  function installPrewarm(stage: HTMLElement, prewarm?: boolean) {
+    if (!prewarm) return;
+    stage.classList.add("shell-live-deck--prewarm");
+    stage.dataset.liveStagePrewarming = "true";
+    stage.inert = true;
+    stage.setAttribute("aria-hidden", "true");
+  }
+
+  function revealPrewarm(stage: HTMLElement) {
+    if (!stage.dataset.liveStagePrewarming) return;
+    delete stage.dataset.liveStagePrewarming;
+    stage.inert = false;
+    stage.removeAttribute("aria-hidden");
   }
 
   function classifyLiveStageCode(code: LiveStageErrorCode): "cancelled" | "slide" | "session" {
@@ -347,9 +391,46 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
     return { kind: "session", message };
   }
 
-  function isLiveStageEnvelope(value: unknown): value is LiveStageCommandEnvelope<LiveStageDrawResult> {
+  function isLiveStageEnvelope<Result = LiveStageDrawResult>(value: unknown): value is LiveStageCommandEnvelope<Result> {
     if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
     return typeof (value as { ok?: unknown }).ok === "boolean";
+  }
+
+  async function assertScratchSnapshot(sessionId: string, suite: KitViewSession["suite"]) {
+    const raw = await editor!.command(sessionId, { id: crypto.randomUUID(), method: "stage.snapshot" });
+    if (!isLiveStageEnvelope<{ suite?: unknown; content?: unknown }>(raw) || !raw.ok ||
+        raw.result?.suite !== suite || raw.result.content !== 0) {
+      throw new Error(`${liveStageErrorCodes.sessionClosed}: Recovery session is not an empty scratch document`);
+    }
+  }
+
+  async function applyOfficeFrame(
+    state: OfficeLiveStageState,
+    sessionId: string,
+    seq: number,
+    key: string,
+    command: Parameters<KitViewPort["command"]>[1],
+  ) {
+    for (let attempt = 0; attempt <= 1; attempt += 1) {
+      if (state.stop.signal.aborted || state.writeStop.signal.aborted) return;
+      const result = await editor!.command(sessionId, { ...command, id: crypto.randomUUID() });
+      if (!isLiveStageEnvelope(result) || result.ok) return result;
+      const code = result.error.code;
+      if (code === liveStageErrorCodes.quotaExceeded && result.error.key) {
+        state.onFrameOmitted?.({ seq, key, code });
+        return result;
+      }
+      if (code === liveStageErrorCodes.sessionClosed || code === liveStageErrorCodes.timeout ||
+          code === liveStageErrorCodes.cancelled) return result;
+      if (attempt === 0) await new Promise<void>(resolve => setTimeout(resolve, 300));
+      else {
+        if (state.recovering) {
+          throw new Error(`${liveStageErrorCodes.sessionClosed}: Recovery could not replay a frame`);
+        }
+        state.onFrameOmitted?.({ seq, key, code });
+        return result;
+      }
+    }
   }
 
   function updateWarningBanner(banner: HTMLElement, warningText?: string) {
@@ -364,10 +445,12 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
     }
   }
 
-  function syncDesiredSlides(state: LiveStageState, slides: readonly CanvasLivePresentationSlide[]) {
-    // Reconcile as a full snapshot so slides evicted from the task cache are immediately dropped from the queue.
+  function syncDesiredSlides(state: LiveStageState, slides: readonly CanvasLivePresentationSlide[],
+    evictedIndexes?: readonly number[]) {
     const nextSnapshot = new Map<number, LiveStageQueueEntry>();
     const nextDesired = new Map<number, LiveStageQueueEntry>();
+    const evicted = new Set(evictedIndexes);
+    state.evictedSlides = evicted;
     for (const slide of slides) {
       const fingerprint = slideFingerprint(slide);
       const entry: LiveStageQueueEntry = {
@@ -391,6 +474,11 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
     // and has been removed from the new snapshot (evicted) must be cleared via `stage.clearSlide`.
     for (const dirtyIndex of [...state.dirtySlides]) {
       if (nextSnapshot.has(dirtyIndex)) continue;
+      if (evicted.has(dirtyIndex)) {
+        state.pendingClears.delete(dirtyIndex);
+        state.clearRetries.delete(dirtyIndex);
+        continue;
+      }
       state.drawn.delete(dirtyIndex);
       state.attempted.delete(dirtyIndex);
       state.pendingClears.add(dirtyIndex);
@@ -399,6 +487,10 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
 
     if (state.inFlightSlide) {
       const inFlightIndex = state.inFlightSlide.slideIndex;
+      if (evicted.has(inFlightIndex) && !nextSnapshot.has(inFlightIndex)) {
+        const inFlight = state.snapshot.get(inFlightIndex);
+        if (inFlight) nextSnapshot.set(inFlightIndex, inFlight);
+      }
       const nextEntry = nextSnapshot.get(inFlightIndex);
       if (!nextEntry) {
         state.dirtySlides.add(inFlightIndex);
@@ -433,7 +525,8 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
       const selectedIdx = state.lastSelectedSlideIndex;
       const snapshotEntry = state.snapshot.get(selectedIdx);
       const renderedKey = state.kitRenderedReceiptBySlide.get(selectedIdx);
-      if (!snapshotEntry || renderedKey !== snapshotEntry.receiptKey) {
+      if ((!snapshotEntry || renderedKey !== snapshotEntry.receiptKey) &&
+          !(evicted.has(selectedIdx) && state.kitDrawnSlides.has(selectedIdx))) {
         const staleOnly = Boolean(snapshotEntry && state.kitDrawnSlides.has(selectedIdx));
         state.onDisplayChange?.({
           selectedSlideIndex: selectedIdx,
@@ -445,15 +538,30 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
   }
 
   function showLiveStage(next: CanvasLivePresentationStage | null) {
-    if (!next || !element || !editor?.openLiveStage || !next.slides.length) {
-      stopLiveStage();
+    if (!next || !element || !editor?.openLiveStage || (!next.prewarm && !next.slides.length && !next.reset)) {
+      stopPresentationLiveStage();
       return;
     }
+    if (next.prewarm && prewarmFailedTask === next.taskId) return;
     const stageKey = `${next.taskId}|${next.epoch ?? ""}|${next.attemptId ?? ""}`;
-    if (liveStage && liveStage.stageKey === stageKey) {
+    const resetInPlace = liveStage && !liveStage.prewarmPending && liveStage.taskId === next.taskId &&
+      liveStage.stageKey !== stageKey && (next.reset || liveStage.orderedCamera);
+    if (liveStage && (resetInPlace || liveStage.stageKey === stageKey ||
+      (liveStage.prewarmPending && liveStage.taskId === next.taskId))) {
+      if (next.prewarm) return;
+      liveStage.prewarmPending = false;
+      liveStage.stageKey = stageKey;
+      liveStage.epoch = next.epoch;
+      liveStage.attemptId = next.attemptId;
+      if (next.attemptId) liveStage.stage.dataset.liveStageAttempt = next.attemptId;
       liveStage.note.textContent = next.statusText;
       updateWarningBanner(liveStage.warning, next.warningText);
       liveStage.onSessionFallback = next.onSessionFallback;
+      liveStage.onFrameOmitted = next.onFrameOmitted;
+      liveStage.onFirstFrame = next.onFirstFrame;
+      if (liveStage.camera?.mode === "paused" && next.camera?.mode === "following") liveStage.resumeCamera = true;
+      liveStage.camera = next.camera;
+      liveStage.orderedCamera ||= next.orderedCamera;
       liveStage.onSessionRecovered = next.onSessionRecovered;
       liveStage.onDisplayChange = next.onDisplayChange;
       liveStage.onCoverAckSettled = next.onCoverAckSettled;
@@ -461,7 +569,12 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
       liveStage.onSlideFailure = next.onSlideFailure;
       liveStage.onSlideWarning = next.onSlideWarning;
       liveStage.onSlideSuccess = next.onSlideSuccess;
-      syncDesiredSlides(liveStage, next.slides);
+      if (resetInPlace) {
+        liveStage.pendingReset = true;
+        liveStage.attempted.clear();
+        liveStage.drawn.clear();
+      }
+      syncDesiredSlides(liveStage, next.slides, next.evictedSlideIndexes);
       liveStage.wake?.();
       return;
     }
@@ -472,6 +585,7 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
     // Main's single-slot lock and temporarily fall back to static preview; once the prior
     // cleanup settles, notify `onSessionRecovered` so the current task can re-enter native stage.
     if (stuckLiveStageCleanup && stuckLiveStageCleanup === liveStageFinished) {
+      if (next.prewarm) return;
       const pendingCleanup = stuckLiveStageCleanup;
       const notifyRecovered = next.onSessionRecovered;
       if (notifyRecovered) {
@@ -484,6 +598,7 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
     const doc = element.ownerDocument;
     const stage = doc.createElement("div");
     stage.className = "shell-live-deck";
+    installPrewarm(stage, next.prewarm || next.recovering);
     stage.dataset.stageKind = "slides";
     stage.dataset.testid = "shell-live-deck";
     stage.dataset.liveStageTask = next.taskId;
@@ -514,6 +629,9 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
       epoch: next.epoch,
       attemptId: next.attemptId,
       stageKey,
+      prewarmPending: next.prewarm,
+      recovering: next.recovering,
+      camera: next.camera,
       stage,
       note,
       warning,
@@ -526,9 +644,13 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
       kitDrawnSlides: new Set(),
       kitRenderedReceiptBySlide: new Map(),
       dirtySlides: new Set(),
+      evictedSlides: new Set(),
+      orderedCamera: next.orderedCamera,
       pendingClears: new Set(),
       clearRetries: new Map(),
       onSessionFallback: next.onSessionFallback,
+      onFrameOmitted: next.onFrameOmitted,
+      onFirstFrame: next.onFirstFrame,
       onSessionRecovered: next.onSessionRecovered,
       onDisplayChange: next.onDisplayChange,
       onCoverAckSettled: next.onCoverAckSettled,
@@ -537,15 +659,21 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
       onSlideWarning: next.onSlideWarning,
       onSlideSuccess: next.onSlideSuccess,
     };
-    syncDesiredSlides(state, next.slides);
+    syncDesiredSlides(state, next.slides, next.evictedSlideIndexes);
     liveStage = state;
 
     let fallbackHandled = false;
     const handleSessionFailure = (error: unknown, info?: { recoverable?: boolean }) => {
       if (fallbackHandled || signal.aborted) return;
       fallbackHandled = true;
-      if (liveStage === state) stopLiveStage();
-      if (state.onSessionFallback) state.onSessionFallback(info);
+      if (liveStage === state) stopPresentationLiveStage();
+      if (state.prewarmPending) {
+        prewarmFailedTask = state.taskId;
+        return;
+      }
+      const retrySession = [liveStageErrorCodes.timeout, liveStageErrorCodes.sessionClosed]
+        .some(code => String(error).includes(code));
+      if (state.onSessionFallback) state.onSessionFallback({ ...info, ...(retrySession && !info?.recoverable && { retrySession }) });
       else options.onError(String(error));
     };
 
@@ -588,19 +716,34 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
         return;
       }
       state.openRequestId = openRequestId;
+      const trace = liveStageTraceFor(doc);
+      trace.mark(next.taskId, "prewarm.requested");
       const runStage = withScratchEditor(
         frame,
         editor.openLiveStage!(openRequestId),
-        "Live Presentation",
+        translate("shell.liveStage.frame.presentation"),
         signal,
         async (session, sessionFailure) => {
+          trace.mark(next.taskId, "prewarm.ready");
           state.openRequestId = undefined;
           state.activeSessionId = session.sessionId;
+          if (state.recovering) await assertScratchSnapshot(session.sessionId, "presentation");
+          const revealFirstNativeFrame = () => {
+            if (state.firstFrameWritten || state.recovering) return;
+            state.firstFrameWritten = true;
+            trace.mark(next.taskId, "first_native_frame");
+            revealPrewarm(state.stage);
+            state.onFirstFrame?.();
+          };
           const drawLoop = async () => {
+            const retriedDraws = new Map<number, string>();
+            const viewedSlides = new Set<number>();
+            let viewedAt = -Infinity;
             const isKitSlideCurrent = (targetIndex: number) => {
               const snapshotEntry = state.snapshot.get(targetIndex);
               return Boolean(
-                snapshotEntry && state.kitRenderedReceiptBySlide.get(targetIndex) === snapshotEntry.receiptKey,
+                snapshotEntry ? state.kitRenderedReceiptBySlide.get(targetIndex) === snapshotEntry.receiptKey :
+                  state.evictedSlides.has(targetIndex) && state.kitDrawnSlides.has(targetIndex),
               );
             };
             const syncKitDisplay = (
@@ -689,6 +832,34 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
               return true;
             };
             while (!signal.aborted) {
+              if (state.handingOff) {
+                await new Promise<void>(resolve => signal.addEventListener("abort", () => resolve(), { once: true }));
+                return;
+              }
+              if (state.pendingReset) {
+                state.pendingReset = false;
+                const reply = await editor.command(session.sessionId, {
+                  id: crypto.randomUUID(), method: "stage.reset", suite: "presentation", reason: "retry",
+                });
+                if (!isLiveStageEnvelope(reply) || !reply.ok) {
+                  throw new Error(`${liveStageErrorCodes.sessionClosed}: Presentation reset failed`);
+                }
+                state.pendingClears.clear();
+                state.clearRetries.clear();
+                state.dirtySlides.clear();
+                state.kitDrawnSlides.clear();
+                state.kitRenderedReceiptBySlide.clear();
+                state.drawn.clear();
+                state.attempted.clear();
+                state.lastSelectedSlideIndex = 0;
+                state.lastSelectedSlideBlank = true;
+                state.stage.dataset.drawnSlides = "0";
+                delete state.stage.dataset.liveStageCameraSlide;
+                viewedSlides.clear();
+                viewedAt = -Infinity;
+                syncDesiredSlides(state, [...state.snapshot.values()].map(item => item.slide), [...state.evictedSlides]);
+                continue;
+              }
               if (state.pendingClears.size > 0) {
                 const toClear = [...state.pendingClears].sort((a, b) => a - b);
                 for (const clearIndex of toClear) {
@@ -816,16 +987,60 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
                 continue;
               }
               const indices = [...state.desired.keys()].sort((a, b) => a - b);
+              const nextCamera = state.orderedCamera && state.camera?.mode !== "paused"
+                ? nextLiveSlide([...state.drawn.keys()].filter(isKitSlideCurrent), viewedSlides, viewedAt, performance.now())
+                : undefined;
+              if (nextCamera && nextCamera.wait === 0) {
+                const { target } = nextCamera;
+                state.resumeCamera = false;
+                const receipt = await editor.command(session.sessionId, {
+                  id: crypto.randomUUID(), method: "stage.camera", slide: target + 1,
+                });
+                if (signal.aborted) return;
+                viewedSlides.add(target);
+                if (isLiveStageEnvelope<{ positioned: boolean }>(receipt) && receipt.ok && receipt.result?.positioned) {
+                  viewedAt = performance.now();
+                  state.lastSelectedSlideIndex = target;
+                  state.lastSelectedSlideBlank = false;
+                  state.stage.dataset.liveStageCameraSlide = String(target + 1);
+                  state.onDisplayChange?.({ selectedSlideIndex: target, blank: false });
+                }
+                continue;
+              }
+              if (!state.orderedCamera && state.resumeCamera && !indices.length) {
+                state.resumeCamera = false;
+                const latest = Math.max(-1, ...state.drawn.keys());
+                if (latest >= 0) {
+                  const receipt = await editor.command(session.sessionId, {
+                    id: crypto.randomUUID(), method: "stage.camera", slide: latest + 1,
+                  });
+                  if (!signal.aborted && isLiveStageEnvelope<{ positioned: boolean }>(receipt) &&
+                      receipt.ok && receipt.result?.positioned === true) {
+                    state.lastSelectedSlideIndex = latest;
+                    state.lastSelectedSlideBlank = false;
+                    state.onDisplayChange?.({ selectedSlideIndex: latest, blank: false });
+                  }
+                }
+              }
               if (!indices.length) {
+                if (state.recovering && state.snapshot.size > 0 &&
+                    [...state.snapshot.keys()].every(isKitSlideCurrent) && !state.firstFrameWritten) {
+                  state.recovering = false;
+                  state.firstFrameWritten = true;
+                  revealPrewarm(state.stage);
+                  state.onFirstFrame?.();
+                }
                 await new Promise<void>(resolve => {
-                  state.wake = resolve;
-                  if (signal.aborted || state.pendingClears.size > 0 || state.desired.size > 0) resolve();
+                  const timer = nextCamera ? setTimeout(() => state.wake?.(), nextCamera.wait) : undefined;
+                  state.wake = () => { clearTimeout(timer); resolve(); };
+                  if (signal.aborted || state.pendingClears.size > 0 || state.desired.size > 0) state.wake();
                 });
                 state.wake = undefined;
                 continue;
               }
-              for (const slideIndex of indices) {
+              for (const slideIndex of state.orderedCamera ? indices.slice(0, 1) : indices) {
                 if (signal.aborted) return;
+                if (state.handingOff) break;
                 // Always prioritize clearing evicted/half-drawn slides before dispatching any new slide draw.
                 if (state.pendingClears.size > 0) break;
                 // Re-read current entry before dispatch so evicted/replaced slides are never drawn stale.
@@ -840,6 +1055,7 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
                 let slideFailureMessage: string | undefined;
                 let slideFailureMeta: CanvasLiveSlideFailureMeta | undefined;
                 let slideCancelled = false;
+                let quotaRejected = false;
                 const extractFailureMeta = (
                   source: {
                     selectedSlide?: unknown;
@@ -927,6 +1143,7 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
                 const handleSuccessDrawResult = (result: LiveStageDrawResult | undefined) => {
                   if (isValidCompletedDrawReceipt(result)) {
                     recordPhysicalKitDraw(result);
+                    if (!cameraFollow && state.lastSelectedSlideIndex !== slideIndex) return;
                     if (!syncKitDisplay(result)) {
                       state.lastSelectedSlideIndex = slideIndex;
                       state.lastSelectedSlideBlank = !isKitSlideCurrent(slideIndex);
@@ -959,8 +1176,13 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
                 // slides stay directly inside the live PowerPoint editor so the user watches each slide
                 // arrive and draw chunk-by-chunk with `focusAttention` instead of flashing a static PNG.
                 const needsStaticCover =
-                  state.kitDrawnSlides.has(slideIndex) || state.lastSelectedSlideBlank === true;
+                  state.kitDrawnSlides.has(slideIndex) || state.dirtySlides.has(slideIndex) ||
+                  state.lastSelectedSlideBlank === true;
+                const pace = isMotionReduced(stage) ? "instant" :
+                  !state.firstFrameWritten || [...state.desired].some(([index, queued]) => index !== slideIndex &&
+                    state.attempted.get(index) !== queued.fingerprint) ? "compressed" : "full";
                 state.inFlightSlide = { slideIndex, receiptKey, drawId, frameId: item.frameId, needsStaticCover };
+                const cameraFollow = state.camera?.mode !== "paused" && (!state.orderedCamera || viewedSlides.size === 0);
                 state.dirtySlides.add(slideIndex);
                 try {
                   const raw = await editor.command(session.sessionId, {
@@ -969,6 +1191,9 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
                     slide: expectedSlide,
                     drawId,
                     svg: item.svg,
+                    pace,
+                    cover: needsStaticCover,
+                    ...(state.camera && { camera: { follow: cameraFollow } }),
                     ...(item.assets ? { assets: item.assets } : {}),
                   });
                   if (isLiveStageEnvelope(raw)) {
@@ -982,7 +1207,8 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
                       invalidateDrawnIfCleared(raw.error);
                       syncKitDisplay(raw.error);
                       const code = isLiveStageErrorCode(raw.error?.code) ? raw.error.code : liveStageErrorCodes.sessionClosed;
-                      const kind = classifyLiveStageCode(code);
+                      quotaRejected = code === liveStageErrorCodes.quotaExceeded && Boolean(raw.error?.key);
+                      const kind = quotaRejected ? "slide" : classifyLiveStageCode(code);
                       if (kind === "cancelled") {
                         slideCancelled = true;
                       } else if (kind === "slide") {
@@ -1047,6 +1273,26 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
                   continue;
                 }
 
+                const invalidReceipt = !drawResult || !isValidCompletedDrawReceipt(drawResult);
+                // Cover/asset safety failures retain their existing static fallback behavior.
+                const retryableDraw = !quotaRejected && (slideFailureMessage !== undefined || invalidReceipt) &&
+                  !slideFailureMeta?.coverAckTimeout && !slideFailureMeta?.staticPreviewFallback;
+                if (retryableDraw && retriedDraws.get(slideIndex) !== receiptKey) {
+                  retriedDraws.set(slideIndex, receiptKey);
+                  await new Promise<void>(resolve => setTimeout(resolve, 300));
+                  break;
+                }
+                if (slideFailureMessage !== undefined || invalidReceipt) {
+                  if (state.recovering && !quotaRejected) {
+                    throw new Error(`${liveStageErrorCodes.sessionClosed}: Recovery could not replay a slide`);
+                  }
+                  if (retryableDraw) {
+                    state.onFrameOmitted?.({ seq: item.frameId ?? receiptKey, key: `slide:${slideIndex}`, code: liveStageErrorCodes.slideError });
+                  }
+                  if (quotaRejected) {
+                    state.onFrameOmitted?.({ seq: item.frameId ?? receiptKey, key: `slide:${slideIndex}`, code: liveStageErrorCodes.quotaExceeded });
+                  }
+                }
                 state.attempted.set(slideIndex, fingerprint);
                 if (state.desired.get(slideIndex)?.receiptKey === receiptKey) {
                   state.desired.delete(slideIndex);
@@ -1069,7 +1315,13 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
                 }
 
                 state.drawn.set(slideIndex, fingerprint);
+                if (state.orderedCamera && cameraFollow && state.lastSelectedSlideIndex === slideIndex) {
+                  viewedSlides.add(slideIndex);
+                  viewedAt = performance.now();
+                  state.stage.dataset.liveStageCameraSlide = String(slideIndex + 1);
+                }
                 stage.dataset.drawnSlides = String(state.drawn.size);
+                revealFirstNativeFrame();
                 if (drawResult.partial && drawResult.missingAssets?.length) {
                   state.onSlideWarning?.(slideIndex, drawResult.missingAssets, item.revision);
                 } else {
@@ -1155,9 +1407,11 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
               return;
             }
             state.kitRenderedReceiptBySlide.set(inFlight.slideIndex, inFlight.receiptKey);
+            if (state.camera?.mode === "paused" && state.lastSelectedSlideIndex !== inFlight.slideIndex) return;
             state.lastSelectedSlideIndex = inFlight.slideIndex;
             state.lastSelectedSlideBlank = false;
             state.onDisplayChange?.({ selectedSlideIndex: inFlight.slideIndex, blank: false, drawId: event.drawId });
+            revealFirstNativeFrame();
           });
           let finish!: () => void;
           const stopped = new Promise<void>(resolve => { finish = resolve; });
@@ -1251,7 +1505,6 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
     if (!failureListeners.size) options.onError(failure.detail);
   }
   function ready(view: View) {
-    if (active === view) finishHandoffLiveStage();
     if (view.ready) return;
     view.ready = true;
     for (const listener of failureListeners) listener(view.file.id, null);
@@ -1303,9 +1556,14 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
   }
   // ── Unified Kit Sheet & Kit Writer Live Stages ──────────────────────────────
   interface OfficeLiveStageState {
+    taskId: string;
     kind: "sheet" | "doc";
     suite: "sheet" | "document";
     stageKey: string;
+    prewarmPending?: boolean;
+    recovering?: boolean;
+    onFrameOmitted?: CanvasLiveWorkbookStage["onFrameOmitted"];
+    camera?: CanvasLiveWorkbookStage["camera"];
     stage: HTMLDivElement;
     note: HTMLDivElement;
     noteText: HTMLSpanElement;
@@ -1320,18 +1578,30 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
     onRetry?: () => void;
     onClose?: () => void;
     onSessionFallback?: (info?: { recoverable?: boolean }) => void;
+    onFirstFrame?: () => void;
+    firstFrameWritten?: boolean;
     wake?: () => void;
     enqueuedSeq: number;
+    onFallbackPainted?: CanvasLiveDocumentStage["onFallbackPainted"];
     // Sheet-specific bucketed queue (prevents multi-sheet tab thrashing).
     sheetPriority: Array<{ sequence: number; region: SheetRegionV2 }>;
     sheetBuckets: Map<number, Array<{ sequence: number; region: SheetRegionV2 }>>;
     activeSheetBucket?: number;
     // Document-specific ordered queue.
     docQueue: Array<{ sequence: number; op: DocStreamBlock }>;
+    docFingerprints: Map<string, string>;
   }
 
   let officeLiveStage: OfficeLiveStageState | undefined;
-  let handoffLiveStage: { state: OfficeLiveStageState; timer: ReturnType<typeof setTimeout> } | undefined;
+  let handoffLiveStage: {
+    fileId: string;
+    dispose: () => void;
+    stage?: HTMLElement;
+    timer: ReturnType<typeof setTimeout>;
+    complete: () => void;
+    position?: Promise<LiveStageViewPosition | null>;
+    revealing?: boolean;
+  } | undefined;
 
   function isMotionReduced(node: HTMLElement): boolean {
     if (node.closest(".dx-reduced")) return true;
@@ -1417,38 +1687,80 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
     const current = handoffLiveStage;
     handoffLiveStage = undefined;
     clearTimeout(current.timer);
-    teardownOfficeLiveStage(current.state);
+    current.dispose();
+    const session = views.get(current.fileId)?.session;
+    if (session) frames?.setPending(session.sessionId, false);
   }
 
-  function beginHandoffLiveStage(fileType: FileMeta["type"]) {
-    if (!officeLiveStage || officeLiveStage.failed) {
-      stopOfficeLiveStage();
-      finishHandoffLiveStage();
-      return;
-    }
-    const matches =
-      (fileType === "sheet" && officeLiveStage.kind === "sheet") ||
-      (fileType === "doc" && officeLiveStage.kind === "doc");
-    if (!matches) {
-      stopOfficeLiveStage();
-      finishHandoffLiveStage();
-      return;
-    }
+  function beginHandoffLiveStage(file: FileMeta, metadata: CanvasShowOptions["liveStageHandoff"]) {
+    if (handoffLiveStage?.fileId === file.id) return;
     finishHandoffLiveStage();
-    const state = officeLiveStage;
-    officeLiveStage = undefined;
-    state.writeStop.abort();
-    state.wake?.();
-    if (state.openingFinalText) {
-      state.noteText.textContent = state.openingFinalText;
-      state.noteActions.replaceChildren();
+    let stage: HTMLElement | undefined;
+    let note: HTMLElement | undefined;
+    let sourceSession: string | undefined;
+    let dispose = () => {};
+    const office = officeLiveStage;
+    const deck = liveStage;
+    if (metadata && office && !office.failed && office.taskId === metadata.taskId && office.firstFrameWritten &&
+        ((file.type === "sheet" && office.kind === "sheet") || (file.type === "doc" && office.kind === "doc"))) {
+      officeLiveStage = undefined;
+      office.writeStop.abort();
+      office.wake?.();
+      stage = office.stage;
+      sourceSession = office.activeSessionId;
+      note = office.noteText;
+      office.noteActions.replaceChildren();
+      dispose = () => teardownOfficeLiveStage(office);
+    } else if (metadata && deck && deck.taskId === metadata.taskId && deck.firstFrameWritten && file.type === "slides") {
+      liveStage = undefined;
+      deck.handingOff = true;
+      deck.wake?.();
+      stage = deck.stage;
+      sourceSession = deck.activeSessionId;
+      note = deck.note;
+      dispose = () => teardownPresentationLiveStage(deck);
     }
-    state.stage.style.position = "absolute";
-    state.stage.style.inset = "0";
-    state.stage.style.zIndex = "2";
-    state.stage.dataset.liveStageHandoff = "true";
-    const timer = setTimeout(() => finishHandoffLiveStage(), 4_000);
-    handoffLiveStage = { state, timer };
+    stopOfficeLiveStage();
+    stopPresentationLiveStage();
+    if (!metadata || !element) return;
+    if (stage) stage.dataset.liveStageHandoff = "true";
+    if (note) note.textContent = metadata.openingText;
+    const trace = liveStageTraceFor(element.ownerDocument);
+    trace.mark(metadata.taskId, "handoff.start");
+    const timer = setTimeout(() => {
+      if (note) note.textContent = metadata.stillOpeningText;
+    }, 10_000);
+    const position = sourceSession && editor ? editor.command(sourceSession, {
+      id: crypto.randomUUID(), method: "stage.captureCamera",
+    }).then(value => value as LiveStageViewPosition | null, () => null) : undefined;
+    handoffLiveStage = { fileId: file.id, stage, position, timer, dispose, complete: () => {
+      trace.mark(metadata.taskId, "handoff.done");
+      metadata.onReady();
+    } };
+  }
+
+  async function revealFinalFile(view: View) {
+    const handoff = handoffLiveStage;
+    if (!handoff || handoff.fileId !== view.file.id || handoff.revealing || !view.session || !element) return;
+    handoff.revealing = true;
+    const sessionId = view.session.sessionId;
+    const position = await handoff.position;
+    await view.refreshing;
+    if (handoffLiveStage !== handoff) return;
+    if (position && editor) {
+      await editor.command(sessionId, { id: crypto.randomUUID(), method: "view.restoreCamera", position }).catch(() => {});
+      if (handoffLiveStage !== handoff) return;
+    }
+    frames?.setPending(sessionId, false);
+    if (handoff.stage) handoff.stage.dataset.liveStageHandoff = "leaving";
+    const complete = () => {
+      if (handoffLiveStage !== handoff) return;
+      finishHandoffLiveStage();
+      handoff.complete();
+    };
+    clearTimeout(handoff.timer);
+    if (isMotionReduced(element)) complete();
+    else handoff.timer = setTimeout(complete, 200);
   }
 
   function enqueueSheetRegions(
@@ -1456,10 +1768,22 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
     regions: ReadonlyArray<{ sequence: number; region: SheetRegionV2 }>,
   ) {
     let added = false;
-    for (const entry of regions) {
-      if (entry.sequence <= state.enqueuedSeq) continue;
+    let start = 0;
+    let end = regions.length;
+    while (start < end) {
+      const middle = (start + end) >>> 1;
+      if (regions[middle]!.sequence <= state.enqueuedSeq) start = middle + 1;
+      else end = middle;
+    }
+    for (let i = start; i < regions.length; i++) {
+      const entry = regions[i]!;
       state.enqueuedSeq = entry.sequence;
       added = true;
+      if (entry.region.kind === "reset") {
+        state.sheetPriority.length = 0;
+        state.sheetBuckets.clear();
+        state.activeSheetBucket = undefined;
+      }
       if (entry.region.kind === "reset" || entry.region.kind === "workbook_meta" || entry.region.kind === "header") {
         state.sheetPriority.push(entry);
       } else {
@@ -1482,6 +1806,9 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
       return n;
     };
     if (state.sheetPriority.length > 0) {
+      const first = state.sheetPriority[0]!.region;
+      if (first.kind === "reset" && first.reason === "fallback" && state.firstFrameWritten &&
+          !state.sheetPriority.some(({ region }) => region.kind === "header") && state.sheetBuckets.size === 0) return null;
       const item = state.sheetPriority.shift()!;
       return { item, pending: countPending() };
     }
@@ -1509,12 +1836,24 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
 
   function enqueueDocBlocks(
     state: OfficeLiveStageState,
-    blocks: ReadonlyArray<{ sequence: number; op: DocStreamBlock }>,
+    blocks: ReadonlyArray<{ sequence: number; key?: string; op: DocStreamBlock }>,
   ) {
     let added = false;
     for (const entry of blocks) {
-      if (entry.sequence <= state.enqueuedSeq) continue;
-      state.enqueuedSeq = entry.sequence;
+      if (entry.key === undefined && entry.sequence <= state.enqueuedSeq) continue;
+      if (entry.key === undefined) state.enqueuedSeq = entry.sequence;
+      if (entry.op.kind === "reset") {
+        state.docFingerprints.clear();
+        state.docQueue.length = 0;
+      } else {
+        const id = entry.op.kind === "meta" ? "meta" : `block:${entry.op.blockId}`;
+        const fingerprint = JSON.stringify(entry.op);
+        if (state.docFingerprints.get(id) === fingerprint) continue;
+        state.docFingerprints.set(id, fingerprint);
+        const pending = state.docQueue.findIndex(({ op }) => op.kind === "meta" ? id === "meta" :
+          op.kind === "block" && id === `block:${op.blockId}`);
+        if (pending !== -1) state.docQueue.splice(pending, 1);
+      }
       state.docQueue.push(entry);
       added = true;
     }
@@ -1526,6 +1865,11 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
     stageKey: string,
     title: string,
     bannerOpts: {
+      taskId: string;
+      prewarm?: boolean;
+      recovering?: boolean;
+      onFrameOmitted?: CanvasLiveWorkbookStage["onFrameOmitted"];
+      camera?: CanvasLiveWorkbookStage["camera"];
       statusText: string;
       openingFinalText?: string;
       failureText?: string;
@@ -1534,6 +1878,8 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
       onRetry?: () => void;
       onClose?: () => void;
       onSessionFallback?: (info?: { recoverable?: boolean }) => void;
+      onFirstFrame?: () => void;
+      onFallbackPainted?: CanvasLiveDocumentStage["onFallbackPainted"];
     },
     seed: (state: OfficeLiveStageState) => void,
   ) {
@@ -1549,6 +1895,7 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
     const doc = element.ownerDocument;
     const stage = doc.createElement("div");
     stage.className = "shell-live-deck";
+    installPrewarm(stage, bannerOpts.prewarm || bannerOpts.recovering);
     stage.dataset.stageKind = kind;
     stage.dataset.testid = kind === "sheet" ? "shell-live-sheet" : "shell-live-doc";
     stage.dataset.liveStageTask = stageKey;
@@ -1575,10 +1922,16 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
     const stop = new AbortController();
     const writeStop = new AbortController();
     const openRequestId = crypto.randomUUID();
+    const trace = liveStageTraceFor(doc);
     const state: OfficeLiveStageState = {
+      taskId: bannerOpts.taskId,
       kind,
       suite,
       stageKey,
+      prewarmPending: bannerOpts.prewarm,
+      recovering: bannerOpts.recovering,
+      onFrameOmitted: bannerOpts.onFrameOmitted,
+      camera: bannerOpts.camera,
       stage,
       note,
       noteText,
@@ -1587,10 +1940,13 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
       writeStop,
       failed: false,
       onSessionFallback: bannerOpts.onSessionFallback,
+      onFirstFrame: bannerOpts.onFirstFrame,
+      onFallbackPainted: bannerOpts.onFallbackPainted,
       enqueuedSeq: 0,
       sheetPriority: [],
       sheetBuckets: new Map(),
       docQueue: [],
+      docFingerprints: new Map(),
     };
     updateOfficeBanner(state, bannerOpts);
     seed(state);
@@ -1604,6 +1960,10 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
       if (officeLiveStage === state) {
         stopOfficeLiveStage();
       }
+      if (state.prewarmPending) {
+        prewarmFailedTask = state.taskId;
+        return;
+      }
       if (state.onSessionFallback) state.onSessionFallback({ recoverable: false });
       else options.onError(classified.message);
     };
@@ -1616,33 +1976,70 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
         ]);
         if (stop.signal.aborted) return;
         state.openRequestId = openRequestId;
+        trace.mark(state.taskId, "prewarm.requested");
         await withScratchEditor(
           frame,
           editor.openLiveStage!({ requestId: openRequestId, suite }),
           title,
           stop.signal,
           async (session, sessionFailure) => {
+            trace.mark(state.taskId, "prewarm.ready");
             state.openRequestId = undefined;
             state.activeSessionId = session.sessionId;
+            if (state.recovering) await assertScratchSnapshot(session.sessionId, suite);
+            let appliedFrame = false;
+            let docFallbackSequence: number | undefined;
+            const recordFirstFrame = () => {
+              appliedFrame = true;
+              if (state.recovering) return;
+              if (state.firstFrameWritten) return;
+              state.firstFrameWritten = true;
+              revealPrewarm(state.stage);
+              trace.mark(state.taskId, "first_native_frame");
+              state.onFirstFrame?.();
+            };
             const drain = async () => {
+              let cameraPosition: string | undefined;
               while (!stop.signal.aborted && !writeStop.signal.aborted) {
+                const camera = state.camera;
+                const target = camera?.mode === "paused" ? camera.inspectingSheet : camera?.sheet;
+                const nextPosition = `${camera?.mode ?? ""}:${target ?? ""}`;
+                if (nextPosition !== cameraPosition && state.firstFrameWritten && (target !== undefined ||
+                    (kind === "doc" && cameraPosition?.startsWith("paused:") && camera?.mode === "following"))) {
+                  cameraPosition = nextPosition;
+                  await editor.command(session.sessionId, { id: crypto.randomUUID(), method: "stage.camera",
+                    ...(target !== undefined && { sheet: target }) });
+                  if (stop.signal.aborted || writeStop.signal.aborted) break;
+                } else if (state.firstFrameWritten) cameraPosition = nextPosition;
                 if (kind === "sheet") {
                   const next = nextSheetItem(state);
                   if (!next) {
+                    if (state.recovering && appliedFrame) { state.recovering = false; recordFirstFrame(); }
                     await new Promise<void>(resolve => {
                       state.wake = () => { state.wake = undefined; resolve(); };
                     });
                     continue;
                   }
-                  const envelope = await editor.command(session.sessionId, {
+                  const envelope = await applyOfficeFrame(state, session.sessionId, next.item.sequence,
+                    "index" in next.item.region ? `sheet:${next.item.region.index}` : next.item.region.kind,
+                    next.item.region.kind === "reset" ? {
+                      id: crypto.randomUUID(), method: "stage.reset", suite: "sheet",
+                      reason: next.item.region.reason ?? "retry",
+                    } : {
                     id: crypto.randomUUID(),
                     method: "stage.applySheetRegion",
                     region: next.item.region,
+                    ...(state.camera && { camera: { follow: state.camera.mode === "following" &&
+                      ("index" in next.item.region ? next.item.region.index === (state.camera.sheet ?? 0) : state.camera.sheet === undefined) } }),
                   });
                   if (stop.signal.aborted || writeStop.signal.aborted) break;
+                  if (isLiveStageEnvelope(envelope) && envelope.ok &&
+                      next.item.region.kind !== "reset" && next.item.region.kind !== "sheet_done") {
+                    recordFirstFrame();
+                  }
                   if (isLiveStageEnvelope(envelope) && !envelope.ok) {
                     const code = envelope.error.code;
-                    if (code === liveStageErrorCodes.sessionClosed || code === liveStageErrorCodes.timeout) {
+                    if (next.item.region.kind === "reset" || code === liveStageErrorCodes.sessionClosed || code === liveStageErrorCodes.timeout) {
                       throw Object.assign(new Error(`${code}: ${envelope.error.message}`), { code });
                     }
                   }
@@ -1651,22 +2048,42 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
                     await new Promise<void>(resolve => setTimeout(resolve, pauseMs));
                   }
                 } else {
-                  const next = state.docQueue.shift();
+                  const pending = state.docQueue[0];
+                  const waitForReplacement = pending?.op.kind === "reset" && pending.op.reason === "fallback" &&
+                    !state.docQueue.some(({ op }) => op.kind === "block" || op.kind === "meta" && (op.title || op.subtitle));
+                  const next = waitForReplacement ? undefined : state.docQueue.shift();
                   if (!next) {
+                    if (state.recovering && appliedFrame) { state.recovering = false; recordFirstFrame(); }
                     await new Promise<void>(resolve => {
                       state.wake = () => { state.wake = undefined; resolve(); };
                     });
                     continue;
                   }
-                  const envelope = await editor.command(session.sessionId, {
+                  const envelope = await applyOfficeFrame(state, session.sessionId, next.sequence,
+                    next.op.kind === "block" ? next.op.blockId : next.op.kind, next.op.kind === "reset" ? {
+                      id: crypto.randomUUID(), method: "stage.reset", suite: "document", reason: next.op.reason ?? "retry",
+                    } : {
                     id: crypto.randomUUID(),
                     method: "stage.applyDocBlock",
                     op: next.op,
+                    ...(state.camera && { camera: { follow: state.camera.mode === "following" } }),
                   });
                   if (stop.signal.aborted || writeStop.signal.aborted) break;
+                  if (isLiveStageEnvelope(envelope) && envelope.ok) {
+                    if (next.op.kind === "reset" && next.op.reason === "fallback") {
+                      docFallbackSequence = next.sequence;
+                    } else if (docFallbackSequence !== undefined &&
+                      (next.op.kind === "block" || next.op.kind === "meta" && (next.op.title || next.op.subtitle))) {
+                      state.onFallbackPainted?.(docFallbackSequence);
+                      docFallbackSequence = undefined;
+                    }
+                  }
+                  if (isLiveStageEnvelope(envelope) && envelope.ok && next.op.kind !== "reset") {
+                    recordFirstFrame();
+                  }
                   if (isLiveStageEnvelope(envelope) && !envelope.ok) {
                     const code = envelope.error.code;
-                    if (code === liveStageErrorCodes.sessionClosed || code === liveStageErrorCodes.timeout) {
+                    if (next.op.kind === "reset" || code === liveStageErrorCodes.sessionClosed || code === liveStageErrorCodes.timeout) {
                       throw Object.assign(new Error(`${code}: ${envelope.error.message}`), { code });
                     }
                   }
@@ -1704,31 +2121,60 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
   }
 
   function showLiveWorkbookStage(next: CanvasLiveWorkbookStage | null) {
-    if (!next || !element || !editor?.openLiveStage || !next.regions.length) {
+    if (!next || !element || !editor?.openLiveStage || (!next.prewarm && !next.regions.length)) {
       if (officeLiveStage?.kind === "sheet") stopOfficeLiveStage();
       return;
     }
+    if (next.prewarm && prewarmFailedTask === next.taskId) return;
     const stageKey = `sheet|${next.taskId}|${next.attemptId ?? ""}`;
-    if (officeLiveStage && officeLiveStage.kind === "sheet" && officeLiveStage.stageKey === stageKey) {
+    if (officeLiveStage?.kind === "sheet" && (officeLiveStage.stageKey === stageKey ||
+      (officeLiveStage.prewarmPending && officeLiveStage.taskId === next.taskId))) {
+      if (next.prewarm) return;
+      officeLiveStage.prewarmPending = false;
+      officeLiveStage.stageKey = stageKey;
+      officeLiveStage.stage.dataset.liveStageTask = stageKey;
+      officeLiveStage.onFirstFrame = next.onFirstFrame;
+      officeLiveStage.onFrameOmitted = next.onFrameOmitted;
+      officeLiveStage.onSessionFallback = next.onSessionFallback;
+      if (officeLiveStage.camera !== next.camera) {
+        officeLiveStage.camera = next.camera;
+        officeLiveStage.wake?.();
+      }
       updateOfficeBanner(officeLiveStage, next);
       enqueueSheetRegions(officeLiveStage, next.regions);
       return;
     }
-    startOfficeLiveStage("sheet", stageKey, "Live Workbook", next, state => enqueueSheetRegions(state, next.regions));
+    startOfficeLiveStage("sheet", stageKey, translate("shell.liveStage.frame.workbook"), next,
+      state => enqueueSheetRegions(state, next.regions));
   }
 
   function showLiveDocumentStage(next: CanvasLiveDocumentStage | null) {
-    if (!next || !element || !editor?.openLiveStage || !next.blocks.length) {
+    if (!next || !element || !editor?.openLiveStage || (!next.prewarm && !next.blocks.length)) {
       if (officeLiveStage?.kind === "doc") stopOfficeLiveStage();
       return;
     }
+    if (next.prewarm && prewarmFailedTask === next.taskId) return;
     const stageKey = `doc|${next.taskId}|${next.attemptId ?? ""}`;
-    if (officeLiveStage && officeLiveStage.kind === "doc" && officeLiveStage.stageKey === stageKey) {
+    if (officeLiveStage?.kind === "doc" && (officeLiveStage.stageKey === stageKey ||
+      (officeLiveStage.prewarmPending && officeLiveStage.taskId === next.taskId))) {
+      if (next.prewarm) return;
+      officeLiveStage.prewarmPending = false;
+      officeLiveStage.stageKey = stageKey;
+      officeLiveStage.stage.dataset.liveStageTask = stageKey;
+      officeLiveStage.onFirstFrame = next.onFirstFrame;
+      officeLiveStage.onFallbackPainted = next.onFallbackPainted;
+      officeLiveStage.onFrameOmitted = next.onFrameOmitted;
+      officeLiveStage.onSessionFallback = next.onSessionFallback;
+      if (officeLiveStage.camera !== next.camera) {
+        officeLiveStage.camera = next.camera;
+        officeLiveStage.wake?.();
+      }
       updateOfficeBanner(officeLiveStage, next);
       enqueueDocBlocks(officeLiveStage, next.blocks);
       return;
     }
-    startOfficeLiveStage("doc", stageKey, "Live Document", next, state => enqueueDocBlocks(state, next.blocks));
+    startOfficeLiveStage("doc", stageKey, translate("shell.liveStage.frame.document"), next,
+      state => enqueueDocBlocks(state, next.blocks));
   }
 
   function observe(event: KitViewEvent) {
@@ -1739,6 +2185,11 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
       return;
     }
     if (event.type === "failure") { fail(view, event.detail); return; }
+    if (event.type === "firstPaint") {
+      view.painted = true;
+      if (active === view) void revealFinalFile(view);
+      return;
+    }
     if (event.type === "state") {
       const firstState = !view.ready;
       ready(view);
@@ -1832,6 +2283,7 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
     try {
       view.appliedLanguage = canvasLocaleTag() ?? "en-US";
       frames.add(session, file.name, view.appliedLanguage);
+      if (handoffLiveStage?.fileId === file.id) frames.setPending(session.sessionId, true);
     } catch (error) {
       await editor.close(session.sessionId);
       throw error;
@@ -1842,20 +2294,27 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
   }
   function show(file: FileMeta, config?: CanvasShowOptions) {
     stopDemo();
-    beginHandoffLiveStage(file.type);
-    if (liveStage) stopLiveStage();
+    const replacing = config?.liveStageHandoff?.replacesWorkbook && handoffLiveStage?.fileId !== file.id;
+    beginHandoffLiveStage(file, config?.liveStageHandoff);
     if (!element) throw new Error("Editor canvas is not mounted");
     let view = views.get(file.id);
     if (view) {
       if (view.file.name !== file.name && view.session) frames?.rename(view.session.sessionId, file.name);
       view.file = file;
+      if (replacing && view.session) {
+        frames?.setPending(view.session.sessionId, true);
+        if (!view.refreshing && !view.dirty) {
+          view.refreshPending ??= "clean";
+          void refresh(view);
+        }
+      }
       const toolbar = config?.toolbarProfile ?? "full";
       if (view.toolbar !== toolbar) {
         view.toolbar = toolbar;
         void syncToolbar(view);
       }
       if (active !== view) display(view);
-      if (view.ready) finishHandoffLiveStage();
+      if (view.painted) void revealFinalFile(view);
       return;
     }
     view = { file, ready: false, dirty: file.dirty, selection: null, revision: -1, toolbar: config?.toolbarProfile ?? "full" };
@@ -1882,6 +2341,7 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
       });
     },
     supportsLiveStage: Boolean(editor?.openLiveStage),
+    supportsLiveStagePrewarm: Boolean(editor?.openLiveStage),
     showLiveStage,
     showLiveWorkbookStage,
     showLiveDocumentStage,

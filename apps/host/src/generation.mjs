@@ -11,6 +11,7 @@ import { DeepSeekAdapter } from "../../../packages/harness-llm/src/deepseek.ts";
 import { analyzeTemplateWithModel, requireTemplateAssets, validateTemplateHandbook } from "./template-learning.mjs";
 import { requestTemplateFacts } from "./template-facts-client.mjs";
 import { resolveHostOfficeCli, readHostOfficeCliProvider } from "./hosted-model.mjs";
+import { liveContentFrameBytes, parseLiveFrameEnvelope, workbookPreviewFrameType } from "../../../packages/contracts/src/stream-protocol.ts";
 
 const typeFor = { report: "docx" };
 
@@ -107,6 +108,29 @@ function reviewResponse(gate, { optionId, answer }) {
 }
 
 export function createGeneration({ library, templates, openRunner, publish }) {
+  function publishContent({ suite, content, sessionId, liveAttempt, signal }) {
+    if (signal.aborted) return;
+    const envelope = parseLiveFrameEnvelope(content);
+    if (!envelope || envelope.attemptId !== liveAttempt.attemptId || envelope.taskId !== liveAttempt.taskId) {
+      console.warn("[live-stage] invalid content frame identity");
+      return;
+    }
+    const { seq: _seq, taskId: _taskId, attemptId: _attemptId, liveProtocol: _liveProtocol, ...payload } = content;
+    const metadata = { sessionId, ...liveAttempt, ...envelope };
+    const frame = suite === "sheet"
+      ? { type: workbookPreviewFrameType, ...metadata, region: payload }
+      : { type: "docx.doc_block", ...metadata, op: payload };
+    if (payload.kind === "oversize" || Buffer.byteLength(JSON.stringify(frame)) > liveContentFrameBytes) {
+      const fallback = suite === "sheet"
+        ? `sheet:${Number.isSafeInteger(payload.index) ? payload.index : 0}:${Number.isSafeInteger(payload.start) ? payload.start : 0}`
+        : "doc";
+      const ref = [payload.ref, payload.blockId].find(value => typeof value === "string" && value.length > 0 && value.length <= 128) ?? fallback;
+      publish({ type: "preview.warning", suite, kind: "oversize", ref, ...metadata });
+      return;
+    }
+    publish(frame);
+  }
+
   async function generate({ options, prompt, outputLanguage, folderId, sessionId, turnId, signal, requestInput, onProgress, onOutline, draftPayload, validateDraft }) {
     signal.throwIfAborted();
     const { kind, fileName, slideCount, includeImages, enableWebSearch, templateId, ratio, size, style, fps, generationMode } = options;
@@ -139,6 +163,7 @@ export function createGeneration({ library, templates, openRunner, publish }) {
       switch (kind) {
         case "pptx": {
           const attemptId = randomUUID();
+          const liveAttempt = { taskId: turnId, attemptId };
           if (!signal.aborted) {
             publish({ type: "pptx.vibe_ops", sessionId, taskId: turnId, attemptId, reset: true });
           }
@@ -148,7 +173,8 @@ export function createGeneration({ library, templates, openRunner, publish }) {
             ...(template && { templateAssetDir: template.localAssetDir }),
           }, {
             ...officeOptions,
-            onSlide({ slideIndex, svg, assets, reason, phase }) {
+            liveAttempt,
+            onSlide({ slideIndex, svg, assets, reason, phase, totalSlides, seq, revision, liveProtocol, round }) {
               if (!signal.aborted) {
                 publish({
                   type: "pptx.vibe_ops",
@@ -156,8 +182,11 @@ export function createGeneration({ library, templates, openRunner, publish }) {
                   taskId: turnId,
                   attemptId,
                   slideIndex,
-                  ...(reason ? { reason } : { svg, ...(assets && { assets }) }),
+                  ...(totalSlides && { totalSlides }),
+                  ...(reason ? { reason } : typeof svg === "string" ? { svg, ...(assets && { assets }) } : {}),
                   phase,
+                  ...(round !== undefined && { round }),
+                  ...(liveProtocol === 2 && { seq, revision, liveProtocol }),
                 });
               }
             },
@@ -174,26 +203,24 @@ export function createGeneration({ library, templates, openRunner, publish }) {
           } else if (documentType === "docx" && draftPayload) {
             output = await runner.renderWordDraft(input, draftPayload, officeOptions);
           } else if (documentType === "xlsx") {
-            const attemptId = randomUUID();
+            const liveAttempt = { taskId: turnId, attemptId: randomUUID() };
             let appendReady = false;
             output = await runner.generateDocument({ ...input, documentType, generationMode, appendWorkbook: stage.appendWorkbook }, {
               ...officeOptions,
+              liveAttempt,
               onSheetRegion(region) {
                 if (region.kind === "append-ready") { appendReady = true; return; }
-                if (!signal.aborted && JSON.stringify(region).length <= 128 * 1024) {
-                  publish({ type: "xlsx.region", sessionId, taskId: turnId, attemptId, region });
-                }
+                publishContent({ suite: "sheet", content: region, sessionId, liveAttempt, signal });
               },
             });
             if (options.appendFileId && !appendReady) throw new Error("OfficeCLI did not confirm the workbook merge. Update the generation engine and try again.");
           } else if (documentType === "docx") {
-            const attemptId = randomUUID();
+            const liveAttempt = { taskId: turnId, attemptId: randomUUID() };
             output = await runner.generateDocument({ ...input, documentType, generationMode }, {
               ...officeOptions,
+              liveAttempt,
               onDocBlock(op) {
-                if (!signal.aborted && JSON.stringify(op).length <= 128 * 1024) {
-                  publish({ type: "docx.doc_block", sessionId, taskId: turnId, attemptId, op });
-                }
+                publishContent({ suite: "doc", content: op, sessionId, liveAttempt, signal });
               },
             });
           } else output = await runner.generateDocument({ ...input, documentType, generationMode }, officeOptions);
@@ -239,7 +266,17 @@ export function createHostGenerationRunner({ env = process.env, getProvider } = 
     } catch {
       throw new Error("OfficeCLI generation resources are missing from this build.");
     }
-    const runner = createOfficecliGeneration({ binary: location.binary, env: childEnv });
+    const runner = createOfficecliGeneration({
+      binary: location.binary, env: childEnv,
+      ...(!location.packaged && {
+        onCapabilities(capabilities) {
+          const protocol = Number.isSafeInteger(capabilities.live_stream) ? capabilities.live_stream : 0;
+          if (protocol < 2) {
+            console.warn(`[live-stage] LIVE_STREAM_BELOW_MINIMUM: OfficeCLI is older than the bundled minimum (live_stream=${protocol}, minimum=2)`);
+          }
+        },
+      }),
+    });
     const Adapter = provider.provider === "deepseek" ? DeepSeekAdapter
       : ["openai", "custom"].includes(provider.provider) ? OpenAIAdapter : undefined;
     // Some OpenAI-compatible providers reject the engine's strict analysis

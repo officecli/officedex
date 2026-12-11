@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const hostedOrigin = "https://platform.officecli.io";
-const hostedPaths = ["/api/cli/session", "/api/license/check", "/api/llm/v1/chat/completions"];
+const hostedPaths = ["/api/cli/session", "/api/license/check", "/api/llm/v1/chat/completions", "/api/llm/v1/responses"];
 export const fingerprint = "e".repeat(64);
 export const digest = value => createHash("sha256").update(value).digest("hex");
 
@@ -45,6 +45,13 @@ export async function startProviders() {
       let first;
       let last;
       switch (req.url) {
+        case "/hosted/api/llm/v1/responses":
+          first = event("response.output_text.delta", { output_index: 0, content_index: 0,
+            delta: bearer ? "Hosted account" : "Hosted anonymous" });
+          last = event("response.output_text.delta", { output_index: 0, content_index: 0, delta: " reply." }) +
+            event("response.completed", { response: { status: "completed", usage: { input_tokens: 6, output_tokens: 3 } } }) +
+            ': officedex-billing {"credits_charged":1,"credit_balance":12}\n\n';
+          break;
         case "/hosted/api/llm/v1/chat/completions":
           first = chat({ content: bearer ? "Hosted account" : "Hosted anonymous" });
           last = chat({ content: " reply." }, "stop") + "data: [DONE]\n\n" +

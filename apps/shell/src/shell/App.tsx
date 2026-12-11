@@ -170,7 +170,7 @@ function Workspace({ hostConnection }: { hostConnection?: () => Promise<HostConn
   const watchedStageTaskId = state.page === "editor" && state.stage && !state.activeFileId &&
     !workspaceClosed(state) && !state.demo && !importFailed ? stageTaskId : undefined;
   const [dismissedStage, dismissStage] = useState<string>();
-  const { book, doc, slide: stageSlide, slides: stageSlides, epoch: stageEpoch, attemptId: stageAttemptId } = useHostEditorSession(hostConnection, hostSessionId,
+  const { book, doc, previewIssues, slide: stageSlide, slides: stageSlides, advisory: stageAdvisory, epoch: stageEpoch, attemptId: stageAttemptId, resetting: stageResetting } = useHostEditorSession(hostConnection, hostSessionId,
     workspaceClosed(state) || state.demo ? null : activeFile, canvas, stageTaskId, watchedStageTaskId);
   useCanvasDirty(canvas, activeFile?.id ?? null);
   useDocumentDraft(canvas, agent.task, activeFile?.id ?? null, agent.applySuggestion);
@@ -237,7 +237,7 @@ function Workspace({ hostConnection }: { hostConnection?: () => Promise<HostConn
   const hostWorkbookStage = useMemo(() => {
     if (!onEditor || state.demo || activeFile || !book || !bookStageKey ||
         agent.task?.id !== book.taskId || dismissedStage === bookStageKey ||
-        (!running && taskRunState !== "failed")) {
+        (!running && taskRunState !== "failed" && taskRunState !== "complete")) {
       return undefined;
     }
     const lastRegion = book.all.at(-1)?.region;
@@ -263,10 +263,13 @@ function Workspace({ hostConnection }: { hostConnection?: () => Promise<HostConn
   const hostDocumentStage = useMemo(() => {
     if (!onEditor || state.demo || activeFile || !agent.task || !docStageKey ||
         agent.task.conversationId !== hostSessionId || docStageBlocks.length === 0 ||
-        dismissedStage === docStageKey || (!running && taskRunState !== "failed")) {
+        dismissedStage === docStageKey || (!running && taskRunState !== "failed" && taskRunState !== "complete")) {
       return undefined;
     }
-    const lastBlock = [...docStageBlocks].reverse().find(item => item.op.kind === "block");
+    let lastBlock = docStageBlocks.at(-1);
+    for (let i = docStageBlocks.length - 2; lastBlock && lastBlock.op.kind !== "block" && i >= 0; i--) {
+      lastBlock = docStageBlocks[i];
+    }
     const section = lastBlock?.op.kind === "block"
       ? (lastBlock.op.section || (lastBlock.op.block.type === "heading" ? lastBlock.op.block.text : undefined))
       : undefined;
@@ -282,18 +285,6 @@ function Workspace({ hostConnection }: { hostConnection?: () => Promise<HostConn
     };
   }, [activeFile, agent, dismissedStage, doc?.attemptId, docStageBlocks, docStageKey, hostSessionId, onEditor, running, state.demo, t, taskFailureText, taskRunState]);
 
-  const focusedBook = useRef<string | undefined>(undefined);
-  useEffect(() => {
-    if (!book || !onEditor || book.taskId !== agent.task?.id || activeFile?.type !== "sheet" ||
-        activeFile.id !== agent.task?.artifact?.fileId || taskRunState !== "complete" ||
-        focusedBook.current === book.attemptId || !canvas?.locateReview) return;
-    const sheets = Object.values(book.headers).sort((a, b) => a.index - b.index);
-    const target = sheets.find(sheet => /summary|overview|dashboard|汇总|总览/i.test(sheet.sheet)) ?? sheets[0];
-    if (!target) return;
-    focusedBook.current = book.attemptId;
-    void canvas.locateReview(activeFile.id, { kind: "sheet", sheet: target.sheet, address: "A1" }, target.sheet)
-      .catch(() => { focusedBook.current = undefined; });
-  }, [book, onEditor, taskRunState, agent.task?.id, agent.task?.artifact?.fileId, activeFile, canvas]);
   // A conversation resumed with no file it can show (1.0.12 §四).
   const chatEmpty = onEditor && state.chat !== null && state.activeFileId === null && !state.stage && !state.demo;
   const closed = workspaceClosed(state);
@@ -383,13 +374,18 @@ function Workspace({ hostConnection }: { hostConnection?: () => Promise<HostConn
                     taskId: stageTaskId,
                     slide: stageSlide,
                     slides: stageSlides,
+                    advisory: stageAdvisory,
+                    reset: stageResetting,
                     ...(stageEpoch !== undefined && { epoch: stageEpoch }),
                     ...(stageAttemptId !== undefined && { attemptId: stageAttemptId }),
                   }
                 : undefined}
               hostWorkbookStage={hostConnection && !closed ? hostWorkbookStage : undefined}
               hostDocumentStage={hostConnection && !closed ? hostDocumentStage : undefined}
-              stageTask={hostConnection && agent.task?.conversationId === hostSessionId && !activeFile && !state.demo
+              previewIssues={previewIssues}
+              stageTask={hostConnection && agent.task?.conversationId === hostSessionId && !state.demo &&
+                (!activeFile || activeFile.artifactTaskId === agent.task?.id ||
+                  (agent.task?.outcome === "completed" && agent.task.artifact?.fileId === activeFile.id))
                 ? agent.task
                 : null}
               demoStartedAt={state.demoStartedAt}

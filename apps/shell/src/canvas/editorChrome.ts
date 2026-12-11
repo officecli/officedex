@@ -31,7 +31,7 @@
  *
  * ── What deliberately does not report ───────────────────────────────────────
  *
- * `DocxStage` and `SheetStage`. They mount `position: absolute; inset: 0` over
+ * `DocxStage` and the workbook placeholder. They mount over
  * the whole canvas with no chrome of their own, so "the editor for this file
  * type has a 36px footer" is false while one is on screen, and acting on it
  * would move the shell out of the way of a strip that is not there. They do

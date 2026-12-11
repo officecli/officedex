@@ -14,9 +14,11 @@ const hostEntry = fileURLToPath(new URL("../apps/host/main.mjs", import.meta.url
 const fixtureToken = "local-model-fixture";
 const poll = { timeout: 10_000, intervals: [20, 50, 100, 200] };
 const oldFact = "The migration codename is Juniper Ledger.";
-const oldPrompt = `Remember the initial background. ${"o".repeat(24_000)} OLD_CONTEXT_END`;
-const recentPrompt = `Keep this recent reference verbatim. ${"r".repeat(24_000)} RECENT_CONTEXT_END`;
-const writePrompt = `Write recovered.txt in this project. ${"w".repeat(24_000)} WRITE_CONTEXT_END`;
+// Three turns together exceed the fixture provider's 64k-token budget, while
+// two turns alone fit. This makes the pending-write turn trigger compaction.
+const oldPrompt = `Remember the initial background. ${"o".repeat(90_000)} OLD_CONTEXT_END`;
+const recentPrompt = `Keep this recent reference verbatim. ${"r".repeat(90_000)} RECENT_CONTEXT_END`;
+const writePrompt = `Write recovered.txt in this project. ${"w".repeat(90_000)} WRITE_CONTEXT_END`;
 const followUp = "Confirm the recovered project conversation.";
 const writeContent = "Juniper Ledger recovery confirmed.\n";
 const fileContent = `SPILL_START\n${"0123456789\n".repeat(4_000)}SPILL_END\n`;

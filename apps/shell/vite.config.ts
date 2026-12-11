@@ -15,6 +15,7 @@ for (const name of ["contracts", "ui-shared"]) {
 }
 export default defineConfig({
   base: "./",
+  define: { __OFFICEDEX_LIVE_STAGE_TRACE__: JSON.stringify(process.env.OFFICEDEX_LIVE_STAGE_TRACE === "1") },
   plugins: [react(), sheetAssets(), dependencyNotices()],
   resolve: { alias: aliases, dedupe: ["react", "react-dom"] },
   test: { environment: "jsdom", setupFiles: ["../../packages/ui-shared/test/setup.ts"],

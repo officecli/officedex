@@ -5,8 +5,9 @@ import { expect, launchDesktop, requestDesktopHost, test } from "./support/v2-de
 import { editorReady, generatedFile, submitOffice } from "./support/v2-generation";
 import XLSX from "xlsx";
 import { expectStageEdge } from "./support/stage-edge";
+import { attachLiveStageTrace, readLiveStageTrace } from "./support/live-stage-trace";
 
-test("E2E-T2-X1: mounts real Kit Sheet live stage before XLSX registration, locks input, then hands off smoothly", async ({ userData }) => {
+test("E2E-T2-X1: mounts real Kit Sheet live stage before XLSX registration, locks input, then hands off smoothly", async ({ userData }, testInfo) => {
   test.setTimeout(120_000);
   const gate = path.join(userData, "release-workbook");
   const app = await launchDesktop(userData, {
@@ -15,6 +16,12 @@ test("E2E-T2-X1: mounts real Kit Sheet live stage before XLSX registration, lock
   });
   try {
     const page = await app.firstWindow();
+    const consoleTraces: string[] = [];
+    page.on("console", message => {
+      if (message.type() === "info" && message.text().startsWith("[live-stage-trace]")) {
+        consoleTraces.push(message.text());
+      }
+    });
     await page.waitForURL("https://workspace.officedex.local/");
     await expect(page.locator("#dx-sidebar")).toBeVisible();
     const notice = page.getByRole("button", { name: "Got it", exact: true });
@@ -54,6 +61,22 @@ test("E2E-T2-X1: mounts real Kit Sheet live stage before XLSX registration, lock
     expect(XLSX.readFile(artifact.file.path).Sheets["Regional totals"].B2.v).toBe(125);
     await editorReady(page, artifact.file, "xlsx");
     await expect(liveSheet).toHaveCount(0, { timeout: 15_000 });
+
+    await attachLiveStageTrace(page, testInfo);
+    const trace = (await readLiveStageTrace(page)).find(item => item.taskId === artifact.task.id);
+    const names = trace?.marks.map(mark => mark.name) ?? [];
+    expect(names[0]).toBe("task.start");
+    for (const name of ["first_real_content", "prewarm.requested", "prewarm.ready", "first_native_frame"] as const) {
+      expect(names.filter(mark => mark === name)).toHaveLength(1);
+    }
+    expect(names.indexOf("prewarm.ready")).toBeLessThan(names.indexOf("first_native_frame"));
+    if (!process.env.OFFICEDEX_PACKAGED_EXECUTABLE) {
+      if (process.env.OFFICEDEX_LIVE_STAGE_TRACE === "1") {
+        expect(consoleTraces.some(line => line.includes(artifact.task.id))).toBe(true);
+      } else {
+        expect(consoleTraces).toEqual([]);
+      }
+    }
   } finally {
     await app.close();
   }

@@ -8,13 +8,68 @@ import {
   createLiveStageController,
   createLiveStageSessionHandlers,
   maxLiveStageSessionDrawBytes,
-  maxLiveStageSessionDraws,
-  maxLiveStageSessionMediaBytes,
+  maxLiveStageDrawsPerSecond,
+  maxLiveStageSheetCells,
+  maxLiveStageDocBytes,
+  maxLiveStageDocBlocks,
+  sheetQuota,
   sweepStaleScratchDirs,
 } from "../live-stage-session.mjs";
 
-test("createLiveStageController enforces atomic transitions, token-scoped runDraw, and quotas", async () => {
+test("queued prewarm opens only after the outgoing handoff slot is released", async () => {
   const controller = createLiveStageController();
+  const closeGate = Promise.withResolvers();
+  await controller.open(async () => ({ sessionId: "outgoing" }), async () => {});
+  const closing = controller.close("outgoing", () => closeGate.promise);
+  let incomingStarted = false;
+  const incoming = controller.open(async () => {
+    incomingStarted = true;
+    return { sessionId: "incoming" };
+  }, async () => {}, { requestId: "prewarm" });
+  assert.equal(controller.state, "closing");
+  assert.equal(incomingStarted, false);
+  closeGate.resolve();
+  await closing;
+  assert.equal((await incoming).sessionId, "incoming");
+  await controller.close("incoming", async () => {});
+  assert.equal(controller.state, "idle");
+});
+
+test("canceling a queued prewarm does not close another task's handoff", async () => {
+  const controller = createLiveStageController();
+  const closeGate = Promise.withResolvers();
+  await controller.open(async () => ({ sessionId: "outgoing" }), async () => {});
+  const closing = controller.close("outgoing", () => closeGate.promise);
+  const prewarm = controller.open(async () => assert.fail("Canceled prewarm allocated a session"),
+    async () => {}, { requestId: "prewarm" });
+  const rejected = assert.rejects(prewarm, { code: "LIVE_STAGE_CANCELLED" });
+  assert.equal(await controller.cancelOpen("prewarm"), true);
+  await rejected;
+  assert.equal(controller.state, "closing");
+  closeGate.resolve();
+  await closing;
+  assert.equal(controller.state, "idle");
+});
+
+test("a prewarm deadline includes time queued behind handoff", async () => {
+  const controller = createLiveStageController();
+  const closeGate = Promise.withResolvers();
+  await controller.open(async () => ({ sessionId: "outgoing" }), async () => {});
+  const closing = controller.close("outgoing", () => closeGate.promise);
+  try {
+    await assert.rejects(controller.open(async () => assert.fail("Timed out prewarm allocated a session"),
+      async () => {}, { requestId: "prewarm", timeoutMs: 20 }), { code: "LIVE_STAGE_TIMEOUT" });
+    assert.equal(controller.state, "closing");
+  } finally {
+    closeGate.resolve();
+    await closing;
+  }
+  assert.equal(controller.state, "idle");
+});
+
+test("createLiveStageController enforces atomic transitions, token-scoped runDraw, and quotas", async () => {
+  let now = 0;
+  const controller = createLiveStageController({ now: () => now });
   const openGate = Promise.withResolvers();
   const closeGate = Promise.withResolvers();
   let created = 0;
@@ -37,18 +92,26 @@ test("createLiveStageController enforces atomic transitions, token-scoped runDra
   assert.equal(opened.sessionId, "live-1");
   assert.equal(controller.state, "open");
 
-  // Media and draw byte quotas are enforced per session.
-  controller.chargeMedia("live-1", maxLiveStageSessionMediaBytes);
-  assert.throws(() => controller.chargeMedia("live-1", 1), /LIVE_STAGE_QUOTA_EXCEEDED/);
+  await controller.runDraw("live-1", async () => {
+    controller.chargeMedia("live-1", maxLiveStageSessionDrawBytes);
+    assert.throws(() => controller.chargeMedia("live-1", 1), { code: "LIVE_STAGE_QUOTA_EXCEEDED", key: "slide:1" });
+  }, { key: "slide:1" });
   await assert.rejects(
-    controller.runDraw("live-1", async () => "x", { approxBytes: maxLiveStageSessionDrawBytes + 1 }),
-    /LIVE_STAGE_QUOTA_EXCEEDED/,
+    controller.runDraw("live-1", async () => "x", { key: "slide:2", approxBytes: 1 }),
+    { code: "LIVE_STAGE_QUOTA_EXCEEDED", key: "slide:2" },
   );
+  await controller.runDraw("live-1", async () => "replace", { key: "slide:1", approxBytes: 32 });
+  assert.equal(controller.liveUsage.slide, 32);
 
   // Close A while A's draw is STILL pending, open B, start B's draw, then finish A's draw:
   // A's late finally MUST NOT clear B's drawing lock (P1-4 regression test).
   const drawAGate = Promise.withResolvers();
-  const drawA = controller.runDraw("live-1", () => drawAGate.promise);
+  const started = Promise.withResolvers();
+  const drawA = controller.runDraw("live-1", () => {
+    started.resolve();
+    return drawAGate.promise;
+  });
+  await started.promise;
   assert.equal(controller.drawing, true);
 
   const closeA = controller.close("live-1", async id => {
@@ -89,17 +152,44 @@ test("createLiveStageController enforces atomic transitions, token-scoped runDra
   assert.equal(await drawB, "done-B");
   assert.equal(controller.drawing, false);
 
-  // Exhaust maxLiveStageSessionDraws (250 draws); 251st normal draw fails with LIVE_STAGE_QUOTA_EXCEEDED,
-  // while stage.clearSlide (`countTowardQuota: false`) STILL succeeds and still respects serialization lock.
-  for (let i = 1; i < maxLiveStageSessionDraws; i++) {
-    await controller.runDraw("live-B", async () => "ok");
+  for (let i = 0; i < maxLiveStageDrawsPerSecond; i++) {
+    await controller.runDraw("live-B", async () => "ok", { key: "slide:1", approxBytes: 1 });
   }
   await assert.rejects(
-    controller.runDraw("live-B", async () => "over-quota"),
-    /LIVE_STAGE_QUOTA_EXCEEDED/,
+    controller.runDraw("live-B", async () => "over-quota", { key: "slide:2" }),
+    { code: "LIVE_STAGE_QUOTA_EXCEEDED", key: "slide:2" },
   );
-  const clearResult = await controller.runDraw("live-B", async () => "cleared", { countTowardQuota: false });
+  const clearResult = await controller.runDraw("live-B", async () => "cleared", { remove: "slide:1" });
   assert.equal(clearResult, "cleared");
+  assert.equal(controller.liveUsage.slide, 0);
+  now += 1000;
+  assert.equal(await controller.runDraw("live-B", async () => "resumed", { key: "slide:2" }), "resumed");
+});
+
+test("tracks current worksheet cells and Word block replacements without closing the session", async () => {
+  let now = 0;
+  const controller = createLiveStageController({ now: () => now += 1000 });
+  const id = "live";
+  await controller.open(async () => ({ sessionId: id }), async () => {});
+  const draw = options => controller.runDraw(id, async () => "ok", options);
+  const firstRegion = { kind: "rows", index: 0, start: 1, rows: [["a", "b"], ["c", "d"]] };
+  await draw(sheetQuota(firstRegion));
+  await draw(sheetQuota({ ...firstRegion, start: 2, rows: [["e"], ["f"]] }));
+  assert.equal(controller.liveUsage.sheet, 4);
+  await assert.rejects(draw({ key: "sheet:1", cells: [["rows:1", maxLiveStageSheetCells]] }),
+    { code: "LIVE_STAGE_QUOTA_EXCEEDED", key: "sheet:1" });
+  await draw(sheetQuota({ ...firstRegion, index: 2 }));
+  assert.equal(controller.liveUsage.sheet, 8);
+
+  await draw({ key: "block:first", approxBytes: maxLiveStageDocBytes - 1 });
+  await assert.rejects(draw({ key: "block:over", approxBytes: 2 }), { code: "LIVE_STAGE_QUOTA_EXCEEDED", key: "block:over" });
+  await draw({ key: "block:first", approxBytes: 2 });
+  for (let i = 1; i < maxLiveStageDocBlocks; i++) await draw({ key: `block:${i}`, approxBytes: 1 });
+  assert.equal(controller.liveUsage.block, maxLiveStageDocBlocks + 1);
+  await assert.rejects(draw({ key: "block:over", approxBytes: 1 }), { code: "LIVE_STAGE_QUOTA_EXCEEDED", key: "block:over" });
+  assert.equal(controller.state, "open");
+  await draw({ reset: true });
+  assert.deepEqual(controller.liveUsage, { slide: 0, sheet: 0, block: 0, docBlocks: 0 });
 });
 
 test("createLiveStageController supports cancelOpen(requestId), open timeout, and beginShutdown drain", async () => {

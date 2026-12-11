@@ -1,16 +1,32 @@
 import { lstat, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { maxPresentationPreviewSlides } from "../../packages/contracts/src/preview-image-validator.mjs";
 
 const staleScratchPrefix = /^(?:deck-(?:live-stage|demo)|live-stage-(?:presentation|sheet|document))-/;
-export const maxLiveStageSessionDrawBytes = 32 * 1024 * 1024;
-export const maxLiveStageSessionDraws = 250;
-export const maxLiveStageSessionMediaBytes = 16 * 1024 * 1024;
+const mib = 1024 * 1024;
+export const maxLiveStageSessionDrawBytes = Math.max(32, Math.min(256, maxPresentationPreviewSlides * 2)) * mib;
+export const maxLiveStageDrawsPerSecond = 30;
+export const maxLiveStageSheetCells = 200_000;
+export const maxLiveStageDocBytes = 32 * mib;
+export const maxLiveStageDocBlocks = 5_000;
 export const defaultLiveStageCloseTimeoutMs = 2_000;
 
 function stageError(code, message) {
   const err = new Error(`${code}: ${message}`);
   err.code = code;
   return err;
+}
+
+function quotaError(key, message, untouched = true) {
+  return Object.assign(stageError("LIVE_STAGE_QUOTA_EXCEEDED", message), { key, untouched });
+}
+
+export function sheetQuota(region) {
+  if (region.kind === "reset") return { reset: true };
+  if (!("index" in region)) return {};
+  const key = `sheet:${region.index}`;
+  if (!("rows" in region)) return {};
+  return { key, cells: region.rows.map((row, i) => [`${region.kind}:${region.start + i}`, row.length]) };
 }
 
 /**
@@ -26,9 +42,9 @@ function stageError(code, message) {
  *   while late cleanups are isolated by opening token and never mutate a newer session.
  * - Scopes in-flight `runDraw()` occupancy to an operation token so a late
  *   settlement from a closed session can NEVER release a newer session's lock.
- * - Enforces per-session draw count, draw byte, and media byte quotas.
+ * - Charges the newest version of each slide, sheet region and Word block.
  */
-export function createLiveStageController() {
+export function createLiveStageController({ now = () => performance.now() } = {}) {
   let state = "idle";
   let sessionId = null;
   let activeRequestId = null;
@@ -38,16 +54,51 @@ export function createLiveStageController() {
   let closingPromise = null;
   let shuttingDown = false;
   let generation = 0;
-  let drawCount = 0;
-  let drawBytes = 0;
-  let mediaBytes = 0;
+  const usage = new Map();
+  const totals = { slide: 0, sheet: 0, block: 0 };
+  let docBlocks = 0;
+  let rate = maxLiveStageDrawsPerSecond;
+  let rateAt = now();
   const pendingCleanups = new Set();
   const cleanupErrors = [];
 
   function resetSessionCounters() {
-    drawCount = 0;
-    drawBytes = 0;
-    mediaBytes = 0;
+    usage.clear();
+    totals.slide = totals.sheet = totals.block = 0;
+    docBlocks = 0;
+    rate = maxLiveStageDrawsPerSecond;
+    rateAt = now();
+  }
+
+  function reserve({ key, approxBytes = 0, cells, pace }) {
+    if (!key) return undefined;
+    const suite = key.split(":", 1)[0];
+    const prior = usage.get(key);
+    const rowCells = cells ? prior?.rowCells ?? new Map() : undefined;
+    let size = cells ? prior?.size ?? 0 : approxBytes;
+    for (const [row, count] of cells ?? []) size += count - (rowCells.get(row) ?? 0);
+    const docBlock = suite === "block" && key !== "block:metadata";
+    const limit = suite === "slide" ? maxLiveStageSessionDrawBytes : suite === "sheet" ? maxLiveStageSheetCells : maxLiveStageDocBytes;
+    if (!Number.isSafeInteger(size) || size < 0 || totals[suite] - (prior?.size ?? 0) + size > limit ||
+        (docBlock && !prior && docBlocks >= maxLiveStageDocBlocks)) {
+      throw quotaError(key, "Live stage content quota exceeded");
+    }
+    const at = now();
+    rate = Math.min(maxLiveStageDrawsPerSecond, rate + (at - rateAt) * maxLiveStageDrawsPerSecond / 1000);
+    rateAt = at;
+    const delay = rate < 1 ? Math.ceil((1 - rate) * 1000 / maxLiveStageDrawsPerSecond) : 0;
+    if (delay && !pace) throw quotaError(key, "Live stage update rate exceeded");
+    rate -= 1;
+    return { key, suite, size, prior, rowCells, cells, docBlock, storedBytes: 0, delay };
+  }
+
+  function account(entry) {
+    if (!entry) return;
+    const { key, suite, size, prior, rowCells, cells, docBlock } = entry;
+    totals[suite] += size - (prior?.size ?? 0);
+    if (docBlock && !prior) docBlocks++;
+    for (const [row, count] of cells ?? []) rowCells.set(row, count);
+    usage.set(key, { size, rowCells });
   }
 
   function trackCleanup(promise, { recordError = true } = {}) {
@@ -84,7 +135,7 @@ export function createLiveStageController() {
     get drawing() { return activeDrawToken !== null && activeDrawToken.sessionId === sessionId; },
     get generation() { return generation; },
     get shuttingDown() { return shuttingDown; },
-    get mediaBytes() { return mediaBytes; },
+    get liveUsage() { return { ...totals, docBlocks }; },
     get pendingCleanupCount() { return pendingCleanups.size; },
 
     async open(createSession, cleanupSession, { requestId, timeoutMs } = {}) {
@@ -346,36 +397,51 @@ export function createLiveStageController() {
       if (state !== "open" || sessionId !== id) {
         throw stageError("LIVE_STAGE_SESSION_CLOSED", "Live presentation stage is not open");
       }
-      if (!Number.isSafeInteger(byteLength) || byteLength < 0 || mediaBytes + byteLength > maxLiveStageSessionMediaBytes) {
-        throw stageError("LIVE_STAGE_QUOTA_EXCEEDED", "Live stage media quota exceeded");
+      const entry = activeDrawToken?.entry;
+      if (entry?.suite !== "slide") throw stageError("LIVE_STAGE_SLIDE_ERROR", "Media must belong to an active slide draw");
+      const stored = entry.storedBytes + byteLength;
+      const size = Math.max(entry.size, stored);
+      if (!Number.isSafeInteger(byteLength) || byteLength < 0 ||
+          totals.slide - (entry.prior?.size ?? 0) + size > maxLiveStageSessionDrawBytes) {
+        throw quotaError(entry.key, "Live stage media quota exceeded", false);
       }
-      mediaBytes += byteLength;
-      return mediaBytes;
+      entry.storedBytes = stored;
+      entry.size = size;
+      return stored;
     },
 
-    async runDraw(id, run, { approxBytes = 0, countTowardQuota = true } = {}) {
+    async runDraw(id, run, options = {}) {
       if (state !== "open" || sessionId !== id) {
         throw stageError("LIVE_STAGE_SESSION_CLOSED", "Live presentation stage is not open");
       }
       if (activeDrawToken && activeDrawToken.sessionId === id) {
         throw stageError("LIVE_STAGE_SLIDE_ERROR", "A live stage draw is already in progress");
       }
-      if (
-        countTowardQuota &&
-        (drawCount + 1 > maxLiveStageSessionDraws || drawBytes + approxBytes > maxLiveStageSessionDrawBytes)
-      ) {
-        throw stageError("LIVE_STAGE_QUOTA_EXCEEDED", "Live stage draw quota exceeded");
-      }
-      const token = { sessionId: id, generation, promise: null };
+      const token = { sessionId: id, generation, promise: null, entry: reserve(options) };
       activeDrawToken = token;
-      if (countTowardQuota) {
-        drawCount += 1;
-        drawBytes += approxBytes;
-      }
-      const execution = Promise.resolve().then(() => run(generation));
+      const execution = Promise.resolve().then(async () => {
+        if (token.entry?.delay) await new Promise(resolve => setTimeout(resolve, token.entry.delay));
+        if (activeDrawToken !== token || sessionId !== id || generation !== token.generation) {
+          throw stageError("LIVE_STAGE_CANCELLED", "Live stage write was superseded");
+        }
+        return run(token.generation);
+      });
       token.promise = execution.catch(() => {});
       try {
-        return await execution;
+        const result = await execution;
+        if (activeDrawToken === token && sessionId === id && generation === token.generation) {
+          if (options.reset) resetSessionCounters();
+          if (options.remove) {
+            const prior = usage.get(options.remove);
+            if (prior) totals.slide -= prior.size;
+            usage.delete(options.remove);
+          }
+          account(token.entry);
+        }
+        return result;
+      } catch (error) {
+        if (error?.code === "LIVE_STAGE_QUOTA_EXCEEDED" && token.entry && !error.key) error.key = token.entry.key;
+        throw error;
       } finally {
         // Token-scoped release: a late draw from a closed session NEVER clears a newer session's lock.
         if (activeDrawToken === token) {

@@ -10,6 +10,7 @@ import { useLibraryActions } from "../nav/useLibraryActions";
 import { usePort } from "../port/PortContext";
 import { openReplaceFile } from "./ReplaceFileDialog";
 import { DocumentReviewCard } from "./DocumentReviewCard";
+import { WordDraftReview } from "./WordDraftReview";
 import { OUTLINE_GATE_KIND, type AgentMessage, type AgentOutlinePage, type AgentStep, type AgentTask, type AgentSuggestion, type FileMeta } from "../../shared/uiPort";
 import { useComposerSettings } from "../composer/useComposerSettings";
 import { useShell } from "../state/ShellContext";
@@ -139,12 +140,17 @@ export function AgentRun({ task, agent, isLatest = true, priorAttempt = false, a
   const reportedState = runStateOf(task);
   const draftGate = task.question?.options.some(option => option.id === "draft-reviewed");
   const decisions = task.wordDraft?.paragraphs.filter(p => p.proposal !== undefined) ?? [];
+  // A steering message can be the newest transcript item while the draft
+  // still belongs to the original run.
+  const reviewOpen = !priorAttempt && task.id === agent.task?.id &&
+    task.finishedAt === undefined && !task.artifact && Boolean(task.wordDraft?.paragraphs.length);
   const running = isRunning(reportedState);
   const [, tick] = useState(0);
   const [copied, setCopied] = useState(false);
   const [retryPending, setRetryPending] = useState(false);
   const retryInFlight = useRef(false);
   const statusRowRef = useRef<HTMLDivElement>(null);
+  const draftReviewRef = useRef<HTMLDetailsElement>(null);
   const hadActivityRef = useRef(false);
   const activityFocusRef = useRef(false);
 
@@ -498,15 +504,21 @@ export function AgentRun({ task, agent, isLatest = true, priorAttempt = false, a
           </button>
         </div>
       ) : null}
-      {!priorAttempt && draftGate && decisions.length ? <button type="button" className="dx-btn dx-agent-summary"
+      {reviewOpen && draftGate && decisions.length ? <button type="button" className="dx-btn dx-agent-summary"
+        data-act="review-word-draft-pending"
         onClick={() => {
-          dispatch({ type: "enter-stage" });
+          const panel = draftReviewRef.current;
+          if (!panel) return;
+          panel.open = true;
           requestAnimationFrame(() => {
-            const anchor = document.querySelector<HTMLElement>(`[data-word-draft="${CSS.escape(task.id)}"] [data-draft-paragraph="${CSS.escape(decisions[0].id)}"]`);
+            const anchor = panel.querySelector<HTMLElement>(`[data-draft-paragraph="${CSS.escape(decisions[0].id)}"]`);
             anchor?.focus();
             anchor?.scrollIntoView({ block: "center" });
           });
         }}>{t("dx.run.summary.draftDecisions", { count: decisions.length })}</button> : null}
+      {reviewOpen ? (
+        <WordDraftReview task={task} panelRef={draftReviewRef} />
+      ) : null}
       {!priorAttempt ? <RunNodes {...{ task, agent, running, state, artifact, reviewTarget, files, library, reviewSuggestion }} blocking /> : null}
     </article>
   );

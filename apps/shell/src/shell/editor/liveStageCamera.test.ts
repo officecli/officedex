@@ -1,0 +1,43 @@
+import { describe, expect, it } from "vitest";
+import { initialLiveStageCamera, liveStageCamera } from "./liveStageCamera";
+
+describe("liveStageCamera", () => {
+  it("follows the first writing sheet, waits for silence, and visits each sheet once", () => {
+    let state = initialLiveStageCamera();
+    const focus: Array<number | undefined> = [];
+    for (const [sheet, at] of [[1, 100], [0, 200], [2, 300], [3, 400], [0, 2099], [3, 2100],
+      [2, 4099], [3, 4100], [3, 6100], [1, 8100]] as const) {
+      state = liveStageCamera(state, { kind: "rows", sheet, at });
+      if (focus.at(-1) !== state.sheet) focus.push(state.sheet);
+    }
+    expect(focus).toEqual([1, 0, 2, 3]);
+  });
+
+  it("keeps manual control until explicitly resumed, ignoring programmatic scroll", () => {
+    let state = initialLiveStageCamera();
+    state = liveStageCamera(state, { kind: "inspect", programmatic: true });
+    expect(state.mode).toBe("following");
+    state = liveStageCamera(state, { kind: "inspect", sheet: 3 });
+    expect(state).toMatchObject({ mode: "paused", inspectingSheet: 3 });
+    state = liveStageCamera(state, { kind: "rows", at: 3200, sheet: 1 });
+    expect(state).toMatchObject({ mode: "paused", sheet: 1, inspectingSheet: 3 });
+    state = liveStageCamera(state, { kind: "resume" });
+    expect(state).toMatchObject({ mode: "following", sheet: 1 });
+    expect(state.inspectingSheet).toBeUndefined();
+    state = liveStageCamera(state, { kind: "handoff" });
+    expect(liveStageCamera(state, { kind: "inspect" })).toBe(state);
+  });
+
+  it("honors dwell on sheet_done, skips completed sheets, and clears activity on fallback", () => {
+    let state = liveStageCamera(initialLiveStageCamera(), { kind: "rows", sheet: 0, at: 100 });
+    state = liveStageCamera(state, { kind: "rows", sheet: 1, at: 400 });
+    state = liveStageCamera(state, { kind: "rows", sheet: 2, at: 600 });
+    state = liveStageCamera(state, { kind: "sheet_done", sheet: 1, at: 800 });
+    state = liveStageCamera(state, { kind: "rows", sheet: 0, at: 1800 });
+    state = liveStageCamera(state, { kind: "sheet_done", sheet: 0, at: 1900 });
+    expect(state.sheet).toBe(0);
+    state = liveStageCamera(state, { kind: "tick", at: 2100 });
+    expect(state.sheet).toBe(2);
+    expect(liveStageCamera(state, { kind: "reset" })).toEqual(initialLiveStageCamera());
+  });
+});

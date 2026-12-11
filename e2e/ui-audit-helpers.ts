@@ -56,6 +56,11 @@ export async function open(
   );
 }
 
+export async function acknowledgeUsageNotice(page: Page) {
+  const notice = page.locator(".shell-usage-notice").getByRole("button", { name: "Got it", exact: true });
+  if (await notice.isVisible()) await notice.click();
+}
+
 /**
  * Waits for the floating presence to stop moving.
  *

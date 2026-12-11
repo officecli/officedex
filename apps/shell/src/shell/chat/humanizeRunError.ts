@@ -22,6 +22,10 @@ export function humanizeRunError(task: AgentTask, t: Translate, sourceHost?: str
   const key = agentResilienceErrorKey(error);
   if (key) return t(key);
   if (webFetch) return t("dx.run.summary.sourceUnavailable");
+  if (/^(?:Error: )?OfficeCLI generation requires Hosted or an OpenAI-compatible provider\./m.test(error)) {
+    return t("dx.turn.error.generationProvider");
+  }
+  if (/^(?:Error: )?Hosted credits are exhausted\.\s*$/m.test(error)) return t("dx.turn.error.hostedCredits");
   if (task.failureKind === "model" || /^(?:Error: )?OfficeCLI needs a configured generation provider\./m.test(error)) {
     return t("dx.turn.error.model");
   }

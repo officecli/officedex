@@ -46,26 +46,22 @@ export function outlineGate(page: Page): Locator {
  * Answers the question on screen, if there is one, so a run can reach its end
  * without a person.
  *
- * Two steps, not one: in r10 picking a suggested answer fills the field and
- * nothing is sent until Continue (`AgentRun.Question`). A question with no
- * options at all is answered in the same field, which is freeform when the
- * runtime allowed it.
- *
- * The first option is taken rather than the recommended one because r10 draws no
- * mark for `option.recommended` — see the note in the final report.
+ * Suggested options submit immediately (`AgentRun.Question`). Continue only
+ * submits a freeform answer.
  */
 export async function answerPendingQuestion(page: Page): Promise<boolean> {
   const card = questionCard(page).first();
   if (!(await card.isVisible().catch(() => false))) return false;
   const options = card.locator("[data-act=agent-answer]");
   if ((await options.count()) > 0) {
-    await options.first().click();
+    const primary = options.and(card.locator(".dx-primary"));
+    await (await primary.count() === 1 ? primary : options.first()).click();
   } else {
     const field = card.locator("input[data-agent-answer]");
     await expect(field, "the question offers neither an option nor a field to answer in").toBeVisible();
     await field.fill("Use the recommended concise default.");
+    await card.locator("button[type=submit]").click();
   }
-  await card.locator("button[type=submit]").click();
   /*
    * The card goes away because the run took the answer, not because the page
    * happened to re-render. Without this, an answer the runtime did not

@@ -1,6 +1,8 @@
 import type { EditorClientToolName } from "./editor-bridge";
 import type { SessionEvent } from "./session-events";
 import type { AgentOutlinePage } from "./uiPort";
+import { isDocxStyleTokens, isXlsxStyleTokens, type DocxStyleTokens, type XlsxStyleTokens } from "./live-style-tokens.ts";
+export type { BorderToken, CellStyleToken, DocxStyleTokens, TextStyleToken, XlsxStyleTokens } from "./live-style-tokens.ts";
 import {
   decodeStrictBase64,
   detectImageMimeFromBytes,
@@ -80,11 +82,41 @@ export type ClientToolResult = {
 
 /** Offer this protocol followed by the bootstrap token; the Host selects only this protocol. */
 export const hostStreamProtocol = "officedex";
+export const liveContentFrameBytes = 128 * 1024;
 
-export type PreviewReplayCursor = {
+export type LiveFrameEnvelope = {
+  taskId: string;
+  attemptId: string;
+  seq: number;
+  liveProtocol: 2;
+};
+
+// Until all publishers and fixtures use v2, existing consumers still accept v1.
+type TransitionalLiveMetadata = Partial<Pick<LiveFrameEnvelope, "seq" | "liveProtocol">>;
+
+export function parseLiveFrameEnvelope(value: unknown): LiveFrameEnvelope | null {
+  if (!isRecord(value)) return null;
+  const { taskId, attemptId, seq, liveProtocol } = value;
+  if (!liveId(taskId) || !liveId(attemptId) || typeof seq !== "number" || !isNonNegativeInt(seq) ||
+      seq === 0 || liveProtocol !== 2) return null;
+  return { taskId, attemptId, seq, liveProtocol };
+}
+
+function liveId(value: unknown): value is string {
+  return typeof value === "string" && value.length <= 128 && value.length > 0 && value === value.trim();
+}
+
+export type LegacyPreviewReplayCursor = {
   taskId: string;
   epoch: number;
   revision: number;
+};
+
+export type PreviewSuite = "slides" | "sheet" | "doc";
+export type LivePreviewCursor = { taskId: string; attemptId: string; suite: PreviewSuite; lastSeq: number };
+export type PreviewReplayCursor = LegacyPreviewReplayCursor | LivePreviewCursor;
+export type PreviewReplayRequest = {
+  type: "preview.replay"; sessionId: string; taskId: string; attemptId: string; fromSeq: number;
 };
 
 export type ClientStreamMsg =
@@ -96,13 +128,25 @@ export type ClientStreamMsg =
       previewCursor?: PreviewReplayCursor;
     }
   | { type: "session.unsubscribe"; sessionId: string }
+  | PreviewReplayRequest
   | ClientToolResult;
 
 export function isValidPreviewSlideIndex(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value < maxPresentationPreviewSlides;
 }
 
+export function isLivePreviewCursor(value: unknown): value is LivePreviewCursor {
+  return isRecord(value) && liveId(value.taskId) && liveId(value.attemptId) &&
+    (value.suite === "slides" || value.suite === "sheet" || value.suite === "doc") && isNonNegativeInt(value.lastSeq);
+}
+
+export function isValidPreviewReplayRequest(value: unknown): value is PreviewReplayRequest {
+  return isRecord(value) && value.type === "preview.replay" && liveId(value.sessionId) && liveId(value.taskId) &&
+    liveId(value.attemptId) && isNonNegativeInt(value.fromSeq) && value.fromSeq !== 0;
+}
+
 export function isValidPreviewCursor(value: unknown): value is PreviewReplayCursor {
+  if (isLivePreviewCursor(value)) return true;
   if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
   const record = value as Record<string, unknown>;
   return (
@@ -128,19 +172,40 @@ export type PresentationPreviewResetFrame = {
   reset: true;
 };
 
-export type PresentationPreviewFrame = {
+export type PresentationPreviewFrame = TransitionalLiveMetadata & {
   type: "pptx.vibe_ops";
   sessionId: string;
   taskId: string;
   attemptId?: string;
   slideIndex: number;
+  totalSlides?: number;
   phase: "draft" | "ready" | "repairing";
+  round?: number;
+  evictedFromCache?: true;
   epoch?: number;
   revision?: number;
 } & (
   | { svg: string; assets?: Record<string, PreviewImageAsset> }
   | { reason: "svg-too-large" | "preview-budget-exceeded" | "invalid-assets" }
+  | { phase: "repairing"; round: number }
 );
+
+export function parseLivePresentationFrameHeader(value: unknown) {
+  if (!isRecord(value)) return null;
+  const envelope = parseLiveFrameEnvelope(value);
+  const { slideIndex, revision, phase, totalSlides, round } = value;
+  if (!envelope || !isValidPreviewSlideIndex(slideIndex) ||
+      (phase !== "ready" && phase !== "draft" && phase !== "repairing") ||
+      (phase === "ready" ? typeof revision !== "number" || !isNonNegativeInt(revision) || revision === 0 || round !== undefined
+        : typeof round !== "number" || !isNonNegativeInt(round) || round > 4 ||
+          (phase === "repairing" && round === 0) || revision !== undefined) ||
+      (totalSlides !== undefined && (typeof totalSlides !== "number" || !isNonNegativeInt(totalSlides) ||
+        totalSlides <= slideIndex || totalSlides > maxPresentationPreviewSlides))) return null;
+  return { ...envelope, slideIndex, phase,
+    ...(typeof revision === "number" ? { revision } : {}),
+    ...(typeof round === "number" ? { round } : {}),
+    ...(totalSlides === undefined ? {} : { totalSlides }) };
+}
 
 export type SheetColumnMeta = {
   label: string;
@@ -161,14 +226,17 @@ export type SheetThemeMeta = {
   zebraBgHex?: string;
 };
 
+type LiveReset = { kind: "reset"; reason?: "fallback" | "retry" };
+
 export type SheetRegionV2 =
-  | { kind: "reset" }
+  | LiveReset
   | {
       kind: "workbook_meta";
       title: string;
       subtitle?: string;
       theme?: SheetThemeMeta;
       sheetNames: string[];
+      styleTokens?: XlsxStyleTokens;
     }
   | {
       kind: "header";
@@ -207,10 +275,12 @@ export type SheetRegionV2 =
       title?: string;
       chartType?: "column" | "bar" | "line" | "pie" | "area";
       rangeA1?: string;
-    };
+    }
+  | { kind: "sheet_done"; sheet: string; index: number };
 
-export type WorkbookPreviewFrame = {
-  type: "xlsx.sheet_region";
+export const workbookPreviewFrameType = "xlsx.region";
+export type WorkbookPreviewFrame = TransitionalLiveMetadata & {
+  type: typeof workbookPreviewFrameType;
   sessionId: string;
   taskId: string;
   attemptId: string;
@@ -225,13 +295,14 @@ export type DocBlockPayload =
   | { type: "table"; title?: string; columns: string[]; rows: string[][] };
 
 export type DocStreamBlock =
-  | { kind: "reset" }
+  | LiveReset
   | {
       kind: "meta";
       title: string;
       subtitle?: string;
       themePreset?: string;
       outline?: string[];
+      styleTokens?: DocxStyleTokens;
     }
   | {
       kind: "block";
@@ -239,9 +310,11 @@ export type DocStreamBlock =
       index: number;
       section?: string;
       block: DocBlockPayload;
+      partial?: boolean;
+      fragment?: number;
     };
 
-export type DocumentPreviewFrame = {
+export type DocumentPreviewFrame = TransitionalLiveMetadata & {
   type: "docx.doc_block";
   sessionId: string;
   taskId: string;
@@ -278,10 +351,18 @@ const VALID_COL_ALIGNS = new Set(["left", "center", "right"]);
 const VALID_CHART_TYPES = new Set(["column", "bar", "line", "pie", "area"]);
 const VALID_HEX = /^#[0-9a-fA-F]{6}$/;
 
+function parseLiveReset(raw: Record<string, unknown>): LiveReset | null {
+  const { reason } = raw;
+  return reason === undefined ? { kind: "reset" } : reason === "fallback" || reason === "retry" ?
+    { kind: "reset", reason } : null;
+}
+
 export function parseSheetRegionV2(raw: unknown): SheetRegionV2 | null {
   if (!isRecord(raw)) return null;
-  if (raw.kind === "reset") return { kind: "reset" };
+  if (raw.kind === "reset") return parseLiveReset(raw);
   if (raw.kind === "workbook_meta") {
+    const { styleTokens } = raw;
+    if (styleTokens !== undefined && !isXlsxStyleTokens(styleTokens)) return null;
     const title = typeof raw.title === "string" ? raw.title.slice(0, 240) : "";
     const subtitle = typeof raw.subtitle === "string" ? raw.subtitle.slice(0, 400) : undefined;
     const sheetNames = Array.isArray(raw.sheetNames)
@@ -308,9 +389,14 @@ export function parseSheetRegionV2(raw: unknown): SheetRegionV2 | null {
       ...(subtitle ? { subtitle } : {}),
       ...(theme ? { theme } : {}),
       sheetNames,
+      ...(styleTokens === undefined ? {} : { styleTokens }),
     };
   }
   const { kind, sheet, index, start, rows } = raw;
+  if (kind === "sheet_done") {
+    return typeof sheet === "string" && sheet.trim() && sheet.length <= 64 &&
+      typeof index === "number" && isNonNegativeInt(index) && index <= 64 ? { kind, sheet, index } : null;
+  }
   if (
     (kind !== "header" && kind !== "rows" && kind !== "result" && kind !== "chart") ||
     typeof sheet !== "string" || !sheet || sheet.length > 64 ||
@@ -398,10 +484,12 @@ export function parseSheetRegionV2(raw: unknown): SheetRegionV2 | null {
   };
 }
 
-export function parseDocStreamBlock(raw: unknown): DocStreamBlock | null {
+export function parseDocStreamBlock(raw: unknown, assembled = false): DocStreamBlock | null {
   if (!isRecord(raw)) return null;
-  if (raw.kind === "reset") return { kind: "reset" };
+  if (raw.kind === "reset") return parseLiveReset(raw);
   if (raw.kind === "meta") {
+    const { styleTokens } = raw;
+    if (styleTokens !== undefined && !isDocxStyleTokens(styleTokens)) return null;
     const title = typeof raw.title === "string" ? raw.title.slice(0, 300) : "";
     const subtitle = typeof raw.subtitle === "string" ? raw.subtitle.slice(0, 600) : undefined;
     const themePreset = typeof raw.themePreset === "string" ? raw.themePreset.slice(0, 64) : undefined;
@@ -414,13 +502,24 @@ export function parseDocStreamBlock(raw: unknown): DocStreamBlock | null {
       ...(subtitle ? { subtitle } : {}),
       ...(themePreset ? { themePreset } : {}),
       ...(outline?.length ? { outline } : {}),
+      ...(styleTokens === undefined ? {} : { styleTokens }),
     };
   }
   if (raw.kind !== "block") return null;
+  const { partial, fragment } = raw;
+  if (partial !== undefined && typeof partial !== "boolean") return null;
+  if (fragment !== undefined && (typeof fragment !== "number" || !isNonNegativeInt(fragment) ||
+      fragment > 4_096 || partial === undefined)) return null;
   const blockId = typeof raw.blockId === "string" && raw.blockId.trim() && raw.blockId.length <= 128 ? raw.blockId.trim() : null;
-  if (!blockId || !isNonNegativeInt(raw.index) || raw.index > 2_000 || !isRecord(raw.block)) return null;
+  if (!blockId || !isNonNegativeInt(raw.index) || !isRecord(raw.block)) return null;
+  const staged = /^s(0|[1-9][0-9]?)-b(0|[1-9][0-9]{0,2})$/.exec(blockId);
+  if (staged ? Number(staged[1]) >= 40 || raw.index !== Number(staged[1]) * 1000 + Number(staged[2])
+    : raw.index > 2_000) return null;
   const section = typeof raw.section === "string" && raw.section ? raw.section.slice(0, 240) : undefined;
   const b = raw.block;
+  const assembledFragment = assembled && fragment !== undefined;
+  const maxParagraph = assembledFragment ? 1_000_000 : 24_000;
+  const maxTableRows = assembledFragment ? 1000 : 100;
   let block: DocBlockPayload | null = null;
   if (b.type === "heading") {
     const level = b.level === 1 || b.level === 2 || b.level === 3 ? b.level : 1;
@@ -428,7 +527,7 @@ export function parseDocStreamBlock(raw: unknown): DocStreamBlock | null {
       block = { type: "heading", level, text: b.text };
     }
   } else if (b.type === "paragraph") {
-    if (typeof b.text === "string" && b.text.length <= 24_000) {
+    if (typeof b.text === "string" && b.text.length <= maxParagraph) {
       block = {
         type: "paragraph",
         text: b.text,
@@ -456,9 +555,12 @@ export function parseDocStreamBlock(raw: unknown): DocStreamBlock | null {
       b.columns.length <= 24 &&
       b.columns.every(c => typeof c === "string" && c.length <= 300) &&
       Array.isArray(b.rows) &&
-      b.rows.length <= 100 &&
+      b.rows.length <= maxTableRows &&
       b.rows.every(r => Array.isArray(r) && r.length <= 24 && r.every(c => typeof c === "string" && c.length <= 2_000))
     ) {
+      if (assembledFragment && (b.rows as string[][]).reduce((sum, row) => sum + row.reduce((n, cell) => n + cell.length, 0), 0) > 1_000_000) {
+        return null;
+      }
       block = {
         type: "table",
         ...(typeof b.title === "string" && b.title ? { title: b.title.slice(0, 240) } : {}),
@@ -468,16 +570,30 @@ export function parseDocStreamBlock(raw: unknown): DocStreamBlock | null {
     }
   }
   if (!block) return null;
-  return { kind: "block", blockId, index: raw.index, ...(section ? { section } : {}), block };
+  if (fragment !== undefined && block.type !== "paragraph" && block.type !== "table") return null;
+  return { kind: "block", blockId, index: raw.index, ...(section ? { section } : {}), block,
+    ...(partial === undefined ? {} : { partial }), ...(fragment === undefined ? {} : { fragment }) };
 }
+
+export type LivePreviewWarning = Partial<LiveFrameEnvelope> & {
+  type: "preview.warning"; suite: "sheet" | "doc"; kind: "oversize"; ref: string;
+  sessionId: string; taskId: string; attemptId: string;
+};
+
+export type PreviewReplayReceipt = LivePreviewCursor & {
+  type: "preview.replayed"; sessionId: string; complete: boolean; evictedFromCache?: true;
+};
 
 export type ServerStreamMsg =
   | { type: "session.event"; sessionId: string; event: SessionEvent }
   | { type: "assistant.delta"; sessionId: string; turnId: string; stepId?: string; attemptId?: string; reasoningOffset?: number; delta: string; reasoningDelta?: string }
-  | { type: "step.progress"; sessionId: string; turnId: string; stepId?: string; statusText?: string; outline?: AgentOutlinePage[] }
+  | { type: "step.progress"; sessionId: string; turnId: string; stepId?: string; statusText?: string; outline?: AgentOutlinePage[];
+      heartbeat?: boolean; reasoningDelta?: string }
   | PresentationPreviewFrame
   | PresentationPreviewResetFrame
   | WorkbookPreviewFrame
   | DocumentPreviewFrame
+  | LivePreviewWarning
+  | PreviewReplayReceipt
   | { type: "client_tool.request"; sessionId: string; callId: string; targetFileId: string; tool: EditorClientToolName; args: Record<string, unknown>; timeoutMs: number; attachmentEditId?: string }
   | { type: "artifact.changed"; fileId: string; filePath: string; sha256: string; source: "harness" | "officecli" | "sandbox" };

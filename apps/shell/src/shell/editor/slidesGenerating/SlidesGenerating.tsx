@@ -4,6 +4,7 @@ import type { DesktopTask } from "../../../shared/types";
 import { useT } from "@officedex/ui-shared/i18n";
 import { AttentionOverlay } from "../../agent/attentionOverlay";
 import { OdMark } from "../../agent/OdMark";
+import { useCanvasDocumentHidden } from "../useCanvasDocumentHidden";
 import { generatingStageKindForDocumentType } from "./agentTaskAdapter";
 import { gazeToward } from "./markGaze";
 import {
@@ -89,7 +90,8 @@ export function GeneratingStage({ task, kind }: GeneratingStageProps) {
   // The run is stopped at a confirmation: nothing is being drafted, so the
   // canvas says what the card beside it says and holds still (UX30-05).
   const waiting = task.status === "question" || task.status === "plan_review";
-  const quiet = waiting || (generationMotionQuiet(task, now) && (phase === "drawing" || phase === "polish"));
+  const hidden = useCanvasDocumentHidden();
+  const quiet = hidden || waiting || (generationMotionQuiet(task, now) && (phase === "drawing" || phase === "polish"));
   const status = t(waiting ? "shell.canvas.gen.waiting" : PHASE_STATUS[stageKind][phase]);
   const copy = slideCopyFromTask(task, phase);
   const showSideRail = phase !== "research" && (stageKind === "slides" || stageKind === "doc");
@@ -273,6 +275,7 @@ export function GeneratingStage({ task, kind }: GeneratingStageProps) {
       data-generating-stage="true"
       data-phase={phase}
       data-quiet={quiet ? "true" : "false"}
+      data-document-hidden={hidden || undefined}
       data-waiting={waiting ? "true" : undefined}
       data-testid={stageKind === "slides" ? "shell-slides-generating" : "shell-generating-stage"}
     >

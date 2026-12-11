@@ -12,7 +12,7 @@ import { PresentationCanvas } from "./PresentationCanvas";
 import { DocxCanvas, type DocumentEditRunner } from "./DocxCanvas";
 import { SheetCanvas } from "./SheetCanvas";
 import { ImageCanvas } from "./ImageCanvas";
-import { SheetStage } from "./SheetStage";
+import { CanvasPlaceholder } from "../shell/editor/CanvasPlaceholder";
 import { liveWorkbookTask } from "./sheetRuntimeProgress";
 import { PresentationStage, liveDeckTask } from "./PresentationStage";
 import { DocxStage, liveDocTask } from "./DocxStage";
@@ -223,7 +223,7 @@ export function CanvasContent({
    * when the artifact opens the workbook is read fresh, which is the only
    * reading of it that is true.
    */
-  if (liveSheet) return <SheetStage task={liveSheet} />;
+  if (liveSheet) return <CanvasPlaceholder type="sheet" mode="generating" task={liveSheet} />;
 
   if (!open) return null;
 

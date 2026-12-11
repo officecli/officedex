@@ -684,7 +684,7 @@ export function installPresentationSvgSlideHost({
  */
 export async function drawLivePresentationSlide(
   presentationApi,
-  { slide: number, svg, assets },
+  { slide: number, svg, assets, pace = "full", cover = true, camera },
   {
     host = globalThis[EMBEDDED_SVG_SLIDE_HOST_KEY],
     sleep = abortableSleep,
@@ -725,7 +725,7 @@ export async function drawLivePresentationSlide(
 
     // Let Shell mount and acknowledge the static cover BEFORE Kit clears shapes or switches slides.
     if (signal?.aborted) throw abortError();
-    if (typeof onBeforeSlideMutate === "function") {
+    if (cover && typeof onBeforeSlideMutate === "function") {
       await onBeforeSlideMutate(number);
     }
     if (signal?.aborted) throw abortError();
@@ -741,9 +741,13 @@ export async function drawLivePresentationSlide(
     throw error;
   }
 
-  const boundedChunk = Number.isInteger(chunkSize) && chunkSize > 0 ? Math.min(chunkSize, 12) : FIXED_CHUNK_SIZE;
-  const boundedBeat = Number.isFinite(beatMs) && beatMs >= 0 ? Math.min(beatMs, 250) : FIXED_BEAT_MS;
   const irNodes = Array.isArray(compiled.ir.nodes) ? compiled.ir.nodes : [];
+  const progressive = pace === "full";
+  const boundedChunk = progressive
+    ? (Number.isInteger(chunkSize) && chunkSize > 0 ? Math.min(chunkSize, 12) : FIXED_CHUNK_SIZE)
+    : Math.max(1, irNodes.length);
+  const boundedBeat = !progressive ? 0 :
+    Number.isFinite(beatMs) && beatMs >= 0 ? Math.min(beatMs, 250) : FIXED_BEAT_MS;
   const totalChunks = Math.max(1, Math.ceil(irNodes.length / boundedChunk));
   const chunkPaceScale = totalChunks > 16 ? Math.max(0.35, 16 / totalChunks) : 1;
   const arriveMs = boundedBeat > 0 ? Math.round(boundedBeat * 2.2) : 0;
@@ -772,28 +776,28 @@ export async function drawLivePresentationSlide(
 
       const targetSlide = slides.getItemAt(number - 1);
       targetSlide.load("id");
-      targetSlide.shapes.load("items");
+      if (cover) targetSlide.shapes.load("items");
       await context.sync();
       if (signal?.aborted) throw abortError();
 
       // Clear existing shapes AND reset background when replacing with a background-less slide.
-      const existing = Array.isArray(targetSlide.shapes.items) ? targetSlide.shapes.items : [];
+      const existing = cover && Array.isArray(targetSlide.shapes.items) ? targetSlide.shapes.items : [];
       const hadExistingShapes = existing.length > 0;
       for (const shape of existing) {
         if (typeof shape?.delete === "function") shape.delete();
       }
-      if (!compiled.ir.background) {
+      if (cover && !compiled.ir.background) {
         resetSlideBackground(targetSlide);
       }
-      if (typeof presentation.setSelectedSlides === "function") {
+      if (camera?.follow !== false && typeof presentation.setSelectedSlides === "function") {
         presentation.setSelectedSlides([targetSlide.id]);
       }
       await context.sync();
-      slideSelected = true;
-      onSlideSelected?.(number);
+      slideSelected = camera?.follow !== false;
+      if (slideSelected) onSlideSelected?.(number);
       if (signal?.aborted) throw abortError();
 
-      let attentionSupported = typeof presentation.focusAttention === "function";
+      let attentionSupported = progressive && slideSelected && typeof presentation.focusAttention === "function";
       const focusRegion = async rect => {
         if (!attentionSupported || !rect) return;
         try {
@@ -896,8 +900,7 @@ export async function drawLivePresentationSlide(
 
   return {
     slide: number,
-    selectedSlide: number,
-    selectedSlideBlank: false,
+    ...(slideSelected && { selectedSlide: number, selectedSlideBlank: false }),
     objects: stats.renderable,
     ...(typeof verifiedShapeCount === "number" ? { nativeShapes: verifiedShapeCount } : {}),
     ...(typeof verifiedImageCount === "number" && verifiedImageCount > 0 ? { nativeImages: verifiedImageCount } : {}),
@@ -910,6 +913,21 @@ export async function drawLivePresentationSlide(
  * Clears all shapes and resets background on an already-created slide
  * (used when an in-flight slide is evicted before its receipt settles).
  */
+export async function resetLivePresentation(presentationApi, signal) {
+  const powerpoint = presentationApi.getJsApi().PowerPoint;
+  await powerpoint.run(async context => {
+    const slides = context.presentation.slides;
+    const count = slides.getCount();
+    await context.sync();
+    signal?.throwIfAborted();
+    if (count.value === 0) slides.add();
+    for (let i = count.value - 1; i >= 1; i--) slides.getItemAt(i).delete();
+    await context.sync();
+    signal?.throwIfAborted();
+  });
+  await clearLivePresentationSlide(presentationApi, { slide: 1 }, { signal });
+}
+
 export async function clearLivePresentationSlide(
   presentationApi,
   { slide: number, fallbackSlide },

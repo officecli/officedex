@@ -13,6 +13,7 @@ export interface QueueControls {
 export function ComposerQueue({ task, controls, running }: { task: AgentTask; controls: QueueControls; running: boolean }) {
   const t = useT();
   const items = task.queued ?? [];
+  const active = running || task.status === "awaiting-review";
   const [edit, setEdit] = useState<{ id: string; text: string }>();
   const [pending, setPending] = useState(false);
   const operating = useRef(false);
@@ -36,7 +37,7 @@ export function ComposerQueue({ task, controls, running }: { task: AgentTask; co
   return (
     <ol className="dx-compose-queue" aria-label={t("shell.cx.queued")}>
       {items.map((item, index) => {
-        const canSend = !running || (task.acceptsSteering && item.canSteer);
+        const canSend = !active || (task.acceptsSteering && item.canSteer);
         const editing = edit?.id === item.id ? edit : undefined;
         const save = async () => {
           if (editing?.text.trim() && await update(item.id, { text: editing.text.trim() })) setEdit(undefined);
@@ -71,7 +72,7 @@ export function ComposerQueue({ task, controls, running }: { task: AgentTask; co
                 disabled={pending || index === items.length - 1} onClick={() => void update(item.id, { beforeId: items[index + 2]?.id ?? null })}><ArrowDown size={14} /></button>
               <button type="button" data-act="queue-send-now" title={t(canSend ? "shell.cx.sendNow" : "shell.cx.queueOnly")}
                 aria-label={t("shell.cx.sendNow")} disabled={pending || !canSend}
-                onClick={() => void act(() => controls.change(item.id, { send: true, ...(running && { turnId: task.id }) }))}><ArrowRight size={14} /></button>
+                onClick={() => void act(() => controls.change(item.id, { send: true, ...(active && { turnId: task.id }) }))}><ArrowRight size={14} /></button>
               <button type="button" data-act="queue-remove" title={t("dx.menu.remove")} aria-label={t("dx.menu.remove")}
                 disabled={pending} onClick={() => void act(() => controls.remove(item.id))}><X size={14} /></button>
             </div>

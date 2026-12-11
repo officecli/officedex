@@ -41,7 +41,6 @@ export const test = base.extend<{ desktop: Desktop }>({
         await owner.contentFrame().locator(`html[data-ready="${kinds[kind]}"]`).waitFor({ state: "attached" });
       };
       await ready("docx");
-      await page.locator(".shell-usage-notice").getByRole("button", { name: "Got it" }).click();
       const running = app;
       const open = async (kind: Kind) => {
         const tab = page.locator(`[data-act="open-tab"][data-id="sample.${kind}"]`);

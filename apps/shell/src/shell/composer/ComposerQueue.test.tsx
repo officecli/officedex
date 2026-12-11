@@ -1,7 +1,22 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
 import type { AgentTask } from "../../shared/uiPort";
 import { ComposerQueue } from "./ComposerQueue";
+
+afterEach(cleanup);
+
+it("does not send a queued message while the restored turn is waiting for approval", () => {
+  const task = { id: "turn", status: "awaiting-review", queued: [{ id: "one", text: "Next" }] } as AgentTask;
+  const change = vi.fn();
+  const controls = { change, remove: vi.fn() };
+  const view = render(<ComposerQueue task={task} running={false} controls={controls} />);
+  const send = screen.getByRole("button", { name: "Send now" });
+  expect(send).toBeDisabled();
+  fireEvent.click(send);
+  expect(change).not.toHaveBeenCalled();
+  view.rerender(<ComposerQueue task={{ ...task, status: "done" }} running={false} controls={controls} />);
+  expect(send).toBeEnabled();
+});
 
 it("keeps the edit through IME and a rejected Host save, then offers move, send now and remove", async () => {
   const task = {

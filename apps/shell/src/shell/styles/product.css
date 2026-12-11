@@ -543,29 +543,23 @@
 .dx-word-actions > span { flex: 1; color: var(--dx-muted); font: var(--dx-type-meta); }
 .dx-word-scroll { flex: 1; min-height: 0; overflow: auto; padding: 18px; overflow-anchor: none; }
 .dx-word-draft {
-  box-sizing: border-box;
-  max-width: 760px;
-  min-height: 100%;
-  margin: 0 auto;
-  padding: 40px clamp(18px, 7%, 64px) 64px;
+  padding: 8px 12px;
   background: var(--dx-surface);
   border: 1px solid var(--dx-line);
+  border-radius: 8px;
   color: var(--dx-text);
   overflow-wrap: anywhere;
 }
-.dx-word-caret { display: block; width: 2px; height: 1.5em; background: var(--dx-focus); animation: dx-word-breathe 1.3s ease-in-out infinite alternate; }
-@keyframes dx-word-breathe { to { opacity: .25; } }
-@media (prefers-reduced-motion: reduce) { .dx-word-caret { animation: none; } }
-.dx-reduced .dx-word-caret { animation: none; }
-.dx-draft-paragraph > p { background-repeat: no-repeat; background-size: 100% 1lh; }
-.dx-word-draft h1 { font: var(--dx-type-hero); }
-.dx-word-draft h2 { margin-top: 24px; font: var(--dx-type-section); }
+.dx-word-draft > summary { font: var(--dx-type-label); cursor: pointer; }
+.dx-word-draft h3 { font: var(--dx-type-section); margin-top: 12px; }
+.dx-word-draft h4 { font: var(--dx-type-label); margin-top: 8px; }
 .dx-draft-paragraph { position: relative; padding: 4px 32px 4px 0; }
 .dx-draft-paragraph p { white-space: pre-wrap; font: var(--dx-type-body); margin: 4px 0; }
 .dx-draft-paragraph small { color: var(--dx-muted); }
 .dx-draft-paragraph > .dx-ib { position: absolute; top: 4px; right: 0; }
 .dx-draft-paragraph textarea { box-sizing: border-box; width: 100%; min-height: 96px; font: var(--dx-type-body); }
 .dx-draft-paragraph aside { border-inline-start: 2px solid var(--dx-warning); margin: 8px 0; padding-inline-start: 12px; }
+.dx-draft-paragraph .dx-actions { flex-wrap: wrap; }
 
 /* ----------------------------------------------------- conversation timeline */
 
@@ -865,6 +859,13 @@
   max-width: 1024px;
 }
 
+/* Local now has Name, Modified, and actions. The generated prototype's
+   narrow four-column layout used to hide its second (Size) column. */
+#dx-content .dx-local-page th:first-child { width: 76%; }
+#dx-content .dx-local-page th:nth-child(2) { width: 18%; }
+#dx-content .dx-local-page th:last-child { width: 6%; }
+#dx-content .dx-local-page :is(th, td):nth-child(2) { display: table-cell; }
+
 /* Home: single 840px centered axis (904px border-box with 32px side gutters). */
 #dx-content .dx-home {
   width: 100%;
@@ -1013,12 +1014,7 @@
     width: 60%;
   }
 
-  #dx-content .dx-local-page th:nth-child(2),
-  #dx-content .dx-local-page td:nth-child(2) {
-    display: none;
-  }
-
-  #dx-content .dx-local-page th:nth-child(3) {
+  #dx-content .dx-local-page th:nth-child(2) {
     width: 30%;
   }
 
@@ -2033,24 +2029,23 @@
   padding-right: calc(var(--dx-win-overlay-inset) + 46px);
 }
 
-/* Reclaim conversation header width when sidebar is collapsed */
+/* Compact chrome still needs room for the full Logo tab and sidebar switch. */
 #dx-workspace.dx-compact #dx-global-controls {
   width: auto;
 }
 
+#dx-workspace.dx-compact {
+  --dx-compact-chrome-inset: 244px;
+}
+
+:root[data-window-chrome="win-overlay"] #dx-workspace.dx-compact {
+  --dx-compact-chrome-inset: 188px;
+}
+
 #dx-workspace.dx-compact:not(.dx-with-chat) #dx-content > .dx-tabs-strip,
-#dx-workspace.dx-compact.dx-chat-right.dx-with-chat #dx-content > .dx-tabs-strip {
-  padding-left: 176px;
-}
-
+#dx-workspace.dx-compact.dx-chat-right.dx-with-chat #dx-content > .dx-tabs-strip,
 #dx-workspace.dx-compact:not(.dx-chat-right) #dx-conversation > .dx-pane-top {
-  padding-left: 176px;
-}
-
-:root[data-window-chrome="win-overlay"] #dx-workspace.dx-compact:not(.dx-with-chat) #dx-content > .dx-tabs-strip,
-:root[data-window-chrome="win-overlay"] #dx-workspace.dx-compact.dx-chat-right.dx-with-chat #dx-content > .dx-tabs-strip,
-:root[data-window-chrome="win-overlay"] #dx-workspace.dx-compact:not(.dx-chat-right) #dx-conversation > .dx-pane-top {
-  padding-left: 164px;
+  padding-left: var(--dx-compact-chrome-inset);
 }
 
 /* Clickable table column sort headers in LocalPage */

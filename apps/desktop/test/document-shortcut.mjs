@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 
-export async function sendDocumentShortcut(app, page, frame, key) {
+export async function sendDocumentShortcut(app, page, frame, key, { system = true } = {}) {
   await app.evaluate(({ app, BrowserWindow }) => {
     app.focus({ steal: true });
     BrowserWindow.getAllWindows()[0].focus();
@@ -9,7 +9,7 @@ export async function sendDocumentShortcut(app, page, frame, key) {
   await frame.locator("body").click({ position: { x: 8, y: 8 } });
   assert.equal(await page.evaluate(() => document.activeElement?.title),
     await frame.owner().getAttribute("title"));
-  if (process.platform === "darwin") {
+  if (process.platform === "darwin" && system) {
     const code = { S: 1, P: 35 }[key];
     assert.ok(code);
     execFileSync("/usr/bin/osascript", ["-e", `tell application "System Events"
@@ -18,9 +18,9 @@ export async function sendDocumentShortcut(app, page, frame, key) {
     end tell`], { timeout: 5000 });
     return;
   }
-  await app.evaluate(({ BrowserWindow }, keyCode) => {
+  await app.evaluate(({ BrowserWindow }, { keyCode, modifier }) => {
     const wc = BrowserWindow.getAllWindows()[0].webContents;
-    wc.sendInputEvent({ type: "keyDown", keyCode, modifiers: ["control"] });
-    wc.sendInputEvent({ type: "keyUp", keyCode, modifiers: ["control"] });
-  }, key);
+    wc.sendInputEvent({ type: "keyDown", keyCode, modifiers: [modifier] });
+    wc.sendInputEvent({ type: "keyUp", keyCode, modifiers: [modifier] });
+  }, { keyCode: key, modifier: process.platform === "darwin" ? "meta" : "control" });
 }

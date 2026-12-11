@@ -36,6 +36,7 @@
     "test:shell": "npm --prefix apps/shell test",
     "test:node": "node --test \"apps/*/test/*.test.mjs\" \"packages/*/test/*.test.mjs\" \"test/fixtures/v2/*.test.mjs\"",
     "test:scripts": "node --test \"scripts/*.test.mjs\"",
+    "test:live-stage:parity": "node --env-file-if-exists=.env.desktop.local apps/editor/test/live-stage-parity.mjs",
     "verify:chart:evidence": "node skills/aippt-jssdk-design/chart/validate-evidence-inventory.mjs",
     "verify:officecli:canvas": "node scripts/verify-officecli-canvas-contract.mjs",
     "verify:chart:experimental": "node skills/aippt-jssdk-design/chart/verify-experimental-recipes.mjs",

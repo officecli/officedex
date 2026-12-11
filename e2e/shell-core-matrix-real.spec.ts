@@ -9,7 +9,8 @@ import { strFromU8, unzipSync } from "fflate";
 import type { ElectronApplication } from "playwright";
 import type { SessionEvent } from "../packages/contracts/src/session-events";
 import { expect, test } from "./support/v2-desktop";
-import { dexComposer, questionCard, runCard } from "./support/real-e2e";
+import { dexComposer } from "./support/real-e2e";
+import { selectApprovalMode } from "./support/v2-editing";
 import {
   attachArtifact, captureTurn, configureLiveGeneration, editorReady, generatedFile, openNativeFile, partText,
   stagePresentationAssets, submitImage, submitOffice, waitForRun, type HostFile, type HostRequest, type OfficeFormat,
@@ -98,12 +99,18 @@ async function withPlanner(request: HostRequest, plan: (receipts: Map<string, st
       }
       const chunks: Buffer[] = [];
       for await (const chunk of req) chunks.push(chunk);
-      const body: { messages: RequestMessage[]; tools: { function: { name: string } }[] } =
+      const body: { messages: RequestMessage[]; stream?: boolean; tools?: { function: { name: string } }[] } =
         JSON.parse(Buffer.concat(chunks).toString());
+      if (!body.stream) {
+        res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({
+          choices: [{ message: { role: "assistant", content: "Core matrix edit" } }],
+        }));
+        return;
+      }
       const receipts = new Map(body.messages.filter(message => message.role === "tool")
         .map(message => [message.tool_call_id!, message.content]));
-      const call = plan(receipts);
-      if (call) expect(body.tools.map(tool => tool.function.name)).toContain(call.name);
+      const call = body.tools?.length ? plan(receipts) : undefined;
+      if (call) expect(body.tools?.map(tool => tool.function.name)).toContain(call.name);
       const delta = call ? { tool_calls: [{
         index: 0, id: call.name, type: "function",
         function: { name: call.name, arguments: JSON.stringify(call.args) },
@@ -136,6 +143,7 @@ async function withPlanner(request: HostRequest, plan: (receipts: Map<string, st
 
 async function approveEdit(page: Page, request: HostRequest, file: HostFile, prompt: string) {
   const original = await readFile(file.path);
+  await selectApprovalMode(page, "Ask for approval");
   const composer = await dexComposer(page);
   await composer.fill(prompt);
   const submitted = captureTurn(page);
@@ -144,7 +152,7 @@ async function approveEdit(page: Page, request: HostRequest, file: HostFile, pro
   await expect(composer).toHaveValue("");
   const waiting = await waitForRun(page, request, id, async task => Boolean(task.question), { answerQuestions: false });
   expect(waiting.question?.text).toBe(`Apply this edit to ${file.name}?`);
-  const gate = questionCard(page).filter({ hasText: waiting.question!.text });
+  const gate = page.locator('.dx-dex-panel [data-approval="editApproval"]').filter({ hasText: waiting.question!.text });
   await expect(gate).toBeVisible();
   expect((await readFile(file.path)).equals(original)).toBe(true);
   await gate.getByRole("button", { name: "Apply", exact: true }).click();
@@ -189,10 +197,14 @@ test.describe("new shell · core editing matrix", () => {
     }, async () => {
       const session = await approveEdit(page, hostRequest, file, "Rewrite that sentence for the core matrix.");
       await page.locator(`#dx-sidebar [data-act=open-chat][data-id="${session}"]`).click();
-      const result = page.getByRole("button", { name: `${file.name} Changes applied`, exact: true });
-      const card = runCard(page).filter({ has: result });
-      await expect(card.getByRole("button", { name: `${file.name} Changes applied`, exact: true })).toBeVisible();
-      await expect(card.getByRole("button", { name: "Undo", exact: true })).toBeVisible();
+      const conversation = page.locator("#dx-conversation");
+      const applied = { name: `${file.name} Your approved changes have been applied.`, exact: true };
+      const card = conversation.locator(".dx-agent-run").filter({ has: page.getByRole("button", applied) });
+      await expect(card.getByRole("button", applied)).toBeVisible();
+      const review = card.getByRole("button", { name: "Review changes", exact: true });
+      await expect(review).toBeVisible();
+      await review.click();
+      await expect(card.getByRole("button", { name: "Revert", exact: true })).toBeEnabled();
       await assertSaved(userData, session, file, "word.replaceExact");
     });
     const body = await partText(file.path, wordParts);
@@ -217,7 +229,7 @@ test.describe("new shell · core editing matrix", () => {
       JSON.stringify(await (await import(module)).readSheetContent()), "/mount.mjs")).toContain(marker);
     await page.locator("[data-act=save]").click();
     await expect.poll(() => partText(file.path, sheetParts), { timeout: 60_000 }).toContain(marker);
-    await expect(page.locator('[data-act="save"] span')).toHaveText("Saved");
+    await expect(page.locator('[data-act="save"]')).toHaveAttribute("data-status", "saved");
     expect(await partText(source.path, sheetParts)).not.toContain(marker);
     await attachEdit(info, file);
   });

@@ -356,6 +356,8 @@ export interface AgentOutlinePage {
   /** 1-based, as the runtime numbers slides. */
   slide: number;
   title: string;
+  /** Real talking points from the presentation outline. */
+  bullets?: string[];
   /** Null until the runtime has said anything about this page. */
   state: "queued" | "generating" | "repairing" | "ready" | "failed" | "canceled" | null;
 }

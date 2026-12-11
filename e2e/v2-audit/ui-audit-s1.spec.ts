@@ -147,10 +147,13 @@ test("keyboard navigation exposes a visible focus indicator", async ({ page }) =
   })).toBe(true);
 });
 
-test("project actions have a visible anchor in a temporarily revealed sidebar", async ({ page }) => {
+test("project actions have a visible anchor after opening a compact sidebar", async ({ page }) => {
   await open(page, "C2", session);
-  await toggle(page).hover();
-  await act(page, "project-menu", "folder-launch").click();
+  await expect(page.locator("#dx-sidebar")).toBeHidden();
+  await toggle(page).click();
+  const trigger = act(page, "project-menu", "folder-launch");
+  await expect(trigger).toBeInViewport();
+  await trigger.click();
   await expectNoClip(page, '[role="menu"]');
   await page.getByRole("menuitem", { name: /rename/i }).click();
   await expect(page.getByRole("dialog")).toBeVisible();

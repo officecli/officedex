@@ -1,0 +1,113 @@
+import { maxPresentationPreviewSlides, type DocStreamBlock, type SheetRegionV2 } from "@officedex/contracts/stream-protocol";
+import type { HostSlide } from "../../../services/hostEditorTools";
+import type { AgentTask } from "../../../shared/uiPort";
+
+type SlideDraft = {
+  index: number;
+  title: string;
+  bullets: string[];
+  state: "planned" | "drafting" | "ready";
+  frame?: Extract<HostSlide, { svg: string }>;
+  advisory?: SlideAdvisory;
+};
+export type SlideAdvisory = { update: HostSlide; draft?: Extract<HostSlide, { svg: string }> };
+type SheetDraft = { name: string; columns: string[]; rows: string[][]; state: "planned" | "writing" | "done" };
+type Block = Extract<DocStreamBlock, { kind: "block" }>;
+export type DraftModel =
+  | { suite: "slides"; totalSlides: number; slides: SlideDraft[]; currentIndex: number }
+  | { suite: "sheet"; title?: string; sheets: SheetDraft[]; activeSheet: number }
+  | { suite: "doc"; title?: string; subtitle?: string; blocks: Block[] };
+
+type DraftInput = Pick<AgentTask, "documentType" | "outline">;
+type StageInput = {
+  slides?: readonly HostSlide[];
+  advisory?: ReadonlyMap<number, SlideAdvisory>;
+  totalSlides?: number;
+  regions?: readonly SheetRegionV2[];
+  blocks?: readonly DocStreamBlock[];
+};
+
+export function draftModelFromTask(task: DraftInput, stage: StageInput): DraftModel | null {
+  const outline = task.outline ?? [];
+  if (task.documentType === "pptx") {
+    const pages = new Map(outline
+      .filter(page => page.slide > 0 && page.slide <= maxPresentationPreviewSlides)
+      .map(page => [page.slide - 1, page]));
+    const frames = new Map(stage.slides?.filter((frame): frame is Extract<HostSlide, { svg: string }> =>
+      "svg" in frame).map(frame => [frame.slideIndex, frame]));
+    const totalSlides = Math.min(maxPresentationPreviewSlides,
+      Math.max(0, stage.totalSlides ?? 0, ...Array.from(pages.keys(), i => i + 1),
+        ...Array.from(frames.values(), frame => Math.max(frame.slideIndex + 1, frame.totalSlides ?? 0)),
+        ...Array.from(stage.advisory?.values() ?? [], ({ update }) => Math.max(update.slideIndex + 1, update.totalSlides ?? 0))));
+    if (!pages.size && !frames.size && ![...(stage.advisory?.values() ?? [])].some(item => item.draft)) return null;
+    const slides = Array.from({ length: totalSlides }, (_, index): SlideDraft => {
+      const page = pages.get(index);
+      const frame = frames.get(index);
+      const advisory = stage.advisory?.get(index);
+      return {
+        index, title: page?.title ?? "", bullets: page?.bullets ?? [], ...(frame && { frame }), advisory,
+        state: frame?.phase === "ready" ? "ready" :
+          advisory || page?.state === "generating" || page?.state === "repairing" ? "drafting" : "planned",
+      };
+    });
+    const newest = [...frames.keys()].at(-1);
+    const advisorySlide = slides.find(slide => slide.advisory?.draft);
+    const writing = slides.findIndex(slide => slide.state === "drafting");
+    return { suite: "slides", totalSlides, slides, currentIndex: advisorySlide?.index ?? newest ?? Math.max(0, writing) };
+  }
+  if (task.documentType === "xlsx") {
+    let title: string | undefined;
+    const sheets = new Map<string, Omit<SheetDraft, "rows"> & { slots: Map<number, string[]> }>();
+    const ensure = (name: string, state: SheetDraft["state"] = "planned") => {
+      const existing = sheets.get(name);
+      if (existing) return existing;
+      const sheet = { name, columns: [], slots: new Map<number, string[]>(), state };
+      sheets.set(name, sheet);
+      return sheet;
+    };
+    for (const page of [...outline].sort((a, b) => a.slide - b.slide)) {
+      ensure(page.title, page.state === "ready" ? "done" : page.state === "generating" ? "writing" : "planned");
+    }
+    for (const region of stage.regions ?? []) {
+      if (region.kind === "reset") {
+        title = undefined;
+        sheets.clear();
+      } else if (region.kind === "workbook_meta") {
+        title = region.title;
+        for (const name of region.sheetNames) ensure(name);
+      } else {
+        const sheet = ensure(region.sheet);
+        if (region.kind === "sheet_done") sheet.state = "done";
+        if (sheet.state !== "done") sheet.state = "writing";
+        if (region.kind === "header") sheet.columns = region.columns?.map(column => column.label) ?? region.rows.at(-1) ?? [];
+        if (region.kind === "rows" || region.kind === "result") {
+          region.rows.forEach((row, index) => sheet.slots.set(region.start + index, row));
+        }
+      }
+    }
+    if (!title && !sheets.size) return null;
+    const ordered = [...sheets.values()].map(({ slots, ...sheet }) => ({
+      ...sheet, rows: [...slots].sort(([a], [b]) => a - b).map(([, row]) => row),
+    }));
+    return { suite: "sheet", ...(title && { title }), sheets: ordered,
+      activeSheet: Math.max(0, ordered.findIndex(sheet => sheet.state === "writing")) };
+  }
+  if (task.documentType === "docx") {
+    let meta: Extract<DocStreamBlock, { kind: "meta" }> | undefined;
+    const blocks = new Map<string, Block>();
+    for (const block of stage.blocks ?? []) {
+      if (block.kind === "reset") {
+        blocks.clear();
+        meta = undefined;
+      } else if (block.kind === "meta") {
+        meta = block;
+      } else {
+        blocks.set(block.blockId, block);
+      }
+    }
+    if (!meta?.title && !meta?.subtitle && blocks.size === 0) return null;
+    return { suite: "doc", ...(meta?.title && { title: meta.title }),
+      ...(meta?.subtitle && { subtitle: meta.subtitle }), blocks: [...blocks.values()].sort((a, b) => a.index - b.index) };
+  }
+  return null;
+}
