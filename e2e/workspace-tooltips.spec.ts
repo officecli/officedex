@@ -1,5 +1,16 @@
 import { expect, test } from "./support/v2-desktop";
+import type { Locator } from "@playwright/test";
 import type { AgentTaskSummary } from "../apps/shell/src/shared/uiPort";
+
+async function expectHoverTip(target: Locator, text: RegExp) {
+  const page = target.page();
+  // A native focus or pointer change can cancel Electron's pending tooltip.
+  await expect(async () => {
+    await page.mouse.move(1, 1);
+    await target.hover({ timeout: 1_500 });
+    await expect(page.getByRole("tooltip")).toHaveText(text, { timeout: 1_200 });
+  }).toPass({ timeout: 6_000 });
+}
 
 test("shows failed conversation status and describes the project chat actions", async ({ page, hostRequest }) => {
   const project = await hostRequest<{ id: string }>("POST", "/v1/folders", { name: "Tooltip project" });
@@ -23,16 +34,14 @@ test("shows failed conversation status and describes the project chat actions", 
   await expect(tip.locator("kbd")).toHaveCount(0);
   const row = tree.locator(`[data-act=open-chat][data-id="${chat.id}"]`);
   const status = row.locator("[data-status=failed]");
-  await status.hover();
-  await expect(tip).toContainText("Failed");
+  await expectHoverTip(status, /Failed/);
   await row.focus();
   await expect(row).toHaveAccessibleDescription(/Failed/);
   await row.press("Escape");
   await expect(tip).toHaveCount(0);
   await row.click();
   const assets = page.locator("[data-act=toggle-assets]");
-  await assets.hover();
-  await expect(tip).toHaveText(/^Assets \(\d+\)$/);
+  await expectHoverTip(assets, /^Assets \(\d+\)$/);
   await assets.click();
   await assets.focus();
   await assets.press("Tab");
@@ -42,16 +51,16 @@ test("shows failed conversation status and describes the project chat actions", 
 
 test("shows actionable tooltips and platform shortcuts in the Electron workspace", async ({ page, app }, info) => {
   test.setTimeout(60_000);
+  await expect(page.locator("#shell")).toHaveAttribute("data-loaded", "true");
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].focus());
   await page.bringToFront();
+  await expect.poll(() => page.evaluate(() => document.hasFocus())).toBe(true);
   const tip = page.getByRole("tooltip");
   const project = page.locator("#dx-sidebar [data-act=new-project]");
-  await project.hover();
-  await expect(tip).toHaveText("New project", { timeout: 5000 });
+  await expectHoverTip(project, /^New project$/);
   await expect(tip.locator("kbd")).toHaveCount(0);
   const search = page.locator("#dx-sidebar [data-act=search-conversations]");
-  await search.hover();
-  await expect(tip).toContainText("Search conversations");
+  await expectHoverTip(search, /Search conversations/);
   await expect(tip.locator("kbd")).toHaveText(process.platform === "darwin" ? "⌘K" : "Ctrl+K");
   const screenshot = info.outputPath("search-tooltip.png");
   await page.screenshot({ path: screenshot });
