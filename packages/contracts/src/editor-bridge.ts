@@ -312,6 +312,7 @@ export type LiveStageCancelResult = {
 export type LiveStageCommandError = {
   code: LiveStageErrorCode;
   message: string;
+  key?: string;
   selectedSlide?: number;
   selectedSlideBlank?: boolean;
   slideCleared?: boolean;

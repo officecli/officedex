@@ -415,6 +415,10 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
       const result = await editor!.command(sessionId, { ...command, id: crypto.randomUUID() });
       if (!isLiveStageEnvelope(result) || result.ok) return result;
       const code = result.error.code;
+      if (code === liveStageErrorCodes.quotaExceeded && result.error.key) {
+        state.onFrameOmitted?.({ seq, key, code });
+        return result;
+      }
       if (code === liveStageErrorCodes.sessionClosed || code === liveStageErrorCodes.timeout ||
           code === liveStageErrorCodes.cancelled) return result;
       if (attempt === 0) await new Promise<void>(resolve => setTimeout(resolve, 300));
@@ -1018,6 +1022,7 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
                 let slideFailureMessage: string | undefined;
                 let slideFailureMeta: CanvasLiveSlideFailureMeta | undefined;
                 let slideCancelled = false;
+                let quotaRejected = false;
                 const extractFailureMeta = (
                   source: {
                     selectedSlide?: unknown;
@@ -1169,7 +1174,8 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
                       invalidateDrawnIfCleared(raw.error);
                       syncKitDisplay(raw.error);
                       const code = isLiveStageErrorCode(raw.error?.code) ? raw.error.code : liveStageErrorCodes.sessionClosed;
-                      const kind = classifyLiveStageCode(code);
+                      quotaRejected = code === liveStageErrorCodes.quotaExceeded && Boolean(raw.error?.key);
+                      const kind = quotaRejected ? "slide" : classifyLiveStageCode(code);
                       if (kind === "cancelled") {
                         slideCancelled = true;
                       } else if (kind === "slide") {
@@ -1236,7 +1242,7 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
 
                 const invalidReceipt = !drawResult || !isValidCompletedDrawReceipt(drawResult);
                 // Cover/asset safety failures retain their existing static fallback behavior.
-                const retryableDraw = (slideFailureMessage !== undefined || invalidReceipt) &&
+                const retryableDraw = !quotaRejected && (slideFailureMessage !== undefined || invalidReceipt) &&
                   !slideFailureMeta?.coverAckTimeout && !slideFailureMeta?.staticPreviewFallback;
                 if (retryableDraw && retriedDraws.get(slideIndex) !== receiptKey) {
                   retriedDraws.set(slideIndex, receiptKey);
@@ -1244,11 +1250,14 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
                   break;
                 }
                 if (slideFailureMessage !== undefined || invalidReceipt) {
-                  if (state.recovering) {
+                  if (state.recovering && !quotaRejected) {
                     throw new Error(`${liveStageErrorCodes.sessionClosed}: Recovery could not replay a slide`);
                   }
                   if (retryableDraw) {
                     state.onFrameOmitted?.({ seq: item.frameId ?? receiptKey, key: `slide:${slideIndex}`, code: liveStageErrorCodes.slideError });
+                  }
+                  if (quotaRejected) {
+                    state.onFrameOmitted?.({ seq: item.frameId ?? receiptKey, key: `slide:${slideIndex}`, code: liveStageErrorCodes.quotaExceeded });
                   }
                 }
                 state.attempted.set(slideIndex, fingerprint);

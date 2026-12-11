@@ -25,6 +25,7 @@ import {
   closeSessionAndDirectory,
   createLiveStageController,
   createLiveStageSessionHandlers,
+  sheetQuota,
   sweepStaleScratchDirs,
 } from "./live-stage-session.mjs";
 import {
@@ -810,6 +811,7 @@ async function start() {
     const untouched = error?.untouched === true ? true : undefined;
     const coverAckTimeout = error?.coverAckTimeout === true ? true : undefined;
     const staticPreviewFallback = error?.staticPreviewFallback === true ? true : undefined;
+    const key = code === liveStageErrorCodes.quotaExceeded && typeof error?.key === "string" ? error.key : undefined;
     return {
       ok: false,
       error: {
@@ -820,7 +822,8 @@ async function start() {
         ...(slideCleared ? { slideCleared: true } : {}),
         ...(untouched ? { untouched: true } : {}),
         ...(coverAckTimeout ? { coverAckTimeout: true } : {}),
-        ...(staticPreviewFallback ? { staticPreviewFallback: true } : {}),
+        ...(key && { key }),
+        ...(staticPreviewFallback || key ? { staticPreviewFallback: true } : {}),
       },
     };
   }
@@ -912,7 +915,7 @@ async function start() {
           const result = await liveStageController.runDraw(
             id,
             generation => editorCommand(ports.get(id), { ...clearCmd, generation }, 5_000),
-            { approxBytes: 0, countTowardQuota: false },
+            { remove: `slide:${clearCmd.slide}` },
           );
           return { ok: true, result };
         } catch (error) {
@@ -921,12 +924,11 @@ async function start() {
       }
       const sheetCmd = parseLiveStageSheetApplyCommand(command);
       if (sheetCmd) {
-        const approxBytes = Buffer.byteLength(JSON.stringify(sheetCmd.region));
         try {
           const result = await liveStageController.runDraw(
             id,
             generation => editorCommand(ports.get(id), { ...sheetCmd, generation }),
-            { approxBytes, countTowardQuota: false },
+            { ...sheetQuota(sheetCmd.region), pace: true },
           );
           return { ok: true, result };
         } catch (error) {
@@ -940,7 +942,9 @@ async function start() {
           const result = await liveStageController.runDraw(
             id,
             generation => editorCommand(ports.get(id), { ...docCmd, generation }),
-            { approxBytes, countTowardQuota: false },
+            docCmd.op.kind === "reset" ? { reset: true } : {
+              key: docCmd.op.kind === "block" ? `block:id:${docCmd.op.blockId}` : "block:metadata", approxBytes, pace: true,
+            },
           );
           return { ok: true, result };
         } catch (error) {
@@ -960,7 +964,7 @@ async function start() {
         const result = await liveStageController.runDraw(
           id,
           generation => editorCommand(ports.get(id), { ...drawCmd, generation }),
-          { approxBytes },
+          { key: `slide:${drawCmd.slide}`, approxBytes, pace: true },
         );
         return { ok: true, result };
       } catch (error) {

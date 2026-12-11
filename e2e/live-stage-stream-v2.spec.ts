@@ -120,6 +120,70 @@ test("S12 live-stage renders out-of-order PPT pages and follows unseen pages in 
   } finally { await app.close(); }
 });
 
+test("S16 live-stage retains all 40 native slides after preview cache eviction", async ({ userData }) => {
+  test.setTimeout(180_000);
+  const app = await launchDesktop(userData, { OFFICEDEX_DEV_OFFICECLI_BINARY: fixture });
+  try {
+    const page = await app.firstWindow();
+    await page.waitForURL("https://workspace.officedex.local/");
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    const image = await page.evaluate(() => {
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = 400;
+      const ctx = canvas.getContext("2d")!;
+      const pixels = ctx.createImageData(canvas.width, canvas.height);
+      let state = 98123;
+      for (let i = 0; i < pixels.data.length; i += 4) {
+        state ^= state << 13;
+        state ^= state >>> 17;
+        state ^= state << 5;
+        pixels.data[i] = state & 255;
+        pixels.data[i + 1] = (state >>> 8) & 255;
+        pixels.data[i + 2] = (state >>> 16) & 255;
+        pixels.data[i + 3] = 255;
+      }
+      ctx.putImageData(pixels, 0, 0);
+      return canvas.toDataURL("image/png");
+    });
+    expect(image.length * 40).toBeGreaterThan(16 * 1024 * 1024);
+    const scenario = await createLiveStageScenario(userData, { liveProtocol: 2, steps: [
+      { kind: "deck.begin", payload: { slides: 40 } },
+      ...Array.from({ length: 40 }, (_, i) => [
+        { kind: "slide.svg" as const, payload: { slide: i + 1,
+          svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720"><text x="30" y="60">Slide ${i + 1}</text><image x="50" y="90" width="400" height="400" href="${image}"/></svg>`,
+        } },
+        { kind: "checkpoint" as const, payload: { name: `slide-${i + 1}` } },
+      ]).flat(),
+      { kind: "output" }, { kind: "completed" },
+    ] });
+    let evictions = 0;
+    page.on("websocket", ws => {
+      if (new URL(ws.url()).pathname !== "/v1/stream") return;
+      ws.on("framereceived", ({ payload }) => {
+        if (JSON.parse(payload.toString()).evictedFromCache === true) evictions++;
+      });
+    });
+    await page.reload();
+    const host = requestDesktopHost(page);
+    await host("PUT", "/v1/models", { type: "openai", protocol: "chat", baseUrl: "https://offline-smoke.invalid/v1",
+      model: "fixture", apiKey: "fixture" });
+    await host("PUT", "/v1/models/selection", { id: "custom" });
+    const id = await submitOffice(page, "pptx", `Create a PowerPoint ${scenario.promptFlag}`, { explicit: true });
+    const stage = page.locator('[data-live-stage-task][data-drawn-slides]');
+    for (let slide = 1; slide <= 40; slide++) {
+      await scenario.atCheckpoint(`slide-${slide}`, async () => {
+        await expect(stage).toHaveAttribute("data-drawn-slides", String(slide), { timeout: 15_000 });
+        if (slide === 40) {
+          expect(evictions).toBeGreaterThan(0);
+          await expect(stage).toBeVisible();
+          await expect(page.getByText(/will appear in the finished/i)).toHaveCount(0);
+        }
+      });
+    }
+    await generatedFile(page, host, id, "pptx");
+  } finally { await app.close(); }
+});
+
 for (const suite of ["xlsx", "docx"] as const) {
   test(`S13 live-stage reconnects and replays ${suite} content through Host`, async ({ userData }) => {
     const spreadsheet = suite === "xlsx";
