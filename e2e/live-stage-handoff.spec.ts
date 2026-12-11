@@ -115,6 +115,7 @@ test("live-stage hands the selected PowerPoint slide to the final editor", async
     const liveDeck = page.getByTestId("shell-live-deck");
     await scenario.atCheckpoint("before-artifact", async () => {
       await expect(liveDeck).toHaveAttribute("data-drawn-slides", "2", { timeout: 12_000 });
+      await expect(liveDeck).toHaveAttribute("data-live-stage-camera-slide", "2");
     });
     const { file } = await generatedFile(page, host, session, "pptx");
     await editorReady(page, file, "pptx");

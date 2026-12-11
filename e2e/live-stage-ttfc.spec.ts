@@ -111,6 +111,29 @@ for (const example of cases) {
 }
 
 test("live-stage ttfc docx: late title and repeated blocks keep their anchors", async ({ page, hostRequest }, info) => {
+  await page.addInitScript(() => {
+    if (location.origin !== "https://editor.officedex.local" || window === window.top) return;
+    const pending = new Map<string, number>();
+    window.addEventListener("message", event => {
+      if (event.source !== parent || event.origin !== "https://workspace.officedex.local" ||
+          event.data?.type !== "kit:port" || !event.ports[0]) return;
+      event.ports[0].addEventListener("message", ({ data }) => {
+        if (data?.method === "view.restoreCamera" && data.position?.suite === "document" &&
+            Number.isSafeInteger(data.position.paragraph)) pending.set(data.id, data.position.paragraph);
+      });
+    }, true);
+    const send = MessagePort.prototype.postMessage;
+    MessagePort.prototype.postMessage = function (data, ...rest) {
+      const paragraph = pending.get(data?.id);
+      if (paragraph !== undefined) {
+        pending.delete(data.id);
+        if (data.ok === true && data.result === true) {
+          document.documentElement.dataset.fixtureRestoredParagraph = String(paragraph);
+        }
+      }
+      return Reflect.apply(send, this, [data, ...rest]);
+    };
+  });
   const first = Promise.withResolvers<void>();
   const revisions = Promise.withResolvers<void>();
   const finish = Promise.withResolvers<void>();
@@ -186,7 +209,8 @@ test("live-stage ttfc docx: late title and repeated blocks keep their anchors", 
     expect(savedText.split(finalText)).toHaveLength(2);
     expect(savedText).not.toContain("Working title");
     expect(savedText.indexOf("Twenty-block report")).toBeLessThan(savedText.indexOf("Paragraph 1 was written"));
-    await editorReady(page, file, "docx");
+    const final = await editorReady(page, file, "docx");
+    await expect(final.locator("html")).toHaveAttribute("data-fixture-restored-paragraph", "5");
     await expect(native).toHaveCount(0);
     await attachLiveStageTrace(page, info);
   } finally {

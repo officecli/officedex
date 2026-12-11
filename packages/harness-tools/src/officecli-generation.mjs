@@ -618,7 +618,7 @@ async function acquireTaskRootAnchor(
 }
 
 async function openBridge(
-  { binary, env, cwd, timeoutMs },
+  { binary, env, cwd, timeoutMs, onCapabilities },
   operation,
   {
     signal,
@@ -805,7 +805,7 @@ async function openBridge(
     if (!anchor) return undefined;
     const relSegments = extractRelativeSegments(operation.args?.out, anchor.rootPath, candidateDir);
     if (!relSegments) return undefined;
-    const remainingTaskBytes = Math.max(0, maxTaskAssetBytes - taskAssetBytes);
+    const remainingTaskBytes = liveAttempt ? maxSlideAssetBytes : Math.max(0, maxTaskAssetBytes - taskAssetBytes);
     // Keep reading with maxSlideBytes === 0 when the byte budget is exhausted so 0-byte
     // SHA-256-matched files are still detected as confirmed-corrupt `invalid-assets`.
     const maxSlideBytes = Math.min(maxSlideAssetBytes, remainingTaskBytes);
@@ -846,7 +846,7 @@ async function openBridge(
       if (count >= maxAssetsPerSlide) break;
       const raw = Object.hasOwn(rawAssets, item.name) ? rawAssets[item.name] : undefined;
       if (!raw || typeof raw.data !== "string" || typeof raw.byteLength !== "number" || raw.byteLength < 0) continue;
-      if (raw.byteLength > 0 && taskAssetBytes + slideBytes + raw.byteLength > maxTaskAssetBytes) continue;
+      if (!liveAttempt && raw.byteLength > 0 && taskAssetBytes + slideBytes + raw.byteLength > maxTaskAssetBytes) continue;
       const checked = raw.byteLength > 0 ? validateEncodedImage(raw.data) : { ok: false, reason: "invalid-assets" };
       if (!checked.ok) {
         return { reason: checked.reason === "asset-too-large" ? "svg-too-large" : "invalid-assets" };
@@ -872,7 +872,7 @@ async function openBridge(
       if (approxWireBytes > maxPresentationPreviewWireBytes) {
         return { reason: "svg-too-large" };
       }
-      taskAssetBytes += slideBytes;
+      if (!liveAttempt) taskAssetBytes += slideBytes;
       return { assets: candidateAssets, svg: combined.svg };
     }
     return undefined;
@@ -916,7 +916,7 @@ async function openBridge(
       if (!Number.isSafeInteger(revision) || revision <= (lastSlideRevision.get(op.slide) ?? 0)) continue;
       const versioned = op.liveProtocol === 2 && liveAttempt && op.taskId === liveAttempt.taskId &&
         op.attemptId === liveAttempt.attemptId && Number.isSafeInteger(op.seq) && op.seq > 0;
-      if (op.liveProtocol !== undefined && !versioned) continue;
+      if ((liveAttempt || op.liveProtocol !== undefined) && !versioned) continue;
       lastSlideRevision.set(op.slide, revision);
       const slideIndex = op.slide - 1;
       const identity = { taskId, slideIndex, ...(versioned && { seq: op.seq, revision, liveProtocol: 2 }) };
@@ -1086,8 +1086,12 @@ async function openBridge(
   function onMessage(message, size) {
     if (settled || completedResult) return;
     if (!record(message) || message.jsonrpc !== "2.0") throw new Error("Invalid OfficeCLI message.");
-    const isAdvisoryPreview = message.method === "event" && message.params?.type === "task.vibe_ops";
     const progress = message.params?.payload;
+    const eventType = message.method === "event" ? message.params?.type : undefined;
+    const isContent = Boolean(liveAttempt &&
+      (eventType === "task.vibe_ops" || eventType === "task.progress" &&
+        (record(progress?.sheet_region) || record(progress?.doc_block))));
+    const isAdvisoryPreview = !liveAttempt && eventType === "task.vibe_ops";
     const isAdvisoryProgress = message.method === "event" && message.params?.type === "task.progress" &&
       !record(progress?.sheet_region) && !record(progress?.doc_block) &&
       !(templateBound && templateStages.has(progress?.content));
@@ -1101,7 +1105,7 @@ async function openBridge(
       // CoT streams can never abort generation by exhausting the control stdout budget.
       if (progressStdoutBytes + size > MAX_STDOUT) return;
       progressStdoutBytes += size;
-    } else {
+    } else if (!isContent) {
       controlStdoutBytes += size;
       if (controlStdoutBytes > MAX_STDOUT) {
         throw new Error("OfficeCLI output stream exceeds the size limit.");
@@ -1122,7 +1126,7 @@ async function openBridge(
         event.session_id !== sessionId || event.request_id !== invokeId || !bridgeId(event.task_id)) return;
     if (taskId) {
       handleTaskEvent(event);
-    } else if (event.type === "task.vibe_ops" || isAdvisoryProgress) {
+    } else if (isAdvisoryPreview || isAdvisoryProgress) {
       // Pre-ack advisory previews and progress frames use a separate discardable buffer so a burst
       // can NEVER overflow the critical `earlyEvents` buffer (task.output/completed).
       if (earlyPreviewEvents.length < MAX_EARLY_PREVIEW_EVENTS && earlyPreviewBytes + size <= MAX_FRAME) {
@@ -1142,7 +1146,7 @@ async function openBridge(
   const abort = () => finish(new DOMException("OfficeCLI operation was cancelled.", "AbortError"), undefined, { callerAbort: true });
   const timer = setTimeout(() => finish(new Error("OfficeCLI operation timed out.")), timeoutMs);
   const readFrames = frameReader(onMessage, {
-    canSkipOversizedPreview: () => operation.args?.document_type === "pptx" && Boolean(invokeId),
+    canSkipOversizedPreview: () => !liveAttempt && operation.args?.document_type === "pptx" && Boolean(invokeId),
     onOversizedPreview: length => {
       previewStdoutBytes = Math.min(MAX_STDOUT, previewStdoutBytes + length);
     },
@@ -1196,10 +1200,12 @@ async function openBridge(
         }
         send("pptx/analyze-template", { facts: operation.facts }, result => finish(undefined, result));
       });
-    } else if (operation.args.document_type === "pptx") {
+    } else if (operation.args.document_type === "pptx" || (liveAttempt && onCapabilities)) {
       send("capabilities/get", {}, capabilities => {
+        onCapabilities?.(capabilities);
         const svg = capabilities.pptx_svg_design;
-        if (svg?.v1 !== true || svg.backend !== "svg-design" || svg.contract !== "svg-design/v1") {
+        if (operation.args.document_type === "pptx" &&
+            (svg?.v1 !== true || svg.backend !== "svg-design" || svg.contract !== "svg-design/v1")) {
           throw new Error("This OfficeCLI build lacks svg-design/v1. Install an OfficeCLI build with SVG slide support.");
         }
         startGeneration();
@@ -1294,9 +1300,10 @@ function imageArgs({ ratio, size, style, referenceImage }) {
 /**
  * The Host selects a trusted executable, prepares its environment, and grants
  * an existing output directory. Tool arguments never select the binary or env.
- * @param {{binary: string, env: Record<string, string | undefined>, cwd?: string, timeoutMs?: number}} settings
+ * @param {{binary: string, env: Record<string, string | undefined>, cwd?: string, timeoutMs?: number,
+ *   onCapabilities?: (capabilities: Record<string, unknown>) => void}} settings
  */
-export function createOfficecliGeneration({ binary, env, cwd, timeoutMs = DEFAULT_TIMEOUT }) {
+export function createOfficecliGeneration({ binary, env, cwd, timeoutMs = DEFAULT_TIMEOUT, onCapabilities }) {
   if (!absolutePath(binary) || (cwd !== undefined && !absolutePath(cwd))) {
     throw new Error("OfficeCLI executable and working directory must be absolute paths.");
   }
@@ -1304,7 +1311,7 @@ export function createOfficecliGeneration({ binary, env, cwd, timeoutMs = DEFAUL
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 2_147_483_647) {
     throw new Error("Invalid OfficeCLI timeout.");
   }
-  const settings = { binary, env: { ...env }, cwd, timeoutMs };
+  const settings = { binary, env: { ...env }, cwd, timeoutMs, onCapabilities };
 
   /** @returns {Promise<GenerationResult>} */
   async function generate(documentType, { prompt, outputDir, topic, outputFileName, generationMode }, options, extra, tool = "office.generate") {

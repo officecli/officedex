@@ -61,6 +61,17 @@ function reply(id, result) {
 }
 
 function event(requestId, type, payload) {
+  const envelope = () => ({ taskId: liveAttempt.live_task_id, attemptId: liveAttempt.live_attempt_id,
+    seq: ++liveSeq, liveProtocol: 2 });
+  if (liveAttempt && type === "task.progress") {
+    const key = payload.sheet_region ? "sheet_region" : payload.doc_block ? "doc_block" : undefined;
+    if (key) payload = { ...payload, [key]: { ...payload[key], ...envelope() } };
+  }
+  if (liveAttempt && type === "task.vibe_ops") {
+    payload = { ...payload, ops: payload.ops.map(op => ({
+      ...op, ...(op.op === "slide.svg" && { revision: op.revision ?? 1 }), ...envelope(),
+    })) };
+  }
   return frame({
     method: "event",
     params: { session_id: sessionId, request_id: requestId, task_id: taskId, type, payload },
@@ -69,6 +80,8 @@ function event(requestId, type, payload) {
 
 let buffer = Buffer.alloc(0);
 let cancelRequested = false;
+let liveAttempt;
+let liveSeq = 0;
 const scenarioStop = new AbortController();
 
 process.stdin.on("data", chunk => {
@@ -91,6 +104,7 @@ function handle(message) {
   if (method === "capabilities/get") {
     process.stdout.write(reply(id, {
       methods: ["session/open", "task/invoke", "task/cancel", "pptx/analyze-template"],
+      live_stream: 2,
       pptx_svg_design: { v1: true, backend: "svg-design", contract: "svg-design/v1" },
     }));
     return;
@@ -111,6 +125,8 @@ function handle(message) {
     return;
   }
 
+  liveAttempt = params.metadata?.live_task_id && params.metadata?.live_attempt_id ? params.metadata : undefined;
+  liveSeq = 0;
   const promptText = String(params?.args?.prompt ?? "");
   const quotaBurst = /\[quota-burst\]/.test(promptText);
   const slide2GateMatch = /\[slide2-gate:([^\]]+)\]/.exec(promptText);
@@ -122,7 +138,7 @@ function handle(message) {
   const scenarioFile = /\[live-stage-scenario:([^\]]+)\]/.exec(promptText)?.[1];
   if (scenarioFile) {
     process.stdout.write(reply(id, { session_id: sessionId, task_id: taskId, status: "running" }));
-    void runScenario(id, scenarioFile, out, params.args.document_type, params.metadata).catch(error => {
+    void runScenario(id, scenarioFile, out, params.args.document_type).catch(error => {
       if (scenarioStop.signal.aborted) return;
       process.stderr.write(`Invalid live-stage fixture scenario: ${error.message}\n`);
       process.stdout.write(event(id, "task.failed", { message: "Invalid live-stage fixture scenario" }));
@@ -294,31 +310,15 @@ function handle(message) {
   }, 60);
 }
 
-async function runScenario(id, filename, out, suite, metadata) {
+async function runScenario(id, filename, out, suite) {
   if (!path.isAbsolute(filename) || !["pptx", "xlsx", "docx"].includes(suite)) throw new Error("Invalid fixture scenario request");
   const scenario = JSON.parse(readFileSync(filename, "utf8"));
   const artifactName = `LiveStageFixture.${suite}`;
   const signal = scenarioStop.signal;
-  let seq = 0;
   await playLiveStageScenario(scenario, {
     signal,
     sleep: ms => sleep(ms, undefined, { signal }),
     emit(type, payload) {
-      if (scenario.liveProtocol === 2 && type === "task.progress") {
-        const kind = payload.sheet_region ? "sheet_region" : payload.doc_block ? "doc_block" : undefined;
-        if (kind) {
-          if (!metadata?.live_task_id || !metadata?.live_attempt_id) throw new Error("Missing live attempt");
-          payload = { ...payload, [kind]: { ...payload[kind], taskId: metadata.live_task_id,
-            attemptId: metadata.live_attempt_id, seq: ++seq, liveProtocol: 2 } };
-        }
-      }
-      if (scenario.liveProtocol === 2 && type === "task.vibe_ops") {
-        if (!metadata?.live_task_id || !metadata?.live_attempt_id) throw new Error("Missing live attempt");
-        payload = { ...payload, ops: payload.ops.map(op => ({
-          ...op, ...(op.op === "slide.svg" && { revision: op.revision ?? 1 }),
-          taskId: metadata.live_task_id, attemptId: metadata.live_attempt_id, seq: ++seq, liveProtocol: 2,
-        })) };
-      }
       process.stdout.write(event(id, type, payload));
     },
     output() {

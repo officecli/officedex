@@ -658,7 +658,7 @@ test.describe("native live presentation stage offline smoke", () => {
         f.url().startsWith("https://editor.officedex.local/index.html?") && f.url().includes("suite=presentation"),
       );
       expect(stageFrame, "Expected native Kit live stage iframe").toBeTruthy();
-      const iframeEvidence = await stageFrame!.evaluate(() => {
+      const readIframeEvidence = () => stageFrame!.evaluate(() => {
         const root = document.querySelector("#canvas");
         const rect = root?.getBoundingClientRect();
         const perSlide = JSON.parse(document.documentElement.dataset.liveStageSlides ?? "{}") as Record<
@@ -694,6 +694,11 @@ test.describe("native live presentation stage offline smoke", () => {
               : null,
         };
       });
+      let iframeEvidence = await readIframeEvidence();
+      await expect.poll(async () => {
+        iframeEvidence = await readIframeEvidence();
+        return iframeEvidence.attentionAligned;
+      }, { timeout: 10_000 }).not.toBeNull();
       expect(iframeEvidence.ready).toBe("presentation");
       expect(iframeEvidence.hasSvgSlideHost).toBe(true);
       expect(iframeEvidence.perSlide["1"]?.partial).toBe(false);
@@ -964,7 +969,7 @@ test.describe("native live presentation stage offline smoke", () => {
     }
   });
 
-  test("real Electron iframe media store quota rejection triggers single session-level static fallback without per-slide failure alerts", async () => {
+  test("real Electron keeps image-heavy slides native beyond the former cumulative media quota", async () => {
     test.skip(Boolean(process.env.OFFICEDEX_PACKAGED_EXECUTABLE), "Fixture OfficeCLI override applies to development builds.");
     test.setTimeout(90_000);
     await chmod(fixtureBinary, 0o755);
@@ -999,35 +1004,19 @@ test.describe("native live presentation stage offline smoke", () => {
       await submitOffice(
         page,
         "pptx",
-        `Create a presentation triggering real live stage media quota exhaustion. [quota-burst] [slide2-gate:${slide2GateFile}] [gate:${gateFile}]`,
+        `Create a presentation with two image-heavy slides. [quota-burst] [slide2-gate:${slide2GateFile}] [gate:${gateFile}]`,
       );
 
-      // Slide 1 (3 x 2.85 MB = 8.55 MB <= 16 MB) MUST draw natively inside the real Kit iframe!
+      // Each slide has three references to the same 2.85 MB image.
       const liveDeck = page.locator('[data-testid="shell-live-deck"]');
       await expect(liveDeck).toBeVisible({ timeout: 30_000 });
       await expect(liveDeck).toHaveAttribute("data-drawn-slides", "1", { timeout: 30_000 });
 
-      // Release Slide 2 (+8.55 MB -> 17.1 MB > 16 MB):
-      // Main editor-port rejects `store` with LIVE_STAGE_QUOTA_EXCEEDED -> real mount.mjs restores err.code ->
-      // real svg-slide-host preserves LIVE_STAGE_QUOTA_EXCEEDED -> real Shell falls back ONCE to static PresentationStage
-      // with ZERO per-slide failure alerts!
       await writeFile(slide2GateFile, "go");
-      const staticImg = page.locator("img.shell-streamed-slide");
-      await expect(staticImg).toBeVisible({ timeout: 30_000 });
-      await expect(liveDeck).toHaveCount(0);
-      await expect(page.locator('[data-testid="shell-static-deck-warning"], [data-testid="shell-live-deck-warning"]')).toHaveCount(0);
-
-      const staticReady = await staticImg.evaluate(async (el: HTMLImageElement) => {
-        if (!el.complete) {
-          await new Promise<void>(resolve => {
-            el.addEventListener("load", () => resolve(), { once: true });
-            el.addEventListener("error", () => resolve(), { once: true });
-          });
-        }
-        return { complete: el.complete, naturalWidth: el.naturalWidth, alt: el.getAttribute("alt") };
-      });
-      expect(staticReady.complete).toBe(true);
-      expect(staticReady.naturalWidth).toBeGreaterThan(0);
+      await expect(liveDeck).toHaveAttribute("data-drawn-slides", "2", { timeout: 30_000 });
+      await expect(liveDeck).toBeVisible();
+      await expect(page.locator("img.shell-streamed-slide")).toHaveCount(0);
+      await expect(page.locator('[data-testid="shell-live-deck-warning"]')).toBeHidden();
 
       await writeFile(gateFile, "go");
       await expect.poll(async () => {

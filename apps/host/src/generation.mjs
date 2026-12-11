@@ -111,8 +111,7 @@ export function createGeneration({ library, templates, openRunner, publish }) {
   function publishContent({ suite, content, sessionId, liveAttempt, signal }) {
     if (signal.aborted) return;
     const envelope = parseLiveFrameEnvelope(content);
-    if (content.liveProtocol !== undefined && (!envelope ||
-        envelope.attemptId !== liveAttempt.attemptId || envelope.taskId !== liveAttempt.taskId)) {
+    if (!envelope || envelope.attemptId !== liveAttempt.attemptId || envelope.taskId !== liveAttempt.taskId) {
       console.warn("[live-stage] invalid content frame identity");
       return;
     }
@@ -266,7 +265,17 @@ export function createHostGenerationRunner({ env = process.env, getProvider } = 
     } catch {
       throw new Error("OfficeCLI generation resources are missing from this build.");
     }
-    const runner = createOfficecliGeneration({ binary: location.binary, env: childEnv });
+    const runner = createOfficecliGeneration({
+      binary: location.binary, env: childEnv,
+      ...(!location.packaged && {
+        onCapabilities(capabilities) {
+          const protocol = Number.isSafeInteger(capabilities.live_stream) ? capabilities.live_stream : 0;
+          if (protocol < 2) {
+            console.warn(`[live-stage] LIVE_STREAM_BELOW_MINIMUM: OfficeCLI is older than the bundled minimum (live_stream=${protocol}, minimum=2)`);
+          }
+        },
+      }),
+    });
     const Adapter = provider.provider === "deepseek" ? DeepSeekAdapter
       : ["openai", "custom"].includes(provider.provider) ? OpenAIAdapter : undefined;
     // Some OpenAI-compatible providers reject the engine's strict analysis

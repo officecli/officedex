@@ -41,8 +41,8 @@ export type ActiveClientEditor = Pick<FileMeta, "id" | "type"> & { execute: Exec
 export type HostSlide = PresentationPreviewFrame;
 export type HostSlideReset = PresentationPreviewResetFrame;
 export type SheetRegion = Exclude<SheetRegionV2, { kind: "reset" }>;
-export type WorkbookFrame = { sessionId: string; taskId: string; attemptId: string; seq?: number; region: SheetRegionV2 };
-export type DocumentBlockFrame = { sessionId: string; taskId: string; attemptId?: string; seq?: number; op: DocStreamBlock };
+export type WorkbookFrame = { sessionId: string; taskId: string; attemptId: string; seq: number; region: SheetRegionV2 };
+export type DocumentBlockFrame = { sessionId: string; taskId: string; attemptId: string; seq: number; op: DocStreamBlock };
 
 function sheetRegion(value: unknown): SheetRegionV2 | null {
   return parseSheetRegionV2(value);
@@ -282,8 +282,7 @@ export function subscribeHostEditorTools({ connection, sessionId: conversationId
           }
           return;
         }
-        if (msg.liveProtocol !== undefined &&
-            (msg.type === "xlsx.region" || msg.type === "docx.doc_block" || msg.type === "preview.warning")) {
+        if (msg.type === "xlsx.region" || msg.type === "docx.doc_block" || msg.type === "preview.warning") {
           const envelope = parseLiveFrameEnvelope(msg);
           if (!envelope) return;
           const suite = msg.type === "xlsx.region" ? "sheet" : msg.type === "docx.doc_block" ? "doc" : msg.suite;
@@ -299,25 +298,6 @@ export function subscribeHostEditorTools({ connection, sessionId: conversationId
             else if (op) onDocBlock?.({ sessionId: conversationId, ...envelope, op });
             else onPreviewIssue?.({ taskId: envelope.taskId, key: ref, kind: issueKind });
           }, region || op ? bytes : 0);
-          return;
-        }
-        if ((msg.type === "xlsx.region" || msg.type === "xlsx.sheet_region") && event.data.length <= liveContentFrameBytes) {
-          const region = sheetRegion(msg.region);
-          if (region && typeof msg.taskId === "string" && typeof msg.attemptId === "string") {
-            onSheetRegion?.({ sessionId: conversationId, taskId: msg.taskId, attemptId: msg.attemptId, region });
-          }
-          return;
-        }
-        if (msg.type === "docx.doc_block" && event.data.length <= liveContentFrameBytes) {
-          const op = parseDocStreamBlock(msg.op);
-          if (op && typeof msg.taskId === "string") {
-            onDocBlock?.({
-              sessionId: conversationId,
-              taskId: msg.taskId,
-              ...(typeof msg.attemptId === "string" ? { attemptId: msg.attemptId } : {}),
-              op,
-            });
-          }
           return;
         }
         if (msg.type === "assistant.delta") {
@@ -374,8 +354,8 @@ export function subscribeHostEditorTools({ connection, sessionId: conversationId
           const validAttempt =
             attemptId === undefined || (typeof attemptId === "string" && attemptId.trim().length > 0 && attemptId.length <= 128);
           if (typeof taskId === "string" && taskId.trim() && taskId.length <= 128 && validEpoch && validRevision && validAttempt) {
-            const liveHeader = msg.liveProtocol === 2 ? parseLivePresentationFrameHeader(msg) : undefined;
-            if (msg.liveProtocol !== undefined && !liveHeader) return;
+            const liveHeader = reset === true ? undefined : parseLivePresentationFrameHeader(msg);
+            if (reset !== true && !liveHeader) return;
             const cacheRevision = typeof msg.cacheRevision === "number" && coordinate(msg.cacheRevision) && liveHeader
               ? msg.cacheRevision : revision;
             const updateCursor = () => {

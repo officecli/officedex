@@ -26,7 +26,7 @@ function snapshotFor<T>(current: Snapshot<T> | undefined, frame: SnapshotIdentit
 
 function rememberRegion(snapshot: Snapshot<SheetEntry>, frame: WorkbookFrame) {
   let { region } = frame;
-  const sequence = frame.seq ?? snapshot.sequence + 1;
+  const sequence = frame.seq;
   snapshot.sequence = Math.max(snapshot.sequence, sequence);
   const key = "index" in region ?
     `${region.kind}:${region.index}:${region.kind === "rows" ? region.start : ""}` : region.kind;
@@ -40,7 +40,7 @@ function rememberRegion(snapshot: Snapshot<SheetEntry>, frame: WorkbookFrame) {
 
 function rememberBlock(snapshot: Snapshot<DocEntry>, frame: DocumentBlockFrame) {
   let { op } = frame;
-  const sequence = frame.seq ?? snapshot.sequence + 1;
+  const sequence = frame.seq;
   snapshot.sequence = Math.max(snapshot.sequence, sequence);
   const key = op.kind === "block" ? `block:${op.blockId}` : op.kind;
   if (op.kind === "reset") snapshot.entries.clear();

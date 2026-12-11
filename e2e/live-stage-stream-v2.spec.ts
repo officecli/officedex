@@ -239,6 +239,46 @@ test("S19 live-stage resets the workbook in the same editor session", async ({ u
   } finally { await app.close(); }
 });
 
+test("S20 live-stage warns about an oversized row and writes the next row", async ({ userData }) => {
+  const region = (payload: unknown) => ({ kind: "sheet_region" as const, payload });
+  const scenario = await createLiveStageScenario(userData, { steps: [
+    region({ kind: "workbook_meta", title: "Oversize report", sheetNames: ["Orders"] }),
+    region({ kind: "header", sheet: "Orders", index: 0, start: 0, rows: [["Description"]] }),
+    region({ kind: "rows", sheet: "Orders", index: 0, start: 1, rows: [["x".repeat(140_000)]] }),
+    region({ kind: "rows", sheet: "Orders", index: 0, start: 2, rows: [["Next valid row"]] }),
+    { kind: "checkpoint", payload: { name: "warning" } }, { kind: "output" }, { kind: "completed" },
+  ] });
+  const app = await launchDesktop(userData, { OFFICEDEX_DEV_OFFICECLI_BINARY: fixture });
+  try {
+    const page = await app.firstWindow();
+    await page.waitForURL("https://workspace.officedex.local/");
+    const seen: Array<[string, number]> = [];
+    page.on("websocket", ws => {
+      if (new URL(ws.url()).pathname !== "/v1/stream") return;
+      ws.on("framereceived", ({ payload }) => {
+        const frame = JSON.parse(payload.toString());
+        if (frame.liveProtocol === 2 && (frame.type === "xlsx.region" || frame.type === "preview.warning")) {
+          seen.push([frame.type, frame.seq]);
+        }
+      });
+    });
+    await page.reload();
+    const host = requestDesktopHost(page);
+    await host("PUT", "/v1/models", { type: "openai", protocol: "chat", baseUrl: "https://offline-smoke.invalid/v1",
+      model: "fixture", apiKey: "fixture" });
+    await host("PUT", "/v1/models/selection", { id: "custom" });
+    const id = await submitOffice(page, "xlsx", `Create an Excel workbook ${scenario.promptFlag}`, { explicit: true });
+    await scenario.atCheckpoint("warning", async () => {
+      await expect(page.getByText("1 items will appear in the final file", { exact: true })).toBeVisible();
+      await expect(page.locator('[data-live-stage-draft="sheet"]')).toContainText("Next valid row");
+      const native = page.getByTestId("shell-live-sheet").locator("iframe").contentFrame().locator("html");
+      await expect(native).toHaveAttribute("data-live-stage-sheet-stats", /"rows":1/);
+      expect(seen).toEqual([["xlsx.region", 1], ["xlsx.region", 2], ["preview.warning", 3], ["xlsx.region", 4]]);
+    });
+    await generatedFile(page, host, id, "xlsx");
+  } finally { await app.close(); }
+});
+
 for (const suite of ["xlsx", "docx"] as const) {
   test(`S13 live-stage reconnects and replays ${suite} content through Host`, async ({ userData }) => {
     const spreadsheet = suite === "xlsx";
