@@ -237,12 +237,18 @@ export function verifySettings(settingsPath, v2) {
   }
 }
 
-export function parseEngineVersion(name, output) {
-  const patterns = {
-    officecli: /^officecli version ([^\s]+)(?:\s+\([^()\r\n]+\))?$/i,
-    'offline-kit-runtime': /^OfficeSDK Core \(Community\) ([^\s]+) \(protocol \d+,[^\r\n]+\)$/,
-  };
-  const version = patterns[name]?.exec(output.trim())?.[1];
+export function parseEngineVersion(name, output, expectedKitEdition) {
+  if (name === 'offline-kit-runtime') {
+    const match = /^OfficeSDK Core \((Community|Commercial)\) (\S+) \(protocol (\d+),[^\r\n]+\)$/.exec(output.trim());
+    if (!match) throw new Error(`Unable to parse ${name} version output`);
+    const [, edition, version, protocol] = match;
+    if (expectedKitEdition !== undefined && edition.toLowerCase() !== expectedKitEdition) {
+      throw new Error(`Expected Offline Kit ${expectedKitEdition}, got ${edition}`);
+    }
+    if (protocol !== '5') throw new Error(`Expected Offline Kit protocol 5, got ${protocol}`);
+    return version;
+  }
+  const version = name === 'officecli' && /^officecli version ([^\s]+)(?:\s+\([^()\r\n]+\))?$/i.exec(output.trim())?.[1];
   if (!version) throw new Error(`Unable to parse ${name} version output`);
   return version;
 }
@@ -278,7 +284,7 @@ function verifyComposeWorker(bundle, expected) {
 }
 
 export async function verifyRunningEngine({
-  appPath, pid, settingsPath, expectedVersion, officecliVersion, officecliSHA256, kitVersion, kitSHA256, composeWorkerSHA256,
+  appPath, pid, settingsPath, expectedVersion, officecliVersion, officecliSHA256, kitVersion, kitEdition, kitSHA256, composeWorkerSHA256,
   timeoutMs = 30_000, pollMs = 40, onPolling,
 }) {
   if (process.platform !== 'darwin') throw new Error('This packaged-app check requires macOS');
@@ -296,7 +302,7 @@ export async function verifyRunningEngine({
   const resources = 'Contents/Resources';
   const v2 = Number(version.split('.')[0]) >= 2 || ['offline-kit', 'offline-editor', 'app.asar'].some(name =>
     statIfPresent(path.join(bundle, resources, name)));
-  if (!v2 && (kitVersion || kitSHA256 || composeWorkerSHA256)) throw new Error('Offline Kit expectations require a v2 package');
+  if (!v2 && (kitVersion || kitEdition || kitSHA256 || composeWorkerSHA256)) throw new Error('Offline Kit expectations require a v2 package');
   if (composeWorkerSHA256 !== undefined && !sha256Pattern.test(composeWorkerSHA256)) {
     throw new Error('Invalid compose-worker SHA-256 pin');
   }
@@ -334,7 +340,7 @@ export async function verifyRunningEngine({
       } catch {
         throw new Error(`Unable to query the bundled ${target.name} version`);
       }
-      const actual = v2 || target.expected ? parseEngineVersion(target.name, reported) : reported;
+      const actual = v2 || target.expected ? parseEngineVersion(target.name, reported, kitEdition) : reported;
       if (target.expected && actual !== target.expected) throw new Error(`Version mismatch for ${target.name}: expected ${target.expected}, found ${actual}`);
       assertIdentity(target.file, target.identity);
       versions[target.name] = { executable: target.file, sha256: digest, version: actual, reportedVersion: reported,

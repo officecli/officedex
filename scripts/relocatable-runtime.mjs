@@ -32,7 +32,7 @@ function runWithClosedInput(binary, args, options) {
   return result;
 }
 
-async function probeEngineVersions(root, { platform, run }) {
+async function probeEngineVersions(root, { platform, run, expectedKitEdition }) {
   const home = await mkdtemp(path.join(tmpdir(), "officedex-runtime-profile-"));
   try {
     const options = { cwd: root, env: runtimeProbeEnv(home, platform), timeout: 10000, maxBuffer: 64 * 1024, windowsHide: true };
@@ -40,7 +40,7 @@ async function probeEngineVersions(root, { platform, run }) {
     for (const [name, directory, flag] of engines) {
       const binary = path.join(root, directory, filename(name, platform));
       const { stdout } = await run(binary, [flag], options);
-      versions[name] = parseEngineVersion(name, stdout);
+      versions[name] = parseEngineVersion(name, stdout, expectedKitEdition);
     }
     // The worker consumes IPC from stdin. EOF exercises a clean startup and exit without a document.
     await run(path.join(root, "offline-kit", filename("compose-worker", platform)), [], options);
@@ -61,7 +61,7 @@ async function assertSystemLibraries(file, run) {
 
 export async function verifyRelocatableRuntime(resourceDir, {
   platform = process.platform, arch = process.arch, hostPlatform = process.platform, hostArch = process.arch,
-  run = runWithClosedInput, expectedKitVersion,
+  run = runWithClosedInput, expectedKitVersion, expectedKitEdition,
 } = {}) {
   if (!["darwin", "win32"].includes(platform) || !["arm64", "x64"].includes(arch)) {
     throw new Error(`Unsupported runtime target ${platform}-${arch}`);
@@ -95,7 +95,7 @@ export async function verifyRelocatableRuntime(resourceDir, {
       await copyFile(path.join(root, dir, name), destination);
       if (platform === "darwin" && name !== "modoc.js") await chmod(destination, 0o755);
     }
-    const versions = await probeEngineVersions(relocated, { platform, run });
+    const versions = await probeEngineVersions(relocated, { platform, run, expectedKitEdition });
     if (expectedKitVersion && versions["offline-kit-runtime"] !== expectedKitVersion) {
       throw new Error(`Expected relocated Offline Kit ${expectedKitVersion}, got ${versions["offline-kit-runtime"]}`);
     }

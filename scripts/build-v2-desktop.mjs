@@ -17,7 +17,12 @@ const { values } = parseArgs({ options: {
   output: { type: "string" }, version: { type: "string" }, kit: { type: "string" }, editor: { type: "string" },
   officecli: { type: "string" }, presentation: { type: "string" }, arch: { type: "string", default: process.arch },
   "electron-dist": { type: "string" }, dir: { type: "boolean" },
+  "kit-edition": { type: "string", default: "commercial" },
 } });
+const kitEdition = values["kit-edition"];
+if (kitEdition !== "commercial" && !(values.dir && kitEdition === "community")) {
+  throw new Error("Use --kit-edition commercial for releases; community is only available with --dir");
+}
 for (const name of ["output", "kit", "editor", "officecli", "presentation"]) {
   if (!values[name]) throw new Error(`Missing --${name}`);
 }
@@ -52,8 +57,10 @@ const licenseAudit = await auditReleaseLicenses({ resources, platform: process.p
 if (values.dir && licenseAudit.blockers.length) {
   console.warn(`Local --dir build has ${licenseAudit.blockers.length} license blockers. See ${join(resources, "licenses/LICENSE_REVIEW_REQUIRED.txt")}`);
 } else assertReleaseLicenses(licenseAudit);
-const runtime = await verifyRelocatableRuntime(resources, { arch: values.arch, expectedKitVersion: kitVersion });
-console.log(runtime.probed ? `Relocated runtime versions: ${JSON.stringify(runtime.versions)}` : runtime.reason);
+const runtime = await verifyRelocatableRuntime(resources, {
+  arch: values.arch, expectedKitVersion: kitVersion, expectedKitEdition: kitEdition,
+});
+console.log(runtime.probed ? `Relocated runtime versions (${kitEdition}): ${JSON.stringify(runtime.versions)}` : runtime.reason);
 if (values.arch === process.arch) {
   const cliHome = await mkdtemp(join(tmpdir(), "officedex-v2-cli-release-"));
   try {

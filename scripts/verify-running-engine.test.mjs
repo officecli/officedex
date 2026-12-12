@@ -68,6 +68,15 @@ test('reads the actual RC version formats and refuses unrelated output', () => {
   assert.throws(() => parseEngineVersion('officecli', 'offline-kit-runtime 0.2.122-officedex.rc.1'));
 });
 
+test('checks the Offline Kit edition and protocol independently of the RC version', () => {
+  const parse = output => parseEngineVersion('offline-kit-runtime', output, 'commercial');
+  const rc = 'OfficeSDK Core (Commercial) 0.3.0-rc.22 (protocol 5, index 3, rc)\n';
+  assert.equal(parse(rc), '0.3.0-rc.22');
+  assert.throws(() => parse(rc.replace('Commercial', 'Community')), /Expected Offline Kit commercial/);
+  assert.throws(() => parse(rc.replace('Commercial', 'Unknown')), /Unable to parse/);
+  assert.throws(() => parse(rc.replace('protocol 5', 'protocol 6')), /protocol 5/);
+});
+
 test('checks both settings locations and refuses a managed OfficeCLI override', async t => {
   const profile = await mkdtemp(path.join(tmpdir(), 'engine-settings-'));
   t.after(() => rm(profile, { recursive: true, force: true }));
@@ -181,6 +190,7 @@ test('macOS CLI verifies actual descendants, hashes and runtime versions', { ski
   }
   await assert.rejects(verifyRunningEngine({ ...input, kitSHA256: undefined }), /Expected pinned version and SHA-256 for offline-kit-runtime/);
   await assert.rejects(verifyRunningEngine({ ...input, kitSHA256: 'a'.repeat(64) }), /SHA-256 mismatch for offline-kit-runtime/);
+  await assert.rejects(verifyRunningEngine({ ...input, kitEdition: 'commercial' }), /Expected Offline Kit commercial/);
   await assert.rejects(verifyRunningEngine({ ...input, officecliVersion: '0.2.122' }), /Version mismatch for officecli/);
   await assert.rejects(verifyRunningEngine({ ...input, composeWorkerSHA256: 'a'.repeat(64) }), /SHA-256 mismatch for compose-worker/);
   assert.equal((await verifyRunningEngine({ ...input, composeWorkerSHA256: undefined })).composeWorker.sha256, input.composeWorkerSHA256);

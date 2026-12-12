@@ -26,7 +26,7 @@ const kitVersion = "0.3.0-rc.22";
 test("copies the v2 engine closure and probes the copied binaries using an isolated profile", async t => {
   const source = await fixture(t);
   const calls = [];
-  const result = await verifyRelocatableRuntime(source, { ...windows, expectedKitVersion: kitVersion,
+  const result = await verifyRelocatableRuntime(source, { ...windows, expectedKitVersion: kitVersion, expectedKitEdition: "community",
     async run(binary, args, options) {
       const cwd = options.cwd;
       assert.notEqual(cwd, source);
@@ -51,6 +51,21 @@ test("copies the v2 engine closure and probes the copied binaries using an isola
   ]);
   await assert.rejects(access(cwd), { code: "ENOENT" });
   await assert.rejects(access(home), { code: "ENOENT" });
+});
+
+test("probes Commercial and rejects the wrong edition or version before packaging", async t => {
+  const root = await fixture(t);
+  const options = {
+    ...windows, expectedKitEdition: "commercial", expectedKitVersion: kitVersion,
+    async run(binary, args) {
+      return { stdout: args[0] === "--version"
+        ? `OfficeSDK Core (Commercial) ${kitVersion} (protocol 5, index 3, rc)`
+        : "officecli version 0.2.121" };
+    },
+  };
+  assert.equal((await verifyRelocatableRuntime(root, options)).versions["offline-kit-runtime"], kitVersion);
+  await assert.rejects(verifyRelocatableRuntime(root, { ...options, expectedKitEdition: "community" }), /got Commercial/);
+  await assert.rejects(verifyRelocatableRuntime(root, { ...options, expectedKitVersion: "0.3.0" }), /Expected relocated/);
 });
 
 test("only reports file checks for a cross-build and still rejects a wrong-architecture sidecar", async t => {

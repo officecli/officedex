@@ -9,6 +9,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { verifyPackagedRuntime } from "./verify-packaged-runtime.mjs";
 import { verifyRelocatableRuntime } from "./relocatable-runtime.mjs";
+import { kitVersion } from "./stage-v2-resources.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, "..");
@@ -181,7 +182,9 @@ if (isMain) {
     if (options.command === "verify-runtime") {
       if (process.platform !== "win32") throw new Error("verify-runtime requires a Windows host");
       const { present, root } = await verifyPackagedRuntime(options.package, { platform: "win32", arch: options.arch });
-      const runtime = await verifyRelocatableRuntime(root, { arch: options.arch });
+      const runtime = await verifyRelocatableRuntime(root, {
+        arch: options.arch, expectedKitVersion: kitVersion, expectedKitEdition: "commercial",
+      });
       if (!runtime.probed) throw new Error(runtime.reason);
       console.log(`[windows-smoke] verified resource files and PE architecture (${present.length} payloads)`);
       console.log(`[windows-smoke] bundled engines ${JSON.stringify(runtime.versions)}`);

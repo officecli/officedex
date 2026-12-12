@@ -174,7 +174,13 @@ For 2.0, use `scripts/build-v2-desktop.mjs` and generate the two update
 formats with `scripts/v2-update-channel.mjs`. Run the release gate with
 `OFFICEDEX_RELEASE_GATE=1 bash scripts/verify-acceptance-regressions.sh`.
 
-The release runner reads `kit-<target>.tar.gz` from `OFFICEDEX_V2_INPUTS_DIR`.
+`scripts/build-v2-desktop.mjs` expects an extracted Commercial Kit in `--kit`
+by default. On a matching host the build checks the actual binary's edition,
+version and protocol. For local Community testing only, pass `--dir --kit-edition community`.
+`scripts/offline-kit.lock.json` pins the Community download only; do not reuse
+its digests for Commercial. A successful build does not grant redistribution rights.
+
+The release runner reads the Commercial `kit-<target>.tar.gz` from `OFFICEDEX_V2_INPUTS_DIR`.
 Set `OFFICEDEX_V2_KIT_ARCHIVE_DIGESTS` in the protected release environment
 to a JSON object mapping each target triple to its approved archive SHA-256.
 

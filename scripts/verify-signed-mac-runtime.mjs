@@ -72,7 +72,7 @@ try {
     report = await verifyRunningEngine({
       appPath: bundle, pid: app.process().pid, settingsPath: path.join(profile, "v2/settings.json"),
       expectedVersion: values.version, officecliVersion: officecliV2Version, officecliSHA256,
-      kitVersion, kitSHA256, composeWorkerSHA256, timeoutMs: 20_000, pollMs: 5,
+      kitVersion, kitEdition: "commercial", kitSHA256, composeWorkerSHA256, timeoutMs: 20_000, pollMs: 5,
       onPolling() {
         // Repeatedly trigger normal Host status checks until observeEngines captures the transient
         // `officecli --version` child process, avoiding false timeouts if a single run exits between
@@ -122,6 +122,7 @@ try {
     officecliSourceRevision: runtime.commit,
     runtimes: Object.fromEntries(Object.entries(report.runtimes).map(([name, engine]) => [name, {
       executable: path.relative(bundle, engine.executable), sha256: engine.sha256, version: engine.version,
+      reportedVersion: engine.reportedVersion,
       processes: engine.processes.map(describeProcess),
     }])),
     composeWorker: { executable: path.relative(bundle, report.composeWorker.executable), sha256: report.composeWorker.sha256 },
