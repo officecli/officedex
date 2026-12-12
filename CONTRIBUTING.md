@@ -44,6 +44,16 @@ npm ci
 > scope at that registry. We are working on a public distribution; until then
 > a full renderer install needs access to those packages.
 
+For hosted CI on pushes to `main`, restrict the `sdk-main` environment to
+the `main` branch before adding its two environment secrets:
+`OFFICEDEX_SDK_REPOSITORY` (the private mirror's `owner/repo`) and
+`OFFICEDEX_SDK_READ_TOKEN` (Contents: read on that mirror only). Do not
+use repository-wide secrets. The staging step verifies the SHA-512 of each
+`vendor/npm/shimo-<name>-<version>.tgz` before `npm ci`. Do not cache or
+upload the staged packages. PRs and other refs have no mirror access;
+full checks there require a PR-safe `OFFICEDEX_CI_RUNNER` with the
+SDK scope configured. Never run untrusted PR code with private credentials.
+
 Prepare the OfficeCLI executable and compiled presentation resources for the target architecture before packaging.
 
 ## Project layout
