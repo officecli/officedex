@@ -3,6 +3,7 @@ export type LiveStageCamera = {
   mode: "following" | "paused" | "handoff";
   sheet?: number;
   inspectingSheet?: number;
+  inspectingSlide?: number;
   switchedAt: number;
   activity: ReadonlyMap<number, SheetActivity>;
   visited: ReadonlySet<number>;
@@ -12,7 +13,7 @@ export type LiveStageCameraEvent =
   | { kind: "sheet_done"; sheet: number; at: number }
   | { kind: "reset" }
   | { kind: "tick"; at: number }
-  | { kind: "inspect"; sheet?: number; programmatic?: boolean }
+  | { kind: "inspect"; sheet?: number; slide?: number; programmatic?: boolean }
   | { kind: "resume" | "handoff" };
 
 export function initialLiveStageCamera(): LiveStageCamera {
@@ -31,8 +32,9 @@ export function liveStageCamera(state: LiveStageCamera, event: LiveStageCameraEv
   if (event.kind === "handoff") return { ...state, mode: "handoff" };
   if (event.kind === "inspect") return event.programmatic ? state : {
     ...state, mode: "paused", inspectingSheet: event.sheet ?? state.inspectingSheet,
+    inspectingSlide: event.slide ?? state.inspectingSlide,
   };
-  if (event.kind === "resume") return { ...state, mode: "following", inspectingSheet: undefined };
+  if (event.kind === "resume") return { ...state, mode: "following", inspectingSheet: undefined, inspectingSlide: undefined };
   if (event.kind !== "rows" && event.kind !== "sheet_done" && event.kind !== "tick") return state;
   const at = event.at;
   if (event.kind === "rows") {

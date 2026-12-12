@@ -295,6 +295,12 @@ export interface CanvasLivePresentationStage {
   epoch?: number;
   attemptId?: string;
   slides: readonly CanvasLivePresentationSlide[];
+  outlinePlaceholders?: {
+    totalSlides: number;
+    badgeText: string;
+    theme?: { background: string; accent: string; text: string; muted: string; divider: string };
+    slides: readonly { slide: number; title: string; bullets?: readonly string[] }[];
+  };
   /** Local cache no longer holds SVG for these pages; leave native slides intact. */
   evictedSlideIndexes?: readonly number[];
   reset?: boolean;

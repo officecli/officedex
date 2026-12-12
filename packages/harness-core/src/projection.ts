@@ -280,7 +280,6 @@ export function projectUiTask(events: readonly SessionEvent[], labels?: GateLabe
     if (event.type === "draft.paragraph") {
       const { title, paragraph, id } = event.payload;
       const draft = task.wordDraft ??= { title, paragraphs: [] };
-      draft.title = title;
       const index = draft.paragraphs.findIndex(item => item.id === id);
       if (paragraph && index < 0) draft.paragraphs.push(paragraph);
       else if (index >= 0) draft.paragraphs.splice(index, 1, ...(paragraph ? [paragraph] : []));
@@ -379,6 +378,7 @@ export function projectUiTask(events: readonly SessionEvent[], labels?: GateLabe
           if (startedAt !== undefined) step.durationMs = Math.max(0, event.at - startedAt);
         }
         if (event.payload.outline) task.outline = event.payload.outline.map(page => ({ ...page }));
+        if (event.payload.outlineTheme) task.outlineTheme = { ...event.payload.outlineTheme };
         const receipt = event.payload.item;
         const item = receipt && task.batch?.find(item => item.fileId === receipt.fileId);
         if (receipt && item && item.status === "running") {

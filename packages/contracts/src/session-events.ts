@@ -1,4 +1,4 @@
-import type { AgentOutlinePage, AgentQuestion, AgentReference, AgentSuggestion } from "./uiPort";
+import type { AgentOutlinePage, AgentOutlineTheme, AgentQuestion, AgentReference, AgentSuggestion } from "./uiPort";
 import type { DocumentType } from "./types";
 
 export type SessionOutcome = "completed" | "failed" | "stopped" | "rejected";
@@ -18,7 +18,7 @@ export interface SessionPayloads {
     sourceFile?: string; template?: string; resume_images?: boolean; resume_checkpoint?: string; baseTaskId?: string; batch?: SessionBatchFile[] };
   "step.start": { turnId: string; stepId: string; label: string; fileId?: string };
   "step.end": { turnId: string; stepId: string; label?: string; reasoning?: string; failed?: boolean;
-    outline?: AgentOutlinePage[]; checkpoint?: SessionCheckpoint;
+    outline?: AgentOutlinePage[]; outlineTheme?: AgentOutlineTheme; checkpoint?: SessionCheckpoint;
     item?: { fileId: string; status: "completed" | "failed" | "stopped"; error?: string; suggestion?: AgentSuggestion } };
   "turn.end": { turnId: string; outcome: SessionOutcome; error?: string; checkpoint?: SessionCheckpoint | null; edit?: SessionEditResult };
   "edit.reviewed": { turnId: string; suggestionId: string; fileId: string; action: "apply" | "undo" | "reject" };

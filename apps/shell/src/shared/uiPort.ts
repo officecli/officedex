@@ -352,12 +352,50 @@ export const BRIEF_KIND = "pptx_brief";
  * Title and state only — the runtime's per-page description is a paragraph, and
  * a 320px column that has to hold eight of them stops being a list of pages.
  */
+export interface AgentOutlineTheme {
+  background?: string;
+  background2?: string;
+  surface?: string;
+  primary?: string;
+  accent?: string;
+  text?: string;
+  muted?: string;
+  divider?: string;
+}
+
+export interface AgentOutlineSection {
+  heading: string;
+  detail?: string;
+}
+
+export interface AgentOutlineMetric {
+  label: string;
+  value: string;
+  note?: string;
+}
+
 export interface AgentOutlinePage {
   /** 1-based, as the runtime numbers slides. */
   slide: number;
   title: string;
+  /** Semantic slide role from the planner/outline (e.g. cover, closing, metrics, chart, content). */
+  role?: string;
+  /** Subtitle or core takeaway for the slide. */
+  takeaway?: string;
+  /** Planned layout/content form (e.g. data, metrics, sections, list). */
+  form?: string;
+  /** Narrative image role when the slide includes an image ("none" or absent otherwise). */
+  image?: string;
   /** Real talking points from the presentation outline. */
   bullets?: string[];
+  /** Structured heading/detail sections when the slide uses grouped columns or cards. */
+  sections?: AgentOutlineSection[];
+  /** KPI cards when the slide presents headline metrics. */
+  metrics?: AgentOutlineMetric[];
+  /** Chart title when the slide includes a chart. */
+  chartTitle?: string;
+  /** Chart type (e.g. bar, line, pie) when the slide includes a chart. */
+  chartKind?: string;
   /** Null until the runtime has said anything about this page. */
   state: "queued" | "generating" | "repairing" | "ready" | "failed" | "canceled" | null;
 }
@@ -448,6 +486,8 @@ export interface AgentTask {
    * show — so consumers can treat them alike.
    */
   outline?: AgentOutlinePage[];
+  /** Deck visual palette surfaced from style planning / design brief, when available. */
+  outlineTheme?: AgentOutlineTheme;
   /**
    * The input file this run was pointed at, when the request named one.
    *

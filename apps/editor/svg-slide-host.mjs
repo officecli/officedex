@@ -367,6 +367,104 @@ function resetSlideBackground(slide) {
   }
 }
 
+async function clearShapeSelection(context) {
+  try {
+    if (typeof context.presentation.setSelectedShapes !== "function") return;
+    context.presentation.setSelectedShapes([]);
+    await context.sync();
+  } catch {
+    // Empty shape selection is advisory on older Kit builds.
+  }
+}
+
+const placeholderPalette = {
+  background: "#F6F7F9", accent: "#6366F1", text: "#1E293B", muted: "#475569", divider: "#D9DFE4",
+};
+
+export async function seedLivePresentationPlaceholders(
+  presentationApi,
+  { totalSlides, badgeText, theme, slides: outline },
+  { placeholders, isDrawn, selectedSlide = 1, signal },
+) {
+  if (signal?.aborted) throw abortError();
+  const palette = { ...placeholderPalette, ...theme };
+  const byNumber = new Map(outline.map(page => [page.slide, page]));
+  const pending = [];
+  for (let slide = 1; slide <= totalSlides; slide++) {
+    if (isDrawn(slide)) continue;
+    const { title = "", bullets = [] } = byNumber.get(slide) ?? {};
+    const fingerprint = JSON.stringify([badgeText, palette, title, bullets]);
+    if (placeholders.get(slide) !== fingerprint) pending.push({ slide, title, bullets, fingerprint });
+  }
+  if (!pending.length) return { totalSlides, seeded: [] };
+  try {
+    await presentationApi.getJsApi().PowerPoint.run(async context => {
+      const { presentation } = context;
+      const { slides } = presentation;
+      const count = slides.getCount();
+      await context.sync();
+      if (signal?.aborted) throw abortError();
+      let total = count.value;
+      while (total < totalSlides) { slides.add(); total++; }
+      if (total !== count.value) await context.sync();
+      if (signal?.aborted) throw abortError();
+      const selected = slides.getItemAt(Math.min(total, selectedSlide) - 1);
+      selected.load("id");
+      const targets = pending.map(page => {
+        const target = slides.getItemAt(page.slide - 1);
+        target.shapes.load("items");
+        return target;
+      });
+      await context.sync();
+      if (signal?.aborted) throw abortError();
+      for (const [i, page] of pending.entries()) {
+        const target = targets[i];
+        const { shapes } = target;
+        for (const shape of shapes.items ?? []) shape.delete();
+        target.background.fill.setSolidFill({ color: palette.background });
+        const box = (left, top, width, height) => ({ left, top, width, height });
+        const rect = (preset, position, fill) => {
+          const shape = shapes.addGeometricShape(preset, position);
+          shape.fill.setSolidColor(fill);
+          shape.lineFormat.visible = false;
+        };
+        const text = (value, position, size, color, bold = false, badge = false) => {
+          const shape = shapes.addTextBox(value, position);
+          if (badge) shape.fill.setSolidColor(palette.divider);
+          else shape.fill.clear();
+          shape.lineFormat.visible = false;
+          const frame = shape.textFrame;
+          frame.leftMargin = frame.rightMargin = badge ? 10 : 0;
+          frame.topMargin = frame.bottomMargin = badge ? 5 : 0;
+          frame.wordWrap = true;
+          const { font } = frame.textRange;
+          font.size = size;
+          font.color = color;
+          font.bold = bold;
+        };
+        rect("Rectangle", box(0, 0, 960, 6), palette.accent);
+        text(`${String(page.slide).padStart(2, "0")} · ${badgeText}`, box(704, 36, 200, 36), 16, palette.text, true, true);
+        text(page.title || String(page.slide).padStart(2, "0"), box(56, 112, 848, 112), 34, palette.text, true);
+        if (page.bullets.length) {
+          text(page.bullets.map(value => `• ${value}`).join("\n"), box(56, 244, 840, 208), 16, palette.muted);
+        } else {
+          rect("RoundRectangle", box(56, 250, 490, 14), palette.divider);
+          rect("RoundRectangle", box(56, 291, 330, 14), palette.divider);
+        }
+      }
+      presentation.setSelectedSlides?.([selected.id]);
+      await context.sync();
+      if (signal?.aborted) throw abortError();
+      for (const { slide, fingerprint } of pending) placeholders.set(slide, fingerprint);
+      await clearShapeSelection(context);
+    });
+    if (signal?.aborted) throw abortError();
+  } catch (error) {
+    throw classifySlideHostError(error, signal, "Failed to seed live stage placeholders");
+  }
+  return { totalSlides, seeded: pending.map(page => page.slide) };
+}
+
 function nodeAttentionBounds(node) {
   if (!node || typeof node !== "object") return null;
   if (node.kind === "group") {
@@ -865,6 +963,7 @@ export async function drawLivePresentationSlide(
         firstChunkReported = true;
         onFirstChunkCommitted?.(number);
       }
+      await clearShapeSelection(context);
 
       // Expand the attention glow back to frame the finished slide whole (matching v1 slide.end).
       await focusRegion({ ...WHOLE_SLIDE_ATTENTION });

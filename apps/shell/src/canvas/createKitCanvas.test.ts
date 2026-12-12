@@ -1092,6 +1092,67 @@ it("does not bypass the 2s static fallback when switching tasks before openLiveS
   }
 });
 
+it("seeds missing pages once and replaces the placeholders when ready SVG arrives", async () => {
+  const { container, emit, editor, canvas, close } = host();
+  editor.openLiveStage.mockResolvedValue(recording("live-seed"));
+  editor.command.mockImplementation(async (_id, cmd) => {
+    if (cmd.method === "stage.seedPlaceholders") return { ok: true, result: { totalSlides: 8, seeded: [2, 3, 4, 5, 6, 7, 8] } };
+    if (cmd.method === "stage.drawSlide") return { ok: true, result: { slide: cmd.slide, objects: 1 } };
+    if (cmd.method === "stage.camera") return { ok: true, result: { positioned: true } };
+    return { ok: true };
+  });
+  const row = (slideIndex: number) => ({ slideIndex, revision: 1, svg: `<svg><text>${slideIndex}</text></svg>` });
+  const stage = {
+    taskId: "task-seed", statusText: "Drawing",
+    outlinePlaceholders: { totalSlides: 8, badgeText: "Drawing", slides: [{ slide: 2, title: "Second page" }] },
+    slides: [row(0), row(7)],
+  };
+  try {
+    canvas.showLiveStage?.(stage);
+    await waitFor(() => expect(container.querySelector('iframe[src*="session=live-seed&"]')).not.toBeNull());
+    emit({ type: "state", sessionId: "live-seed", dirty: false });
+    const commands = () => editor.command.mock.calls.map(([, cmd]) => cmd);
+    await waitFor(() => expect(commands()).toContainEqual(expect.objectContaining({ method: "stage.seedPlaceholders", totalSlides: 8 })));
+    canvas.showLiveStage?.({ ...stage, slides: [...stage.slides, row(1)] });
+    await waitFor(() => expect(commands()).toContainEqual(expect.objectContaining({ method: "stage.drawSlide", slide: 2, cover: true })));
+    expect(commands().filter(cmd => cmd.method === "stage.seedPlaceholders")).toHaveLength(1);
+    expect(commands().filter(cmd => cmd.method === "stage.clearSlide")).toHaveLength(0);
+  } finally { close(); }
+});
+
+it("positions the camera on a ready slide and a placeholder, then returns to the live focus", async () => {
+  const { container, emit, editor, canvas, close } = host();
+  editor.openLiveStage.mockResolvedValue(recording("live-camera-ppt"));
+  editor.command.mockImplementation(async (_id, cmd) => {
+    if (cmd.method === "stage.seedPlaceholders") return { ok: true, result: { seeded: [2, 3, 4, 5, 6, 7, 8] } };
+    if (cmd.method === "stage.drawSlide") return { ok: true, result: { slide: cmd.slide, objects: 1 } };
+    if (cmd.method === "stage.camera") return { ok: true, result: { positioned: true } };
+    return { ok: true };
+  });
+  const onDisplayChange = vi.fn();
+  const following = { mode: "following" as const, activity: new Map(), visited: new Set<number>(), switchedAt: 0 };
+  const stage = {
+    taskId: "camera-ppt", statusText: "Drawing", camera: following, onDisplayChange,
+    outlinePlaceholders: { totalSlides: 8, badgeText: "Drawing", slides: [] },
+    orderedCamera: true,
+    slides: [0, 7].map(slideIndex => ({ slideIndex, revision: 1, svg: `<svg><text>${slideIndex}</text></svg>` })),
+  };
+  const positions = () => editor.command.mock.calls.flatMap(([, cmd]) => cmd.method === "stage.camera" ? [cmd.slide] : []);
+  try {
+    canvas.showLiveStage?.(stage);
+    await waitFor(() => expect(container.querySelector('iframe[src*="session=live-camera-ppt&"]')).not.toBeNull());
+    emit({ type: "state", sessionId: "live-camera-ppt", dirty: false });
+    await waitFor(() => expect(container.querySelector('[data-drawn-slides="2"]')).not.toBeNull());
+    canvas.showLiveStage?.({ ...stage, camera: { ...following, mode: "paused", inspectingSlide: 7 } });
+    await waitFor(() => expect(positions()).toEqual([8]));
+    canvas.showLiveStage?.({ ...stage, camera: { ...following, mode: "paused", inspectingSlide: 2 } });
+    await waitFor(() => expect(positions()).toEqual([8, 3]));
+    expect(onDisplayChange).toHaveBeenLastCalledWith({ selectedSlideIndex: 2, blank: false });
+    canvas.showLiveStage?.(stage);
+    await waitFor(() => expect(positions()).toEqual([8, 3, 1]));
+  } finally { close(); }
+});
+
 it("clears an evicted half-drawn slide BEFORE dispatching queued draws for subsequent slides", async () => {
   const { container, emit, editor, canvas, close } = host();
   const slide1Gate = Promise.withResolvers<{ ok: true; result: { slide: number; objects: number; canceled?: boolean } }>();

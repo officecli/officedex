@@ -43,6 +43,15 @@ function outline(value: unknown) {
     [null, "queued", "generating", "repairing", "ready", "failed", "canceled"].includes(page.state as string | null)));
 }
 
+const HEX_COLOR = /^#[0-9a-fA-F]{6}$/;
+function outlineTheme(value: unknown) {
+  if (value === undefined) return true;
+  if (!object(value)) return false;
+  return ["background", "background2", "surface", "primary", "accent", "text", "muted", "divider"].every(
+    key => value[key] === undefined || (typeof value[key] === "string" && HEX_COLOR.test(value[key])),
+  );
+}
+
 function suggestion(value: unknown) {
   return object(value) && typeof value.id === "string" && typeof value.targetFileId === "string" &&
     typeof value.summary === "string" && typeof value.applied === "boolean" && typeof value.undoable === "boolean" &&
@@ -86,7 +95,7 @@ function validDetails(input: SessionInput, seq: number): boolean {
     case "step.start": return input.payload.fileId === undefined || typeof input.payload.fileId === "string";
     case "step.end": {
       const { item } = input.payload;
-      return outline(input.payload.outline) && checkpoint(input.payload.checkpoint) && (item === undefined || (object(item) && typeof item.fileId === "string" &&
+      return outline(input.payload.outline) && outlineTheme(input.payload.outlineTheme) && checkpoint(input.payload.checkpoint) && (item === undefined || (object(item) && typeof item.fileId === "string" &&
         ["completed", "failed", "stopped"].includes(item.status) && (item.error === undefined || typeof item.error === "string") &&
         (item.suggestion === undefined || suggestion(item.suggestion))));
     }

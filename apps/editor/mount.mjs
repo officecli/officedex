@@ -7,6 +7,7 @@ import {
   installLiveStageAttentionAlignment,
   installPresentationSvgSlideHost,
   resetLivePresentation,
+  seedLivePresentationPlaceholders,
 } from "./svg-slide-host.mjs";
 
 const parentOrigin = "https://workspace.officedex.local";
@@ -858,6 +859,16 @@ globalThis.window?.addEventListener("message", async function connect(e) {
   let liveStageDrawPromise = null;
   let liveStageAttentionKeepAliveTimer;
   const liveStageSlideStats = Object.create(null);
+  const liveStagePlaceholderSlides = new Map();
+  const publishPlaceholders = () => {
+    document.documentElement.dataset.liveStagePlaceholderSlides = JSON.stringify([...liveStagePlaceholderSlides.keys()]);
+  };
+  const clearPresentationStageStats = () => {
+    for (const slide of Object.keys(liveStageSlideStats)) delete liveStageSlideStats[slide];
+    document.documentElement.dataset.liveStageSlides = "{}";
+    liveStagePlaceholderSlides.clear();
+    publishPlaceholders();
+  };
   const sheetLiveStage = createSheetLiveStage();
   const wordLiveStage = createWordLiveStage();
   async function replaceLiveSheetSurface(initial, signal) {
@@ -1048,8 +1059,7 @@ globalThis.window?.addEventListener("message", async function connect(e) {
         } else {
           stopLiveStageAttentionKeepAlive();
           await resetLivePresentation(activeEditor.api.presentation, signal);
-          for (const slide of Object.keys(liveStageSlideStats)) delete liveStageSlideStats[slide];
-          document.documentElement.dataset.liveStageSlides = "{}";
+          clearPresentationStageStats();
           liveStageSelectedSlide = 1;
           liveStageSelectedSlideBlank = true;
         }
@@ -1134,6 +1144,24 @@ globalThis.window?.addEventListener("message", async function connect(e) {
           : Object.keys(liveStageSlideStats).length;
       return { suite, content };
     }
+    if (data.method === "stage.seedPlaceholders") {
+      if (!liveStage || mode !== "edit" || activeEditor.suite !== "presentation") {
+        throw Object.assign(new Error("No live stage session"), { code: "LIVE_STAGE_SESSION_CLOSED" });
+      }
+      if (data.generation < liveStageGeneration) return { canceled: true };
+      return runLiveWrite(async signal => {
+        const result = await seedLivePresentationPlaceholders(activeEditor.api.presentation, data, {
+          placeholders: liveStagePlaceholderSlides,
+          isDrawn: slide => Boolean(liveStageSlideStats[String(slide)]),
+          selectedSlide: liveStageSelectedSlide,
+          signal,
+        });
+        publishPlaceholders();
+        liveStageSelectedSlide ??= 1;
+        if (liveStagePlaceholderSlides.has(liveStageSelectedSlide)) liveStageSelectedSlideBlank = false;
+        return result;
+      });
+    }
     if (data.method === "stage.camera") {
       if (!liveStage || mode !== "edit") throw new Error("No live stage session");
       if (activeEditor.suite === "sheet") {
@@ -1141,7 +1169,7 @@ globalThis.window?.addEventListener("message", async function connect(e) {
       }
       if (activeEditor.suite === "document") { scrollLiveDocument(); return true; }
       if (activeEditor.suite === "presentation") {
-        if (!liveStageSlideStats[String(data.slide)]) return false;
+        if (!liveStageSlideStats[String(data.slide)] && !liveStagePlaceholderSlides.has(data.slide)) return false;
         await activeEditor.api.presentation.getJsApi().PowerPoint.run(async context => {
           const target = context.presentation.slides.getItemAt(data.slide - 1);
           target.load("id");
@@ -1183,6 +1211,7 @@ globalThis.window?.addEventListener("message", async function connect(e) {
           isCurrentlySelected: wasSelected,
           onSlideCleared: clearedSlide => {
             delete liveStageSlideStats[String(clearedSlide)];
+            if (liveStagePlaceholderSlides.delete(clearedSlide)) publishPlaceholders();
             document.documentElement.dataset.liveStageSlides = JSON.stringify(liveStageSlideStats);
             if (clearedSlide === liveStageSelectedSlide) {
               liveStageSelectedSlideBlank = true;
@@ -1246,7 +1275,9 @@ globalThis.window?.addEventListener("message", async function connect(e) {
       const controller = new AbortController();
       liveStageDrawAbort = controller;
       const writeStartedAt = performance.now();
-      const drawRun = drawLivePresentationSlide(activeEditor.api.presentation, data, {
+      const drawRun = drawLivePresentationSlide(activeEditor.api.presentation, {
+        ...data, cover: liveStagePlaceholderSlides.has(data.slide) || data.cover,
+      }, {
         signal: controller.signal,
         onBeforeSlideMutate: async slideNum => {
           let onAbort;
@@ -1299,6 +1330,7 @@ globalThis.window?.addEventListener("message", async function connect(e) {
           document.documentElement.dataset.liveStageNativeShapes = String(drawn.nativeShapes);
         }
         if (typeof drawn?.slide === "number") {
+          if (liveStagePlaceholderSlides.delete(drawn.slide)) publishPlaceholders();
           liveStageSlideStats[String(drawn.slide)] = {
             objects: drawn.objects ?? 0,
             nativeShapes: drawn.nativeShapes ?? 0,
@@ -1358,6 +1390,11 @@ globalThis.window?.addEventListener("message", async function connect(e) {
       uninstallSvgSlideHost?.();
       uninstallSvgSlideHost = undefined;
       await activeEditor.destroy();
+      if (liveStage && activeEditor.suite === "presentation") {
+        clearPresentationStageStats();
+        liveStageSelectedSlide = undefined;
+        liveStageSelectedSlideBlank = true;
+      }
       activeBridge = activeEditor = undefined;
       if (changes.revision !== revision) bootstrap = await changes.bootstrap();
       toolbar = nextToolbar;

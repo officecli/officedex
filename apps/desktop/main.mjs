@@ -25,6 +25,7 @@ import {
   closeSessionAndDirectory,
   createLiveStageController,
   createLiveStageSessionHandlers,
+  parseLiveStageSeedCommand,
   sheetQuota,
   sweepStaleScratchDirs,
 } from "./live-stage-session.mjs";
@@ -847,6 +848,7 @@ async function start() {
       }
       if (
         command?.method === "stage.drawSlide" ||
+        command?.method === "stage.seedPlaceholders" ||
         command?.method === "stage.cancel" ||
         command?.method === "stage.reset" ||
         command?.method === "stage.clearSlide" ||
@@ -892,6 +894,18 @@ async function start() {
             ...(suite === "presentation" && { slide }),
           }, 2_000);
           return { ok: true, result: { positioned: result === true } };
+        } catch (error) { return serializeLiveStageError(error); }
+      }
+      if (command?.method === "stage.seedPlaceholders") {
+        const seed = parseLiveStageSeedCommand(command);
+        if (!seed || doc.opened.suite !== "presentation") {
+          return { ok: false, error: { code: liveStageErrorCodes.slideError, message: "Invalid placeholder request", untouched: true } };
+        }
+        try {
+          // No quota key: placeholders are scratch decoration, not streamed slides.
+          const result = await liveStageController.runDraw(id, generation =>
+            editorCommand(ports.get(id), { ...seed, generation }));
+          return { ok: true, result };
         } catch (error) { return serializeLiveStageError(error); }
       }
       const ackCoverCmd = parseLiveStageAckCoverCommand(command);

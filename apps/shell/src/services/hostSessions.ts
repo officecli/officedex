@@ -1,4 +1,4 @@
-import type { AgentEvent, AgentOutlinePage, AgentPort, AgentTask, AgentTaskSummary, FileMeta, SendInput } from "../shared/uiPort";
+import type { AgentEvent, AgentOutlinePage, AgentOutlineTheme, AgentPort, AgentTask, AgentTaskSummary, FileMeta, SendInput } from "../shared/uiPort";
 import { agentErrorSummary } from "../renderer/agentError";
 import {
   HostGenerationMismatchError,
@@ -24,6 +24,7 @@ type LiveReasoningBuffer = {
 type LiveStepProgressState = {
   statusText?: string;
   outline?: AgentOutlinePage[];
+  outlineTheme?: AgentOutlineTheme;
   ended?: boolean;
 };
 
@@ -356,7 +357,7 @@ export function reportHostSessionReasoningDelta(
 export function reportHostSessionStepProgress(
   sessionId: string,
   stream: WebSocket,
-  update: { turnId: string; stepId?: string; statusText?: string; outline?: AgentOutlinePage[] },
+  update: { turnId: string; stepId?: string; statusText?: string; outline?: AgentOutlinePage[]; outlineTheme?: AgentOutlineTheme },
 ) {
   if (activeStreamOf(sessionId) !== stream) return;
   if (isTurnBlockedForLiveDeltas(sessionId, update.turnId)) return;
@@ -364,7 +365,10 @@ export function reportHostSessionStepProgress(
   const outline = Array.isArray(update.outline) && update.outline.length > 0
     ? update.outline.map(page => ({ ...page }))
     : undefined;
-  if (!statusText && !outline) return;
+  const outlineTheme = update.outlineTheme && typeof update.outlineTheme === "object"
+    ? { ...update.outlineTheme }
+    : undefined;
+  if (!statusText && !outline && !outlineTheme) return;
 
   let sessionMap = liveStepProgress.get(sessionId);
   if (!sessionMap) {
@@ -380,9 +384,13 @@ export function reportHostSessionStepProgress(
       changed = true;
     }
   }
-  if (outline) {
+  if (outline || outlineTheme) {
     const prevTurn = sessionMap.get(update.turnId);
-    sessionMap.set(update.turnId, { ...prevTurn, outline });
+    sessionMap.set(update.turnId, {
+      ...prevTurn,
+      ...(outline && { outline }),
+      ...(outlineTheme && { outlineTheme }),
+    });
     changed = true;
   }
   if (!changed) return;
@@ -1148,14 +1156,31 @@ export function createHostSessions(request: HostRequest, legacy: AgentPort) {
       return nextStep;
     });
     let nextOutline = raw.outline;
-    const liveOutline = progressMap?.get(raw.id)?.outline;
+    let nextOutlineTheme = raw.outlineTheme;
+    const turnProgress = progressMap?.get(raw.id);
+    const liveOutline = turnProgress?.outline;
+    const liveOutlineTheme = turnProgress?.outlineTheme;
     if (liveOutline?.length) {
       overlaid = true;
       nextOutline = liveOutline.map(page => ({ ...page }));
-      keyParts.push(`o:${liveOutline.map(p => `${p.slide}:${p.state ?? ""}:${p.title}`).join("|")}`);
+      keyParts.push(`o:${liveOutline.map(p => `${p.slide}:${p.state ?? ""}:${p.title}:${p.takeaway ?? ""}:${p.bullets?.length ?? 0}:${p.sections?.length ?? 0}:${p.metrics?.length ?? 0}`).join("|")}`);
+    }
+    if (liveOutlineTheme) {
+      overlaid = true;
+      nextOutlineTheme = { ...liveOutlineTheme };
+      keyParts.push(`ot:${Object.entries(liveOutlineTheme).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => `${k}=${v}`).join(",")}`);
     }
     return overlaid
-      ? { task: { ...raw, steps, ...(nextOutline ? { outline: nextOutline } : {}) }, overlaid: true, liveKey: keyParts.join("\0") }
+      ? {
+          task: {
+            ...raw,
+            steps,
+            ...(nextOutline ? { outline: nextOutline } : {}),
+            ...(nextOutlineTheme ? { outlineTheme: nextOutlineTheme } : {}),
+          },
+          overlaid: true,
+          liveKey: keyParts.join("\0"),
+        }
       : { task: raw, overlaid: false, liveKey: "" };
   }
 

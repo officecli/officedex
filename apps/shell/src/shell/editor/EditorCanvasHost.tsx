@@ -325,17 +325,47 @@ export function EditorCanvasHost({
     }
     return false;
   }, [hostWorkbookStage]);
+  const activeDraftStatusText = useMemo(() => {
+    const activeStep = [...(stageTask?.steps ?? [])].reverse().find(step => step.state === "active");
+    const detail = activeStep?.detail?.trim();
+    const label = activeStep?.label?.trim();
+    const phaseText = stageTask?.phase?.trim();
+    return detail || label || phaseText || undefined;
+  }, [stageTask?.phase, stageTask?.steps]);
   const receivedDraft = useMemo(() => draftModelFromTask({
     documentType: stageTask?.documentType ?? (hostStage ? "pptx" : hostWorkbookStage ? "xlsx" : hostDocumentStage ? "docx" : undefined),
     outline: stageTask?.outline,
+    outlineTheme: stageTask?.outlineTheme,
+    title: stageTask?.title,
+    statusText: activeDraftStatusText,
   }, {
     slides: allHostSlides,
     advisory: hostStage?.advisory,
     regions: hostWorkbookStage?.regions.map(item => item.region),
     blocks: hostDocumentStage?.blocks.map(item => item.op),
-  }), [allHostSlides, hostDocumentStage, hostStage, hostWorkbookStage, stageTask?.documentType, stageTask?.outline]);
+  }), [activeDraftStatusText, allHostSlides, hostDocumentStage, hostStage, hostWorkbookStage, stageTask?.documentType, stageTask?.outline, stageTask?.outlineTheme, stageTask?.title]);
   const retainedDraft = lastDraft.current?.taskId === stageTaskId ? lastDraft.current?.model : undefined;
   const draft = receivedDraft ?? (retainedDraft?.suite === "slides" && !allHostSlides.length ? undefined : retainedDraft);
+  const beingDrawnLabel = t("shell.canvas.beingDrawn");
+  const placeholderBadge = t("shell.liveStage.placeholderBadge");
+  const outlinePlaceholders = useMemo(() => {
+    if (receivedDraft?.suite !== "slides" ||
+        !(stageTask?.outline?.length || allHostSlides.some(frame => frame.totalSlides))) return undefined;
+    const { theme, totalSlides, slides } = receivedDraft;
+    return {
+      totalSlides, badgeText: placeholderBadge,
+      ...(theme && { theme: { background: theme.background, accent: theme.accent,
+        text: theme.text, muted: theme.muted, divider: theme.divider } }),
+      slides: slides.map(({ index, title, bullets }) => ({ slide: index + 1, title, bullets })),
+    };
+  }, [allHostSlides, placeholderBadge, receivedDraft, stageTask?.outline?.length]);
+  const drawingStageLabel = (() => {
+    if (!outlinePlaceholders || receivedDraft?.suite !== "slides") return beingDrawnLabel;
+    const active = receivedDraft.slides.filter(slide => slide.state === "drafting").map(slide => slide.index + 1);
+    const counts = { done: receivedDraft.readyCount, total: outlinePlaceholders.totalSlides };
+    return active.length ? t("shell.liveStage.drawingProgressActive", { ...counts, active: active.join(locale === "zh" || locale === "ja" ? "、" : ", ") })
+      : t("shell.liveStage.drawingProgress", counts);
+  })();
   const wordReset = hostDocumentStage?.blocks.find(({ op }) => op.kind === "reset" && op.reason === "fallback");
   const rewritingWord = wordReset !== undefined && !(wordFallbackPainted?.key === documentStageKey &&
     wordFallbackPainted.sequence >= wordReset.sequence);
@@ -371,8 +401,10 @@ export function EditorCanvasHost({
     if (receivedDraft && stageTaskId) lastDraft.current = { taskId: stageTaskId, model: receivedDraft };
   }, [lifecycle, observedLifecycle, receivedDraft, stageTaskId]);
   useEffect(() => {
-    if (pendingArtifact && stageTaskId) observeStage(stageTaskId, "completed");
-  }, [observeStage, pendingArtifact, stageTaskId]);
+    if (!stageTaskId) return;
+    if (stageTask?.outcome === "failed") observeStage(stageTaskId, "failed");
+    else if (pendingArtifact) observeStage(stageTaskId, "completed");
+  }, [observeStage, pendingArtifact, stageTask?.outcome, stageTaskId]);
 
   const preSlideGeneratingTask = useMemo(
     () => (
@@ -502,7 +534,6 @@ export function EditorCanvasHost({
     visible,
   ]);
   useEditorChrome(liveStageChrome);
-  const beingDrawnLabel = t("shell.canvas.beingDrawn");
   const formatUnavailableSlide = (slideIndex: number, reason: "svg-too-large" | "preview-budget-exceeded" | "invalid-assets") => {
     const slide = slideIndex + 1;
     if (reason === "invalid-assets") {
@@ -1064,11 +1095,12 @@ export function EditorCanvasHost({
         ...(hostStage.epoch !== undefined && { epoch: hostStage.epoch }),
         ...(hostStage.attemptId !== undefined && { attemptId: hostStage.attemptId }),
         slides: drawableHostSlides,
+        outlinePlaceholders,
         reset: hostStage.reset,
         orderedCamera: allHostSlides.some(slide => slide.liveProtocol === 2),
         evictedSlideIndexes: allHostSlides.filter(slide => slide.evictedFromCache).map(slide => slide.slideIndex),
         camera,
-        statusText: beingDrawnLabel,
+        statusText: drawingStageLabel,
         ...(liveStageWarning && { warningText: liveStageWarning }),
         onFirstFrame: () => {
           if (stageRecovery?.key === key && hostRef.current) liveStageTraceFor(hostRef.current.ownerDocument).mark(hostStage.taskId, "stage.recovered");
@@ -1281,7 +1313,7 @@ export function EditorCanvasHost({
     } else {
       active.showLiveStage(null);
     }
-  }, [adapter, allHostSlides, beingDrawnLabel, camera, drawableHostSlides, hostStage?.attemptId, hostStage?.epoch, hostStage?.reset, hostStage?.taskId, hostStageKey, liveStageWarning, observeStage, prewarmTaskId, prewarmType, recoverStage, reportOmission, stageRecovery, t, useNativeLiveStage]);
+  }, [adapter, allHostSlides, beingDrawnLabel, camera, drawableHostSlides, drawingStageLabel, hostStage?.attemptId, hostStage?.epoch, hostStage?.reset, hostStage?.taskId, hostStageKey, liveStageWarning, observeStage, outlinePlaceholders, prewarmTaskId, prewarmType, recoverStage, reportOmission, stageRecovery, t, useNativeLiveStage]);
 
   const openingFinalLabel = t("shell.canvas.live.openingFinal");
   const retryLabel = t("shell.liveStage.retry");
@@ -1359,14 +1391,28 @@ export function EditorCanvasHost({
   const advisory = draft?.suite === "slides" ? draft.slides[draft.currentIndex]?.advisory : undefined;
   const showAdvisory = Boolean(advisory?.draft && camera.mode === "following" && !stageTask?.outcome);
   const coverWordReset = rewritingWord && receivedDraft?.suite === "doc";
-  const concealDraft = !showAdvisory && !coverWordReset && (observedLifecycle?.phase === "native" ||
-    (draft?.suite === "slides" && (coverLayers.some(layer => layer.visible) || (!useNativeLiveStage && hasHostSlides))));
+  const nativePresentation = useNativeLiveStage && observedLifecycle?.phase === "native";
+  const pipSlide = nativePresentation && camera.mode === "following" && !stageTask?.outcome && draft?.suite === "slides"
+    ? draft.slides.find(slide => slide.state !== "ready" && slide.advisory?.draft) : undefined;
+  const pipFrame = pipSlide?.advisory?.draft;
+  const pipKey = pipFrame ? `${hostStageKey}:${pipFrame.slideIndex}` : undefined;
+  const [dismissedPipKey, dismissPip] = useState<string>();
+  // Reveal the draft as soon as the native stage is removed, before the lifecycle effect runs.
+  const concealDraft = nativePresentation || (!showAdvisory && !coverWordReset && observedLifecycle?.phase !== "frozen" &&
+    ((observedLifecycle?.phase === "native" && anyNativeLiveStage) ||
+    (draft?.suite === "slides" && (coverLayers.some(layer => layer.visible) || (!useNativeLiveStage && hasHostSlides)))));
   const canceled = stageTask?.outcome === "stopped";
   const currentIssues = previewIssues?.filter(issue => issue.taskId === stageTaskId) ?? [];
   const cacheEvicted = currentIssues.some(issue => issue.kind === "cache");
   const omissionCount = (frameLoss && [hostStageKey, workbookStageKey, documentStageKey].includes(frameLoss.key)
     ? frameLoss.losses.length : 0) + currentIssues.filter(issue => issue.kind !== "cache").length;
   const canInspect = Boolean(renderDraft && !stageTask?.outcome);
+  const slideBar = useRef<HTMLDivElement>(null);
+  const currentSlideIndex = kitDisplay?.stageKey === hostStageKey ? kitDisplay?.selectedSlideIndex : null;
+  useEffect(() => {
+    slideBar.current?.querySelector('[aria-current="true"]')?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }, [currentSlideIndex, nativePresentation]);
+  const outlineStates = new Map(stageTask?.outline?.map(page => [page.slide, page.state]));
   const completedSlides = draft?.suite === "slides" ? draft.slides.filter(slide => slide.state === "ready").length : 0;
   const completedBlocks = draft?.suite === "doc" ? Math.floor(draft.blocks.length / 5) * 5 : 0;
   const sheetAnnouncement = draft?.suite === "sheet"
@@ -1375,7 +1421,7 @@ export function EditorCanvasHost({
     : completedSlides ? t("shell.liveStage.announceSlides", { count: completedSlides })
     : completedBlocks ? t("shell.liveStage.announceBlocks", { count: completedBlocks }) : sheetAnnouncement;
   const inspect = () => {
-    if (canInspect && camera.mode === "following") sendCamera({ kind: "inspect" });
+    if (canInspect && !(useNativeLiveStage && concealDraft) && camera.mode === "following") sendCamera({ kind: "inspect" });
   };
 
   return (
@@ -1399,6 +1445,20 @@ export function EditorCanvasHost({
         coveringReset={coverWordReset}
         quiet={documentHidden || !canInspect || Boolean(stageTask?.question) || camera.mode === "paused"}
         camera={camera} onInspectSheet={sheet => sendCamera({ kind: "inspect", sheet })} />}
+      {pipFrame && pipKey !== dismissedPipKey && <aside className="dx-live-stage-pip"
+        data-live-stage-draft-pip="true" style={{ insetBlockStart: liveStageHeaderHeight + 8 }}>
+        <div className="dx-live-stage-pip-head">
+          <span>
+            {t((pipSlide?.advisory?.update.round ?? 0) > 0 ? "shell.liveStage.draftPipRepairLabel" : "shell.liveStage.draftPipLabel",
+              { slide: pipFrame.slideIndex + 1 })}
+          </span>
+          <button type="button" className="dx-btn" data-act="live-stage-close-pip"
+            aria-label={t("shell.liveStage.close")} title={t("shell.liveStage.close")} onClick={() => dismissPip(pipKey)}>×</button>
+        </div>
+        <div className="dx-live-stage-pip-art">
+          <PresentationStage streamedSlide={pipFrame} previewImageClass="dx-draft-slide-image" />
+        </div>
+      </aside>}
       {draftActive && <span className="dx-live-stage-announcement" aria-live="polite" aria-atomic="true">{announcement}</span>}
       {draftActive && rewritingWorkbook && !stageTask?.outcome && <p className="dx-live-stage-notice" role="status">
         {t("shell.liveStage.rewritingWorkbook")}
@@ -1413,7 +1473,24 @@ export function EditorCanvasHost({
         {canceled ? t("shell.liveStage.canceled") : omissionCount > 0
           ? t("shell.liveStage.pendingInFinal", { count: omissionCount }) : t("shell.liveStage.cacheEvicted")}
       </p>}
-      {canInspect && <div className="dx-live-stage-camera">
+      {canInspect && <div className="dx-live-stage-camera" data-stage-suite={nativePresentation ? "presentation" : undefined}>
+        {nativePresentation && draft?.suite === "slides" && draft.totalSlides > 0 &&
+          <div ref={slideBar} className="dx-live-stage-slide-bar" data-live-stage-slide-bar="true"
+            role="group" aria-label={t("shell.liveStage.slideProgressAria")}>
+            {draft.slides.map(slide => {
+              const number = slide.index + 1;
+              const outlineState = outlineStates.get(number);
+              const state = slide.state === "ready" ? "ready" :
+                outlineState === "repairing" || (slide.advisory?.update.round ?? 0) > 0 ? "repairing" :
+                outlineState === "generating" || slide.state === "drafting" ? "generating" : "queued";
+              const label = t("shell.liveStage.slidePillAria", { slide: number });
+              return <button key={number} type="button" className="dx-btn dx-live-stage-slide-pill"
+                data-act="live-slide-focus" data-slide-state={state} data-slide={number}
+                aria-current={(currentSlideIndex ?? 0) === slide.index ? "true" : undefined}
+                aria-label={slide.title ? `${label}: ${slide.title}` : label} title={slide.title || label}
+                onClick={() => sendCamera({ kind: "inspect", slide: slide.index })}>{number}</button>;
+            })}
+          </div>}
         {concealDraft && draft?.suite === "sheet" && draft.sheets.length > 1 &&
           <div className="dx-draft-tabs">
             {draft.sheets.map((sheet, index) => (

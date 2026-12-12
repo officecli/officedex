@@ -1,4 +1,4 @@
-import { act, cleanup, render, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { LocaleProvider } from "@officedex/ui-shared/i18n";
 
@@ -4045,6 +4045,122 @@ describe("EditorCanvasHost live stage slide warnings", () => {
         delete (HTMLImageElement.prototype as { decode?: unknown }).decode;
       }
     }
+  });
+
+  it("ignores input on the PPT lock but pauses for an explicit page selection", () => {
+    const task: NonNullable<EditorCanvasHostProps["stageTask"]> = {
+      id: "lock-ppt", title: "Quarterly review", folderId: "folder-1", documentType: "pptx",
+      status: "working", phase: "Drawing slides", steps: [], messages: [], question: null, suggestion: null,
+      outline: Array.from({ length: 8 }, (_, i) => ({ slide: i + 1, title: `Page ${i + 1}` })),
+    };
+    const slides = [0, 7].map(slideIndex => ({
+      type: "pptx.vibe_ops" as const, sessionId: "lock", taskId: task.id, slideIndex,
+      phase: "ready" as const, svg: '<svg xmlns="http://www.w3.org/2000/svg"><text>Page</text></svg>',
+    }));
+    const showLiveStage = vi.fn<(stage: CanvasLivePresentationStage | null) => void>();
+    const adapter: CanvasAdapter = { supportsLiveStage: true, mount: vi.fn(), show: vi.fn(), hide: vi.fn(), unmount: vi.fn(), showLiveStage };
+    const { container } = render(<LocaleProvider initialLocale="en">
+      <EditorCanvasHost file={null} visible stage adapter={adapter} stageTask={task} hostStage={{ taskId: task.id, slides }} />
+    </LocaleProvider>);
+    act(() => showLiveStage.mock.lastCall?.[0]?.onFirstFrame?.());
+    const lock = container.querySelector<HTMLElement>("[data-canvas-host]")!;
+    fireEvent.pointerDown(lock);
+    fireEvent.wheel(lock, { deltaY: 100 });
+    fireEvent.keyDown(lock, { key: "ArrowRight" });
+    expect(showLiveStage.mock.lastCall?.[0]?.camera?.mode).toBe("following");
+    expect(container.querySelector('[data-act="live-stage-follow"]')).toBeNull();
+    const bar = container.querySelector('[data-live-stage-slide-bar="true"]')!;
+    const pills = bar.querySelectorAll("button");
+    expect(pills).toHaveLength(8);
+    expect(pills[7]?.getAttribute("data-slide-state")).toBe("ready");
+    expect(pills[2]?.getAttribute("title")).toBe("Page 3");
+    fireEvent.click(pills[7]!);
+    expect(showLiveStage.mock.lastCall?.[0]?.camera).toMatchObject({ mode: "paused", inspectingSlide: 7 });
+    fireEvent.click(pills[2]!);
+    expect(showLiveStage.mock.lastCall?.[0]?.camera?.inspectingSlide).toBe(2);
+    fireEvent.click(container.querySelector('[data-act="live-stage-follow"]')!);
+    expect(showLiveStage.mock.lastCall?.[0]?.camera?.mode).toBe("following");
+  });
+
+  it("keeps the native stage visible while the next slide draft is shown in a corner", () => {
+    const task: NonNullable<EditorCanvasHostProps["stageTask"]> = {
+      id: "ppt-pip", title: "Quarterly review", folderId: "folder-1", documentType: "pptx",
+      status: "working", phase: "Drawing slides",
+      steps: [], messages: [], question: null, suggestion: null,
+      outline: [{ slide: 1, title: "Cover" }, { slide: 2, title: "Updates" }],
+    };
+    const slide = {
+      type: "pptx.vibe_ops" as const, sessionId: "session-pip", taskId: task.id,
+      slideIndex: 0, phase: "ready" as const,
+      svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720"><text>Slide</text></svg>',
+    };
+    const partial = { ...slide, slideIndex: 1, round: 2 };
+    const showLiveStage = vi.fn<(stage: CanvasLivePresentationStage | null) => void>();
+    const adapter: CanvasAdapter = { supportsLiveStage: true, mount: vi.fn(), show: vi.fn(), hide: vi.fn(), unmount: vi.fn(), showLiveStage };
+    const view = (ready = false) => <LocaleProvider initialLocale="en">
+      <EditorCanvasHost file={null} visible stage adapter={adapter} stageTask={task} hostStage={{
+        taskId: task.id, slides: ready ? [slide, partial] : [slide],
+        advisory: new Map([[1, { update: partial, draft: partial }]]),
+      }} />
+    </LocaleProvider>;
+    const { container, rerender } = render(view());
+    const draft = container.querySelector('[data-live-stage-draft="slides"]');
+    expect(draft?.getAttribute("data-draft-concealed")).toBeNull();
+    expect(showLiveStage.mock.lastCall?.[0]?.outlinePlaceholders?.totalSlides).toBe(2);
+    expect(showLiveStage.mock.lastCall?.[0]?.statusText).toContain("1/2");
+    act(() => showLiveStage.mock.lastCall?.[0]?.onFirstFrame?.());
+    expect(draft?.getAttribute("data-draft-concealed")).toBe("true");
+    expect(container.querySelector('[data-live-stage-draft-pip="true"]')).not.toBeNull();
+    rerender(view(true));
+    expect(showLiveStage.mock.lastCall?.[0]?.statusText).toContain("2/2");
+    expect(container.querySelector('[data-live-stage-draft-pip="true"]')).toBeNull();
+    act(() => showLiveStage.mock.lastCall?.[0]?.onSessionFallback?.({ retrySession: true }));
+    expect(draft?.getAttribute("data-draft-concealed")).toBeNull();
+  });
+
+  it("reveals the PPT outline as the native stage tears down after a failed run", () => {
+    const task: NonNullable<EditorCanvasHostProps["stageTask"]> = {
+      id: "failed-ppt", title: "Quarterly review", folderId: "folder-1", documentType: "pptx",
+      status: "working", phase: "Drawing slides",
+      steps: [], messages: [], question: null, suggestion: null,
+      outline: [{ slide: 1, title: "Quarterly highlights", state: "queued" }],
+    };
+    const slide = {
+      type: "pptx.vibe_ops" as const,
+      sessionId: "session-1",
+      taskId: task.id,
+      slideIndex: 0,
+      phase: "ready" as const,
+      svg: '<svg xmlns="http://www.w3.org/2000/svg"><text>Native slide</text></svg>',
+    };
+    const showLiveStage = vi.fn<(stage: CanvasLivePresentationStage | null) => void>();
+    const adapter: CanvasAdapter = {
+      supportsLiveStage: true,
+      mount: vi.fn(), show: vi.fn(), hide: vi.fn(), unmount: vi.fn(), showLiveStage,
+    };
+    const view = (stageTask: typeof task, hostStage?: EditorCanvasHostProps["hostStage"]) => (
+      <LocaleProvider initialLocale="en">
+        <EditorCanvasHost file={null} visible stage adapter={adapter} stageTask={stageTask} hostStage={hostStage} />
+      </LocaleProvider>
+    );
+    const { container, getByRole, rerender } = render(view(task));
+    expect(getByRole("heading", { name: "Quarterly highlights" })).toBeTruthy();
+    const draft = container.querySelector('[data-live-stage-draft="slides"]');
+
+    rerender(view(task, { taskId: task.id, slides: [slide] }));
+    expect(draft?.getAttribute("data-draft-concealed")).toBeNull();
+    act(() => showLiveStage.mock.lastCall?.[0]?.onFirstFrame?.());
+    expect(draft?.getAttribute("data-draft-concealed")).toBe("true");
+
+    // The outline must be visible at teardown, not just after effects settle.
+    showLiveStage.mockClear();
+    showLiveStage.mockImplementationOnce(next => {
+      expect(next).toBeNull();
+      expect(draft?.getAttribute("data-draft-concealed")).toBeNull();
+      expect(getByRole("heading", { name: "Quarterly highlights" })).toBeTruthy();
+    });
+    rerender(view({ ...task, status: "done", outcome: "failed" }));
+    expect(showLiveStage).toHaveBeenLastCalledWith(null);
   });
 
   it("replaces research with the real outline and never flashes a static cover over brand-new slides", async () => {

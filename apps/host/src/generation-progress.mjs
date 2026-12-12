@@ -26,8 +26,37 @@ function mapSlideState(raw) {
   return null;
 }
 
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+
+function cleanHexColor(value) {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return HEX_COLOR_RE.test(trimmed) ? trimmed.toUpperCase() : undefined;
+}
+
+function sanitizeOutlineTheme(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const out = {};
+  for (const key of ["background", "background2", "surface", "primary", "accent", "text", "muted", "divider"]) {
+    const color = cleanHexColor(raw[key]);
+    if (color) out[key] = color;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
 function cloneOutline(outline) {
-  return outline ? outline.map(page => ({ ...page })) : undefined;
+  return outline
+    ? outline.map(page => ({
+        ...page,
+        ...(page.bullets && { bullets: [...page.bullets] }),
+        ...(page.sections && { sections: page.sections.map(sec => ({ ...sec })) }),
+        ...(page.metrics && { metrics: page.metrics.map(metric => ({ ...metric })) }),
+      }))
+    : undefined;
+}
+
+function cloneOutlineTheme(theme) {
+  return theme ? { ...theme } : undefined;
 }
 
 function appendSurrogateSafe(target, pendingHigh, incoming, maxBudget) {
@@ -113,6 +142,7 @@ export function createGenerationProgressTracker({
   let lastClosedStage = null;
   let presentationTotal = 0;
   let currentOutline = null;
+  let currentOutlineTheme = null;
   let outlineDirty = false;
   let finished = false;
 
@@ -200,8 +230,9 @@ export function createGenerationProgressTracker({
       ...(stepId && { stepId }),
       ...(statusText && { statusText }),
       ...(includeOutline && currentOutline?.length && { outline: cloneOutline(currentOutline) }),
+      ...(includeOutline && currentOutlineTheme && { outlineTheme: cloneOutlineTheme(currentOutlineTheme) }),
     };
-    if (!payload.statusText && !payload.outline) return;
+    if (!payload.statusText && !payload.outline && !payload.outlineTheme) return;
     publish(payload);
   }
 
@@ -218,7 +249,8 @@ export function createGenerationProgressTracker({
     const label = hideLabel ? "" : cleanText(copy.final(stage.label, failed, detail));
     if (stage.stepId === baseStepId) baseStepClosed = true;
     const persistOutline = outlineDirty && currentOutline?.length ? cloneOutline(currentOutline) : undefined;
-    if (persistOutline) outlineDirty = false;
+    const persistOutlineTheme = outlineDirty && currentOutlineTheme ? cloneOutlineTheme(currentOutlineTheme) : undefined;
+    if (persistOutline || persistOutlineTheme) outlineDirty = false;
     lastClosedStepId = stage.stepId;
     lastClosedStage = { key: stage.key, label: stage.label };
 
@@ -230,6 +262,7 @@ export function createGenerationProgressTracker({
         ...(boundedReasoning && { reasoning: boundedReasoning }),
         ...(label && { label }),
         ...(persistOutline && { outline: persistOutline }),
+        ...(persistOutlineTheme && { outlineTheme: persistOutlineTheme }),
         ...(failed && { failed: true }),
       },
     });
@@ -269,12 +302,60 @@ export function createGenerationProgressTracker({
         const title = cleanText(page?.headline || page?.title, 200);
         if (!Number.isSafeInteger(slide) || slide < 1 || !title) return null;
         const prev = existingBySlide.get(slide);
-        const bullets = Array.isArray(page.bullets) ? page.bullets.slice(0, 7).map(text => cleanText(text, 600)).filter(Boolean) : [];
-        return { slide, title, state: prev?.state ?? "queued", ...(bullets.length && { bullets }) };
+        const role = cleanText(page.role, 40) || prev?.role;
+        const takeaway = cleanText(page.takeaway || page.subtitle, 300) || prev?.takeaway;
+        const form = cleanText(page.form, 40) || prev?.form;
+        const image = cleanText(page.image, 60) || prev?.image;
+        const chartTitle = cleanText(page.chartTitle, 160) || prev?.chartTitle;
+        const chartKind = cleanText(page.chartKind, 40) || prev?.chartKind;
+        const bullets = Array.isArray(page.bullets)
+          ? page.bullets.slice(0, 7).map(text => cleanText(text, 600)).filter(Boolean)
+          : (prev?.bullets ?? []);
+        const sections = Array.isArray(page.sections)
+          ? page.sections
+              .slice(0, 4)
+              .map(sec => {
+                if (!sec || typeof sec !== "object") return null;
+                const heading = cleanText(sec.heading, 120);
+                const detail = cleanText(sec.detail, 260);
+                if (!heading) return null;
+                return { heading, ...(detail && { detail }) };
+              })
+              .filter(Boolean)
+          : (prev?.sections ?? []);
+        const metrics = Array.isArray(page.metrics)
+          ? page.metrics
+              .slice(0, 4)
+              .map(metric => {
+                if (!metric || typeof metric !== "object") return null;
+                const label = cleanText(metric.label, 80);
+                const value = cleanText(metric.value, 60);
+                const note = cleanText(metric.note, 120);
+                if (!label && !value) return null;
+                return { label, value, ...(note && { note }) };
+              })
+              .filter(Boolean)
+          : (prev?.metrics ?? []);
+        return {
+          slide,
+          title,
+          state: prev?.state ?? "queued",
+          ...(role && { role }),
+          ...(takeaway && { takeaway }),
+          ...(form && { form }),
+          ...(image && { image }),
+          ...(bullets.length && { bullets }),
+          ...(sections.length && { sections }),
+          ...(metrics.length && { metrics }),
+          ...(chartTitle && { chartTitle }),
+          ...(chartKind && { chartKind }),
+        };
       })
       .filter(Boolean);
     if (!pages.length) return false;
     currentOutline = pages;
+    const nextTheme = sanitizeOutlineTheme(rawOutline.theme);
+    if (nextTheme) currentOutlineTheme = nextTheme;
     outlineDirty = true;
     publishStepProgress({ stepId: activeStage?.stepId, includeOutline: true });
     return true;
@@ -411,7 +492,7 @@ export function createGenerationProgressTracker({
       finished = true;
       if (activeStage) {
         endActiveStage({ failed: failed || activeStage.failed, detail: activeStage.finalDetail });
-      } else if (outlineDirty && currentOutline?.length) {
+      } else if (outlineDirty && (currentOutline?.length || currentOutlineTheme)) {
         outlineDirty = false;
         const targetStepId = lastClosedStepId ?? baseStepId;
         if (!lastClosedStepId) baseStepClosed = true;
@@ -420,7 +501,8 @@ export function createGenerationProgressTracker({
           payload: {
             turnId,
             stepId: targetStepId,
-            outline: cloneOutline(currentOutline),
+            ...(currentOutline?.length && { outline: cloneOutline(currentOutline) }),
+            ...(currentOutlineTheme && { outlineTheme: cloneOutlineTheme(currentOutlineTheme) }),
             ...(failed && { failed: true }),
           },
         });

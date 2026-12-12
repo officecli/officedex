@@ -12,9 +12,33 @@ import {
   maxLiveStageSheetCells,
   maxLiveStageDocBytes,
   maxLiveStageDocBlocks,
+  parseLiveStageSeedCommand,
   sheetQuota,
   sweepStaleScratchDirs,
 } from "../live-stage-session.mjs";
+
+test("validates placeholder requests and admits them without reserving slide bytes", async () => {
+  const cmd = {
+    method: "stage.seedPlaceholders", totalSlides: 8, badgeText: " Drawing ",
+    slides: [{ slide: 3, title: "x".repeat(121), bullets: ["a", "b", "c", "d"] }],
+    theme: { background: "#000000", accent: "url(x)" },
+  };
+  const parsed = parseLiveStageSeedCommand(cmd);
+  assert.equal(parsed.badgeText, "Drawing");
+  assert.equal(parsed.slides[0].title.length, 120);
+  assert.deepEqual(parsed.slides[0].bullets, ["a", "b", "c"]);
+  assert.deepEqual(parsed.theme, { background: "#000000" });
+  assert.equal(parseLiveStageSeedCommand({ ...cmd, totalSlides: 2 }), null);
+  assert.equal(parseLiveStageSeedCommand({ ...cmd, slides: [...cmd.slides, ...cmd.slides] }), null);
+  const controller = createLiveStageController();
+  await controller.open(async () => ({ sessionId: "seed" }), async () => {});
+  await controller.runDraw("seed", async () => {}, { key: "slide:1", approxBytes: 100 });
+  await controller.runDraw("seed", async () => ({ seeded: [3] }));
+  assert.equal(controller.liveUsage.slide, 100);
+  await controller.runDraw("seed", async () => {}, { reset: true });
+  assert.deepEqual(await controller.runDraw("seed", async () => ({ seeded: [3] })), { seeded: [3] });
+  assert.equal(controller.liveUsage.slide, 0);
+});
 
 test("queued prewarm opens only after the outgoing handoff slot is released", async () => {
   const controller = createLiveStageController();

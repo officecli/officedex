@@ -263,3 +263,51 @@ test("a wrapper-only run shows a localized live fallback and one durable row", (
   assert.deepEqual(projectUiTask(events).steps.map(s => s.label), ["正在生成文件…"]);
 });
 
+test("forwards rich slide outline fields and theme through step.progress and journal projection", () => {
+  const { store, events } = createMemoryStore("s-rich", "t-rich");
+  const published = [];
+  const tracker = createGenerationProgressTracker({
+    store,
+    sessionId: "s-rich",
+    turnId: "t-rich",
+    baseStepId: "t-rich:1",
+    publish: msg => published.push(msg),
+  });
+
+  tracker.onOutline({
+    theme: { background: "#0f172a", primary: "#e63946", accent: "#f4a261", text: "#f8fafc", bogus: "nope" },
+    slides: [
+      { slide: 1, headline: "Dota 2 7.42a", role: "cover", takeaway: "40 英雄同步微调" },
+      {
+        slide: 2,
+        headline: "核心改动",
+        role: "metrics",
+        form: "metrics",
+        metrics: [{ label: "英雄", value: "40", note: "全面微调" }],
+        sections: [{ heading: "矢量技能", detail: "反弹规则更新" }],
+        bullets: ["狂海鸥爆炸变慢"],
+        image: "evidence",
+        chartTitle: "热门胜率",
+        chartKind: "bar",
+      },
+    ],
+  });
+  tracker.finish({ failed: false });
+
+  const progress = published.find(msg => msg.type === "step.progress");
+  assert.deepEqual(progress.outlineTheme, {
+    background: "#0F172A",
+    primary: "#E63946",
+    accent: "#F4A261",
+    text: "#F8FAFC",
+  });
+  assert.equal(progress.outline[0].role, "cover");
+  assert.equal(progress.outline[0].takeaway, "40 英雄同步微调");
+  assert.equal(progress.outline[1].metrics[0].value, "40");
+  assert.equal(progress.outline[1].sections[0].heading, "矢量技能");
+  assert.equal(progress.outline[1].chartTitle, "热门胜率");
+
+  const task = projectUiTask(events);
+  assert.deepEqual(task.outlineTheme, progress.outlineTheme);
+  assert.equal(task.outline[1].metrics[0].label, "英雄");
+});

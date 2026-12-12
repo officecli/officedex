@@ -10,6 +10,7 @@ import {
   drawLivePresentationSlide,
   installLiveStageAttentionAlignment,
   installPresentationSvgSlideHost,
+  seedLivePresentationPlaceholders,
 } from "../svg-slide-host.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -18,7 +19,7 @@ const presentationRoot = process.env.OFFICEDEX_P208_PRESENTATION
   : path.resolve(here, "../../../build/presentation");
 const bundledSvgSlide = path.join(presentationRoot, "dist-ssr/svg-slide.js");
 
-function makeFakePowerPoint(initialSlides = 1, initialShapesOnFirst = 1) {
+function makeFakePowerPoint(initialSlides = 1, initialShapesOnFirst = 1, { shapeSelection = true } = {}) {
   const ops = [];
   const slides = [];
   const makeShape = (kind, name) => ({
@@ -26,6 +27,7 @@ function makeFakePowerPoint(initialSlides = 1, initialShapesOnFirst = 1) {
     name,
     deleted: false,
     fill: {
+      setSolidColor: color => ops.push(["fill.solid", name, color]),
       clear: () => ops.push(["fill.clear", name]),
       setGradientFill: g => ops.push(["fill.gradient", name, g.type]),
       transparency: 0,
@@ -109,6 +111,7 @@ function makeFakePowerPoint(initialSlides = 1, initialShapesOnFirst = 1) {
     getJsApi: () => ({
       PowerPoint: {
         async run(callback) {
+          ops.push(["run"]);
           const context = {
             presentation: {
               slides: {
@@ -123,6 +126,7 @@ function makeFakePowerPoint(initialSlides = 1, initialShapesOnFirst = 1) {
                 selected.push(ids);
                 ops.push(["selectSlides", ...ids]);
               },
+              ...(shapeSelection && { setSelectedShapes: ids => ops.push(["selectShapes", ids]) }),
             },
             async sync() {
               ops.push(["sync"]);
@@ -169,6 +173,7 @@ test("installPresentationSvgSlideHost exposes and cleans up __presentationSvgSli
   assert.deepEqual(drawn, { slide: 2, selectedSlide: 2, selectedSlideBlank: false, objects: 2, nativeShapes: 2, partial: false });
   assert.deepEqual(beats, [26, 8, 8, 78]);
   assert.deepEqual(selected, [["slide-2"]]);
+  assert.deepEqual(ops.filter(([name]) => name === "selectShapes"), [["selectShapes", []]]);
   assert.ok(ops.some(([name, count]) => name === "slide.add" && count === 2));
 
   // Redrawing slide 1 clears its pre-existing placeholder shapes and resets background.
@@ -192,6 +197,41 @@ test("installPresentationSvgSlideHost exposes and cleans up __presentationSvgSli
 
   uninstall();
   assert.equal(EMBEDDED_SVG_SLIDE_HOST_KEY in target, false);
+});
+
+test("seeds a batch without touching ready slides or moving the camera, then covers the placeholder", async () => {
+  const { api, ops, slides, selected } = makeFakePowerPoint(8);
+  const placeholders = new Map();
+  const seed = {
+    totalSlides: 8,
+    badgeText: "Drawing",
+    slides: Array.from({ length: 8 }, (_, i) => ({ slide: i + 1, title: `Topic ${i + 1}`, bullets: ["One"] })),
+  };
+  const options = { placeholders, isDrawn: slide => slide === 1 || slide === 8, selectedSlide: 8 };
+  assert.deepEqual(await seedLivePresentationPlaceholders(api, seed, options),
+    { totalSlides: 8, seeded: [2, 3, 4, 5, 6, 7] });
+  assert.equal(ops.filter(([op]) => op === "run").length, 1);
+  assert.equal(slides[0].shapes.items.length, 1);
+  assert.equal(slides[7].shapes.items.length, 0);
+  assert.deepEqual(selected, [["slide-8"]]);
+  assert.deepEqual(ops.filter(([op]) => op === "selectShapes"), [["selectShapes", []]]);
+  assert.ok(slides[2].shapes.items.some(shape => shape.text === "Topic 3"));
+  assert.deepEqual((await seedLivePresentationPlaceholders(api, seed, options)).seeded, []);
+  assert.equal(ops.filter(([op]) => op === "run").length, 1);
+
+  const old = [...slides[2].shapes.items];
+  const host = {
+    compile: async () => ({ ir: { nodes: [{ kind: "shape" }] }, diagnostics: [] }),
+    apply: async (_ctx, slide) => slide.shapes.addGeometricShape("Rectangle", { name: "finished" }),
+  };
+  await drawLivePresentationSlide(api, { slide: 3, svg: "<svg viewBox='0 0 1280 720'/>", cover: true, pace: "compressed" }, { host });
+  assert.ok(old.every(shape => shape.deleted));
+  assert.ok(slides[2].shapes.items.some(shape => shape.name === "finished"));
+
+  const legacy = makeFakePowerPoint(1, 0, { shapeSelection: false });
+  assert.equal((await drawLivePresentationSlide(legacy.api, {
+    slide: 1, svg: "<svg viewBox='0 0 1280 720'/>", pace: "compressed",
+  }, { host })).objects, 1);
 });
 
 test("drawLivePresentationSlide rejects non-allowlisted errors with non-null IR, rejects background-only missing image, draws partial placeholder, and stops on abort", async () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { draftModelFromTask } from "./draftModel";
+import { contrastRatio, draftModelFromTask, resolveDraftTheme } from "./draftModel";
 
 describe("draftModelFromTask", () => {
   it("uses the actual numbered outline, and never invents SVG or copy", () => {
@@ -11,13 +11,48 @@ describe("draftModelFromTask", () => {
       ],
     }, {});
     expect(slides).toMatchObject({
-      suite: "slides", totalSlides: 2, currentIndex: 0,
+      suite: "slides", totalSlides: 2, currentIndex: 0, readyCount: 0,
       slides: [
-        { index: 0, title: "Plan", bullets: ["Budget", "Milestones"], state: "drafting" },
-        { index: 1, title: "Tests", bullets: [], state: "planned" },
+        { index: 0, title: "Plan", bullets: ["Budget", "Milestones"], layout: "cover", state: "drafting" },
+        { index: 1, title: "Tests", bullets: [], layout: "content", state: "planned" },
       ],
     });
     expect(draftModelFromTask({ documentType: "pptx" }, {})).toBeNull();
+  });
+
+  it("derives role-aware slide layouts, rich fields, and contrast-safe theme tokens", () => {
+    const slides = draftModelFromTask({
+      documentType: "pptx",
+      title: "Dota 2 7.42a",
+      statusText: "正在制定视觉规范",
+      outlineTheme: {
+        background: "#0F172A",
+        primary: "#E63946",
+        accent: "#F4A261",
+        text: "#111111", // intentionally unreadable against dark background -> guardrail must override
+      },
+      outline: [
+        { slide: 1, title: "Dota 2 7.42a", role: "cover", takeaway: "40 英雄同步微调", state: "generating" },
+        { slide: 2, title: "改动规模", role: "metrics", metrics: [{ label: "英雄", value: "40", note: "同步微调" }], state: "queued" },
+        { slide: 3, title: "胜率趋势", role: "chart", chartTitle: "热门英雄胜率", chartKind: "bar", state: "queued" },
+        { slide: 4, title: "机制变化", sections: [{ heading: "矢量技能", detail: "反弹方向修正" }], state: "queued" },
+        { slide: 5, title: "英雄示例", image: "evidence", bullets: ["变体精灵神杖调整"], state: "queued" },
+        { slide: 6, title: "总结", role: "closing", bullets: ["吃透细节"], state: "queued" },
+      ],
+    }, {});
+    expect(slides?.suite).toBe("slides");
+    if (slides?.suite !== "slides") return;
+    expect(slides.statusText).toBe("正在制定视觉规范");
+    expect(slides.slides.map(s => s.layout)).toEqual(["cover", "metrics", "chart", "sections", "image", "closing"]);
+    expect(slides.theme?.isDark).toBe(true);
+    expect(contrastRatio(slides.theme!.text, slides.theme!.background)).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it("returns undefined theme when no valid hex color is provided", () => {
+    expect(resolveDraftTheme({ background: "not-a-hex" })).toBeUndefined();
+    const light = resolveDraftTheme({ primary: "#1E3A5F", accent: "#C2410C" });
+    expect(light?.isDark).toBe(false);
+    expect(light?.primary).toBe("#1E3A5F");
   });
 
   it("combines workbook plans, real headers and rows in order", () => {

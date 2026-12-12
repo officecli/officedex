@@ -1,6 +1,6 @@
 import type { EditorClientToolName } from "./editor-bridge";
 import type { SessionEvent } from "./session-events";
-import type { AgentOutlinePage } from "./uiPort";
+import type { AgentOutlinePage, AgentOutlineTheme } from "./uiPort";
 import { isDocxStyleTokens, isXlsxStyleTokens, type DocxStyleTokens, type XlsxStyleTokens } from "./live-style-tokens.ts";
 export type { BorderToken, CellStyleToken, DocxStyleTokens, TextStyleToken, XlsxStyleTokens } from "./live-style-tokens.ts";
 import {
@@ -588,7 +588,7 @@ export type ServerStreamMsg =
   | { type: "session.event"; sessionId: string; event: SessionEvent }
   | { type: "assistant.delta"; sessionId: string; turnId: string; stepId?: string; attemptId?: string; reasoningOffset?: number; delta: string; reasoningDelta?: string }
   | { type: "step.progress"; sessionId: string; turnId: string; stepId?: string; statusText?: string; outline?: AgentOutlinePage[];
-      heartbeat?: boolean; reasoningDelta?: string }
+      outlineTheme?: AgentOutlineTheme; heartbeat?: boolean; reasoningDelta?: string }
   | PresentationPreviewFrame
   | PresentationPreviewResetFrame
   | WorkbookPreviewFrame

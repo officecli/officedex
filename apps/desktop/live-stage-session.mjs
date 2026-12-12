@@ -2,6 +2,29 @@ import { lstat, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promis
 import path from "node:path";
 import { maxPresentationPreviewSlides } from "../../packages/contracts/src/preview-image-validator.mjs";
 
+export function parseLiveStageSeedCommand(command) {
+  if (command?.method !== "stage.seedPlaceholders") return null;
+  const { totalSlides, slides } = command;
+  if (!Number.isSafeInteger(totalSlides) || totalSlides < 1 || totalSlides > maxPresentationPreviewSlides ||
+      !Array.isArray(slides) || slides.length > totalSlides || typeof command.badgeText !== "string") return null;
+  const text = value => typeof value === "string"
+    ? Array.from(value.slice(0, 240).replace(/\s+/gu, " ").trim()).slice(0, 120).join("") : "";
+  const seen = new Set();
+  const pages = [];
+  for (const page of slides) {
+    if (!Number.isSafeInteger(page?.slide) || page.slide < 1 || page.slide > totalSlides || seen.has(page.slide)) return null;
+    seen.add(page.slide);
+    pages.push({ slide: page.slide, title: text(page.title),
+      bullets: Array.isArray(page.bullets) ? page.bullets.slice(0, 3).map(text).filter(Boolean) : [] });
+  }
+  const theme = {};
+  for (const key of ["background", "accent", "text", "muted", "divider"]) {
+    const value = command.theme?.[key];
+    if (typeof value === "string" && /^#[\da-f]{6}$/i.test(value)) theme[key] = value;
+  }
+  return { method: command.method, totalSlides, badgeText: text(command.badgeText), slides: pages, theme };
+}
+
 const staleScratchPrefix = /^(?:deck-(?:live-stage|demo)|live-stage-(?:presentation|sheet|document))-/;
 const mib = 1024 * 1024;
 export const maxLiveStageSessionDrawBytes = Math.max(32, Math.min(256, maxPresentationPreviewSlides * 2)) * mib;

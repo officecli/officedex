@@ -318,30 +318,85 @@ export function subscribeHostEditorTools({ connection, sessionId: conversationId
           return;
         }
         if (msg.type === "step.progress") {
-          const { turnId, stepId, statusText, outline } = msg;
+          const { turnId, stepId, statusText, outline, outlineTheme } = msg;
           if (typeof turnId === "string" && turnId.trim() && turnId.length <= 128) {
             const validStatus = typeof statusText === "string" && statusText.trim().length > 0 && statusText.length <= 512
               ? statusText.trim()
               : undefined;
+            const shortStr = (value: unknown, limit: number) =>
+              typeof value === "string" && value.trim().length > 0 && value.length <= limit ? value.trim() : undefined;
             const validOutline = Array.isArray(outline) && outline.length > 0 && outline.length <= 100
               ? outline.filter(page =>
                 page && typeof page === "object" &&
                 typeof page.slide === "number" && Number.isSafeInteger(page.slide) && page.slide >= 1 &&
                 typeof page.title === "string" && page.title.trim().length > 0 && page.title.length <= 256 &&
                 (page.state === null || ["queued", "generating", "repairing", "ready", "failed", "canceled"].includes(page.state)))
-                .map(({ slide, title, state, bullets }) => ({
-                  slide, title, state,
-                  ...(Array.isArray(bullets) && { bullets: bullets.slice(0, 7)
-                    .filter((item): item is string => typeof item === "string" && item.length <= 600) }),
-                }))
+                .map(({ slide, title, state, role, takeaway, form, image, bullets, sections, metrics, chartTitle, chartKind }) => {
+                  const cleanRole = shortStr(role, 40);
+                  const cleanTakeaway = shortStr(takeaway, 300);
+                  const cleanForm = shortStr(form, 40);
+                  const cleanImage = shortStr(image, 60);
+                  const cleanChartTitle = shortStr(chartTitle, 160);
+                  const cleanChartKind = shortStr(chartKind, 40);
+                  const cleanBullets = Array.isArray(bullets)
+                    ? bullets.slice(0, 7).filter((item): item is string => typeof item === "string" && item.trim().length > 0 && item.length <= 600)
+                    : undefined;
+                  const cleanSections = Array.isArray(sections)
+                    ? sections
+                        .slice(0, 4)
+                        .map(sec => {
+                          if (!sec || typeof sec !== "object") return null;
+                          const heading = shortStr((sec as { heading?: unknown }).heading, 120);
+                          const detail = shortStr((sec as { detail?: unknown }).detail, 260);
+                          return heading ? { heading, ...(detail && { detail }) } : null;
+                        })
+                        .filter((sec): sec is { heading: string; detail?: string } => sec !== null)
+                    : undefined;
+                  const cleanMetrics = Array.isArray(metrics)
+                    ? metrics
+                        .slice(0, 4)
+                        .map(metric => {
+                          if (!metric || typeof metric !== "object") return null;
+                          const label = shortStr((metric as { label?: unknown }).label, 80) ?? "";
+                          const value = shortStr((metric as { value?: unknown }).value, 60) ?? "";
+                          const note = shortStr((metric as { note?: unknown }).note, 120);
+                          return label || value ? { label, value, ...(note && { note }) } : null;
+                        })
+                        .filter((metric): metric is { label: string; value: string; note?: string } => metric !== null)
+                    : undefined;
+                  return {
+                    slide, title, state,
+                    ...(cleanRole && { role: cleanRole }),
+                    ...(cleanTakeaway && { takeaway: cleanTakeaway }),
+                    ...(cleanForm && { form: cleanForm }),
+                    ...(cleanImage && { image: cleanImage }),
+                    ...(cleanBullets?.length && { bullets: cleanBullets }),
+                    ...(cleanSections?.length && { sections: cleanSections }),
+                    ...(cleanMetrics?.length && { metrics: cleanMetrics }),
+                    ...(cleanChartTitle && { chartTitle: cleanChartTitle }),
+                    ...(cleanChartKind && { chartKind: cleanChartKind }),
+                  };
+                })
               : undefined;
-            if (validStatus || validOutline?.length) {
+            const validOutlineTheme = outlineTheme && typeof outlineTheme === "object" && !Array.isArray(outlineTheme)
+              ? (() => {
+                  const hex = /^#[0-9a-fA-F]{6}$/;
+                  const theme: Record<string, string> = {};
+                  for (const key of ["background", "background2", "surface", "primary", "accent", "text", "muted", "divider"] as const) {
+                    const value = (outlineTheme as Record<string, unknown>)[key];
+                    if (typeof value === "string" && hex.test(value.trim())) theme[key] = value.trim().toUpperCase();
+                  }
+                  return Object.keys(theme).length > 0 ? theme : undefined;
+                })()
+              : undefined;
+            if (validStatus || validOutline?.length || validOutlineTheme) {
               retryMs = reconnectMinMs;
               reportHostSessionStepProgress(sessionId, stream, {
                 turnId,
                 ...(typeof stepId === "string" && stepId.trim() && stepId.length <= 160 ? { stepId } : {}),
                 ...(validStatus ? { statusText: validStatus } : {}),
                 ...(validOutline?.length ? { outline: validOutline } : {}),
+                ...(validOutlineTheme ? { outlineTheme: validOutlineTheme } : {}),
               });
             }
           }

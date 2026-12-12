@@ -315,10 +315,37 @@ async function runScenario(id, filename, out, suite) {
   const scenario = JSON.parse(readFileSync(filename, "utf8"));
   const artifactName = `LiveStageFixture.${suite}`;
   const signal = scenarioStop.signal;
+  const polish = scenario.steps.some(step => step.kind === "vibe_outline" && step.payload?.fixtureProgress === "ppt-stage-polish");
+  let finished = 0;
+  const progress = (step, status, content, slide_state) =>
+    process.stdout.write(event(id, "task.progress", { step, status, content, ...(slide_state && { slide_state }) }));
   await playLiveStageScenario(scenario, {
     signal,
     sleep: ms => sleep(ms, undefined, { signal }),
     emit(type, payload) {
+      if (polish && type === "task.vibe_outline") {
+        progress("generate", "running", "");
+        progress("generate_llm", "running", "Writing the deck's design brief");
+      }
+      if (polish && type === "task.vibe_ops") {
+        for (const op of payload.ops) {
+          if (op.op === "slide.svg") {
+            progress("generate_llm", "running",
+              `Slide ${op.slide}/8 ${op.fallback ? "fell back to a drawer" : "passed lint"} (${++finished}/8 done)`,
+              { slide: op.slide, state: "ready" });
+          } else if (op.op === "slide.svg.draft" || op.op === "slide.repairing") {
+            const state = op.op === "slide.repairing" ? "repairing" : "generating";
+            progress("generate_llm", "running", `Slide ${op.slide}/8 ${state}`, { slide: op.slide, state });
+          }
+        }
+        payload = { ...payload, ops: payload.ops.flatMap(op =>
+          op.op === "slide.svg" ? [op, { op: "slide.end", slide: op.slide }] : [op]) };
+      }
+      if (polish && type === "task.output") {
+        progress("render", "completed", "");
+        progress("assemble", "running", "Compiling SVG pages through the presentation Host");
+        progress("assemble", "completed", "SVG pages compiled and exported");
+      }
       process.stdout.write(event(id, type, payload));
     },
     output() {

@@ -2,6 +2,15 @@ import { describe, expect, it } from "vitest";
 import { initialLiveStageCamera, liveStageCamera } from "./liveStageCamera";
 
 describe("liveStageCamera", () => {
+  it("records explicit slide inspection and drops it on resume", () => {
+    const initial = initialLiveStageCamera();
+    expect(liveStageCamera(initial, { kind: "inspect", slide: 7, programmatic: true })).toBe(initial);
+    const inspecting = liveStageCamera(initial, { kind: "inspect", slide: 7 });
+    expect(inspecting).toMatchObject({ mode: "paused", inspectingSlide: 7 });
+    const next = liveStageCamera(inspecting, { kind: "inspect", slide: 2 });
+    expect(next.inspectingSlide).toBe(2);
+    expect(liveStageCamera(next, { kind: "resume" })).toEqual(initial);
+  });
   it("follows the first writing sheet, waits for silence, and visits each sheet once", () => {
     let state = initialLiveStageCamera();
     const focus: Array<number | undefined> = [];
