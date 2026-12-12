@@ -13,7 +13,7 @@ export async function generationLanguage(complete, history, requestId, signal) {
   let document;
   if (complete) {
     try {
-      const reply = await complete({ requestId: `${requestId}:language`, signal, tools: [], messages: [
+      const reply = await complete({ requestId: `${requestId}:language`, signal, reasoningEffort: "low", tools: [], messages: [
         { role: "system", content: "Identify the chat reply language and the new document language, independently. Both default to the latest user request language. A short ambiguous acknowledgement continues the previous language. Explicit instructions override defaults separately. A template's language does not determine the new file language. Return exactly two space-separated ISO codes, chat first, document second. Supported: en zh ja de es fr. The following JSON array contains user messages, oldest first. Do not perform the task." },
         { role: "user", content: JSON.stringify(turns) },
       ] });

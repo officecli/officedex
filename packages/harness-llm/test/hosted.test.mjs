@@ -405,19 +405,22 @@ test("auto protocol prefers hosted /responses, streams CoT summaries, tool calls
 test("auto protocol falls back to /chat/completions on 404 or 501 responses_unsupported and caches fallback per fetch", async () => {
   for (const fallbackStatus of [404, 501]) {
     const urls = [];
-    const mockFetch = async (url) => {
+    const mockFetch = async (url, init) => {
       urls.push(url);
+      const body = JSON.parse(init.body);
       if (url.endsWith("/responses")) {
+        assert.deepEqual(body.reasoning, { summary: "auto", effort: "low" });
         return new Response(JSON.stringify({ error: { code: "responses_unsupported", message: "chat-only" } }), {
           status: fallbackStatus,
           headers: { "Content-Type": "application/json" },
         });
       }
+      assert.equal("reasoning" in body, false);
       return sse(event(part({ content: "fallback-ok" }, "stop")) + billing + done);
     };
     const first = new HostedAdapter({ fetch: mockFetch, credentials: () => anonymous });
     const settlements = [];
-    const reply1 = await first.complete({ ...request, onSettlement: s => settlements.push(s) });
+    const reply1 = await first.complete({ ...request, reasoningEffort: "low", onSettlement: s => settlements.push(s) });
     assert.equal(reply1.text, "fallback-ok");
     assert.deepEqual(settlements, [settled]);
     // A second HostedAdapter sharing the same fetch skips /responses once fallback is learned.

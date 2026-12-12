@@ -38,6 +38,7 @@ export interface HostedRequest {
   requestId: string;
   messages: readonly HostedMessage[];
   tools?: readonly HostedTool[];
+  reasoningEffort?: "low" | "medium" | "high";
   stream?: boolean;
   signal?: AbortSignal;
   onDelta?: (delta: HostedDelta) => void;
@@ -577,7 +578,7 @@ export class HostedAdapter {
         input: responsesInput(messages),
         store: false,
         stream,
-        reasoning: { summary: "auto" },
+        reasoning: { summary: "auto", effort: request.reasoningEffort },
         ...(tools?.length && { tools: tools.map(tool => ({ type: "function", ...tool, strict: false })) }),
       });
     } catch {
