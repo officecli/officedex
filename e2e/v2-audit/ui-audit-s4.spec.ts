@@ -209,6 +209,10 @@ test("scrolling the Writer viewport leaves the floating panel anchored", async (
 test("the workbook retains the bottom strip beneath Dex", async ({ desktop }) => {
   await desktop.open("xlsx");
   const { page } = desktop;
+  // The initial sheet selection opens Dex asynchronously. A click during
+  // that transition would close the panel instead of opening it.
+  await expect(panel(page)).toHaveAttribute("data-size", "reference");
+  await expect(bubble(page)).toHaveAttribute("aria-expanded", "true");
   await openPanel(page);
   const [p, c] = await Promise.all([bounds(panel(page)), bounds(page.locator('iframe[title="sample.xlsx"]'))]);
   expect(c.y + c.height - p.y - p.height).toBeGreaterThanOrEqual(32);
