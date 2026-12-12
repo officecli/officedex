@@ -552,14 +552,18 @@
   background: var(--dx-titlebar);
 }
 
-/* Project naming uses a filled field without a border, focus ring, or halo. */
+/* Keep the project name field filled and use its border to show focus. */
 
 #dx-modal :is([data-form=new-project],[data-form=rename-project]) input[name=name] {
-  border: 0;
+  border: 1px solid var(--dx-control);
   background: var(--dx-canvas);
   outline: none;
   box-shadow: none;
   transition: none;
+}
+
+#dx-modal :is([data-form=new-project],[data-form=rename-project]) input[name=name]:focus {
+  border-color: var(--dx-focus);
 }
 
 #dx-workspace .dx-composer textarea::placeholder {

@@ -95,9 +95,8 @@
   height: 28px;
 }
 
-/* Child conversations, including empty-project actions, follow the name column. */
-#dx-sidebar [data-project] .dx-chat-tree > button:first-child,
-#dx-sidebar [data-project] [data-act="new-chat"] {
+/* Child conversations follow the name column. */
+#dx-sidebar [data-project] .dx-chat-tree > button:first-child {
   padding-left: 38px;
 }
 
@@ -307,6 +306,12 @@
 
 #dx-workspace .dx-tabs-strip {
   padding-right: 8px;
+}
+
+/* Flex centers the 32px tabs in the 39px left above the titlebar border. */
+#dx-workspace .dx-document-tabs {
+  padding-block: 0;
+  overflow-y: hidden;
 }
 
 /* A control with no backend yet looks unavailable before it is pressed (UX28-04). */
@@ -1118,11 +1123,6 @@
 
 #dx-modal.dx-wide {
   width: min(820px, calc(100% - 32px));
-}
-
-#dx-modal :is([data-form=new-project],[data-form=rename-project]) input[name=name]:focus-visible {
-  outline: 2px solid var(--dx-focus);
-  outline-offset: 2px;
 }
 
 #shell #dx-modal .dx-form-actions .dx-destructive {

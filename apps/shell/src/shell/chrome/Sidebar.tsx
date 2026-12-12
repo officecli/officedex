@@ -22,6 +22,8 @@ import { useWorkspaceMenus } from "./useWorkspaceMenus";
 
 import giftIcon from "../assets/ui/ic_fluent_gift_open_20_regular.svg";
 
+const NEW_CHAT_SHORTCUT = "Meta+N Control+N";
+
 const AVATARS = import.meta.glob<string>("../assets/avatars/dex-avatar-*.svg", {
   eager: true,
   query: "?url",
@@ -35,11 +37,13 @@ export function avatarUrl(id: AvatarId): string {
 
 export function Sidebar({
   account,
+  newChatProjectId,
   onOpenFeatures,
   featuresExpanded,
   children,
 }: {
   account: Account;
+  newChatProjectId: string | null;
   onOpenFeatures: () => void;
   featuresExpanded: boolean;
   children?: ReactNode;
@@ -214,6 +218,7 @@ export function Sidebar({
             type="button"
             className="dx-ib"
             aria-label={t("dx.sidebar.newInProject", { name: project.name })}
+            aria-keyshortcuts={newChatProjectId === project.id ? NEW_CHAT_SHORTCUT : undefined}
             title={t("dx.sidebar.newInProject", { name: project.name })}
             data-act="new-chat"
             data-id={project.id}
@@ -259,7 +264,7 @@ export function Sidebar({
           type="button"
           className="dx-nav-item"
           data-act="new-conversation"
-          aria-keyshortcuts="Meta+N Control+N"
+          aria-keyshortcuts={newChatProjectId === null ? NEW_CHAT_SHORTCUT : undefined}
           title={t("dx.new.newChat")}
           onClick={() => entry.startChat(null)}
         >

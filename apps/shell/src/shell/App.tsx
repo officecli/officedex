@@ -20,6 +20,7 @@ import { UpdateBanner } from "./chrome/UpdateBanner";
 import { useShellAppUpdate } from "./chrome/UpdateGate";
 import { GlobalControls } from "./chrome/GlobalControls";
 import { useChatEntry } from "./chrome/useChatEntry";
+import { useShellScrollbars } from "./chrome/useShellScrollbars";
 import { Sidebar } from "./chrome/Sidebar";
 import { SidebarResizer } from "./chrome/SidebarResizer";
 import { Splitter } from "./chrome/Splitter";
@@ -49,7 +50,7 @@ import { SettingsPage } from "./pages/SettingsPage";
 import { SkillsPage } from "./pages/SkillsPage";
 import { usePort } from "./port/PortContext";
 import { workspaceClasses } from "./state/workspaceClasses";
-import { useShell } from "./state/ShellContext";
+import { activeProject, useShell } from "./state/ShellContext";
 import { hasChat, navMaxWidth, showsFocusLauncher, tabIsChat, workspaceClosed } from "./state/shellReducer";
 import { useT } from "@officedex/ui-shared/i18n";
 import "./app.css";
@@ -64,6 +65,7 @@ import "./styles/sidebar-resize.css";
 import "./styles/product.css";
 import "./styles/typography.css";
 import "./chrome/sidebar.css";
+import "./chrome/scrollbars.css";
 
 /**
  * The shell — OD-UI-1.2 (r10).
@@ -103,7 +105,7 @@ function Workspace({ hostConnection }: { hostConnection?: () => Promise<HostConn
   const installingUpdate = useShellAppUpdate()?.phase === "installing";
   const t = useT();
   const port = usePort();
-  const { state, dispatch, activeFile, loaded, scope, failedPreviewImport } = useShell();
+  const { state, dispatch, activeFile, loaded, scope, projects, failedPreviewImport } = useShell();
   const canvas = useCanvas();
   const agent = useAgent();
   const reduceMotion = useReduceMotion();
@@ -114,6 +116,7 @@ function Workspace({ hostConnection }: { hostConnection?: () => Promise<HostConn
   const surface = useCanvasSurface();
   const { selection } = useCanvasSelection();
   const shell = useRef<HTMLDivElement>(null);
+  useShellScrollbars(shell);
   const editorWrapper = useRef<HTMLElement>(null);
   const [accountOpen, setAccountOpen] = useState(false);
   const [setupVisible, setSetupVisible] = useState(false);
@@ -174,7 +177,14 @@ function Workspace({ hostConnection }: { hostConnection?: () => Promise<HostConn
     workspaceClosed(state) || state.demo ? null : activeFile, canvas, stageTaskId, watchedStageTaskId);
   useCanvasDirty(canvas, activeFile?.id ?? null);
   useDocumentDraft(canvas, agent.task, activeFile?.id ?? null, agent.applySuggestion);
-  useKeyboardShortcuts({ onNew: () => startChat(null), onSearch: openSearch, enabled: !setupVisible && !accountOpen });
+  // Home's project picker binds a draft before it becomes the active conversation.
+  const folderId = state.page === "home" ? state.homeChat?.folderId : scope.folderId;
+  const newChatProjectId = projects.find(project => project.id === folderId && activeProject(project))?.id ?? null;
+  useKeyboardShortcuts({
+    onNew: () => startChat(newChatProjectId),
+    onSearch: openSearch,
+    enabled: !setupVisible && !accountOpen,
+  });
 
   /* ---- one-time mounts ---------------------------------------------------- */
   useEffect(() => (shell.current ? mountTooltips(shell.current) : undefined), []);
@@ -324,6 +334,7 @@ function Workspace({ hostConnection }: { hostConnection?: () => Promise<HostConn
       >
         <Sidebar
           account={account.account}
+          newChatProjectId={newChatProjectId}
           onOpenFeatures={toggleFeatures}
           featuresExpanded={featuresExpanded}
         />

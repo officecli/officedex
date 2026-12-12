@@ -2,7 +2,33 @@ import { chooseWorkspaceValue } from "./support/workspace-choice";
 import path from "node:path";
 import { copyFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
+import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./support/v2-desktop";
+
+async function expectPaintedGap(page: Page, upper: Locator, lower: Locator, surface: Locator) {
+  const a = (await upper.boundingBox())!;
+  const b = (await lower.boundingBox())!;
+  expect(a.y + a.height).toBe(b.y);
+  const x = Math.floor(a.x + a.width / 2);
+  const y = Math.round(b.y);
+  expect(await upper.evaluate((row, point) => row.contains(document.elementFromPoint(point.x, point.y)),
+    { x, y: y - 0.5 })).toBe(true);
+
+  // Sample the two highlighted rows and the single pixel between them.
+  const strip = await page.screenshot({ clip: { x, y: y - 2, width: 1, height: 3 }, scale: "css" });
+  const colors = await surface.evaluate(async (element, base64) => {
+    const image = new Image();
+    image.src = `data:image/png;base64,${base64}`;
+    await image.decode();
+    const ctx = document.createElement("canvas").getContext("2d")!;
+    ctx.drawImage(image, 0, 0);
+    return Array.from({ length: 3 }, (_, i) => {
+      const rgb = ctx.getImageData(0, i, 1, 1).data.slice(0, 3);
+      return `rgb(${rgb.join(", ")})` === getComputedStyle(element).backgroundColor;
+    });
+  }, strip.toString("base64"));
+  expect(colors).toEqual([false, true, false]);
+}
 
 test("aligns the empty project hint with its heading in both themes", async ({ page }, info) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
@@ -88,6 +114,10 @@ test("finds the correct conversation among four similar titles in Electron", asy
     labels.every((label) => label.scrollWidth <= label.clientWidth + 1))).toBe(true);
 
   const search = sidebar.locator("[data-act=search-conversations]");
+  const local = sidebar.locator("[data-act=local]");
+  await local.click();
+  await search.hover();
+  await expectPaintedGap(page, search, local, sidebar);
   const shortcut = process.platform === "darwin" ? "Meta+k" : "Control+k";
   await page.keyboard.press(shortcut);
   const dialog = page.locator("#dx-modal.dx-conversation-search");
@@ -95,10 +125,17 @@ test("finds the correct conversation among four similar titles in Electron", asy
   await expect(field).toBeFocused();
   await field.fill(titlePrefix);
   await expect(dialog.getByRole("option")).toHaveCount(4);
+  const results = dialog.getByRole("option");
+  await results.nth(1).hover();
+  await expectPaintedGap(page, results.first(), results.nth(1), dialog);
   await field.press("ArrowDown");
   await expect(field).toHaveAttribute("aria-activedescendant", `dx-search-chat-${sessions[2].id}`);
   await field.press("Enter");
   await expect(page.locator(".dx-conversation-title")).toHaveText(sessions[2].title);
+  const selectedRow = recent.locator(".dx-chat-tree.dx-selected");
+  const adjacentRow = recent.locator(".dx-chat-tree.dx-selected + .dx-chat-tree");
+  await adjacentRow.hover();
+  await expectPaintedGap(page, selectedRow, adjacentRow, sidebar);
 
   await search.focus();
   await search.press("Enter");
@@ -171,6 +208,55 @@ test("keeps keyboard search usable in a narrow, dark Chinese workspace", async (
   await field.press("Escape");
   await expect(search).toBeFocused();
 });
+
+for (const theme of ["light", "dark"]) {
+  test(`uses a single focus border for search and project names in ${theme}`, async ({ page }, info) => {
+    const sidebar = page.locator("#dx-sidebar");
+    const dialog = page.locator("#dx-modal");
+    await sidebar.locator("[data-act=settings]").click();
+    await chooseWorkspaceValue(page.locator('[data-pref="theme"]'), theme);
+    await expect(page.locator("#shell")).toHaveAttribute("data-theme", theme);
+
+    async function checkBorder(field: Locator, frame = field) {
+      for (const key of [null, "Tab", "Shift+Tab"]) {
+        if (key) await page.keyboard.press(key);
+        const focused = key !== "Tab";
+        if (focused) await expect(field).toBeFocused();
+        else await expect(field).not.toBeFocused();
+        const color = await frame.evaluate((el, token) => {
+          const ctx = document.createElement("canvas").getContext("2d")!;
+          ctx.fillStyle = getComputedStyle(el).getPropertyValue(token).trim();
+          ctx.fillRect(0, 0, 1, 1);
+          return `rgb(${ctx.getImageData(0, 0, 1, 1).data.slice(0, 3).join(", ")})`;
+        }, focused ? "--dx-focus" : "--dx-control");
+        await expect(frame).toHaveCSS("border-top", `1px solid ${color}`);
+        await expect(frame).toHaveCSS("outline-style", "none");
+        await expect(frame).toHaveCSS("box-shadow", "none");
+        await expect(field).toHaveCSS("outline-style", "none");
+      }
+    }
+
+    await sidebar.locator("[data-act=local]").click();
+    const localSearch = page.locator(".dx-local-search");
+    await localSearch.getByRole("searchbox").click();
+    await checkBorder(localSearch.getByRole("searchbox"), localSearch);
+
+    await sidebar.locator("[data-act=search-conversations]").click();
+    await checkBorder(dialog.getByRole("combobox"), dialog.locator(".dx-search"));
+    await dialog.screenshot({ path: info.outputPath(`search-${theme}.png`) });
+    await page.keyboard.press("Escape");
+
+    await sidebar.locator("[data-act=new-project]").click();
+    const name = dialog.locator("input[name=name]");
+    await checkBorder(name);
+    await name.fill("Focus test");
+    await name.press("Enter");
+    await sidebar.locator("[data-act=project-menu]").first().click();
+    await page.getByRole("menuitem", { name: "Rename", exact: true }).click();
+    await expect(name).toHaveValue("Focus test");
+    await checkBorder(name);
+  });
+}
 
 test("creates a blank file from Local in Electron", async ({ page, hostRequest }) => {
   test.setTimeout(60_000);

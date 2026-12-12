@@ -67,8 +67,7 @@ select:where([data-ui-scope="officedex"], [data-ui-scope="officedex"] *) {
 input:where([data-ui-scope="officedex"], [data-ui-scope="officedex"] *):not([type=checkbox]):not([type=range]):focus,
 textarea:where([data-ui-scope="officedex"], [data-ui-scope="officedex"] *):focus,
 select:where([data-ui-scope="officedex"], [data-ui-scope="officedex"] *):focus,
-.dx-composer:focus-within,
-.dx-search:focus-within {
+.dx-composer:focus-within {
   outline: 2px solid var(--dx-focus);
   outline-offset: 2px;
   box-shadow: 0 0 0 4px var(--dx-focus-halo);
@@ -1176,6 +1175,10 @@ input:where([data-ui-scope="officedex"], [data-ui-scope="officedex"] *)[aria-inv
   max-width: 280px;
 }
 
+.dx-search:focus-within {
+  border-color: var(--dx-focus);
+}
+
 .dx-search input {
   border: 0!important;
   outline: none!important;
@@ -2006,8 +2009,7 @@ td.dx-name-col {
 
 [data-ui-scope="officedex"] input:focus,
 [data-ui-scope="officedex"] textarea:focus,
-[data-ui-scope="officedex"] select:focus,
-[data-ui-scope="officedex"] .dx-search:focus-within {
+[data-ui-scope="officedex"] select:focus {
   box-shadow: none;
 }
 

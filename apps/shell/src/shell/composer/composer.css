@@ -49,7 +49,6 @@
   resize: none;
   outline: none;
   overflow-y: auto;
-  scrollbar-width: thin;
 }
 
 .shell-cx--home .shell-cx-input {

@@ -22,7 +22,6 @@
   font-size: var(--shell-text);
   line-height: 1.55;
   text-align: left;
-  scrollbar-width: thin;
 }
 
 .shell-ig-popover:focus {
@@ -60,4 +59,3 @@
   background: var(--shell-hover);
   color: var(--shell-ink-muted);
 }
-

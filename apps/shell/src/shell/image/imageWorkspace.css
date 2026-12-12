@@ -310,7 +310,6 @@
   gap: 12px;
   padding: 2px;
   overflow-x: auto;
-  scrollbar-width: thin;
 }
 
 .shell-image-version {

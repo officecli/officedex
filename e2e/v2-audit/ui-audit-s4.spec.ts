@@ -106,6 +106,22 @@ test("a working presentation shows the attention treatment without intercepting 
   await expect(page.locator(".shell-attention")).toHaveCSS("pointer-events", "none");
 });
 
+test("document tabs scroll only horizontally", async ({ desktop: { page, open } }, info) => {
+  const tabs = page.locator(".dx-document-tabs");
+  await info.attach("document-tabs", { body: await page.locator(".dx-tabs-strip").screenshot(), contentType: "image/png" });
+  const height = await tabs.evaluate(el => ({ content: el.scrollHeight, available: el.clientHeight }));
+  expect(height.content).toBe(height.available);
+
+  await open("pptx");
+  await tabs.evaluate(el => { el.style.maxWidth = "200px"; });
+  await expect(tabs).toHaveCSS("overflow-y", "hidden");
+  await expect(tabs).toHaveCSS("overflow-x", "auto");
+  expect(await tabs.evaluate(el => {
+    el.scrollLeft = el.scrollWidth;
+    return el.scrollLeft;
+  })).toBeGreaterThan(0);
+});
+
 test("document pane controls share a centerline and right inset", async ({ desktop: { page } }, info) => {
   await page.keyboard.press("ControlOrMeta+Backslash");
   const actions = page.locator(".dx-source-action-icons");

@@ -37,6 +37,9 @@
   --dx-hover: #eceff2;
   --dx-selected: #e4e9ee; /* selected row, current navigation */
   --dx-pressed: #d9e0e6;
+  --dx-scrollbar-thumb: #17212b1c;
+  --dx-scrollbar-thumb-hover: #17212b3d;
+  --dx-scrollbar-thumb-active: #17212b61;
   --dx-focus: #526f89; /* focus outline: 2px, offset 2px */
   --dx-blue: #2768c9; /* agent finished, not yet viewed: the 7px dot */
   --dx-success: #2e6b4f;
@@ -559,6 +562,9 @@
   --dx-hover: #303940;
   --dx-selected: #3a4651;
   --dx-pressed: #445360;
+  --dx-scrollbar-thumb: #e5e9ed1f;
+  --dx-scrollbar-thumb-hover: #e5e9ed3d;
+  --dx-scrollbar-thumb-active: #e5e9ed61;
   --dx-focus: #9ab7d2;
   --dx-blue: #6ca3ff;
   --dx-error: #ffa9a5;
