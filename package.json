@@ -1,6 +1,6 @@
 {
   "name": "officedex",
-  "version": "1.0.36",
+  "version": "1.1.0",
   "description": "The AI desktop workspace for documents, slides, and spreadsheets, built with Electron and OfficeCLI.",
   "license": "GPL-3.0-only",
   "homepage": "https://github.com/officecli/officedex#readme",

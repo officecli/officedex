@@ -61,6 +61,20 @@ function checksums(input) {
   };
 }
 
+test("accepts 1.1 releases for both feed formats while keeping 1.0 on its legacy path", async t => {
+  const { options, add } = await fixture(t, []);
+  await assert.rejects(generateV2UpdateChannel({ ...options, version: "1.0.36" }), /dual-channel release/);
+  for (const releaseVersion of ["1.1.0", "1.1.1"]) {
+    for (const suffix of required) await add(name(suffix, releaseVersion));
+    const { output } = await generateV2UpdateChannel({
+      ...options, version: releaseVersion, outDir: path.join(options.outDir, releaseVersion),
+    });
+    assert.equal((await signedRelease(output, options.publicKey)).release.version, releaseVersion);
+    assert.equal((await metadata(output, "latest-mac.yml")).version, releaseVersion);
+    assert.equal((await metadata(output, "latest.yml")).version, releaseVersion);
+  }
+});
+
 test("signs both channels' legacy manifest and emits architecture-safe electron-updater metadata", async t => {
   const { root, options, inputs, add } = await fixture(t, [...required, "win-arm64.exe"]);
   await add(name("mac-arm64.zip", "2.0.0"));

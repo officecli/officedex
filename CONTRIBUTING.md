@@ -92,7 +92,7 @@ with `node --env-file=.env.sdk.local <script> ...`.
 For a production build, pass the target resources and an output directory:
 
 ```bash
-npm run build -- --version 2.0.0 --arch arm64 --output "$OUTPUT_DIR" \
+npm run build -- --version 1.1.0 --arch arm64 --output "$OUTPUT_DIR" \
   --kit "$KIT_DIR" --editor "$EDITOR_DIR" --officecli "$OFFICECLI_BINARY" \
   --presentation "$PRESENTATION_DIR"
 ```

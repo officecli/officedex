@@ -130,7 +130,9 @@ export async function generateV2UpdateChannel({
   ({ channel, version } = assertVersionMatchesChannel(channel, version));
   if (![CHANNEL_STABLE, CHANNEL_BETA].includes(channel)) throw new Error("v2 requires the stable or beta channel");
   validateVersion(version, "Release version");
-  if (Number(version.split(".")[0]) < 2) throw new Error("A dual-channel release requires version 2.0.0 or newer");
+  if (!version.startsWith("1.1.") && Number(version.split(".")[0]) < 2) {
+    throw new Error("A dual-channel release requires version 1.1.x or 2.0.0 and newer");
+  }
   if (minSupportedVersion !== "") validateVersion(minSupportedVersion, "Minimum supported version");
   if (typeof notes !== "string" || typeof mandatory !== "boolean" || typeof dryRun !== "boolean") {
     throw new Error("Invalid release options");
@@ -195,7 +197,7 @@ async function publishLocal(output, files) {
   }
 }
 
-const usage = `Usage: node scripts/v2-update-channel.mjs --version <2.x.y> --assets-dir <dir> --out-dir <new-dir>
+const usage = `Usage: node scripts/v2-update-channel.mjs --version <1.1.x|2.x.y> --assets-dir <dir> --out-dir <new-dir>
   [--channel stable|beta] [--asset-base-url <https://host/release-directory/>]
   [--notes <text>] [--min-supported <x.y.z>] [--mandatory] [--published-at <ISO date>]
   [--signing-key <PEM path>] [--dry-run [--public-key <base64>]]

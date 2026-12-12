@@ -1,7 +1,7 @@
 {
   "name": "officedex-v2-packaging",
   "private": true,
-  "version": "2.0.0",
+  "version": "1.1.0",
   "description": "Build tools for the OfficeDex 2.0 desktop distribution",
   "devDependencies": {
     "electron-builder": "26.18.0",
