@@ -505,6 +505,7 @@ test("unexpected streams and failures produce bounded, sanitized errors", async 
     ["question", /requested input during noninteractive/],
     ["failed", /generation failed/],
     ["render-failed", /^OfficeCLI generation failed during render\. \(worker_died\)$/],
+    ["svg-host-failed", /^OfficeCLI generation failed during render\. \(svg_host_failed\)$/],
     ["unknown-failure", /^OfficeCLI generation failed\.$/],
     ["provider-missing", /Check your provider settings\. \(configuration_missing\)$/],
     ["cancelled", /^OfficeCLI generation was cancelled\.$/],

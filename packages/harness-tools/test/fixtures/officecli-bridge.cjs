@@ -142,9 +142,10 @@ function handle(request) {
     })]));
     return;
   }
-  if (scenario === "render-failed" || scenario === "unknown-failure" || scenario === "provider-missing") {
+  if (["render-failed", "svg-host-failed", "unknown-failure", "provider-missing"].includes(scenario)) {
     const payload = {
       "render-failed": { stage: "render", code: "worker_died" },
+      "svg-host-failed": { stage: "render", code: "svg_host_failed" },
       "unknown-failure": { stage: secret, code: secret },
       "provider-missing": { code: "configuration_missing" },
     }[scenario];

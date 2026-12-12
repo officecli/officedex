@@ -100,7 +100,7 @@ function authorizationError(code, fallback) {
 }
 
 const generationFailureCodes = new Set([
-  "execution_failed", "invalid_request", "document_assembly_failed", "file_read_failed",
+  "execution_failed", "invalid_request", "document_assembly_failed", "file_read_failed", "svg_host_failed",
   "llm_request_failed", "generation_failed", "content_validation", "worker_send_failed",
   "worker_finish_failed", "worker_died", "license_check_failed", "llm_rate_limited",
   "license_usage_sync_failed", "license_service_unavailable", "license_response_error",
