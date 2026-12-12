@@ -718,6 +718,7 @@ export function createEditorAgent({ store, sessionId, complete, publish, wordEdi
         };
         const progressTracker = createGenerationProgressTracker({
           store,
+          language,
           sessionId,
           turnId: context.turnId,
           baseStepId: context.stepId,
@@ -729,11 +730,7 @@ export function createEditorAgent({ store, sessionId, complete, publish, wordEdi
           generated = await generate({
             options: input.generation, prompt: [input.text, skillContext].filter(Boolean).join("\n\n"), outputLanguage: language.document, folderId, signal, sessionId, turnId: context.turnId, draftPayload, validateDraft,
             requestInput: (gate, reviewSignal) => requestGenerationInput(sessionId, context.turnId, gate, reviewSignal),
-            onProgress: event => {
-              const { reasoningDelta, reasoningScope, ...progress } = event;
-              if (reasoningDelta && !progress.content && !progress.activeContent && !progress.sheetState && !progress.slideState) return;
-              progressTracker.onProgress({ ...progress, content: language.activity, activeContent: language.activity });
-            },
+            onProgress: progressTracker.onProgress,
             onOutline: outline => progressTracker.onOutline(outline),
           });
         } catch (error) {

@@ -89,7 +89,8 @@ describe("the state in words", () => {
         planning: "Preparing the plan", reading: "Read the selected files",
         working: "Prepare changes", checking: "Check the result",
       };
-      expect(run.status()).toContain(key === "complete" ? "Worked for" : goals[key] ?? title);
+      expect(run.status()).toContain(key === "complete" ? "Worked for" : title);
+      if (goals[key]) expect(run.card().querySelector(".dx-agent-timeline")).toHaveTextContent(goals[key]);
       expect(run.card().dataset.status).toBe(dataStatus);
       // The card names itself by state and title, for anyone not looking at it.
       expect(run.card().getAttribute("aria-label")).toBe(`${title}: Launch plan & copy`);
@@ -1056,16 +1057,16 @@ it("keeps the previous failure reason and Regenerate without offering Try again"
   await waitFor(() => expect(retry).toHaveBeenCalledWith("old-failed"));
 });
 
-it("names the active step only in the shimmer and keeps three earlier rows", async () => {
+it("keeps every completed and active stage in order without duplicating the active label", async () => {
   const run = await stage("working", task => ({
     ...task,
     steps: ["Read notes", "Check dates", "Group milestones", "Confirm owners", "Find supporting sources"]
       .map((label, index) => ({ id: `live-${index}`, label, state: index === 4 ? "active" : "done" })),
   }));
-  expect(run.status()).toBe("Find supporting sources");
+  expect(run.status()).not.toBe("Find supporting sources");
   const rows = run.card().querySelectorAll(".dx-agent-step-row");
-  expect(Array.from(rows, row => row.textContent)).toEqual(["Check dates", "Group milestones", "Confirm owners"]);
-  expect(run.card().querySelector(".dx-agent-earlier")).toHaveTextContent("+1 earlier");
+  expect(Array.from(rows, row => row.textContent)).toEqual(["Read notes", "Check dates", "Group milestones", "Confirm owners", "Find supporting sources"]);
+  expect(run.card().querySelector(".dx-agent-earlier")).toBeNull();
 });
 it("does not claim files are ready when the editor applied no changes", async () => {
   const run = await stage("complete",task=>({...task,noChanges:true,suggestion:null,artifact:null}));
@@ -1280,10 +1281,9 @@ describe("UX30 — 1.0.30 interaction review", () => {
     }));
     const progress = document.querySelector<HTMLDetailsElement>("[data-agent-progress]");
     expect(progress).not.toBeNull();
-    expect(progress!.querySelectorAll(".dx-agent-step")).toHaveLength(3);
+    expect(progress!.querySelectorAll(".dx-agent-step")).toHaveLength(4);
     expect(progress!.textContent).toContain("Thinking…");
-    expect(progress!.textContent).toContain("+1 earlier");
-    expect(progress!.textContent).not.toContain("Web search: DoTA2 7.42a");
+    expect(progress!.textContent).toContain("Web search: DoTA2 7.42a");
     expect(progress!.textContent).toContain("Read file: notes.md");
     expect(progress!.textContent).toContain("Fetch webpage: https://example.com");
     expect(progress!.textContent).not.toContain("5 results");
@@ -1343,10 +1343,10 @@ describe("UX30 — 1.0.30 interaction review", () => {
     const doneProgress = finished.card().querySelector<HTMLDetailsElement>("[data-agent-progress]")!;
     expect(doneProgress.open).toBe(false);
     expect(doneProgress.querySelector("summary")).toHaveTextContent("Worked for");
-    expect(doneProgress.querySelector('[data-agent-thought="inline"]')).toHaveTextContent(
+    expect(doneProgress.querySelector('[data-agent-thought="folded"]')).toHaveTextContent(
       "Verified all totals across sheets.",
     );
-    expect(doneProgress.querySelector('[data-agent-thought="inline"] .dx-step-duration')).toHaveTextContent("15.0s");
+    expect(doneProgress.querySelector('[data-agent-thought="folded"] .dx-step-duration')).toHaveTextContent("15.0s");
 
     // Long persisted reasoning with a surrogate pair spanning the 140-char cutoff truncates safely.
     const longReasoning = `${"a".repeat(139)}🚀${"b".repeat(100)}`;
@@ -1365,7 +1365,7 @@ describe("UX30 — 1.0.30 interaction review", () => {
     }));
     const foldedBlock = folded.card().querySelector<HTMLDetailsElement>('[data-agent-thought="folded"]')!;
     expect(foldedBlock).not.toBeNull();
-    expect(foldedBlock.open).toBe(true);
+    expect(foldedBlock.open).toBe(false);
     expect(foldedBlock.querySelector(".dx-step-duration")).toHaveTextContent("5.0s");
     const previewText = foldedBlock.querySelector(".dx-agent-thought-preview")?.textContent ?? "";
     expect(previewText).toBe(`${"a".repeat(139)}…`);
@@ -1405,12 +1405,11 @@ describe("UX30 — 1.0.30 interaction review", () => {
       ],
     }));
     expect(withTool.card().querySelector(".dx-agent-status-live")?.getAttribute("data-awaiting-token")).toBeNull();
-    // Earlier step's long thought is collapsed, while the latest step's thought stays visible inline while tools run.
+    // The current step alone stays live while tools run.
     const earlierFold = withTool.card().querySelector<HTMLDetailsElement>('[data-agent-thought="folded"]');
     expect(earlierFold).not.toBeNull();
     expect(earlierFold?.open).toBe(false);
-    const latestInline = withTool.card().querySelector('[data-agent-thought="inline"]');
-    expect(latestInline).toHaveTextContent(mediumReasoning);
+    expect(withTool.card().querySelector('[data-agent-thought="live"]')).toHaveTextContent(mediumReasoning);
   });
 
   it("preserves focus on status row when cancellation clears ephemeral live reasoning disclosure", async () => {
@@ -1828,14 +1827,60 @@ describe("UX30 — 1.0.30 interaction review", () => {
     expect(pausedRow?.textContent).not.toContain("Stopped");
   });
 
-  it("renders the latest named generation stages with verbatim live detail and stage-scoped CoT", async () => {
-    const now = Date.now();
-    const base = prototypeRun("planning", now)!;
+  async function renderGenerationRun(initial: AgentTask) {
     const { render } = await import("@testing-library/react");
     const { PortProvider } = await import("../port/PortContext");
     const { ShellProvider } = await import("../state/ShellContext");
     const { createFakePort } = await import("../port/fake/createFakePort");
     const { AgentRun } = await import("./AgentRun");
+    const port = createFakePort({ folders: prototypeFolders(), files: prototypeFiles(Date.now()), tasks: [initial] });
+    const wrap = (task: AgentTask) => (
+      <PortProvider port={port}>
+        <ShellProvider>
+          <AgentRun task={task} agent={{ busy: true } as never} />
+        </ShellProvider>
+      </PortProvider>
+    );
+    const view = render(wrap(initial));
+    return { view, update: (task: AgentTask) => view.rerender(wrap(task)) };
+  }
+
+  it("follows new steps and reasoning only while the running timeline is pinned", async () => {
+    const task: AgentTask = {
+      ...prototypeRun("working", Date.now())!,
+      steps: [{ id: "brief", label: "Analyzing requirements", state: "done" }],
+    };
+    const { view, update } = await renderGenerationRun(task);
+    const timeline = view.container.querySelector<HTMLElement>('.dx-agent-timeline[aria-busy="true"]')!;
+    let height = 600;
+    Object.defineProperties(timeline, {
+      scrollHeight: { get: () => height },
+      clientHeight: { value: 460 },
+    });
+    const active = { id: "expand", label: "Writing slides", state: "active" } as const;
+    const stream = (reasoning: string) => update({ ...task, steps: [...task.steps, { ...active, reasoning }] });
+    const scrollFromBottom = (distance: number) => {
+      timeline.scrollTop = height - timeline.clientHeight - distance;
+      fireEvent.scroll(timeline);
+    };
+
+    stream("");
+    expect(timeline.scrollTop).toBe(600);
+    scrollFromBottom(25);
+    height = 640;
+    stream("First thought");
+    expect(timeline.scrollTop).toBe(115);
+    scrollFromBottom(24);
+    height = 680;
+    stream("First thought, continued");
+    expect(timeline.scrollTop).toBe(680);
+    scrollFromBottom(100);
+    update({ ...task, id: "next-run" });
+    expect(timeline.scrollTop).toBe(680);
+  });
+
+  it("renders the latest named generation stages with verbatim live detail and stage-scoped CoT", async () => {
+    const base = prototypeRun("planning", Date.now())!;
     const genTask: AgentTask = {
       ...base,
       id: "pptx-gen-live",
@@ -1864,39 +1909,42 @@ describe("UX30 — 1.0.30 interaction review", () => {
         },
       ],
     };
-    const port = createFakePort({ folders: prototypeFolders(), files: prototypeFiles(now), tasks: [genTask] });
-    const view = render(
-      <PortProvider port={port}>
-        <ShellProvider>
-          <AgentRun task={genTask} agent={{ busy: true } as never} />
-        </ShellProvider>
-      </PortProvider>,
-    );
+    const { view, update } = await renderGenerationRun(genTask);
     const waiting = "Still waiting on image provider (asset 1/2, elapsed 25s)";
     expect(view.container.querySelector(".dx-agent-status-live")).toHaveTextContent(waiting);
     expect(view.container.querySelector(".dx-agent-steps")).not.toHaveTextContent(waiting);
-    expect(view.container.textContent).toContain("+1 earlier");
+    expect(view.container.querySelector(".dx-agent-earlier")).toBeNull();
     expect(view.container.textContent).toContain("Defining exact JSON schema requirements");
     expect(view.container.textContent).toContain("Slide 2");
     expect(view.container.textContent).toContain("Reconciling chart data");
     expect(view.container.textContent).toContain("hero_stats");
-    expect(view.container.textContent).not.toContain("Patch 7.39 Overview");
+    const pages = view.container.querySelector<HTMLDetailsElement>(".dx-agent-pages")!;
+    expect(pages.open).toBe(true);
+    expect(pages).toHaveTextContent("Patch 7.39 Overview");
+    expect(pages.querySelector('[data-step-state="running"] .dx-spinner')).not.toBeNull();
     expect(view.container.textContent).not.toContain("Model request");
     expect(view.container.textContent).not.toContain("**");
-    // The completed stage row is outside the three-row live window.
-    const items = [...view.container.querySelectorAll(".dx-agent-process:not(.dx-agent-pages) li.dx-agent-step")];
-    expect(items).toHaveLength(3);
-    const doneThought = items[0].querySelector('[data-agent-thought="folded"]');
+    const items = [...view.container.querySelectorAll(".dx-agent-timeline > ol > li.dx-agent-step")];
+    expect(items).toHaveLength(4);
+    expect(items[0]).toHaveTextContent("Writing the deck's design brief");
+    expect(items[0]).toHaveTextContent("1.2s");
+    const doneThought = items[1].querySelector('[data-agent-thought="folded"]');
     expect(doneThought).not.toBeNull();
     expect(doneThought?.querySelector(".dx-agent-thought-preview")?.textContent).toBe(
       "Defining exact JSON schema requirements · Planning slide structure and content details",
     );
     expect(doneThought?.querySelector(".dx-step-duration")).toBeNull();
-    expect(items[1].textContent).toContain("Expanding slides");
-    const liveThought = items[2].querySelector('[data-agent-thought="live"]');
+    expect(items[2].textContent).toContain("Expanding slides");
+    const liveThought = items[3].querySelector('[data-agent-thought="live"]');
     expect(liveThought).not.toBeNull();
     expect(liveThought?.querySelector(".dx-thought-scope")?.textContent).toBe("Slide 2");
     expect(liveThought?.querySelectorAll(".dx-thought-strong").length).toBe(2);
     expect(liveThought?.querySelector(".dx-thought-code")?.textContent).toBe("hero_stats");
+    update({ ...genTask, steps: [
+      ...genTask.steps.map(step => ({ ...step, state: "done" as const })),
+      { id: "t1:1:gen:3", label: "Saving file", state: "active" },
+    ] });
+    expect(view.container.querySelector('[data-agent-thought="live"]')).toBeNull();
+    expect(view.container.querySelectorAll('details[data-agent-thought="folded"]:not([open])')).toHaveLength(2);
   });
 });

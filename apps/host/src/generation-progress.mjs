@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { generationProgressCopy } from "./generation-progress-copy.mjs";
 
 const MAX_REASONING_CHARS = 16_384;
 const REASONING_FLUSH_MS = 40;
@@ -87,13 +88,8 @@ function formatScopedReasoning(scopeOrder, scopeText) {
   return joined.slice(0, MAX_REASONING_CHARS).replace(/[\uD800-\uDBFF]$/, "");
 }
 
-function isBareWrapperStage(event) {
-  const step = typeof event.step === "string" ? event.step.trim() : "";
-  return (step === "generate" || step === "render" || step === "modify" || step === "execute" || !step) &&
-    !event.content && !event.activeContent && !event.reasoningDelta &&
-    !event.slideState && !event.sheetState &&
-    event.status !== "completed" && event.status !== "failed";
-}
+const wrappers = new Set(["generate", "render", "modify", "execute"]);
+const hidden = new Set(["init", "license", "skill.manifest", "publish", "finalize"]);
 
 /**
  * Projects OfficeCLI bridge progress, outline, slide/sheet state, and streamed
@@ -105,13 +101,17 @@ export function createGenerationProgressTracker({
   sessionId,
   turnId,
   baseStepId,
+  language = { chat: "en", activity: "Creating the file…" },
   publish,
   isTurnStoppedOrPaused,
 }) {
+  const copy = generationProgressCopy(language);
   let baseStepClosed = false;
   let stageSeq = 0;
   let activeStage = null;
   let lastClosedStepId = null;
+  let lastClosedStage = null;
+  let presentationTotal = 0;
   let currentOutline = null;
   let outlineDirty = false;
   let finished = false;
@@ -205,7 +205,7 @@ export function createGenerationProgressTracker({
     publish(payload);
   }
 
-  function endActiveStage({ finalLabel, failed = false } = {}) {
+  function endActiveStage({ detail, failed = false, hideLabel = false } = {}) {
     const stage = activeStage;
     if (!stage) return;
     activeStage = null;
@@ -215,10 +215,12 @@ export function createGenerationProgressTracker({
     const boundedReasoning = reasoning
       ? reasoning.slice(0, MAX_REASONING_CHARS).replace(/[\uD800-\uDBFF]$/, "")
       : undefined;
-    const label = cleanText(finalLabel);
+    const label = hideLabel ? "" : cleanText(copy.final(stage.label, failed, detail));
+    if (stage.stepId === baseStepId) baseStepClosed = true;
     const persistOutline = outlineDirty && currentOutline?.length ? cloneOutline(currentOutline) : undefined;
     if (persistOutline) outlineDirty = false;
     lastClosedStepId = stage.stepId;
+    lastClosedStage = { key: stage.key, label: stage.label };
 
     store.append(sessionId, {
       type: "step.end",
@@ -226,18 +228,17 @@ export function createGenerationProgressTracker({
         turnId,
         stepId: stage.stepId,
         ...(boundedReasoning && { reasoning: boundedReasoning }),
-        ...(label && label !== stage.label && { label }),
+        ...(label && { label }),
         ...(persistOutline && { outline: persistOutline }),
         ...(failed && { failed: true }),
       },
     });
   }
 
-  function openStage(stageKey, labelText) {
-    closeBaseStep();
-    stageSeq += 1;
-    const stepId = `${baseStepId}:gen:${stageSeq}`;
-    const label = cleanText(labelText) || cleanText(stageKey) || "Generating";
+  function openStage(stageKey, wrapper = false) {
+    if (!wrapper) closeBaseStep();
+    const stepId = wrapper ? baseStepId : `${baseStepId}:gen:${++stageSeq}`;
+    const label = copy.label(stageKey);
     const stage = {
       key: stageKey,
       stepId,
@@ -252,7 +253,7 @@ export function createGenerationProgressTracker({
       flushTimer: undefined,
     };
     activeStage = stage;
-    store.append(sessionId, {
+    if (!wrapper) store.append(sessionId, {
       type: "step.start",
       payload: { turnId, stepId, label },
     });
@@ -290,7 +291,7 @@ export function createGenerationProgressTracker({
       if (existing.state === state) return false;
       existing.state = state;
     } else {
-      currentOutline.push({ slide, title: `Slide ${slide}`, state });
+      currentOutline.push({ slide, title: copy.slide(slide), state });
       currentOutline.sort((a, b) => a.slide - b.slide);
     }
     outlineDirty = true;
@@ -303,7 +304,7 @@ export function createGenerationProgressTracker({
       .map((sheet, idx) => {
         if (!sheet || typeof sheet !== "object") return null;
         const slide = Number.isSafeInteger(sheet.index) && sheet.index >= 1 ? sheet.index : idx + 1;
-        const title = cleanText(sheet.name, 200) || `Sheet ${slide}`;
+        const title = cleanText(sheet.name, 200) || copy.sheet(slide);
         const state = mapSlideState(sheet.state) ?? "queued";
         return { slide, title, state };
       })
@@ -341,57 +342,65 @@ export function createGenerationProgressTracker({
 
     onProgress(event) {
       if (finished || !event || typeof event !== "object") return;
-      if (isBareWrapperStage(event)) return;
-
-      const stageKey = cleanText(event.step, 80) || activeStage?.key || "generate";
-      const content = cleanText(event.content);
-      const activeContent = cleanText(event.activeContent);
+      const presentation = copy.presentationPhase(event);
+      if (presentation?.total > 0) presentationTotal = presentation.total;
+      const extendsPresentation = event.step === "generate_llm" &&
+        (activeStage?.key === "svg_design_brief" || activeStage?.key === "svg_design_draw");
+      const stageKey = presentation?.key || (extendsPresentation ? activeStage.key : cleanText(event.step, 80)) ||
+        activeStage?.key || "generate";
       const status = typeof event.status === "string" ? event.status.trim().toLowerCase() : "";
       const reasoningDelta = typeof event.reasoningDelta === "string" ? event.reasoningDelta : "";
-      const reasoningScope = typeof event.reasoningScope === "string" ? event.reasoningScope : "";
+      const reasoningScope = copy.scope(event.reasoningScope);
 
       let outlineChanged = false;
       if (event.slideState) outlineChanged = applySlideState(event.slideState) || outlineChanged;
       if (event.sheetState) outlineChanged = applySheetState(event.sheetState) || outlineChanged;
 
-      // Pure reasoning delta chunk: attach to active stage (or open one if none exists yet).
-      if (reasoningDelta && !content && !activeContent && status !== "completed" && status !== "failed") {
-        const stage = activeStage ?? openStage(stageKey, stageKey);
-        appendStageReasoning(stage, reasoningDelta, reasoningScope);
-        if (outlineChanged) {
-          publishStepProgress({ stepId: stage.stepId, includeOutline: true });
+      const wrapper = wrappers.has(stageKey);
+      const terminal = status === "completed" || status === "failed";
+      if (hidden.has(stageKey) || stageKey.endsWith(".trace") || (wrapper && stageSeq > 0)) {
+        if (reasoningDelta && activeStage) appendStageReasoning(activeStage, reasoningDelta, reasoningScope);
+        const detail = wrapper && activeStage && !activeStage.key.startsWith("svg_design_") ? cleanText(copy.detail(event)) : "";
+        const changed = detail && detail !== activeStage.statusText;
+        if (changed) activeStage.statusText = detail;
+        if (changed || outlineChanged) {
+          publishStepProgress({ stepId: activeStage?.stepId, statusText: changed ? detail : undefined, includeOutline: outlineChanged });
         }
         return;
       }
-
-      // Switch to a new stage when the engine moves to a different step key.
-      if (!activeStage || activeStage.key !== stageKey) {
-        if (activeStage) endActiveStage();
-        const initialLabel = content || activeContent || stageKey;
-        const stage = openStage(stageKey, initialLabel);
-        if (reasoningDelta) appendStageReasoning(stage, reasoningDelta, reasoningScope);
-        if (outlineChanged) {
-          publishStepProgress({ stepId: stage.stepId, includeOutline: true });
-        }
-        if (status === "completed" || status === "failed") {
-          endActiveStage({ finalLabel: content || initialLabel, failed: status === "failed" });
-        }
+      const pureDelta = reasoningDelta && !event.content && !event.activeContent && !terminal;
+      const label = copy.label(stageKey);
+      if (!activeStage && !wrapper && terminal &&
+          (lastClosedStage?.key === stageKey || lastClosedStage?.label === label)) {
+        if (outlineChanged) publishStepProgress({ stepId: lastClosedStepId, includeOutline: true });
         return;
       }
-
-      // Same active stage: append any reasoning, handle completion, or emit live status/outline update.
-      if (reasoningDelta) appendStageReasoning(activeStage, reasoningDelta, reasoningScope);
-      if (status === "completed" || status === "failed") {
-        endActiveStage({ finalLabel: content || activeStage.label, failed: status === "failed" });
+      if (activeStage && activeStage.key !== stageKey && activeStage.label !== label &&
+          !pureDelta && !(wrapper && activeStage.stepId === baseStepId)) {
+        endActiveStage({ hideLabel: activeStage.stepId === baseStepId });
+      }
+      const stage = activeStage ?? openStage(stageKey, wrapper);
+      if (reasoningDelta) appendStageReasoning(stage, reasoningDelta, reasoningScope);
+      const detail = cleanText(stageKey === "svg_design_draw" && event.slideState && presentationTotal && currentOutline
+        ? copy.presentationProgress(currentOutline, presentationTotal)
+        : copy.detail(event));
+      if (terminal && !wrapper) {
+        endActiveStage({ detail, failed: status === "failed" });
         return;
       }
-      const nextStatus = activeContent || content;
-      const statusChanged = Boolean(nextStatus && nextStatus !== activeStage.statusText && nextStatus !== activeStage.label);
-      if (statusChanged) activeStage.statusText = nextStatus;
+      // The base step doubles as a provisional wrapper. Name it in the journal
+      // only at finish, once we know it didn't just surround real sub-stages.
+      if (wrapper && terminal) {
+        stage.finalDetail = detail;
+        stage.failed = status === "failed";
+      }
+      const nextStatus = detail || ((event.heartbeat || stageKey === "svg_design_draw") && stage.statusText) || stage.label;
+      const statusChanged = !pureDelta && nextStatus !== stage.statusText;
+      if (statusChanged) stage.statusText = nextStatus;
       if (statusChanged || outlineChanged || event.heartbeat) {
         publishStepProgress({
-          stepId: activeStage.stepId,
-          statusText: nextStatus || activeStage.statusText || undefined,
+          stepId: stage.stepId,
+          statusText: statusChanged || event.heartbeat ? stage.statusText : undefined,
           includeOutline: outlineChanged,
         });
       }
@@ -401,7 +410,7 @@ export function createGenerationProgressTracker({
       if (finished) return;
       finished = true;
       if (activeStage) {
-        endActiveStage({ failed });
+        endActiveStage({ failed: failed || activeStage.failed, detail: activeStage.finalDetail });
       } else if (outlineDirty && currentOutline?.length) {
         outlineDirty = false;
         const targetStepId = lastClosedStepId ?? baseStepId;

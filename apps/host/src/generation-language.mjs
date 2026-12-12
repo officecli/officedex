@@ -31,6 +31,7 @@ export async function generationLanguage(complete, history, requestId, signal) {
       : /\b(crée|avec|une|pour|les)\b/i.test(text) ? "fr" : "en";
   }
   return {
+    chat,
     document: copy[document ?? chat][0],
     activity: copy[chat][1],
     created: name => copy[chat][2].replace("{name}", () => name),

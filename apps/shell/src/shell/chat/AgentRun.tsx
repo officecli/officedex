@@ -622,8 +622,12 @@ function currentGoal(task: AgentTask, t: Translate): string {
     return activeCall.target ? t("dx.run.stepActionWithTarget", { action, target: activeCall.target }) : action;
   }
   if (step && !isModelRequestStep(step)) {
-    return step.detail?.trim() || resolveStepLabel(t, step);
+    // Named stages own their labels in the timeline. Use the status header
+    // for a distinct live detail, or the overall run state when there is none.
+    const detail = step.detail?.trim();
+    return detail && detail !== resolveStepLabel(t, step) ? detail : "";
   }
+  if (step?.detail?.trim()) return step.detail.trim();
   const page = task.outline?.find(page => page.state === "generating" || page.state === "repairing");
   if (page) return t(page.state === "repairing" ? "dx.run.goal.repairPage" : "dx.run.goal.writePage", { page: page.slide, title: page.title });
   if (step && reasoningTextOf(step)) return t("dx.run.thinking");
@@ -670,6 +674,15 @@ function ActivityDisclosure({
   const [expanded, setExpanded] = useState(false);
   const summary = useRef<HTMLElement>(null);
   const focusedContent = useRef(false);
+  const timelineRef = useRef<HTMLDivElement>(null);
+  const stickToBottomRef = useRef(true);
+  useLayoutEffect(() => {
+    if (running) stickToBottomRef.current = true;
+  }, [running, task.id]);
+  useLayoutEffect(() => {
+    const el = timelineRef.current;
+    if (running && el && stickToBottomRef.current) el.scrollTop = el.scrollHeight;
+  }, [running, task, liveLabel, outlineGate]);
   useLayoutEffect(() => {
     if (running) setExpanded(false);
     else if (focusedContent.current) summary.current?.focus();
@@ -680,8 +693,13 @@ function ActivityDisclosure({
     <div className="dx-agent-process" data-agent-progress={task.id}>
       <div className="dx-agent-process-summary" tabIndex={-1} onFocus={() => onFocusPresence(true)}
         onBlur={() => onFocusPresence(false)}>{statusContent}</div>
-      <div className="dx-agent-timeline" aria-busy="true">
+      <div className="dx-agent-timeline" aria-busy="true" ref={timelineRef}
+        onScroll={({ currentTarget: el }) => {
+          stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 24;
+        }}>
         <ActivityTimeline task={task} running state={state} allCalls={allCalls} t={t} liveLabel={liveLabel} />
+        {task.plan?.length ? <PlanChecklist task={task} running state={state} /> : null}
+        {task.outline?.length && !outlineGate ? <Pages task={task} running /> : null}
       </div>
     </div>
   );
@@ -877,16 +895,10 @@ function ThoughtBlock({
   text,
   live,
   duration,
-  alwaysFold = false,
-  keepExpanded = false,
-  defaultOpen = false,
 }: {
   text: string;
   live: boolean;
   duration?: string;
-  alwaysFold?: boolean;
-  keepExpanded?: boolean;
-  defaultOpen?: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const stickToBottom = useRef(true);
@@ -924,26 +936,11 @@ function ThoughtBlock({
     );
   }
 
-  const inlineCharLimit = keepExpanded ? 480 : 220;
-  const inlineLineLimit = keepExpanded ? 6 : 3;
-  const isLong = (alwaysFold && !keepExpanded) ||
-    normalized.length > inlineCharLimit ||
-    normalized.split("\n").length > inlineLineLimit;
-  if (!isLong) {
-    return (
-      <div className="dx-agent-thought" data-agent-thought="inline">
-        <ThoughtContent text={normalized} live={false} />
-        {duration ? <small className="dx-step-duration dx-step-duration-value">{duration}</small> : null}
-      </div>
-    );
-  }
-
   const preview = thoughtPreviewText(normalized);
   return (
     <details
       className="dx-agent-tool dx-agent-thought-fold"
       data-agent-thought="folded"
-      open={keepExpanded || defaultOpen ? true : undefined}
     >
       <summary>
         <span className="dx-agent-thought-preview">{preview}</span>
@@ -980,13 +977,7 @@ function ActivityTimeline({
   }
   const matchedToolCallIds = new Set<string>();
   const stepEntries: ReactNode[] = [];
-  let lastReasoningIndex = -1;
-  for (let i = task.steps.length - 1; i >= 0; i -= 1) {
-    if (reasoningTextOf(task.steps[i])) {
-      lastReasoningIndex = i;
-      break;
-    }
-  }
+  const currentStep = [...task.steps].reverse().find(step => step.state === "active");
 
   for (let index = 0; index < task.steps.length; index += 1) {
     const step = task.steps[index];
@@ -999,10 +990,9 @@ function ActivityTimeline({
       ? call.status !== "skipped" : call.name !== "web_search" && call.name !== "web_fetch");
 
     const reasoning = reasoningTextOf(step);
-    const isLatestReasoning = index === lastReasoningIndex;
     const pushThought = (opts: { nested?: boolean } = {}) => {
       if (!reasoning) return;
-      const live = running && active && !step.calls?.length;
+      const live = running && step === currentStep;
       const thoughtDuration = !opts.nested && isDone ? formatStepDuration(step.durationMs) : "";
       stepEntries.push(
         <li key={`${step.id}:thought`} className="dx-agent-step" data-step-state={live ? "running" : "completed"}>
@@ -1010,9 +1000,6 @@ function ActivityTimeline({
             text={reasoning}
             live={live}
             duration={thoughtDuration}
-            alwaysFold={Boolean(opts.nested) && !isLatestReasoning}
-            keepExpanded={running && isLatestReasoning}
-            defaultOpen={!running && isLatestReasoning}
           />
         </li>,
       );
@@ -1101,11 +1088,9 @@ function ActivityTimeline({
       const label = resolveStepLabel(t, step);
       const detail = active && running ? step.detail?.trim() : undefined;
       const liveDetail = detail && detail !== label && detail !== liveLabel ? detail : "";
-      // The shimmer already names the active step; keep any distinct detail or reasoning.
-      const rowLabel = active && running && label === liveLabel ? liveDetail : label;
       const duration = formatStepDuration(step.durationMs);
       const key = `${task.id}-${step.id}`;
-      if (rowLabel) stepEntries.push(
+      stepEntries.push(
         <li key={key} className="dx-agent-step" data-step-state={stepState}>
           <span
             className="dx-step-indicator"
@@ -1116,9 +1101,9 @@ function ActivityTimeline({
             {active && running ? <span className="dx-spinner" /> : <Icon name={isDone ? "Check" : halted ? "CircleHelp" : "Clock3"} size={13} />}
           </span>
           <div className="dx-agent-step-row" data-agent-step={key}>
-            <span>{rowLabel}</span>
+            <span>{label}</span>
             {duration ? <small className="dx-step-duration dx-step-duration-value">{duration}</small> : null}
-            {liveDetail && liveDetail !== rowLabel ? <small className="dx-step-detail">{liveDetail}</small> : null}
+            {liveDetail ? <small className="dx-step-detail">{liveDetail}</small> : null}
           </div>
         </li>,
       );
@@ -1186,8 +1171,7 @@ function ActivityTimeline({
   return (
     <>
       {!running && hasWebLookups ? <WebLookupAttempts calls={allCalls} taskStatus={task.status} /> : null}
-      {running && stepEntries.length > 3 ? <p className="dx-agent-earlier">{t("dx.turn.earlier", { count: stepEntries.length - 3 })}</p> : null}
-      {stepEntries.length > 0 ? <ol className="dx-agent-steps">{running ? stepEntries.slice(-3) : stepEntries}</ol> : null}
+      {stepEntries.length > 0 ? <ol className="dx-agent-steps">{stepEntries}</ol> : null}
     </>
   );
 }

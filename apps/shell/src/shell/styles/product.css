@@ -2365,3 +2365,16 @@
 #shell [data-ui-scope=officedex] button:disabled:is([aria-label], [data-tooltip], [aria-keyshortcuts]) {
   pointer-events: auto;
 }
+.dx-agent-timeline[aria-busy="true"] {
+  max-height: min(52vh, 460px);
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.dx-agent-timeline .dx-agent-thought-live {
+  max-height: 180px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .dx-agent-timeline[aria-busy="true"] { scroll-behavior: smooth; }
+}
