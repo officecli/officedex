@@ -428,6 +428,17 @@ function workbook({ tool, names }: Workspace) {
 
 const noWorkbookChanges = { applied: 0, noChanges: true };
 
+// original.xlsx has no cached value for B4. Wait for the actual SUM(B2:B3)
+// instead of comparing two snapshots taken at different calculation stages.
+async function calculatedNumbers(call: ReturnType<typeof workbook>, limits: { max_rows: number; max_columns: number }) {
+  let snapshot: WorkbookSnapshot;
+  await expect.poll(async () => {
+    snapshot = await call("workbook.snapshot", limits);
+    return snapshot.sheets[0]?.rows[3]?.[1];
+  }, { timeout: 10_000 }).toBe("35");
+  return snapshot!;
+}
+
 test("the visible grid survives multi-sheet inspection and a reviewed G10 edit", async () => {
   const fixture = process.env.OFFICEDEX_TEST_GRID_WORKBOOK;
   await withKit("xlsx", async workspace => {
@@ -521,7 +532,7 @@ test("workbook tools target worksheets by name and ID and preserve managed rows 
     const control = await bytes(names.control);
     const first = await open(names.target);
     const limits = { max_rows: 4, max_columns: 3 };
-    const initial: WorkbookSnapshot = await call("workbook.snapshot", limits);
+    const initial = await calculatedNumbers(call, limits);
     expect(initial.sheets).toHaveLength(1);
     const numbers = initial.sheets[0];
     expect(numbers).toMatchObject({ name: "Numbers", truncated: true, rows: [
@@ -594,7 +605,7 @@ test("workbook format_cells preserves text, numbers and formulas after reopening
     const first = await open(names.target);
     const control = await bytes(names.control);
     const limits = { max_rows: 4, max_columns: 2 };
-    const original: WorkbookSnapshot = await call("workbook.snapshot", limits);
+    const original = await calculatedNumbers(call, limits);
     const args = { sheet_name: "Numbers", ranges: [workbookRange(0, 0, 1, 1), workbookRange(1, 1, 3, 1)],
       style: { background: "#00ff00" } };
     expect(await call("workbook.format_cells", args)).toMatchObject({
@@ -605,7 +616,7 @@ test("workbook format_cells preserves text, numbers and formulas after reopening
     expect(strFromU8(formatted["xl/worksheets/sheet1.xml"])).toContain("SUM(B2:B3)");
     await close(names.target);
     expect((await open(names.target)).session).not.toBe(first.session);
-    const reopened: WorkbookSnapshot = await call("workbook.snapshot", limits);
+    const reopened = await calculatedNumbers(call, limits);
     expect(reopened.sheets[0].rows).toEqual(original.sheets[0].rows);
     expect(await tool(names.target, { tool: "sheet.snapshot", args: {
       range: { row: 0, column: 0, rowCount: 4, columnCount: 2 },
@@ -626,7 +637,7 @@ test("workbook catalog cleanup and verified status preserve source columns and s
     const first = await open(names.target);
     const control = await bytes(names.control);
     const limits = { max_rows: 4, max_columns: 10 };
-    const initial: WorkbookSnapshot = await call("workbook.snapshot", limits);
+    const initial = await calculatedNumbers(call, limits);
     const { id, name } = initial.sheets[0];
     expect(await call("workbook.write_cells", {
       sheet_id: id, start_row: 1, start_column: 3, values: [["Keep this cell"]],
@@ -650,7 +661,7 @@ test("workbook catalog cleanup and verified status preserve source columns and s
     await attachWorkbook("catalog-saved", await bytes(names.target));
     await close(names.target);
     expect((await open(names.target)).session).not.toBe(first.session);
-    const reopened: WorkbookSnapshot = await call("workbook.snapshot", limits);
+    const reopened = await calculatedNumbers(call, limits);
     expect(reopened.sheets[0].rows).toEqual([
       ["Item", "Value", "OfficeDex Status", "", "OfficeDex Findings", "OfficeDex Cleanup",
         "Shopify URL Handle", "Clean SKU", "Clean Title", "Clean Price"],

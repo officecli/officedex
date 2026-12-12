@@ -88,6 +88,7 @@ test("native workspace overlays and three independently saved editor tabs", asyn
     const scrollOffsets = new Map<string, number>();
     for (const [index, name] of names.entries()) {
       await tab(name).click();
+      await expect(tab(name)).toHaveAttribute("aria-selected", "true");
       const html = frame(name).locator("html");
       const scroll = await html.evaluateHandle(root => Array.from(root.querySelectorAll<HTMLElement>("*"))
         .filter(el => el.clientHeight > 100 && el.scrollHeight - el.clientHeight > 200 &&
@@ -105,8 +106,13 @@ test("native workspace overlays and three independently saved editor tabs", asyn
         await expect(menu).toBeHidden();
         await page.keyboard.press("Escape");
       }
-      await scroll.evaluate((el, top) => { el.scrollTop = top; }, offset);
-      await expect.poll(() => scroll.evaluate(el => el.scrollTop)).toBe(offset);
+      // Writer can restore the caret's scroll position while activating a tab.
+      // Set up the starting position only; the return visit below is read-only.
+      await expect.poll(() => scroll.evaluate(async (el, top) => {
+        el.scrollTop = top;
+        await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+        return el.scrollTop;
+      }, offset), { timeout: 5000 }).toBe(offset);
       scrollOffsets.set(name, offset);
       await scroll.dispose();
     }
