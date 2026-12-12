@@ -71,6 +71,7 @@ async function fixture(t, platform = "darwin", arch = "arm64") {
   }
   await put("presentation", `tools/bin/${executable("mop-convert")}`, binary);
   await put("presentation", "node_modules/@esbuild/foreign/esbuild.exe", fakePortableExecutable({ machine: 0xaa64 }));
+  await put("presentation", "node_modules/vite/node_modules/.bin/rolldown", "/local/build/path");
   for (const name of ["aippt-jssdk-design/SKILL.md", "aippt-jssdk-design/policy.json", "aippt-jssdk-design/registry.json",
     "aippt-jssdk-design/snapshot.json", "aippt-jssdk-design/availability.json", "aippt-jssdk-video/SKILL.md",
     "aippt-jssdk-animation/SKILL.md", "aippt-jssdk-animation/registry.json", "aippt-jssdk-animation/snapshot.json",
@@ -103,6 +104,7 @@ test("CLI stages exactly the macOS resource roots from explicit artifacts", asyn
   await assert.rejects(access(path.join(presentation, "dist")), { code: "ENOENT" });
   await assert.rejects(access(path.join(presentation, "dist-ssr/engine.js.map")), { code: "ENOENT" });
   assert.deepEqual((await readdir(path.join(presentation, "node_modules"))).sort(), ["helper", "leaf", "vite"]);
+  await assert.rejects(access(path.join(presentation, "node_modules/vite/node_modules/.bin")), { code: "ENOENT" });
   assert.deepEqual(await verifyPresentationRuntime(presentation, {
     platform: "darwin", arch: "arm64", hostPlatform: "darwin", hostArch: "arm64",
   }), { probed: true });

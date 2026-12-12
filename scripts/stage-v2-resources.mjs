@@ -203,6 +203,8 @@ export async function stageV2Resources(options) {
       claim(relative);
       for (const entry of await readdir(source, { withFileTypes: true })) {
         if (/^(?:\._|\.DS_Store$)/i.test(entry.name)) continue;
+        // Package-manager launchers can embed absolute paths from the build machine.
+        if (entry.name === ".bin" && relative.endsWith("/node_modules")) continue;
         const from = path.join(source, entry.name);
         const to = `${relative}/${entry.name}`;
         if (entry.isDirectory()) await copyTree(from, to);

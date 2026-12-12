@@ -11,12 +11,14 @@ OfficeDex fetches release artifacts from https://github.com/officecli/officecli-
 The OfficeDex source tree contains the integration code.
 Release packages include the existing distribution notice as `OfficeCLI-MIT.txt`.
 
-## Offline Kit
+## OfficeSDK and editor components
 
-OfficeDex fetches the independently distributed community `offline-kit-runtime`
-from the OfficeSDK release channel. Its binary is external to the GPL source tree.
-`OfflineKit-LICENSE.md` is the supplier's notice. Release acceptance requires
-separate redistribution evidence for the shipped binaries and use case.
+OfficeDex release builds bundle the Commercial OfficeSDK Core runtime
+(`offline-kit-runtime`). The Community download is for local testing only.
+The Kit, Offline Editor, Presentation runtime and Sheet SDK are separately
+licensed components. Their inclusion does not grant rights to redistribute
+them independently under the OfficeDex license. See `OfflineKit-LICENSE.md`
+and the matching records in `REVIEWED_LICENSES.json` for the release scope.
 
 ## DeepSeek Harness
 
@@ -61,6 +63,10 @@ runtime's loose npm packages are covered by `PRESENTATION_DEPENDENCY_LICENSES.tx
 For matching Lightning CSS 1.33.0 binaries and JavaScript modules that notice
 also identifies the exact corresponding upstream source.
 
+The native ripgrep search tool has a separate notice for the macOS build,
+including its Rust dependencies, PCRE2 and SLJIT. The corresponding
+evidence file is listed under `vscode-ripgrep-native` in `REVIEWED_LICENSES.json`.
+
 ## Fonts in release resources
 
 `FONT_LICENSES.json` records the SHA-256 and locations of fonts in the staged
@@ -68,8 +74,8 @@ app and external resources, including inline and compressed resources.
 `Adobe-Source.OFL.txt` includes Adobe's attributions and OFL 1.1 for Source Han
 Sans and Source Code Pro. `Go-Regular.BSD.txt` reproduces the Go font notice.
 Evidence for the shipped Source Han Sans and Go Regular bytes is recorded by
-digest. The supplied Source Code Pro WOFF still needs proof of its build
-provenance and Reserved Font Name compliance.
+digest. Distribution confirmations for specific embedded fonts, including
+the supplied Source Code Pro WOFF, are recorded separately by digest.
 
 The release gate reports unresolved material for the components and fonts
 actually shipped. Exact paths and open items appear in `LICENSE_REVIEW_REQUIRED.txt`.

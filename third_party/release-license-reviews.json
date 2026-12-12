@@ -1,4 +1,155 @@
 {
   "format": 1,
-  "entries": []
+  "entries": [
+    {
+      "component": "offline-kit",
+      "sha256": "9145dca2ceff308666ef3bab72384b22bfabcd9a049ead938c8dc011f42b8077",
+      "review": "OfficeDex 1.1.0 macOS arm64, 2026-12-12",
+      "reviewer": "OfficeDex release requester",
+      "basis": "Confirmed ownership or public distribution rights for Commercial OfficeSDK Core embedded in OfficeDex.",
+      "evidence": [
+        { "file": "OfficeDex-mac-1.1.0.md", "sha256": "24ad901340b4ff88d61acab41bb68ce711e0b05a72abc6dd4a4107e3352e68ad" }
+      ]
+    },
+    {
+      "component": "offline-kit",
+      "sha256": "51bfe2a536ed73e46ac4ea0b1a99588289a8061386c94e770272e94432b5ae99",
+      "review": "OfficeDex 1.1.0 macOS x64, 2026-12-12",
+      "reviewer": "OfficeDex release requester",
+      "basis": "Confirmed ownership or public distribution rights for Commercial OfficeSDK Core embedded in OfficeDex.",
+      "evidence": [
+        { "file": "OfficeDex-mac-1.1.0.md", "sha256": "24ad901340b4ff88d61acab41bb68ce711e0b05a72abc6dd4a4107e3352e68ad" }
+      ]
+    },
+    {
+      "component": "offline-editor",
+      "sha256": "15b883b525cff5e90aa0bf462718c7a9b101be2f9aa00ec3034737fc5b9dcfe2",
+      "review": "OfficeDex 1.1.0 macOS, 2026-12-12",
+      "reviewer": "OfficeDex release requester",
+      "basis": "Confirmed ownership or public distribution rights for the precompiled Offline Editor bundled in OfficeDex.",
+      "evidence": [
+        { "file": "OfficeDex-mac-1.1.0.md", "sha256": "24ad901340b4ff88d61acab41bb68ce711e0b05a72abc6dd4a4107e3352e68ad" }
+      ]
+    },
+    {
+      "component": "presentation",
+      "sha256": "de279dd9f46b98824d7a64054d85eee28df53ec8e077835dd3783445dc37acb7",
+      "review": "OfficeDex 1.1.0 macOS arm64, 2026-12-12",
+      "reviewer": "OfficeDex release requester",
+      "basis": "Confirmed ownership or public distribution rights for Presentation bundled in OfficeDex.",
+      "evidence": [
+        { "file": "OfficeDex-mac-1.1.0.md", "sha256": "24ad901340b4ff88d61acab41bb68ce711e0b05a72abc6dd4a4107e3352e68ad" }
+      ]
+    },
+    {
+      "component": "presentation",
+      "sha256": "1b74e3f5383bf9e9e78f74162699161602f39237de852bfcd944f957ff451a7b",
+      "review": "OfficeDex 1.1.0 macOS x64, 2026-12-12",
+      "reviewer": "OfficeDex release requester",
+      "basis": "Confirmed ownership or public distribution rights for Presentation bundled in OfficeDex.",
+      "evidence": [
+        { "file": "OfficeDex-mac-1.1.0.md", "sha256": "24ad901340b4ff88d61acab41bb68ce711e0b05a72abc6dd4a4107e3352e68ad" }
+      ]
+    },
+    {
+      "component": "@shimo/sdk-sheet@5.1.0-beta.1",
+      "sha256": "0ec80f82ec18a4f7d7f875b9e4f239120acaa21a0cc1660b2f26dcc7b8a94a0a",
+      "review": "OfficeDex 1.1.0 macOS, 2026-12-12",
+      "reviewer": "OfficeDex release requester",
+      "basis": "Confirmed ownership or public distribution rights for Sheet SDK bundled in OfficeDex.",
+      "evidence": [
+        { "file": "OfficeDex-mac-1.1.0.md", "sha256": "24ad901340b4ff88d61acab41bb68ce711e0b05a72abc6dd4a4107e3352e68ad" }
+      ]
+    },
+    {
+      "component": "lazy-val@1.0.5",
+      "sha256": "38ff18ee7742125c6c0062f50a9d145e21da39b5d62bc4c241e3ada8b683f334",
+      "review": "npm lazy-val 1.0.5, 2026-12-12",
+      "reviewer": "Codex (package metadata check)",
+      "basis": "npm integrity matches the packaging lock. Package metadata identifies the author and declares MIT; standard terms supplied separately.",
+      "evidence": [
+        { "file": "lazy-val-1.0.5.txt", "sha256": "965ffeaee942b9dfd2fb19f60c2965efd5812d8ca60b893cd2b662934c189783" }
+      ]
+    },
+    {
+      "component": "saxes@6.0.0",
+      "sha256": "34ba9db741cf30e3c0d44e3b9eac9fb58e76269723c0482dc86b4d86f7569c04",
+      "review": "npm saxes 6.0.0, 2026-12-12",
+      "reviewer": "Codex (upstream license check)",
+      "basis": "npm integrity matches the lock. Complete LICENSE from lddubeau/saxes at npm gitHead 211fa0ebec9b628affc09219199639887174bfc3, including inherited notices.",
+      "evidence": [
+        { "file": "saxes-6.0.0-LICENSE.txt", "sha256": "0fac2374380621b22e6b50451057721a9c52935b02d16d106a9f04897f061d0e" }
+      ]
+    },
+    {
+      "component": "vscode-ripgrep-native",
+      "sha256": "29dd11a5201a0f2617bc6dc776c3ac7e154d5a6d03cfbe33f48365a6afe6bd3a",
+      "review": "ripgrep 15.0.0 macOS arm64, 2026-12-12",
+      "reviewer": "Codex (binary and upstream notice check)",
+      "basis": "Matched the unsigned Microsoft release binary and collected the upstream locked Cargo, PCRE2 and SLJIT notices.",
+      "evidence": [
+        { "file": "ripgrep-15.0.0-mac.txt", "sha256": "22e3c747265824d2a5baedb7260d827fa29593351184352606a52b3004b905d7" }
+      ]
+    },
+    {
+      "component": "font",
+      "sha256": "1e74837c53b61f435eaea4818e8150ea09675a4d0044eee6abef5069bd8b784e",
+      "review": "OfficeDex 1.1.0 macOS, 2026-12-12",
+      "reviewer": "OfficeDex release requester",
+      "basis": "Confirmed permission to distribute the embedded X (period glyph) copy with OfficeDex.",
+      "evidence": [
+        { "file": "OfficeDex-mac-fonts-1.1.0.md", "sha256": "b12635f7d7ec6e99e42f8798f69c48a731dd2ec31f641a9f02c86d22043da03d" }
+      ]
+    },
+    {
+      "component": "font",
+      "sha256": "46393f41b44cbd2ed2f045745429944aae886416904b622293685a50f94bacb2",
+      "review": "OfficeDex 1.1.0 macOS, 2026-12-12",
+      "reviewer": "OfficeDex release requester",
+      "basis": "Confirmed permission to distribute the embedded IcoMoon (6 glyphs) copy with OfficeDex.",
+      "evidence": [
+        { "file": "OfficeDex-mac-fonts-1.1.0.md", "sha256": "b12635f7d7ec6e99e42f8798f69c48a731dd2ec31f641a9f02c86d22043da03d" }
+      ]
+    },
+    {
+      "component": "font",
+      "sha256": "49a788794de8d8d561399a698e838724ebc891e6360420d8429ea486d78bdb7f",
+      "review": "OfficeDex 1.1.0 macOS, 2026-12-12",
+      "reviewer": "OfficeDex release requester",
+      "basis": "Confirmed permission to distribute the embedded Source Code Pro Regular copy with OfficeDex.",
+      "evidence": [
+        { "file": "OfficeDex-mac-fonts-1.1.0.md", "sha256": "b12635f7d7ec6e99e42f8798f69c48a731dd2ec31f641a9f02c86d22043da03d" }
+      ]
+    },
+    {
+      "component": "font",
+      "sha256": "e55effb819a63914b1d7b7a4c6847bf63a06e1292f9249a29349c6dd1a4b15bc",
+      "review": "OfficeDex 1.1.0 macOS, 2026-12-12",
+      "reviewer": "OfficeDex release requester",
+      "basis": "Confirmed permission to distribute the embedded IcoMoon (7 glyphs) copy with OfficeDex.",
+      "evidence": [
+        { "file": "OfficeDex-mac-fonts-1.1.0.md", "sha256": "b12635f7d7ec6e99e42f8798f69c48a731dd2ec31f641a9f02c86d22043da03d" }
+      ]
+    },
+    {
+      "component": "font",
+      "sha256": "e5f0e22cc84fb26b8ca9107bdd394f9fd511e592fa3ccb65ada870345becc324",
+      "review": "OfficeDex 1.1.0 macOS, 2026-12-12",
+      "reviewer": "OfficeDex release requester",
+      "basis": "Confirmed permission to distribute the embedded SpiderSymbol copy with OfficeDex.",
+      "evidence": [
+        { "file": "OfficeDex-mac-fonts-1.1.0.md", "sha256": "b12635f7d7ec6e99e42f8798f69c48a731dd2ec31f641a9f02c86d22043da03d" }
+      ]
+    },
+    {
+      "component": "vscode-ripgrep-native",
+      "sha256": "789beb14a0d92df8248ecc482cd8057ff6c54a437ced61a0c4f6aa59af4ca526",
+      "review": "ripgrep 15.0.0 macOS x64, 2026-12-12",
+      "reviewer": "Codex (binary and upstream notice check)",
+      "basis": "Matched the unsigned Microsoft release binary and collected the upstream locked Cargo, PCRE2 and SLJIT notices.",
+      "evidence": [
+        { "file": "ripgrep-15.0.0-mac.txt", "sha256": "22e3c747265824d2a5baedb7260d827fa29593351184352606a52b3004b905d7" }
+      ]
+    }
+  ]
 }
