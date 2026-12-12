@@ -117,6 +117,91 @@ test.describe("docked Dex parking", () => {
 });
 
 test.describe("focus editing", () => {
+  const launcher = ".dx-focus-launcher";
+  const panel = "#dx-focus-panel";
+  const input = `${panel} textarea[data-draft]`;
+
+  test("the launcher exposes the open panel and removes the association when collapsed", async ({ page }) => {
+    await open(page, "C7");
+    const button = page.locator(launcher);
+    await expect(button).toHaveAttribute("aria-expanded", "false");
+    await button.click();
+    await expect(button).toHaveAttribute("aria-expanded", "true");
+    await expect(button).toHaveAttribute("aria-controls", "dx-focus-panel");
+    await expect(page.locator(panel)).toBeVisible();
+    await button.click();
+    await expect(page.locator(panel)).toHaveCount(0);
+    await expect(button).not.toHaveAttribute("aria-controls", "dx-focus-panel");
+  });
+
+  test("the keyboard shortcut opens the composer and returns focus on close", async ({ page }) => {
+    await open(page, "C7");
+    await page.keyboard.press("ControlOrMeta+j");
+    await expect(page.locator(input)).toBeFocused();
+    await page.keyboard.press("ControlOrMeta+j");
+    await expect(page.locator(panel)).toHaveCount(0);
+    await expect(page.locator(launcher)).toBeFocused();
+  });
+
+  test("closing with Escape preserves the unsent draft", async ({ page }) => {
+    await open(page, "C7");
+    await page.locator(launcher).click();
+    await page.locator(input).fill("Keep this question");
+    await page.keyboard.press("Escape");
+    await expect(page.locator(panel)).toHaveCount(0);
+    await page.locator(launcher).click();
+    await expect(page.locator(input)).toHaveValue("Keep this question");
+  });
+
+  test("expanding the compact chat transfers the draft to the dock", async ({ page }) => {
+    await open(page, "C7");
+    await page.locator(launcher).click();
+    await page.locator(input).fill("Review this document");
+    await page.locator('[data-act="expand-focus"]').click();
+    await expect(page.locator("#dx-conversation textarea[data-draft]")).toHaveValue("Review this document");
+    await expect(page.locator(launcher)).toHaveCount(0);
+  });
+
+  test("a moved launcher reopens on the same side", async ({ page }) => {
+    await open(page, "C7");
+    await page.locator(launcher).click();
+    await page.locator('[data-act="swap-focus-anchor"]').click();
+    await page.locator(launcher).click();
+    await expect(page.locator(panel)).toHaveCount(0);
+    await page.locator(launcher).click();
+    const button = (await rectOf(page, launcher))!;
+    expect(button.left).toBeLessThan(30);
+    expect((await rectOf(page, panel))!.left).toBeCloseTo(button.left, 0);
+  });
+
+  test("switching to focus and back keeps an already hidden sidebar hidden", async ({ page }) => {
+    await open(page, "C6");
+    const width = (await rectOf(page, "#dx-content"))!.width;
+    await page.locator('[data-act="toggle-focus"]').click();
+    await expect(page.locator(launcher)).toBeVisible();
+    await page.locator(launcher).click();
+    await page.locator('[data-act="expand-focus"]').click();
+    await expect(page.locator("#dx-conversation")).toBeVisible();
+    expect((await rectOf(page, "#dx-content"))!.width).toBeCloseTo(width, 0);
+  });
+
+  for (const side of ["right", "left"]) {
+    test(`resizing a ${side}-anchored chat keeps both the composer and launcher in reach`, async ({ page }) => {
+      await open(page, "C7");
+      await page.locator(launcher).click();
+      if (side === "left") await page.locator('[data-act="swap-focus-anchor"]').click();
+      await page.setViewportSize({ width: 800, height: 520 });
+      const bounds = (await rectOf(page, panel))!;
+      expect(bounds.left).toBeGreaterThanOrEqual(0);
+      expect(bounds.right).toBeLessThanOrEqual(bounds.viewport.width);
+      expect(bounds.top).toBeGreaterThanOrEqual(40);
+      expect(bounds.bottom).toBeLessThan((await rectOf(page, launcher))!.top);
+      await page.locator(input).click({ trial: true });
+      await page.locator(launcher).click();
+      await expect(page.locator(panel)).toHaveCount(0);
+    });
+  }
+
   test("the compact panel stays above its launcher and clear of window controls", async ({ page }) => {
     await open(page, "C7");
     await page.locator('[data-act="toggle-focus-peek"]').click();
