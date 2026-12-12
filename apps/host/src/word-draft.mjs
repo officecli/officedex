@@ -38,7 +38,8 @@ export const paragraphTool = {
   description: "Add or revise a paragraph of the current Word draft. Use its stable ID on revision. " +
     "For removal set remove=true. User-edited paragraphs become proposals for the user. Continue the other paragraphs.",
   parameters: { type: "object", properties: {
-    title: { type: "string" }, id: { type: "string" }, section: { type: "string" }, text: { type: "string" },
+    title: { type: "string", description: "The title of the whole document. Use the user's requested title when provided." },
+    id: { type: "string" }, section: { type: "string", description: "The heading of this paragraph's section." }, text: { type: "string" },
     source: { type: "string", description: "The source URL or attribution supporting this paragraph, when relevant." },
     evidence: { type: "string", description: "For source-dependent requests, quote a short supporting passage verbatim from the user's source or a successful source lookup." },
     unverified: { type: "boolean", description: "Set to true ONLY after web source lookups were attempted and all external sources were unavailable/empty, to draft a clearly disclaimed best-effort paragraph from general knowledge without inventing external URLs or citations." },
@@ -176,7 +177,8 @@ export function changeParagraph(store, sessionId, turnId, args, actor, editors) 
   if (!/^[\w-]+$/.test(id)) throw invalid("Invalid paragraph ID.");
   const current = draft?.paragraphs.find(p => p.id === id);
   const owner = editors?.owner(sessionId, turnId, id);
-  const title = actor === "agent" ? field(args.title, 240) : draft?.title;
+  const suppliedTitle = actor === "agent" ? field(args.title, 240) : undefined;
+  const title = draft?.title ?? suppliedTitle;
   let paragraph;
   if (actor === "agent") {
     const next = args.remove === true ? null : {

@@ -1,6 +1,7 @@
 import { createServer } from "node:http";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import { basename } from "node:path";
 import { strFromU8, unzipSync } from "fflate";
 import { expect, test } from "./support/v2-desktop";
 import { expectStageEdge } from "./support/stage-edge";
@@ -23,7 +24,7 @@ test.describe("E2E-T2-W: unified native Kit Writer live stage", () => {
       for await (const chunk of req) chunks.push(Buffer.from(chunk));
       if (!JSON.parse(Buffer.concat(chunks).toString()).stream) {
         res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ choices: [{ message: { role: "assistant", content: "Launch review" } }] }));
+        res.end(JSON.stringify({ choices: [{ message: { role: "assistant", content: "资料整理" } }] }));
         return;
       }
       const n = ++step;
@@ -40,9 +41,9 @@ test.describe("E2E-T2-W: unified native Kit Writer live stage", () => {
             name: "write_draft_paragraph",
             arguments: JSON.stringify({
               id: `p${n}`,
-              title: "Launch review",
-              section: n === 1 ? "Schedule" : "Key Risks",
-              text: n === 1 ? "Launch on **Tuesday** after final QA." : "Monitor latency across all regions.",
+              title: n === 1 ? "俄乌战争现状总结" : "主要资料来源",
+              section: n === 1 ? "概述" : "主要资料来源",
+              text: n === 1 ? "本节汇总报告所覆盖的议题。" : "本节列出报告引用的公开资料。",
             }),
           },
         }],
@@ -61,7 +62,7 @@ test.describe("E2E-T2-W: unified native Kit Writer live stage", () => {
       });
 
       const composer = page.locator("textarea[data-draft]:visible").first();
-      await composer.fill("Create a Word document for our launch review.");
+      await composer.fill("生成一份名为《俄乌战争现状总结》的 Word 文档。");
       await composer.press("Enter");
 
       // Phase 1 pre-stream branded GeneratingStage appears immediately (workspace is NOT collapsed).
@@ -111,9 +112,12 @@ test.describe("E2E-T2-W: unified native Kit Writer live stage", () => {
       const files = () => hostRequest<Output[]>("GET", "/v1/files");
       await expect.poll(async () => (await files()).filter(f => f.path.endsWith(".docx")).length, { timeout: 30_000 }).toBe(1);
       const file = (await files()).find(f => f.path.endsWith(".docx"))!;
+      expect(basename(file.path)).toBe("俄乌战争现状总结.docx");
       const xml = strFromU8(unzipSync(await readFile(file.path))["word/document.xml"]);
-      expect(xml).toContain("Launch on");
-      expect(xml).toContain("Monitor latency across all regions.");
+      expect(xml).toContain("主要资料来源");
+      expect(xml).toContain("俄乌战争现状总结");
+      expect(xml).toContain("本节汇总报告所覆盖的议题。");
+      expect(xml).toContain("本节列出报告引用的公开资料。");
       await expect(page.locator("[data-file-editor]")).toHaveAttribute("data-file-editor", file.id, { timeout: 20_000 });
       await expect(liveDoc).toHaveCount(0, { timeout: 15_000 });
       await expect(page.locator("[data-generating-stage]")).toHaveCount(0);
