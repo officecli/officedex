@@ -19,7 +19,7 @@ Thanks for taking the time to contribute! This document covers everything you ne
 - Be respectful — see [Code of Conduct](./CODE_OF_CONDUCT.md).
 - File an issue (or check the Discussions tab) **before** spending time on a non-trivial change so we can align on direction.
 - Prefer small, focused PRs. One concern per PR.
-- All UI changes must follow the approved OD-UI-1.2 r10 prototype and standard (see `CLAUDE.md`). Its tokens are projected into [`src/shell/tokens.css`](./src/shell/tokens.css) — read that file; do not hard-code colours or type sizes outside it.
+- All UI changes must follow the approved OD-UI-1.2 r10 prototype and standard (see `CLAUDE.md`). Its tokens are projected into [`apps/shell/src/shell/tokens.css`](./apps/shell/src/shell/tokens.css) — read that file; do not hard-code colours or type sizes outside it.
 
 ## Getting set up
 
@@ -27,10 +27,9 @@ Prerequisites:
 
 | Tool | Version | Why |
 |---|---|---|
-| Go | matches `go.mod` (currently 1.22+) | Wails backend, IPC, persistence |
-| Node.js | 20 LTS | Renderer (Vite + React 19) and build scripts |
-| Wails CLI | v2.12.0 | `go install github.com/wailsapp/wails/v2/cmd/wails@v2.12.0` |
-| Xcode CLT (macOS) or WebView2 (Windows) | latest | Webview runtime |
+| Node.js | 24 | Host, renderer, tests and build scripts |
+| Electron | 44.12.0 | Desktop development and native end-to-end tests |
+| Offline Kit and editor distribution | matching target platform and architecture | Open and edit Office documents |
 
 ```bash
 git clone https://github.com/officecli/officedex.git
@@ -43,39 +42,48 @@ npm ci
 > `npm ci` cannot complete from outside the organisation yet. Internal
 > developers copy `.npmrc.example` to `.npmrc` (git-ignored) to point the
 > scope at that registry. We are working on a public distribution; until then
-> external contributors can still read, review and build the Go side, but a
-> full renderer install needs those packages.
+> a full renderer install needs access to those packages.
 
-The first build will run `scripts/fetch-officecli.mjs` to download a pinned `officecli` binary into `build/officecli/`. The version comes from `package.json#officecliVersion`.
+Prepare the OfficeCLI executable and compiled presentation resources for the target architecture before packaging.
 
 ## Project layout
 
 ```
 .
-├── app.go                  # Wails app shell + bindings exposed to renderer
-├── main.go                 # entrypoint, embeds dist/, injects appVersion
-├── internal/               # Go: bridge, login, localstore, diagnostics, etc.
-├── src/renderer/           # React 19 + Vite renderer (TypeScript)
-├── src/renderer/i18n/      # zh.ts / en.ts dictionaries (keys must align)
-├── src/renderer/styles/    # split CSS modules (tokens → shell → screens)
-├── scripts/                # fetch-officecli, codesign, build-manifest
+├── apps/desktop/           # Electron application and desktop integration
+├── apps/host/              # Local gateway, storage and generation
+├── apps/shell/             # React workbench
+├── packages/               # Contracts, editor bridge, harness and migration
+├── scripts/                # Build, signing and update manifests
 ├── e2e/                    # Playwright tests
-└── .github/workflows/      # CI (lint+test) and Release (tag → build → publish)
+└── .github/workflows/      # CI and release checks
 ```
 
 ## Running the app
 
 ```bash
-npm run dev          # wails dev — full desktop loop with hot reload
-npm run dev:browser  # vite-only — renderer in a browser tab (no Go bridge)
+npm run dev          # Electron desktop
+npm --prefix apps/shell run dev  # Shell UI in Vite
 ```
 
-For a one-off production build:
+For desktop development, put the absolute paths to your local artifacts and
+development profile in `.env.desktop.local` at the repository root. The launcher
+also accepts these variables from your shell. Exported values take precedence.
+
+```dotenv
+OFFICEDEX_ELECTRON_BINARY=/absolute/path/to/Electron.app/Contents/MacOS/Electron
+OFFICEDEX_KIT_BINARY=/absolute/path/to/kit/offline-kit-runtime
+OFFICEDEX_EDITOR_DIST=/absolute/path/to/editor/dist
+OFFICEDEX_DEV_USER_DATA_DIR=/absolute/path/to/dev/profile
+OFFICEDEX_DEV_OFFICECLI_HOME=/absolute/path/to/dev/cli-home
+```
+
+For a production build, pass the target resources and an output directory:
 
 ```bash
-npm run build              # current platform
-npm run dist:mac           # macOS universal, with codesign step
-npm run dist:win           # Windows amd64
+npm run build -- --version 2.0.0 --arch arm64 --output "$OUTPUT_DIR" \
+  --kit "$KIT_DIR" --editor "$EDITOR_DIR" --officecli "$OFFICECLI_BINARY" \
+  --presentation "$PRESENTATION_DIR"
 ```
 
 ## Testing & linting
@@ -83,13 +91,13 @@ npm run dist:win           # Windows amd64
 ```bash
 npm run lint               # tsc --noEmit (strict TypeScript)
 npm run test:acceptance:regressions # historical edit/review/routing/save regressions
-npx vitest run             # renderer unit tests
-go test . ./internal/... -count=1 # owned Go sources, excluding release archives
+npm test                   # Shell, Host and workspace unit tests
+npm run test:e2e:legacy-gate # desktop regression suite
 npm run test:e2e           # Playwright (requires `npm run test:e2e:install` first)
 npm run test:all           # everything in one shot
 ```
 
-CI runs lint + vitest + `go test` on every PR. E2E is currently local-only.
+The full acceptance gate includes the external OfficeCLI regression suite.
 
 Fresh macOS builds also run lint and the acceptance regression suite before
 building. Its browser test needs the Playwright Chromium installed by
@@ -114,7 +122,7 @@ Source-level and browser tests do not replace native signed-client acceptance.
 
 ### i18n contract
 
-Renderer strings live in `src/renderer/i18n/zh.ts` and `en.ts`. `i18n.test.ts` enforces that both files declare the same keys — if you add a key on one side, add it on the other.
+Renderer strings live in `packages/ui-shared/src/renderer/i18n/zh.ts` and `en.ts`. `i18n.test.ts` enforces that both files declare the same keys — if you add a key on one side, add it on the other.
 
 ## Commit style
 
@@ -137,9 +145,9 @@ Please do not add `Co-Authored-By: Claude` (or other AI) trailers.
 Before opening a PR, please confirm:
 
 - [ ] `npm run lint` passes
-- [ ] `npx vitest run` and `go test ./...` pass
+- [ ] `npm test` and the relevant Electron end-to-end tests pass
 - [ ] If you touched any renderer string, both `zh.ts` and `en.ts` are updated
-- [ ] If you touched UI, the change still matches `src/shell/tokens.css`
+- [ ] If you touched UI, the change still matches `apps/shell/src/shell/tokens.css`
 - [ ] The PR description explains the user-facing impact, not just the diff
 - [ ] Linked issue (or `Fixes #NNN`) when applicable
 
@@ -151,7 +159,18 @@ There are two selectable update channels: `stable` at `officedex-dist/manifest.j
 
 Versions are plain `x.y.z`; the client compares three numeric segments and ignores a `-beta` suffix, so pre-release suffixes never trigger an update and are refused by the publish scripts.
 
-### Shipping a release (macOS arm64 and Intel; Windows is built but not yet shipped)
+For 2.0, use `scripts/build-v2-desktop.mjs` and generate the two update
+formats with `scripts/v2-update-channel.mjs`. Run the release gate with
+`OFFICEDEX_RELEASE_GATE=1 bash scripts/verify-acceptance-regressions.sh`.
+
+The release runner reads `kit-<target>.tar.gz` from `OFFICEDEX_V2_INPUTS_DIR`.
+Set `OFFICEDEX_V2_KIT_ARCHIVE_DIGESTS` in the protected release environment
+to a JSON object mapping each target triple to its approved archive SHA-256.
+
+<details>
+<summary>Historical 1.x release procedures</summary>
+
+### Shipping a 1.x release (macOS arm64 and Intel)
 
 Before final-package acceptance **and again before publishing a Release or update
 manifest**, launch the exact signed app being accepted and trigger an engine
@@ -303,6 +322,8 @@ The update chain is designed so that someone who can write to the OBS bucket or 
 Allow clients to download signed manifests and release artifacts by URL. Keep
 bucket listing restricted. When migrating storage, keep the old manifest URL
 available until installed clients can update to a build using the new URL.
+
+</details>
 
 ## Reporting bugs / security issues
 

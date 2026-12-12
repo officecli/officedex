@@ -1,0 +1,20 @@
+.dx-update-banner {
+  display: flex;
+  flex: none;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  padding: 8px 16px;
+  background: color-mix(in srgb, var(--dx-blue) 10%, var(--dx-surface));
+  color: var(--dx-text);
+  border-bottom: 1px solid var(--dx-line);
+  font: var(--dx-type-ui);
+}
+.dx-update-banner > svg { color: var(--dx-blue); flex: none; }
+.dx-update-copy, .dx-update-actions { display: flex; align-items: center; gap: 8px; }
+.dx-update-copy { flex: 1 1 200px; min-width: 0; flex-wrap: wrap; overflow-wrap: anywhere; }
+.dx-update-copy span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.dx-update-copy [role="alert"] { white-space: normal; }
+.dx-update-actions { margin-inline-start: auto; flex-wrap: wrap; }
+.dx-update-later { background: transparent; border: 0; color: var(--dx-text); cursor: pointer; font: inherit; }
+.dx-update-copy progress { width: 88px; accent-color: var(--dx-blue); }

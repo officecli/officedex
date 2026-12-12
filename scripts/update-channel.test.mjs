@@ -1,15 +1,19 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { updateManifestUrls } from "../apps/host/src/updates.mjs";
 
 import {
   CHANNEL_10,
   CHANNEL_STABLE,
+  MANIFEST_URLS,
+  OBS_ORIGIN,
   assertVersionMatchesChannel,
   distArchiveDir,
   distManifestPath,
   forbiddenGitPaths,
   gitAddPaths,
   isPrereleaseChannel,
+  obsManifestKey,
 } from "./update-channel.mjs";
 
 test("1.0 channel accepts 1.0.N and rejects everything else", () => {
@@ -46,20 +50,14 @@ test("dist paths keep the legacy 1.0 channel under channels/1.0", () => {
   assert.equal(isPrereleaseChannel(CHANNEL_STABLE), false);
 });
 
-test("the desktop app and this script agree on both manifest URLs", async () => {
-  const { readFile } = await import("node:fs/promises");
-  const { MANIFEST_URLS, obsManifestKey, OBS_ORIGIN } = await import("./update-channel.mjs");
-  const go = await readFile(new URL("../app_update_channel.go", import.meta.url), "utf8");
-  const baked = /channel10UpdateManifestURL\s*=\s*"([^"]+)"/.exec(go)?.[1];
-  assert.equal(baked, MANIFEST_URLS[CHANNEL_10]);
-  const bakedStable = /stableUpdateManifestURL\s*=\s*"([^"]+)"/.exec(go)?.[1];
-  assert.equal(bakedStable, MANIFEST_URLS[CHANNEL_STABLE]);
+test("the Host and publisher preserve the 1.x manifest URLs", () => {
+  assert.deepEqual(updateManifestUrls, MANIFEST_URLS);
+  assert.equal(MANIFEST_URLS[CHANNEL_10], "https://aichatoffice-test.obs.cn-north-4.myhuaweicloud.com/officedex/channels/1.0/manifest.json");
+  assert.equal(MANIFEST_URLS[CHANNEL_STABLE], "https://raw.githubusercontent.com/officecli/officedex-dist/main/manifest.json");
   assert.equal(MANIFEST_URLS[CHANNEL_10], `${OBS_ORIGIN}/${obsManifestKey(CHANNEL_10)}`);
 });
 
-test("beta uses an isolated signed feed with plain versions", async () => {
-  const { MANIFEST_URLS } = await import("./update-channel.mjs");
-  const { readFile } = await import("node:fs/promises");
+test("beta uses an isolated signed feed with plain versions", () => {
   assert.deepEqual(assertVersionMatchesChannel("beta", "1.0.14"), {channel: "beta", version: "1.0.14"});
   assert.throws(() => assertVersionMatchesChannel("beta", "1.0.14-beta.1"));
   assert.equal(distManifestPath("beta"), "channels/beta/manifest.json");
@@ -68,6 +66,5 @@ test("beta uses an isolated signed feed with plain versions", async () => {
   assert.ok(forbiddenGitPaths("beta").includes("manifest.json"));
   assert.ok(forbiddenGitPaths("beta").includes("channels/1.0/"));
   assert.equal(isPrereleaseChannel("beta"), true);
-  const go = await readFile(new URL("../app_update_channel.go", import.meta.url), "utf8");
-  assert.equal(/betaUpdateManifestURL\s*=\s*"([^"]+)"/.exec(go)?.[1], MANIFEST_URLS.beta);
+  assert.equal(MANIFEST_URLS.beta, "https://raw.githubusercontent.com/officecli/officedex-dist/main/channels/beta/manifest.json");
 });

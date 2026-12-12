@@ -1,0 +1,31 @@
+export const shellSidebarEn = {
+  "dx.sidebar.search": "Search conversations",
+  "dx.sidebar.searchPlaceholder": "Search titles or file names",
+  "dx.sidebar.searchEmpty": "No matching conversations or files",
+  "dx.sidebar.recents": "Recent conversations",
+  "dx.sidebar.files": "Files",
+  "dx.sidebar.newInProject": "New conversation in {name}",
+  "dx.sidebar.draft": "Draft",
+  "dx.sidebar.running": "Running",
+  "dx.sidebar.review": "Needs attention",
+  "dx.sidebar.paused": "Paused",
+  "dx.sidebar.failed": "Failed",
+  "dx.sidebar.justNow": "Now",
+  "dx.sidebar.createFile": "New file",
+};
+
+export const shellSidebarZh: Record<keyof typeof shellSidebarEn, string> = {
+  "dx.sidebar.search": "搜索会话",
+  "dx.sidebar.searchPlaceholder": "搜索标题或文件名",
+  "dx.sidebar.searchEmpty": "未找到匹配的会话或文件",
+  "dx.sidebar.recents": "最近会话",
+  "dx.sidebar.files": "文件",
+  "dx.sidebar.newInProject": "在{name}中新建对话",
+  "dx.sidebar.draft": "草稿",
+  "dx.sidebar.running": "进行中",
+  "dx.sidebar.review": "待处理",
+  "dx.sidebar.paused": "已暂停",
+  "dx.sidebar.failed": "失败",
+  "dx.sidebar.justNow": "刚刚",
+  "dx.sidebar.createFile": "新建文件",
+};

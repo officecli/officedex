@@ -15,11 +15,14 @@ async function createSourceFixture() {
   await writeFile(path.join(rootDir, "third_party", "officecli", "LICENSE"), "OfficeCLI MIT\n");
   await mkdir(path.join(rootDir, "third_party", "fonts"), { recursive: true });
   await writeFile(path.join(rootDir, "third_party", "fonts", "STIXTwoMath-Regular.OFL.txt"), "STIX OFL\n");
+  await writeFile(path.join(rootDir, "third_party", "fonts", "Adobe-Source.OFL.txt"), "Adobe OFL\n");
+  await writeFile(path.join(rootDir, "third_party", "fonts", "Go-Regular.BSD.txt"), "Go BSD\n");
   return rootDir;
 }
 
 async function assertBundleContents(destination) {
-  for (const relativePath of ["OfficeDex-GPL-3.0.txt", "OfficeDex-NOTICE.txt", "THIRD_PARTY_NOTICES.md", "OfficeCLI-MIT.txt", "STIXTwoMath-Regular.OFL.txt"]) {
+  for (const relativePath of ["OfficeDex-GPL-3.0.txt", "OfficeDex-NOTICE.txt", "THIRD_PARTY_NOTICES.md",
+    "OfficeCLI-MIT.txt", "STIXTwoMath-Regular.OFL.txt", "Adobe-Source.OFL.txt", "Go-Regular.BSD.txt"]) {
     assert.ok((await readFile(path.join(destination, relativePath), "utf8")).length > 0, relativePath);
   }
 }

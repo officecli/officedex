@@ -17,6 +17,7 @@
  */
 
 import { expect, type Page } from "@playwright/test";
+import { openLayout } from "./support/v2-layout";
 
 /**
  * The ten reviewed shells. r10 redefined every one of them; the table is in
@@ -24,7 +25,7 @@ import { expect, type Page } from "@playwright/test";
  * `src/shell/test/combinationSelectors.test.ts`:
  *
  *   C1  Home                       C6  document, conversation right, sidebar hidden
- *   C2  Home, sidebar hidden       C7  document, conversation floating, sidebar hidden
+ *   C2  Home, sidebar hidden       C7  document in focus editing, sidebar hidden
  *   C3  Local                      C8  conversation alone (content region closed)
  *   C4  conversation + Assets      C9  Local document, sidebar hidden
  *   C5  conversation + document    C10 Settings
@@ -48,7 +49,7 @@ export const COMBINATION_PAGE: Record<Combination, string> = {
 };
 
 function url(combination: Combination, params: Record<string, string> = {}): string {
-  return `/?${new URLSearchParams({ shellFixture: "1", shell: combination, ...params }).toString()}`;
+  return `?${new URLSearchParams({ shellFixture: "1", shell: combination, ...params }).toString()}`;
 }
 
 /**
@@ -66,7 +67,7 @@ export async function open(
   combination: Combination,
   params: Record<string, string> = {},
 ): Promise<void> {
-  await page.goto(url(combination, params));
+  await openLayout(page, url(combination, params));
   await expect(page.locator("#shell")).toHaveAttribute("data-loaded", "true");
   await expect(page.locator("#shell")).toHaveAttribute("data-page", COMBINATION_PAGE[combination]);
   await dismissUsageNotice(page);
@@ -216,11 +217,8 @@ export interface TopReading {
  * `src/shell/test/layers.test.ts`), and that gate's own first blind spot says
  * the run-time complement "belongs at run time … in `e2e/`". Here it is.
  *
- * Two overlays in r10 are deliberately `pointer-events: none`: the name tip
- * (`.dx-control-tooltip`, "never holds anything that has to be clicked") and the
- * notice (`#dx-notice`, a self-dismissing confirmation). A hit test cannot see
- * either — they are transparent to it by design — so for those the question is
- * answered by paint order instead: the sort key each element has in `#shell`'s
+ * For a pointer-transparent overlay like the name tip (`.dx-control-tooltip`),
+ * the question is answered by paint order: the sort key it has in `#shell`'s
  * stacking context, which is the z-index of the outermost ancestor between
  * `#shell` and the element that has one. `#shell` and `#dx-workspace` open no
  * stacking context of their own (asserted in `layers.test.ts`), so those keys

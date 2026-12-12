@@ -37,7 +37,7 @@ import { fileURLToPath } from "node:url";
 import postcss from "postcss";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const outDir = resolve(here, "../src/shell/styles");
+const outDir = resolve(here, "../apps/shell/src/shell/styles");
 
 const source = process.argv[2];
 if (!source) {
@@ -169,7 +169,7 @@ function zToken(value, selector) {
     23: "--dx-z-dex-panel",
     24: "--dx-z-dex-open",
     25: "--dx-z-chat-overlay",
-    30: s.includes("conversation") ? "--dx-z-chat-floating" : "--dx-z-window-controls",
+    30: "--dx-z-window-controls",
     35: "--dx-z-workspace-toggle",
     40: s.includes("drop-active") ? "--dx-z-drop" : "--dx-z-sidebar-peek",
     45: s.includes("feature-flyout") ? "--dx-z-flyout" : "--dx-z-global-controls",
@@ -336,7 +336,12 @@ function port(css, name) {
   root.walkRules((rule) => {
     if (rule.parent?.type === "atrule" && /keyframes$/.test(rule.parent.name)) return;
 
-    const kept = rule.selectors.filter((selector) => !DROPPED.some((pattern) => pattern.test(selector)));
+    // Focus editing replaced the prototype's draggable conversation. Keep the
+    // docked selectors, minus their now-unnecessary exclusion of that panel.
+    const kept = rule.selectors
+      .map((selector) => selector.replace(/:not\(\.chat-floating\)/g, ""))
+      .filter((selector) => !/\.chat-floating\b|\[data-act=toggle-chat-display\]/.test(selector) &&
+        !DROPPED.some((pattern) => pattern.test(selector)));
     if (kept.length === 0) {
       rule.remove();
       return;
@@ -443,5 +448,5 @@ for (const layer of LAYERS) {
     ` * Re-run the script against a new prototype revision instead of changing\n` +
     ` * this file; product-specific rules belong in the hand-written stylesheets.\n */\n\n`;
   writeFileSync(join(outDir, layer.file), banner + css);
-  console.log(`${layer.source} → src/shell/styles/${layer.file}`);
+  console.log(`${layer.source} → apps/shell/src/shell/styles/${layer.file}`);
 }

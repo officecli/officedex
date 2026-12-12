@@ -1,0 +1,18 @@
+{
+  "name": "@officedex/harness-tools",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./editor-requests": "./src/editor-requests.ts",
+    "./mcp-client": "./src/mcp-client.mjs",
+    "./officecli-generation": "./src/officecli-generation.mjs",
+    "./workspace-search": "./src/workspace-search.mjs"
+  },
+  "scripts": {
+    "test": "node --experimental-strip-types --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/client": "2.4.0",
+    "@vscode/ripgrep": "1.18.0"
+  }
+}

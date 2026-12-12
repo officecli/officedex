@@ -48,7 +48,7 @@ async function shot(page: Page, name: string): Promise<string> {
 }
 
 const LEGACY_CSS = readFileSync(
-  resolve(process.cwd(), "src/renderer/styles/onboarding-update.css"),
+  resolve(process.cwd(), "apps/shell/src/renderer/styles/onboarding-update.css"),
   "utf8",
 );
 

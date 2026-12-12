@@ -449,6 +449,7 @@ OfficeCLI runtime 也支持手动指定本地路径，无需联网下载。
 
 - 🐛 Bug / 建议：应用内点击右上角「报告问题」会自动收集诊断信息
 - 💬 讨论：欢迎 PR / Issue
+- 📧 邮件支持：[support@officedex.ai](mailto:support@officedex.ai)
 - ⭐ 觉得好用？给个 Star 是对作者最大的鼓励
 
 <div align="center">

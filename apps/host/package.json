@@ -1,0 +1,10 @@
+{
+  "name": "@officedex/host",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "test:electron:scripts": "node test/agent-scripts-electron.mjs"
+  },
+  "dependencies": { "ws": "8.21.1", "fflate": "0.8.3", "saxes": "6.0.0" }
+}

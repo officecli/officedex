@@ -1,0 +1,10 @@
+{
+  "name": "@officedex/editor",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "build:local": "node scripts/stage-local.mjs",
+    "smoke:candidate": "node scripts/stage-local.mjs --smoke"
+  }
+}

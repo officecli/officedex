@@ -1,207 +1,122 @@
 #!/usr/bin/env node
-// Decides whether a staged Node runtime will still work after it is copied
-// into a bundle.
-//
-// This exists because presence used to be indistinguishable from working. The
-// MOP runtime was staged by copying /opt/homebrew/bin/node, which is a symlink
-// into the Cellar. Everything downstream said yes: the stager ran the staged
-// path and got a version back, and verify-packaged-runtime saw a non-empty
-// directory. Both were true and both were meaningless -- the symlink still
-// resolved to its Cellar home, where the twenty-seven dylibs Homebrew's node
-// links against were sitting next to it. Bundling materialised the symlink
-// into a real 68KB launcher, `@loader_path/../lib` became an empty directory,
-// and the first PPTX generation died with "Library not loaded:
-// @rpath/libnode.147.dylib" -- at the worker, minutes into a user's task.
-//
-// So the property to check is not "is there a node" but "does this node run
-// once it no longer lives where it was built". Two things establish that:
-// its recorded dependencies name nothing outside the OS, and it executes from
-// a directory that is not the one it was staged from.
-
-//
-// A package built for another operating system cannot be proven that way on the
-// build host: a Mac cannot start node.exe. For that case `probe: false` falls
-// back to what the file itself can tell -- a real file, not a symlink, a 64-bit
-// PE image for the right CPU -- and reports *that it did not run*, so the
-// bundle records an unverified runtime instead of a verified one. The run that
-// does prove it is the Windows smoke workflow.
-
-import { cp, lstat, mkdtemp, rm } from "node:fs/promises";
-import { execFile as execFileCallback } from "node:child_process";
-import os from "node:os";
+import { execFile } from "node:child_process";
+import { chmod, copyFile, lstat, mkdir, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
-import { promisify } from "node:util";
-
+import { fileURLToPath } from "node:url";
+import { parseArgs, promisify } from "node:util";
+import { assertMacBinary } from "./macho-executable.mjs";
 import { assertPortableExecutable } from "./pe-executable.mjs";
+import { parseEngineVersion } from "./verify-running-engine.mjs";
 
-const execFile = promisify(execFileCallback);
+const execute = promisify(execFile);
+const engines = [
+  ["offline-kit-runtime", "offline-kit", "--version"],
+  ["officecli", "officecli", "version"],
+];
+const filename = (name, platform) => platform === "win32" ? `${name}.exe` : name;
 
-// Paths every macOS machine has. A runtime may link these because they ship
-// with the OS; anything else has to travel inside the bundle, and none of the
-// staging paths copy loose libraries, so anything else is a defect.
-export const SYSTEM_DEPENDENCY_PREFIXES = Object.freeze([
-  "/usr/lib/",
-  "/System/Library/",
-]);
-
-export function nodeExecutableName(platform = process.platform) {
-  return platform === "win32" ? "node.exe" : "node";
+export function runtimeProbeEnv(home, platform = process.platform) {
+  const env = { OFFICECLI_HOME: home, OFFICECLI_SKIP_UPDATE_CHECK: "1", PATH: "/usr/bin:/bin" };
+  if (platform === "win32") {
+    const systemRoot = process.env.SystemRoot ?? "C:\\Windows";
+    Object.assign(env, { SystemRoot: systemRoot, PATH: path.win32.join(systemRoot, "System32"),
+      USERPROFILE: home, APPDATA: home, LOCALAPPDATA: home, TMP: home, TEMP: home });
+  }
+  return env;
 }
 
-/**
- * Whether a runtime built for `targetPlatform` can be executed on this host.
- * Rosetta lets an arm64 Mac run an x64 darwin Node, so the platform is what
- * decides, not the architecture.
- */
-export function canExecuteRuntime(targetPlatform, hostPlatform = process.platform) {
-  return targetPlatform === hostPlatform;
+function runWithClosedInput(binary, args, options) {
+  const result = execute(binary, args, options);
+  result.child.stdin.end();
+  return result;
 }
 
-/** The sentence runtime.json carries when the runtime was staged but never started. */
-export function unverifiedRuntimeReason(targetPlatform, hostPlatform = process.platform) {
-  return (
-    `cross-build: a ${hostPlatform} host cannot execute a ${targetPlatform} Node; ` +
-    "only file-level checks ran (regular file, not a symlink, PE32+ image for the target CPU). " +
-    "Run verify-packaged-runtime on a " + targetPlatform + " host (windows-smoke workflow) to prove relocation"
-  );
-}
-
-/**
- * Reads the shared libraries a Mach-O binary names, as otool reports them.
- *
- * The first line of otool -L output is the binary itself, not a dependency.
- */
-export async function readMachODependencies(binary, { run = execFile } = {}) {
-  const { stdout } = await run("otool", ["-L", binary]);
-  return stdout
-    .split("\n")
-    .slice(1)
-    .map((line) => line.trim().split(/\s+\(/, 1)[0])
-    .filter(Boolean);
-}
-
-/**
- * The dependencies that would not be found on a machine that never installed
- * a developer toolchain: @rpath/@loader_path entries the bundle does not
- * carry, and anything under Homebrew, MacPorts or /usr/local.
- */
-export function foreignDependencies(dependencies) {
-  return dependencies.filter(
-    (dependency) => !SYSTEM_DEPENDENCY_PREFIXES.some((prefix) => dependency.startsWith(prefix)),
-  );
-}
-
-/**
- * Verifies a staged runtime directory is one that survives being copied.
- *
- * `relocate` decides where the executable is proven: a staging directory has
- * not moved yet, so its runtime is copied to a scratch directory and run from
- * there -- in place it would pass on the strength of a neighbour it is about
- * to leave behind. A packaged runtime is already at its destination, so it is
- * run where it sits, which is exactly where the app will run it.
- *
- * `probe` decides whether the runtime is started at all. It defaults to "yes
- * when the host can", and is false for a cross-build; then the executable is
- * checked as a file (for Windows, as a PE32+ image for `arch`) and the result
- * says `probed: false` with the reason, so nothing downstream can mistake
- * "present and well-formed" for "ran".
- *
- * Returns the version the runtime reported and the dependencies it names.
- */
-export async function verifyRelocatableRuntime(runtimeDir, options = {}) {
-  const {
-    platform = process.platform,
-    arch = os.arch(),
-    // The build host; a parameter so the cross-build rules can be tested on
-    // any machine.
-    hostPlatform = process.platform,
-    relocate = false,
-    probe = canExecuteRuntime(platform, hostPlatform),
-    readDependencies = readMachODependencies,
-    run = execFile,
-  } = options;
-
-  const executable = path.join(runtimeDir, "bin", nodeExecutableName(platform));
-
-  let info;
+async function probeEngineVersions(root, { platform, run }) {
+  const home = await mkdtemp(path.join(tmpdir(), "officedex-runtime-profile-"));
   try {
-    info = await lstat(executable);
-  } catch {
-    throw new Error(`no runtime executable at ${executable}`);
-  }
-  if (info.isSymbolicLink()) {
-    throw new Error(
-      `${executable} is a symlink; a bundle carries the file it copies, not the tree the link points into. Stage the runtime with dereference so the executable travels with its libraries`,
-    );
-  }
-  if (!info.isFile()) {
-    throw new Error(`${executable} is not a file`);
-  }
-
-  if (platform === "darwin") {
-    const dependencies = await readDependencies(executable, { run });
-    const foreign = foreignDependencies(dependencies);
-    if (foreign.length > 0) {
-      throw new Error(
-        `${executable} links libraries the bundle does not carry:\n  ${foreign.join("\n  ")}\nUse a self-contained Node build; a package manager's node loads its own dylibs from where it was installed`,
-      );
+    const options = { cwd: root, env: runtimeProbeEnv(home, platform), timeout: 10000, maxBuffer: 64 * 1024, windowsHide: true };
+    const versions = {};
+    for (const [name, directory, flag] of engines) {
+      const binary = path.join(root, directory, filename(name, platform));
+      const { stdout } = await run(binary, [flag], options);
+      versions[name] = parseEngineVersion(name, stdout);
     }
-  }
-
-  if (!probe) {
-    if (!canExecuteRuntime(platform, hostPlatform)) {
-      // The one thing a header can prove: the right kind of image for the
-      // target. A Mach-O or an i386 PE copied into a win32-x64 slice fails here.
-      const fileChecks = { symlink: false, regularFile: true };
-      if (platform === "win32") Object.assign(fileChecks, await assertPortableExecutable(executable, arch));
-      return {
-        executable,
-        version: null,
-        provenFrom: null,
-        probed: false,
-        unverifiedReason: unverifiedRuntimeReason(platform, hostPlatform),
-        fileChecks,
-      };
-    }
-    throw new Error(
-      `refusing to skip the execution probe for ${platform} on a ${hostPlatform} host: the runtime can be run here, so run it`,
-    );
-  }
-
-  const { version, from } = await probeRuntime(runtimeDir, { platform, relocate, run });
-  return { executable, version, provenFrom: from, probed: true };
-}
-
-/**
- * Runs the runtime and returns the version it reports. When `relocate` is set
- * the whole directory is copied to a scratch location first, so what is proven
- * is that the runtime works somewhere other than where it was built.
- */
-async function probeRuntime(runtimeDir, { platform, relocate, run }) {
-  if (!relocate) {
-    const executable = path.join(runtimeDir, "bin", nodeExecutableName(platform));
-    return { version: await reportVersion(executable, run), from: runtimeDir };
-  }
-
-  const scratch = await mkdtemp(path.join(os.tmpdir(), "officedex-runtime-probe-"));
-  const relocated = path.join(scratch, "mop-runtime");
-  try {
-    await cp(runtimeDir, relocated, { recursive: true, dereference: true });
-    const executable = path.join(relocated, "bin", nodeExecutableName(platform));
-    return { version: await reportVersion(executable, run), from: relocated };
+    // The worker consumes IPC from stdin. EOF exercises a clean startup and exit without a document.
+    await run(path.join(root, "offline-kit", filename("compose-worker", platform)), [], options);
+    return versions;
   } finally {
-    await rm(scratch, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true, maxRetries: 5 });
   }
 }
 
-async function reportVersion(executable, run) {
+async function assertSystemLibraries(file, run) {
+  const { stdout } = await run("/usr/bin/otool", ["-L", file], { timeout: 10000, maxBuffer: 64 * 1024 });
+  const dependencies = stdout.split(/\r?\n/)
+    .map(line => /^\s+(.+?)\s+\(compatibility version/.exec(line)?.[1]).filter(Boolean);
+  const foreign = dependencies.find(name => !name.startsWith("/usr/lib/") && !name.startsWith("/System/Library/"));
+  // The staged binary directories do not carry dylibs.
+  if (foreign) throw new Error(`${file} links a library outside the package and system: ${foreign}`);
+}
+
+export async function verifyRelocatableRuntime(resourceDir, {
+  platform = process.platform, arch = process.arch, hostPlatform = process.platform, hostArch = process.arch,
+  run = runWithClosedInput, expectedKitVersion,
+} = {}) {
+  if (!["darwin", "win32"].includes(platform) || !["arm64", "x64"].includes(arch)) {
+    throw new Error(`Unsupported runtime target ${platform}-${arch}`);
+  }
+  const root = path.resolve(resourceDir);
+  for (const dir of [root, path.join(root, "offline-kit"), path.join(root, "officecli")]) {
+    if (!(await lstat(dir)).isDirectory()) throw new Error(`Expected a real runtime directory: ${dir}`);
+  }
+  const nativeInputs = [...engines.map(([name, dir]) => [dir, filename(name, platform)]),
+    ["offline-kit", filename("compose-worker", platform)]];
+  const inputs = [...nativeInputs, ["offline-kit", "modoc.js"]];
+  for (const [dir, name] of inputs) {
+    const file = path.join(root, dir, name);
+    const info = await lstat(file);
+    if (!info.isFile() || !info.size) throw new Error(`Expected a nonempty regular runtime file: ${file}`);
+    if (name === "modoc.js") continue;
+    if (platform === "win32") await assertPortableExecutable(file, arch);
+    else {
+      await assertMacBinary(file, arch);
+      if (hostPlatform === "darwin") await assertSystemLibraries(file, run);
+    }
+  }
+  if (hostPlatform !== platform || hostArch !== arch) {
+    return { probed: false, reason: `File checks passed for ${platform}-${arch}. Run on a matching host to prove relocation.` };
+  }
+  const relocated = await mkdtemp(path.join(tmpdir(), "officedex relocated runtime "));
   try {
-    const { stdout } = await run(executable, ["--version"]);
-    return stdout.trim();
+    for (const dir of ["offline-kit", "officecli"]) await mkdir(path.join(relocated, dir));
+    for (const [dir, name] of inputs) {
+      const destination = path.join(relocated, dir, name);
+      await copyFile(path.join(root, dir, name), destination);
+      if (platform === "darwin" && name !== "modoc.js") await chmod(destination, 0o755);
+    }
+    const versions = await probeEngineVersions(relocated, { platform, run });
+    if (expectedKitVersion && versions["offline-kit-runtime"] !== expectedKitVersion) {
+      throw new Error(`Expected relocated Offline Kit ${expectedKitVersion}, got ${versions["offline-kit-runtime"]}`);
+    }
+    return { probed: true, versions };
+  } finally {
+    await rm(relocated, { recursive: true, force: true, maxRetries: 5 });
+  }
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))) {
+  try {
+    const { values, positionals } = parseArgs({ allowPositionals: true,
+      options: { platform: { type: "string" }, arch: { type: "string" } } });
+    if (positionals.length !== 1) {
+      throw new Error("Usage: node scripts/relocatable-runtime.mjs <resource-dir> [--platform darwin|win32] [--arch x64|arm64]");
+    }
+    const result = await verifyRelocatableRuntime(positionals[0], values);
+    console.log(JSON.stringify(result));
+    if (!result.probed) process.exitCode = 1;
   } catch (error) {
-    const detail = [error.stderr, error.message].map((part) => String(part ?? "").trim()).find(Boolean);
-    throw new Error(
-      `the staged runtime does not run from ${path.dirname(path.dirname(executable))}: ${detail}`,
-    );
+    console.error(`relocatable-runtime: ${error.message}`);
+    process.exitCode = 1;
   }
 }

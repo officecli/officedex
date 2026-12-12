@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import test from "node:test";
 
-import { extraScrubPatterns, fatalVerifyRuntimeLines, office2modocReportProblem, scrubManifest, scrubSensitive, smokeEnvironment, smokePath } from "./windows-smoke.mjs";
+import { extraScrubPatterns, parseArgs, scrubManifest, scrubSensitive, stopLaunch } from "./windows-smoke.mjs";
 
 // Hosts and ids are assembled from parts so that this file does not itself
 // carry what the scrubber exists to keep out of the public tree.
@@ -51,33 +51,28 @@ test("scrubManifest drops the presentation tree's source provenance and keeps wh
     converter: "tools/bin/mop-convert.exe",
   });
   assert.deepEqual(scrubbed, { name: "officedex-presentation-runtime", platform: "win32", arch: "x64", converter: "tools/bin/mop-convert.exe" });
-  const runtime = scrubManifest("mop-runtime", { platform: "win32", relocationVerified: true, source: "pinned:v24.18.0" });
-  assert.equal(runtime.source, "pinned:v24.18.0");
+  assert.deepEqual(scrubManifest("officecli", { version: "0.2.121" }), { version: "0.2.121" });
 });
 
-test("the smoke PATH puts the packaged node.exe and mop-convert.exe first", () => {
-  const p = smokePath("/pkg", "/usr/bin", ":");
-  assert.equal(p, [path.join("/pkg", "mop-runtime", "bin"), path.join("/pkg", "presentation", "tools", "bin"), "/usr/bin"].join(":"));
-  const env = smokeEnvironment("/pkg", { PATH: "/usr/bin" });
-  assert.equal(env.OFFICECLI_MOP_PRESENTATION_ROOT, path.join("/pkg", "presentation"));
-  assert.equal(env.MOP_CONVERT_BIN, path.join("/pkg", "presentation", "tools", "bin", "mop-convert.exe"));
+test("targets an explicit Electron package and bounds the launch duration", () => {
+  const options = parseArgs(["launch", "--package", "win-unpacked", "--seconds", "10", "--arch", "x64"]);
+  assert.equal(options.package, path.resolve("win-unpacked"));
+  assert.equal(options.seconds, 10);
+  assert.equal(options.arch, "x64");
+  assert.throws(() => parseArgs(["verify-runtime"]), /--package/);
+  assert.throws(() => parseArgs(["launch", "--package", "win-unpacked", "--seconds", "121"]), /--seconds/);
+  assert.throws(() => parseArgs(["verify-runtime", "--package", "win-unpacked", "--arch", "ia32"]), /--arch/);
 });
 
-test("fatal verify-runtime lines are the MISSING/BROKEN ones for the payloads PPTX cannot run without", () => {
-  const output = [
-    "verify-runtime: presentation runtime     C:\\x\\presentation",
-    "verify-runtime: mop-convert              MISSING -- every PPTX import and export will report the converter as unavailable",
-    "verify-runtime: mop node runtime         BROKEN  -- C:\\x\\mop-runtime\\bin\\node.exe",
-    "verify-runtime: word2mow convert         MISSING -- DOCX editing is unavailable (packaging stages it)",
-  ].join("\n");
-  assert.deepEqual(fatalVerifyRuntimeLines(output).map((line) => line.split(/\s+/)[1]), ["mop-convert", "mop"]);
-});
-
-test("the office2modoc line must name the packaged DLL, not a cache or nothing", () => {
-  const pkg = path.resolve("/pkg");
-  const inside = path.join(pkg, "office2modoc", "office2modoc_ffi.dll");
-  assert.equal(office2modocReportProblem(`verify-runtime: office2modoc ffi         ${inside}\n`, pkg), null);
-  assert.match(office2modocReportProblem(`verify-runtime: office2modoc ffi         ${path.join("/repo", "build", "cache", "office2modoc_ffi.dll")}\n`, pkg), /not the packaged/);
-  assert.match(office2modocReportProblem("verify-runtime: office2modoc ffi         MISSING -- no converter\n", pkg), /missing/);
-  assert.match(office2modocReportProblem("verify-runtime: mop-convert  x\n", pkg), /did not report/);
+test("accepts an app exit that races with shutdown and never targets an already exited PID", async () => {
+  const child = { pid: 42, exitCode: null, signalCode: null };
+  const { promise, resolve } = Promise.withResolvers();
+  await stopLaunch(child, promise, (command, args) => {
+    assert.equal(command, "taskkill.exe");
+    assert.deepEqual(args, ["/PID", "42", "/T", "/F"]);
+    resolve({ code: 0 });
+    return { status: 128 };
+  });
+  child.exitCode = 0;
+  await stopLaunch(child, promise, () => assert.fail("an exited PID must not be targeted"));
 });

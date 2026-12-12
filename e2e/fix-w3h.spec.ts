@@ -47,7 +47,8 @@
  *   PLAYWRIGHT_BASE_URL=http://localhost:3131 npx playwright test e2e/fix-w3h.spec.ts
  */
 
-import { expect, test, type Page } from "@playwright/test";
+import type { Page } from "@playwright/test";
+import { expect, openLayout, test } from "./support/v2-layout";
 
 test.use({ viewport: { width: 1280, height: 800 } });
 
@@ -65,7 +66,7 @@ interface CanvasProbe {
  * question is only about the channel.
  */
 async function open(page: Page, query: string): Promise<void> {
-  await page.goto(`/?shellFixture=1&${query}`);
+  await openLayout(page, `?shellFixture=1&${query}`);
   await expect(page.locator("#shell")).toHaveAttribute("data-loaded", "true");
 }
 
@@ -208,7 +209,7 @@ test("going to a page without a canvas withdraws the box, so nothing is reserved
   expect((await readChannels(page))!.surface.box).not.toBeNull();
 
   // Home, with the same fixture editor still reporting.
-  await page.goto("/?shellFixture=1&shell=C1&canvasChrome=sheet");
+  await openLayout(page, "?shellFixture=1&shell=C1&canvasChrome=sheet");
   await expect(page.locator("#shell")).toHaveAttribute("data-loaded", "true");
   const channels = await readChannels(page);
   // The chrome is still published — nothing unmounted — but with no box there is

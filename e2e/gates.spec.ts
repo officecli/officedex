@@ -11,7 +11,7 @@
  *
  * r10 replaced the engine again. The workspace's menus now come from
  * `openMenu` in `src/shell/kit/layers.tsx` and are drawn in `#dx-layers`; the
- * dialog is a real `<dialog>` (`#dx-modal`), the confirmation is `#dx-notice`,
+ * dialog is a real `<dialog>` (`#dx-modal`), the confirmation is a shared toast,
  * the name tip is drawn by `kit/tooltips.ts` and New is its own anchored
  * popover. The class of defect is unchanged, so the gate is not: every one of
  * those is opened, measured against the viewport, walked for a clipping
@@ -54,9 +54,11 @@
  */
 
 import { readFileSync, readdirSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
 
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
+import { expect, openLayout, test } from "./support/v2-layout";
 
 import { COMBINATIONS, expectNoClip, expectOnTop, open, settle, type Combination } from "./r10-a-helpers";
 
@@ -160,7 +162,10 @@ const OVERLAYS: readonly OverlaySite[] = [
     id: "model-picker",
     source: "composer/Composer.tsx → chooseModel (conversation column)",
     overlay: ".dx-menu",
-    reach: (page) => page.locator("#dx-conversation [data-act=model-picker]").click(),
+    reach: async (page, combination) => {
+      if (combination === "C7") await page.locator('[data-act="toggle-focus-peek"]').click();
+      await page.locator(`${combination === "C7" ? "#dx-focus-panel" : "#dx-conversation"} [data-act=model-picker]`).click();
+    },
     closeWith: "escape",
   },
   {
@@ -180,7 +185,10 @@ const OVERLAYS: readonly OverlaySite[] = [
     id: "new-popover",
     source: "chrome/NewPopover.tsx",
     overlay: "#dx-new-popover",
-    reach: (page) => page.locator("#dx-sidebar [data-act=new-file]").click(),
+    reach: async (page) => {
+      await page.locator("#dx-sidebar [data-act=local]").click();
+      await page.locator(".dx-local-page [data-act=new-file]").click();
+    },
     closeWith: "escape",
   },
   {
@@ -191,10 +199,13 @@ const OVERLAYS: readonly OverlaySite[] = [
     closeWith: "escape",
   },
   {
-    id: "task-context-dialog",
-    source: "composer/TaskContextDialog.tsx → openTaskContext",
-    overlay: "dialog#dx-modal",
-    reach: (page) => page.locator("#dx-conversation [data-act=context]").click(),
+    id: "task-context",
+    source: "composer/TaskContextDialog.tsx → openPopover",
+    overlay: "#dx-popover.dx-context-popover",
+    reach: async (page, combination) => {
+      if (combination === "C7") await page.locator('[data-act="toggle-focus-peek"]').click();
+      await page.locator(`${combination === "C7" ? "#dx-focus-panel" : "#dx-conversation"} [data-act=context]`).click();
+    },
     closeWith: "escape",
   },
   {
@@ -208,26 +219,26 @@ const OVERLAYS: readonly OverlaySite[] = [
   },
   {
     id: "notice",
-    source: "kit/layers.tsx → notice(), raised by port/reportPortFailure.notBuiltYet",
-    overlay: "#dx-notice.dx-visible",
+    source: "kit/layers.tsx → notice(), raised by Archive or Share → Export",
+    overlay: ".od-toast",
     reach: async (page, combination) => {
       /*
-       * Two ways in, because no single control raises one in all ten shells.
-       * Where the sidebar is showing, a conversation's Move is the shell's
-       * nearest `notBuiltYet`; where it is hidden, the file menu's Preview is.
-       * Both go through `notBuiltYet`, which is the only thing being relied on.
+       * Archive a conversation other than the one on screen. When the sidebar
+       * is hidden, the Share dialog's Export action raises the same notice.
        */
       if (SIDEBAR_SHELLS.includes(combination)) {
-        await hoverThenClick(page.locator("#dx-sidebar .dx-chat-tree").first(), "[data-act=chat-menu]");
-        await page.getByRole("menuitem", { name: "Move" }).click();
+        const otherChat = page.locator('#dx-sidebar .dx-chat-tree:not(:has([data-id="task-working"]))').first();
+        await hoverThenClick(otherChat, "[data-act=chat-menu]");
+        await page.getByRole("menuitem", { name: "Archive", exact: true }).click();
         return;
       }
       const trigger = fileMenuTrigger(page, combination);
       await trigger.scrollIntoViewIfNeeded();
       await trigger.click();
-      await page.getByRole("menuitem", { name: "Preview" }).click();
+      await page.getByRole("menuitem", { name: "Share", exact: true }).click();
+      await page.locator("#dx-modal [data-act=export]").click();
     },
-    // Left open: it dismisses itself after 3.2s and there is nothing to press.
+    // Left open: it dismisses itself.
     // It is measured last in every shell so nothing follows it.
   },
 ];
@@ -263,7 +274,7 @@ const REACHABILITY: Record<Combination, readonly string[]> = {
     "model-picker",
     "new-popover",
     "new-project-dialog",
-    "task-context-dialog",
+    "task-context",
     "home-tip",
     "notice",
   ],
@@ -275,19 +286,19 @@ const REACHABILITY: Record<Combination, readonly string[]> = {
     "dex-model-picker",
     "new-popover",
     "new-project-dialog",
-    "task-context-dialog",
+    "task-context",
     "home-tip",
     "notice",
   ],
-  C6: ["file-menu", "model-picker", "dex-model-picker", "task-context-dialog", "home-tip", "notice"],
-  C7: ["file-menu", "model-picker", "dex-model-picker", "task-context-dialog", "home-tip", "notice"],
+  C6: ["file-menu", "model-picker", "dex-model-picker", "task-context", "home-tip", "notice"],
+  C7: ["file-menu", "model-picker", "task-context", "home-tip", "notice"],
   C8: [
     "project-menu",
     "chat-menu",
     "model-picker",
     "new-popover",
     "new-project-dialog",
-    "task-context-dialog",
+    "task-context",
     "home-tip",
     "notice",
   ],
@@ -333,7 +344,7 @@ test.describe("gate: r10 shell overlays are never clipped and never buried", () 
 
       for (const site of OVERLAYS) {
         // A fresh shell per site. The overlays replace each other by design
-        // (`kit/layers` keeps one menu, one dialog, one notice), and several of
+        // (`kit/layers` keeps one menu and one dialog), and several of
         // these gestures navigate — choosing a project's New chat, opening a
         // file from a row — so measuring them in sequence in one page would
         // make each cell depend on the last one's side effects.
@@ -378,6 +389,7 @@ test.describe("gate: r10 shell overlays are never clipped and never buried", () 
    * have replaced this one.
    */
   test("every <Menu> in src/shell is registered in LEGACY_CALL_SITES", async () => {
+    const shellSource = fileURLToPath(new URL("../apps/shell/src/shell/", import.meta.url));
     const files: string[] = [];
     const walk = (directory: string) => {
       for (const entry of readdirSync(directory)) {
@@ -390,7 +402,7 @@ test.describe("gate: r10 shell overlays are never clipped and never buried", () 
         files.push(path);
       }
     };
-    walk("src/shell");
+    walk(shellSource);
 
     const found: string[] = [];
     for (const path of files) {
@@ -404,7 +416,7 @@ test.describe("gate: r10 shell overlays are never clipped and never buried", () 
 
     const registered = LEGACY_CALL_SITES.map((site) => site.source);
     expect(
-      found.map((path) => path.replace(`src${join("/", "shell")}/`, "")).sort(),
+      found.map(path => relative(shellSource, path)).sort(),
       `src/shell has ${found.length} <Menu> call sites, LEGACY_CALL_SITES has ${registered.length}:\n${found.join("\n")}`,
     ).toEqual([...registered].sort());
   });
@@ -431,7 +443,8 @@ test.describe("gate: r10 shell overlays are never clipped and never buried", () 
    * is about is the weakening the rest of the gate exists to prevent.
    */
   test("the first-run usage notice does not bury the conversation's own menu", async ({ page }) => {
-    await page.goto("/?shellFixture=1&shell=C6");
+    await page.evaluate(() => localStorage.removeItem("officedex:usage-notice:v2"));
+    await openLayout(page, "?shellFixture=1&shell=C6");
     await expect(page.locator("#shell")).toHaveAttribute("data-loaded", "true");
     // It renders once the settings have loaded, which is after `data-loaded`.
     await expect(page.locator(".shell-usage-notice")).toBeVisible();

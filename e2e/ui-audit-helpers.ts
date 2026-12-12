@@ -51,9 +51,14 @@ export async function open(
   // The named combination has to have survived the trip, or the screenshot is
   // filed under a state it does not show.
   await expect(page.locator("#shell")).toHaveAttribute(
-    "data-home",
-    /^(true|false)$/,
+    "data-page",
+    /^(home|local|projects|assets|editor|settings|image)$/,
   );
+}
+
+export async function acknowledgeUsageNotice(page: Page) {
+  const notice = page.locator(".shell-usage-notice").getByRole("button", { name: "Got it", exact: true });
+  if (await notice.isVisible()) await notice.click();
 }
 
 /**

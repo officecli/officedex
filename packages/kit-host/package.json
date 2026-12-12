@@ -1,0 +1,11 @@
+{
+  "name": "@officedex/kit-host",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/client.mjs",
+    "./service": "./src/offline-service.mjs",
+    "./resources": "./src/resources.mjs"
+  },
+  "scripts": { "test": "node --test test/*.test.mjs" }
+}

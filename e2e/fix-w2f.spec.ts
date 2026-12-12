@@ -29,7 +29,8 @@
  *   PLAYWRIGHT_BASE_URL=http://localhost:3131 npx playwright test e2e/fix-w2f.spec.ts
  */
 
-import { expect, test, type Page } from "@playwright/test";
+import type { Page } from "@playwright/test";
+import { expect, test } from "./support/v2-layout";
 
 import { COMBINATIONS, open, type Combination } from "./r10-b-helpers";
 
@@ -159,8 +160,9 @@ test.describe("W2-F the top row and the keyboard", () => {
 
     await page.locator(".dx-tab-title").first().focus();
     await page.keyboard.press("ArrowRight");
+    await expect(page.locator(".dx-tab-title").nth(1)).toBeFocused();
     await page.keyboard.press("ArrowRight");
-    expect(await focusedTab()).toEqual({
+    await expect.poll(focusedTab).toEqual({
       id: ids[2],
       selected: "true",
       onScreen: ids[2],
@@ -168,10 +170,10 @@ test.describe("W2-F the top row and the keyboard", () => {
     });
 
     await page.keyboard.press("End");
-    expect(await focusedTab()).toMatchObject({ id: ids[ids.length - 1], selected: "true", selectedCount: 1 });
+    await expect.poll(focusedTab).toMatchObject({ id: ids[ids.length - 1], selected: "true", selectedCount: 1 });
 
     await page.keyboard.press("Home");
-    expect(await focusedTab()).toMatchObject({ id: ids[0], selected: "true", selectedCount: 1 });
+    await expect.poll(focusedTab).toMatchObject({ id: ids[0], selected: "true", selectedCount: 1 });
 
     // And the roving index moved with the selection, so Tab does not put the
     // user back at a tab they have left.
@@ -416,10 +418,9 @@ test.describe("W2-F the top row and the keyboard", () => {
     // The empty `catch` was written for "the user dismissed the native share
     // sheet" and went on to eat every other outcome, so pressing Share with a
     // file open produced nothing at all. r10 shares a local file as a copy and
-    // never touches the clipboard — but the route still has an end that is not
-    // built, and that end has to say so rather than go quiet.
+    // never touches the clipboard. Export confirms that the copy was saved.
     await open(page, "C5");
-    await expect(page.locator("#dx-notice.dx-visible")).toHaveCount(0);
+    await expect(page.locator(".od-toast")).toHaveCount(0);
 
     await page.locator("[data-act=share]").click();
     const dialog = page.locator("dialog#dx-modal");
@@ -430,15 +431,7 @@ test.describe("W2-F the top row and the keyboard", () => {
     // The dialog gets out of the way first: a notice drawn under a modal is the
     // same silence with extra steps.
     await expect(dialog).toHaveCount(0);
-    const notice = page.locator("#dx-notice.dx-visible");
-    await expect(notice).toHaveCount(1);
-    const text = await notice.innerText();
-    // eslint-disable-next-line no-console
-    console.log(`W2F share-export ${JSON.stringify(text)}`);
-    expect(text.trim().length).toBeGreaterThan(0);
-    // And it says what is missing, not that sharing does not exist: the other
-    // route out of the same dialog explains what a local file can be shared as.
-    expect(text.toLowerCase()).not.toContain("open a local file first");
+    await expect(page.locator('.od-toast[data-tone="info"]')).toContainText("Copy saved");
   });
 
   /* ------------------------------------------------------------- S1-013 */
@@ -446,9 +439,9 @@ test.describe("W2-F the top row and the keyboard", () => {
   test("S1-013 the tab strip never starts on top of the global controls band", async ({ page }) => {
     // The window bar is gone, and with it the two rules that fought over its
     // width. What the deleted comment described is still real: the top-left band
-    // — traffic lights, sidebar switch, Logo tab — is 244px and stays put whether
-    // or not the sidebar is showing, so whatever is in the content region's own
-    // top row has to start clear of it.
+    // — traffic lights, sidebar switch, Logo tab — follows the sidebar when
+    // expanded and fits the controls when collapsed. The content row must start
+    // clear of the controls in either case.
     for (const combination of COMBINATIONS) {
       await open(page, combination);
       const measured = await page.evaluate(() => {
@@ -458,7 +451,10 @@ test.describe("W2-F the top row and the keyboard", () => {
         const firstTab = document.querySelector<HTMLElement>(".dx-file-tab");
         return {
           bandWidth: Math.round(band.width),
+          bandRight: Math.round(band.right),
           bandBottom: Math.round(band.bottom),
+          compact: document.querySelector("#dx-workspace")!.classList.contains("dx-compact"),
+          controlsPadding: parseFloat(getComputedStyle(controls.querySelector(".dx-window-controls")!).paddingRight),
           controlsRight: Math.round(
             document.querySelector<HTMLElement>("#dx-global-controls [data-act=home]")!.getBoundingClientRect().right,
           ),
@@ -473,8 +469,13 @@ test.describe("W2-F the top row and the keyboard", () => {
       // eslint-disable-next-line no-console
       console.log(`W2F band ${combination} ${JSON.stringify(measured)}`);
 
-      // §03: 244 × 40, in every combination, sidebar or no sidebar.
-      expect(measured.bandWidth, `${combination}: the band is not 244px`).toBe(244);
+      if (measured.compact) {
+        expect(measured.bandWidth, `${combination}: the compact band must fit its controls and padding`)
+          .toBe(measured.controlsRight + measured.controlsPadding);
+        expect(measured.bandWidth).toBeLessThanOrEqual(244);
+      } else {
+        expect(measured.bandWidth, `${combination}: the expanded band is not 244px`).toBe(244);
+      }
       expect(measured.bandBottom).toBe(TOP_ROW);
       if (measured.closed) {
         expect(measured.topRowHeight, `${combination}: a closed region still takes a row`).toBe(0);
@@ -484,8 +485,8 @@ test.describe("W2-F the top row and the keyboard", () => {
       if (measured.firstTabWidth) {
         expect(
           measured.firstTabLeft,
-          `${combination}: the first tab starts at ${measured.firstTabLeft}, inside the ${measured.controlsRight}px band`,
-        ).toBeGreaterThanOrEqual(measured.controlsRight);
+          `${combination}: the first tab starts at ${measured.firstTabLeft}, inside the ${measured.bandRight}px band`,
+        ).toBeGreaterThanOrEqual(measured.bandRight);
       }
     }
   });

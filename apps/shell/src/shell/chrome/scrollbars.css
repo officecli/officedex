@@ -1,0 +1,60 @@
+/* Exclude the in-page editor explicitly: Blink misses direct thumb hover
+   inside @scope. Restore custom scrollbars only where "thin" suppresses them. */
+#shell :not([data-canvas-host], [data-canvas-host] *):is(
+  .dx-sidebar-scroll, .dx-document-tabs, .dx-page-scroll, .dx-agent-thought-live,
+  .dx-agent-timeline[aria-busy="true"]
+) {
+  scrollbar-width: auto;
+}
+
+/* A local value on each element keeps nested scrollers independent. Changing
+   it on the container also makes Blink repaint the thumb on hover and exit. */
+#shell :not([data-canvas-host], [data-canvas-host] *) {
+  --dx-scrollbar-thumb-current: var(--dx-scrollbar-thumb);
+}
+
+#shell :not([data-canvas-host], [data-canvas-host] *):is(:hover, [data-scrolling="true"]) {
+  --dx-scrollbar-thumb-current: var(--dx-scrollbar-thumb-hover);
+}
+
+#shell :not([data-canvas-host], [data-canvas-host] *)::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+#shell :not([data-canvas-host], [data-canvas-host] *)::-webkit-scrollbar-track,
+#shell :not([data-canvas-host], [data-canvas-host] *)::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+#shell :not([data-canvas-host], [data-canvas-host] *)::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+#shell :not([data-canvas-host], [data-canvas-host] *)::-webkit-scrollbar-thumb {
+  background-color: var(--dx-scrollbar-thumb-current);
+  background-clip: content-box;
+  border: 2px solid transparent;
+  border-radius: 999px;
+  min-height: 28px;
+  min-width: 28px;
+}
+
+#shell :not([data-canvas-host], [data-canvas-host] *)::-webkit-scrollbar-thumb:hover,
+#shell :not([data-canvas-host], [data-canvas-host] *)::-webkit-scrollbar-thumb:active {
+  background-color: var(--dx-scrollbar-thumb-active);
+}
+
+#shell :not([data-canvas-host], [data-canvas-host] *)::-webkit-scrollbar-thumb:window-inactive {
+  background-color: transparent;
+}
+
+#shell :not([data-canvas-host], [data-canvas-host] *)::-webkit-scrollbar-thumb:window-inactive:hover {
+  background-color: var(--dx-scrollbar-thumb-hover);
+}
+
+#shell :not([data-canvas-host], [data-canvas-host] *)::-webkit-scrollbar-thumb:window-inactive:active {
+  background-color: var(--dx-scrollbar-thumb-active);
+}

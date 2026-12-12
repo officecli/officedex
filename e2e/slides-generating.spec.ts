@@ -1,4 +1,5 @@
-import { expect, test, type Page } from "@playwright/test";
+import type { Page } from "@playwright/test";
+import { expect, openLayout, test } from "./support/v2-layout";
 import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -55,13 +56,13 @@ test.describe("slides generating canvas", () => {
   test("phase screenshots, zero text overlap, readable gaze", async ({ page }) => {
     mkdirSync(shots, { recursive: true });
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.goto("/e2e/harness/slides-generating.html", { waitUntil: "domcontentloaded" });
+    await openLayout(page, "?shellFixture=1&slidesGenerating=research");
     await page.waitForSelector("[data-testid='shell-slides-generating']");
 
     const numbers: Record<string, Awaited<ReturnType<typeof measure>>> = {};
 
     for (const phase of AGENT_PHASES) {
-      await page.evaluate((next) => window.__slidesGenerating?.goto(next), phase);
+      await openLayout(page, `?shellFixture=1&slidesGenerating=${phase}`);
       await page.waitForSelector(`[data-testid='shell-slides-generating'][data-phase='${phase}']`);
       await page.waitForTimeout(phase === "research" ? 900 : 1300);
       await page.screenshot({ path: join(shots, `${phase}-full.png`), fullPage: true });
@@ -81,7 +82,7 @@ test.describe("slides generating canvas", () => {
     expect(numbers.writing?.thumbs).toBe(5);
     expect(numbers.writing?.sketch).toBe(true);
 
-    await page.evaluate(() => window.__slidesGenerating?.goto("research"));
+    await openLayout(page, "?shellFixture=1&slidesGenerating=research");
     await page.waitForSelector("[data-testid='shell-slides-generating'][data-phase='research']");
     await page.waitForTimeout(200);
     const amplitude = await page.evaluate(() => {

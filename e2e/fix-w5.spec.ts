@@ -26,9 +26,10 @@
  *   PLAYWRIGHT_BASE_URL=http://localhost:3131 npx playwright test e2e/fix-w5.spec.ts
  */
 
-import { expect, test, type Page } from "@playwright/test";
+import type { Page } from "@playwright/test";
+import { expect, openLayout, test } from "./support/v2-layout";
 
-import { AUDIT_OPEN_FILE_IDS } from "../src/shell/port/fake/auditSeed";
+import { AUDIT_OPEN_FILE_IDS } from "../apps/shell/src/shell/port/fake/auditSeed";
 import { box, open, settle } from "./r10-c-helpers";
 
 /**
@@ -108,14 +109,13 @@ test.describe("S1-008: nothing is rendered where nothing can reach it", () => {
       }
     });
 
-    test(`${combination}: resting on the switch brings the sidebar back, whole`, async ({ page }) => {
+    test(`${combination}: clicking the switch brings the sidebar back, whole`, async ({ page }) => {
       await open(page, combination);
 
-      // §03: "悬停开关临时覆盖展开" — the temporary reveal, which is the r10
-      // replacement for pressing a folder on the rail. Everything it holds has to
-      // come back reachable, not just visible.
-      await page.locator("#dx-global-controls [data-act=toggle-sidebar]").hover();
-      await expect(page.locator("#dx-workspace")).toHaveClass(/dx-sidebar-peek/);
+      const toggle = page.locator("#dx-global-controls [data-act=toggle-sidebar]");
+      await toggle.hover();
+      await expect(page.locator("#dx-sidebar")).toBeHidden();
+      await toggle.click();
       await settle(page);
 
       const shown = await page.evaluate(() => {
@@ -141,12 +141,7 @@ test.describe("S1-008: nothing is rendered where nothing can reach it", () => {
       // The 0×0 rows are what made the original finding a P1.
       expect(shown.boxless, `revealed controls with no box: ${shown.boxless.join(", ")}`).toEqual([]);
 
-      // The sidebar covers the content region rather than pushing it: the column
-      // itself is still 0 (§03), which is why the reveal is temporary.
-      const nav = await page.evaluate(() =>
-        getComputedStyle(document.querySelector("#dx-workspace")!).getPropertyValue("--dx-nav").trim(),
-      );
-      expect(nav).toBe("0px");
+      await expect(toggle).toHaveAttribute("aria-expanded", "true");
     });
   }
 
@@ -182,13 +177,13 @@ test.describe("S8-008: an empty state names an action this screen has", () => {
     // `workspace=empty` is the fixture with nothing in it. The audit dataset is
     // never empty and a bridge-backed preview cannot promise to be either, so the
     // empty state is only reachable this way.
-    await page.goto("/?shellFixture=1&shell=C1&workspace=empty");
+    await openLayout(page, "?shellFixture=1&shell=C1&workspace=empty");
     await expect(page.locator("#shell")).toHaveAttribute("data-loaded", "true");
 
     const empty = page.locator(".dx-empty");
     await expect(empty).toBeVisible();
     await expect(empty.locator("h2")).toHaveText("No recent files");
-    await expect(empty.locator("p")).toHaveText("Open a file to get started.");
+    await expect(empty.locator("p")).toHaveCount(0);
 
     // Exactly one action, it is the one the sentence names, and it works. The
     // original defect was a sentence naming two actions the screen could not do.
@@ -208,14 +203,13 @@ test.describe("S8-008: an empty state names an action this screen has", () => {
   });
 
   test("Local's My Files offers the one thing its sentence promises", async ({ page }) => {
-    await page.goto("/?shellFixture=1&shell=C3&workspace=empty");
+    await openLayout(page, "?shellFixture=1&shell=C3&workspace=empty");
     await expect(page.locator("#shell")).toHaveAttribute("data-loaded", "true");
 
     const empty = page.locator("#dx-local-results .dx-empty");
     await expect(empty).toBeVisible();
     await expect(empty.locator("h2")).toHaveText("This folder is empty");
-    // The sentence says "from your Mac", and Open is the control that does that.
-    await expect(empty.locator("p")).toHaveText("Open a file from your Mac to get started.");
+    await expect(empty.locator("p")).toHaveCount(0);
     const actions = empty.locator("button");
     await expect(actions).toHaveCount(1);
     await expect(actions).toHaveAttribute("data-act", "open-picker");
@@ -231,12 +225,12 @@ test.describe("S8-008: an empty state names an action this screen has", () => {
     await page.locator("[data-act=create-local][data-id=docx]").click();
 
     // The control does the thing rather than reporting that it cannot: r10 routes
-    // an unbuilt control to a line in `#dx-notice`, so a notice here would mean it
+    // an unbuilt control to an info toast, so one here would mean it
     // did not.
     await expect(page.locator("#shell")).toHaveAttribute("data-page", "editor");
     await expect(page.locator(".dx-file-tab")).toHaveCount(AUDIT_OPEN_FILE_IDS.length + 1);
     await expect(page.locator(".dx-file-tab.dx-active .dx-tab-title")).toHaveAttribute("aria-selected", "true");
-    await expect(page.locator("#dx-notice.dx-visible")).toHaveCount(0);
+    await expect(page.locator('.od-toast[data-tone="info"]')).toHaveCount(0);
   });
 });
 
@@ -282,7 +276,7 @@ test.describe("S6-013: the loading phase looks different from an empty workspace
   test("`data-loaded=\"false\"` withdraws the empty sentence", async ({ page }) => {
     // No fixture data: an empty workspace, which is the state the loading phase
     // was indistinguishable from.
-    await page.goto("/?shellFixture=1&shell=C1&workspace=empty");
+    await openLayout(page, "?shellFixture=1&shell=C1&workspace=empty");
     await expect(page.locator("#shell")).toHaveAttribute("data-loaded", "true");
 
     const visibility = async () =>
@@ -305,7 +299,7 @@ test.describe("S6-013: the loading phase looks different from an empty workspace
 
     // And "empty" is stated in words while "loading" is not, which is the
     // distinction the finding was about.
-    await expect(page.locator(".dx-empty p")).toHaveText("Open a file to get started.");
+    await expect(page.locator(".dx-empty h2")).toHaveText("No recent files");
   });
 });
 
@@ -389,7 +383,11 @@ test.describe("S3-001 / S3-002: a page is one column", () => {
 
     // §03: "常规页面边距 24；宽页面可用 32；窄窗 16 | 同一页面同一轴线一致". Was
     // highlights at 126 against 100 and 100 — a 26px step.
-    const home = await box(page, ".dx-home");
+    const home = await page.locator(".dx-home").evaluate(element => {
+      const { left, right, width } = element.getBoundingClientRect();
+      const style = getComputedStyle(element);
+      return { left: left + parseFloat(style.paddingLeft), right: right - parseFloat(style.paddingRight), width };
+    });
     const bands: Record<string, Awaited<ReturnType<typeof box>>> = {
       quickStart: await box(page, ".dx-quick-start"),
       features: await box(page, ".dx-feature-highlights"),
@@ -398,19 +396,15 @@ test.describe("S3-001 / S3-002: a page is one column", () => {
     };
     for (const [name, rect] of Object.entries(bands)) {
       expect(rect, `${name} is not on Home`).not.toBeNull();
-      expect(Math.abs(rect!.left - home!.left), `${name} left edge`).toBeLessThanOrEqual(ALIGN);
-      expect(Math.abs(rect!.right - home!.right), `${name} right edge`).toBeLessThanOrEqual(ALIGN);
+      expect(Math.abs(rect!.left - home.left), `${name} left edge`).toBeLessThanOrEqual(ALIGN);
+      expect(Math.abs(rect!.right - home.right), `${name} right edge`).toBeLessThanOrEqual(ALIGN);
     }
 
-    /*
-     * The composer is the one band that is deliberately narrower — `max-width:
-     * 780px` inside Home's 1120 (§"首页居中展示，最大宽 780") — so it is checked
-     * for being centred on the same axis rather than for sharing the edge.
-     */
+    // The current composer fills the same centered content axis, not the gutters.
     const composer = await box(page, ".dx-home-composer");
-    const centre = (rect: NonNullable<Awaited<ReturnType<typeof box>>>) => (rect.left + rect.right) / 2;
-    expect(Math.abs(centre(composer!) - centre(home!)), "the composer is off Home's axis").toBeLessThanOrEqual(ALIGN);
-    expect(composer!.width, "the composer is narrower than the page").toBeLessThan(home!.width);
+    expect(Math.abs(composer!.left - home.left), "composer left edge").toBeLessThanOrEqual(ALIGN);
+    expect(Math.abs(composer!.right - home.right), "composer right edge").toBeLessThanOrEqual(ALIGN);
+    expect(composer!.width, "the composer must leave the Home gutters").toBeLessThan(home.width);
   });
 
   test("C3: Local's heading row and its actions match the table under them", async ({ page }) => {
@@ -421,7 +415,7 @@ test.describe("S3-001 / S3-002: a page is one column", () => {
     // overhang. Local is the r10 page with the same shape: a page header, a
     // heading row carrying the sort and view controls, and a table below.
     const results = await box(page, "#dx-local-results");
-    for (const selector of [".dx-local-page > .dx-page-header", ".dx-local-files-heading", ".dx-local-recent"]) {
+    for (const selector of [".dx-local-page .dx-page-header", ".dx-local-files-heading", ".dx-local-recent"]) {
       const rect = await box(page, selector);
       expect(rect, `${selector} is not on Local`).not.toBeNull();
       expect(Math.abs(rect!.left - results!.left), `${selector} left edge`).toBeLessThanOrEqual(ALIGN);
@@ -511,15 +505,18 @@ test.describe("S3-016: a focus ring is not drawn where its container clips it", 
   test("C1: a feature card's ring is not clipped by the shelf it sits in", async ({ page }) => {
     await open(page, "C1");
 
-    /*
-     * `.dx-highlights` is a horizontal shelf with `overflow: auto`, so it clips.
-     * A card inside it therefore needs the same inset ring the Recent rows got,
-     * or an offset small enough to stay inside — the default 2px offset plus a
-     * 2px outline puts 4px of ring outside the card, where the shelf cuts it.
-     */
-    const card = await ringClip(page, ".dx-highlight");
-    expect(card.focusVisible, "the card took a visible focus").toBe(true);
-    expect(card.clipped, `the feature card's ring is clipped: ${card.clipped.join("; ")}`).toEqual([]);
+    // The current cards are static posters. The shelf's close button is the
+    // focus target in this section, and its ring must fit inside the Home scroller.
+    const cards = page.locator(".dx-highlights .dx-highlight");
+    await expect(cards).toHaveCount(4);
+    const close = ".dx-feature-highlights [data-act=hide-features]";
+    await page.locator(close).scrollIntoViewIfNeeded();
+    const ring = await ringClip(page, close);
+    expect(ring.focusVisible, "the shelf's close button took a visible focus").toBe(true);
+    expect(ring.width).toBe("2px");
+    expect(ring.clipped, `the feature shelf's ring is clipped: ${ring.clipped.join("; ")}`).toEqual([]);
+    await page.keyboard.press("Tab");
+    await expect(page.locator(".dx-home-recent .dx-open-row").first()).toBeFocused();
   });
 
   test("C1: a control outside any scroller keeps the standard's outer ring", async ({ page }) => {

@@ -1,0 +1,8 @@
+{
+  "extends": "../../tsconfig.package.json",
+  "references": [
+    { "path": "../../packages/contracts" }, { "path": "../../packages/harness-core" },
+    { "path": "../../packages/harness-llm" }, { "path": "../../packages/harness-tools" },
+    { "path": "../../packages/sandbox" }, { "path": "../../packages/legacy-migration" }
+  ]
+}

@@ -1,0 +1,28 @@
+{
+  "name": "@officedex/shell",
+  "private": true,
+  "type": "module",
+  "scripts": { "dev": "vite", "test": "vitest run", "build": "vite build" },
+  "dependencies": {
+    "@officedex/contracts": "file:../../packages/contracts",
+    "@officedex/ui-shared": "file:../../packages/ui-shared",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "lucide-react": "^0.546.0",
+    "fflate": "^0.8.3",
+    "@shimo/sdk-sheet": "5.1.0-beta.1",
+    "@shimo/simple-i18n": "4.0.27"
+  },
+  "devDependencies": {
+    "@testing-library/jest-dom": "^6.8.0",
+    "@testing-library/react": "^16.3.0",
+    "@types/node": "^22.13.10",
+    "@types/react": "^19.0.10",
+    "@types/react-dom": "^19.0.4",
+    "@vitejs/plugin-react": "^5.0.4",
+    "jsdom": "^26.1.0",
+    "typescript": "^5.7.3",
+    "vite": "^6.4.3",
+    "vitest": "^3.2.7"
+  }
+}

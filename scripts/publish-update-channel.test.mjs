@@ -1,12 +1,16 @@
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { generateSigningKey, keyIdOf, readBakedPublicKey, verifyManifest } from "./manifest-signing.mjs";
+import { publishUpdateChannel } from "./publish-update-channel.mjs";
+import { generateV2UpdateChannel } from "./v2-update-channel.mjs";
 
 const script = fileURLToPath(new URL("./publish-update-channel.mjs", import.meta.url));
 
@@ -115,12 +119,12 @@ test("refuses a signing key that clients do not trust", async () => {
   await assert.rejects(readFile(path.join(dist, "channels/1.0/manifest.json"), "utf8"));
 });
 
-test("without --public-key the trusted key is the one baked into app_update_channel.go", async () => {
+test("without --public-key the publisher uses the Host release key", async () => {
   const { zip, dist, keyFile } = await setup();
   const baked = readBakedPublicKey();
   const result = run(["--channel", "1.0", "--version", "1.0.1", "--darwin-arm64", zip, "--dist", dist, "--target", "dist", "--signing-key", keyFile]);
   assert.notEqual(result.status, 0);
-  assert.match(result.stderr, new RegExp(`\\(${keyIdOf(baked)} from app_update_channel\\.go\\)`));
+  assert.match(result.stderr, new RegExp(`\\(${keyIdOf(baked)} from Host release identity\\)`));
 });
 
 test("stable publishes a signed root manifest with GitHub Release asset URLs", async () => {
@@ -199,4 +203,121 @@ test("channel commit refuses an existing index without changing or unstaging it"
   assert.match(result.stderr, /has staged changes/);
   assert.equal(git("diff", "--cached", "--name-only").trim(), "unrelated.txt");
   await assert.rejects(readFile(path.join(dist, "channels/beta/manifest.json")));
+});
+
+async function setupV2(t) {
+  const { root, dist, keyFile, publicKey, keyArgs } = await setup();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const assetsDir = path.join(root, "assets");
+  await mkdir(assetsDir);
+  const names = ["mac-arm64.zip", "mac-x64.zip", "mac-arm64.dmg", "mac-x64.dmg", "win-x64.exe"]
+    .map(suffix => `OfficeDex-2.0.0-${suffix}`);
+  for (const name of names) await writeFile(path.join(assetsDir, name), `release fixture ${name}`);
+
+  const args = ["--assets-dir", assetsDir, "--version", "2.0.0", "--channel", "beta", "--dist", dist];
+  const feed = path.join(dist, "channels", "beta");
+  const events = [];
+  const remote = new Map();
+  function asset(file) {
+    const bytes = readFileSync(file);
+    return { name: path.basename(file), state: "uploaded", size: bytes.length,
+      digest: `sha256:${createHash("sha256").update(bytes).digest("hex")}` };
+  }
+  function github(command, argv) {
+    assert.equal(command, "gh");
+    events.push(argv);
+    assert.throws(() => readFileSync(path.join(feed, "manifest.json")), { code: "ENOENT" });
+    assert.throws(() => readFileSync(path.join(feed, "latest.yml")), { code: "ENOENT" });
+    if (argv[0] === "api" && argv.at(-1).endsWith("/tags/v2.0.0")) {
+      return JSON.stringify({ id: 123, tag_name: "v2.0.0", draft: false, prerelease: true });
+    }
+    if (argv[0] === "api" && argv.at(-1).endsWith("/123/assets")) return JSON.stringify([[...remote.values()]]);
+    assert.deepEqual(argv.slice(0, 5), ["release", "upload", "v2.0.0", "--repo", "github.com/officecli/officedex"]);
+    assert.equal(argv[5], "--");
+    for (const file of argv.slice(6)) {
+      assert.notEqual(path.dirname(file), assetsDir, "upload reads the preflight snapshot");
+      const item = asset(file);
+      remote.set(item.name, item);
+    }
+    return "";
+  }
+  async function generate(options) {
+    // Exercise the real writer with a fixture key, while injecting only the
+    // credentials and network boundary in publication tests.
+    const result = await generateV2UpdateChannel({ ...options, signingKey: keyFile, publicKey, dryRun: true });
+    return { ...result, files: result.files.filter(file => path.basename(file) !== "public-key.txt") };
+  }
+  const publish = (extra = [], overrides = {}) => publishUpdateChannel(
+    [process.execPath, script, ...args, ...extra], { env: {}, github, generate, ...overrides },
+  );
+  return { root, dist, assetsDir, publicKey, keyArgs, args, names, feed, events, remote, asset, generate, publish };
+}
+
+test("v2 CLI dry run generates the real signed manifest and both updater feeds", async t => {
+  const { root, args, keyArgs, feed, publicKey } = await setupV2(t);
+  const out = path.join(root, "dry");
+  const result = run([...args, ...keyArgs, "--dry-run", "--out-dir", out]);
+  assert.equal(result.status, 0, result.stderr);
+  const dir = path.join(out, "dry-run", "channels", "beta");
+  const { manifest } = await readSigned(dir, publicKey);
+  assert.equal(manifest.version, "2.0.0");
+  assert.match(await readFile(path.join(dir, "latest-mac.yml"), "utf8"), /OfficeDex-2\.0\.0-mac-arm64\.zip/);
+  assert.match(await readFile(path.join(dir, "latest.yml"), "utf8"), /OfficeDex-2\.0\.0-win-x64\.exe/);
+  await assert.rejects(readFile(path.join(feed, "manifest.json")), { code: "ENOENT" });
+});
+
+test("v2 verifies existing assets, uploads only missing ones, then writes both beta feeds", async t => {
+  const { dist, assetsDir, publicKey, names, feed, events, remote, asset, publish } = await setupV2(t);
+  remote.set(names[0], asset(path.join(assetsDir, names[0])));
+  await publish();
+  assert.equal(events.length, 4);
+  assert.deepEqual(events[2].slice(6).map(file => path.basename(file)).sort(), names.slice(1).sort());
+  const { manifest } = await readSigned(feed, publicKey);
+  assert.equal(manifest.version, "2.0.0");
+  assert.match(await readFile(path.join(feed, "latest-mac.yml"), "utf8"), /mac-x64\.dmg/);
+  assert.match(await readFile(path.join(feed, "latest.yml"), "utf8"), /win-x64\.exe/);
+  assert.equal(JSON.parse(await readFile(path.join(dist, "manifest.json"))).version, "0.5.43");
+  const archive = path.join(feed, "archive", "manifest-v2.0.0.json");
+  verifyManifest(await readFile(archive), await readFile(`${archive}.sig`), publicKey);
+});
+
+test("v2 preflights the destination and a changed final asset before calling GitHub", async t => {
+  const { assetsDir, feed, events, names, generate, publish } = await setupV2(t);
+  await mkdir(path.join(feed, "latest.yml"), { recursive: true });
+  await assert.rejects(publish(), /Invalid publication destination.*latest\.yml/);
+  await rm(path.join(feed, "latest.yml"), { recursive: true });
+  await assert.rejects(publish([], {
+    async generate(options) {
+      const result = await generate(options);
+      await writeFile(path.join(assetsDir, names.at(-1)), "changed fixture");
+      return result;
+    },
+  }), /Release asset changed during preflight/);
+  assert.deepEqual(events, []);
+});
+
+test("v2 leaves feeds untouched if GitHub reports a conflicting or incomplete release", async t => {
+  const { assetsDir, feed, events, names, remote, asset, publish } = await setupV2(t);
+  remote.set(names.at(-1), { ...asset(path.join(assetsDir, names.at(-1))), digest: "sha256:wrong" });
+  await assert.rejects(publish(), /GitHub release asset does not match/);
+  assert.equal(events.length, 2);
+  remote.clear();
+  let reads = 0;
+  await assert.rejects(publish([], {
+    github(_command, argv) {
+      if (argv.at(-1).endsWith("/tags/v2.0.0")) {
+        return JSON.stringify({ id: 123, tag_name: "v2.0.0", draft: false, prerelease: true });
+      }
+      if (argv[0] === "api") {
+        reads++;
+        return "[[]]";
+      }
+      assert.equal(argv[1], "upload");
+      return "";
+    },
+  }), /GitHub release asset does not match/);
+  assert.equal(reads, 2);
+  for (const name of ["manifest.json", "manifest.json.sig", "latest-mac.yml", "latest.yml"]) {
+    await assert.rejects(readFile(path.join(feed, name)), { code: "ENOENT" });
+  }
 });

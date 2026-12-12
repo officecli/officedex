@@ -2,6 +2,16 @@ import { cp, mkdir, rm } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+export const releaseLicenseFiles = {
+  "OfficeDex-GPL-3.0.txt": "LICENSE",
+  "OfficeDex-NOTICE.txt": "NOTICE",
+  "THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md",
+  "OfficeCLI-MIT.txt": "third_party/officecli/LICENSE",
+  "STIXTwoMath-Regular.OFL.txt": "third_party/fonts/STIXTwoMath-Regular.OFL.txt",
+  "Adobe-Source.OFL.txt": "third_party/fonts/Adobe-Source.OFL.txt",
+  "Go-Regular.BSD.txt": "third_party/fonts/Go-Regular.BSD.txt",
+};
+
 export async function bundleLicenses({ rootDir, target }) {
   if (!rootDir || !target) throw new Error("rootDir and target are required");
   const destination = target.endsWith(".app")
@@ -11,14 +21,7 @@ export async function bundleLicenses({ rootDir, target }) {
   await rm(destination, { force: true, recursive: true });
   await mkdir(destination, { recursive: true });
 
-  const files = [
-    ["LICENSE", "OfficeDex-GPL-3.0.txt"],
-    ["NOTICE", "OfficeDex-NOTICE.txt"],
-    ["THIRD_PARTY_NOTICES.md", "THIRD_PARTY_NOTICES.md"],
-    [path.join("third_party", "officecli", "LICENSE"), "OfficeCLI-MIT.txt"],
-    [path.join("third_party", "fonts", "STIXTwoMath-Regular.OFL.txt"), "STIXTwoMath-Regular.OFL.txt"],
-  ];
-  for (const [source, name] of files) {
+  for (const [name, source] of Object.entries(releaseLicenseFiles)) {
     await cp(path.join(rootDir, source), path.join(destination, name));
   }
 

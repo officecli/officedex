@@ -13,7 +13,7 @@
 <p>
   <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-37352f?style=flat-square" alt="Platform" />
   <img src="https://img.shields.io/github/v/release/officecli/officedex?style=flat-square&color=5645d4&label=version" alt="Version" />
-  <img src="https://img.shields.io/badge/stack-Wails%20v2%20%2B%20React%2019-0075de?style=flat-square" alt="Stack" />
+  <img src="https://img.shields.io/badge/stack-Electron%20%2B%20React%2019-0075de?style=flat-square" alt="Stack" />
   <img src="https://img.shields.io/badge/license-GPL--3.0-1aae39?style=flat-square" alt="License" />
 </p>
 
@@ -124,6 +124,7 @@ OfficeDex is not just "one prompt → one file." It's a **document workspace wit
 <td>
 
 - [❓ FAQ](#-faq)
+- [💬 Practical Guides & Discussions](#-practical-guides--discussions)
 - [📚 Documentation](#-documentation)
 - [🤝 Feedback & Contributing](#-feedback--contributing)
 
@@ -151,7 +152,7 @@ In one sentence: **Tell it what you want — it generates Word / PPT / Excel for
 
 | Dimension               | Web AI assistants  |   CLI tools    |                 **OfficeDex**                  |
 | ----------------------- | :----------------: | :------------: | :--------------------------------------------: |
-| 🖥 Native desktop feel   |     In-browser     |    Terminal    |             ✅ Wails native window             |
+| 🖥 Native desktop feel   |     In-browser     |    Terminal    |             ✅ Electron desktop window         |
 | 📂 Local-first files    |  Manual download   | ✅ Direct save |        ✅ Direct save + one-click open         |
 | 👀 Inline preview       | Open Office needed |      None      |       ✅ DOCX/PPTX/XLSX rendered inline        |
 | 🔌 Custom LLM           |   Vendor-locked    |     ✅ Any     |              ✅ Any + GUI config               |
@@ -244,16 +245,8 @@ npx vitest run
 npm run test:e2e
 ```
 
-To test the renderer in a local browser while using the real Go/OfficeCLI
-bridge, run `npm run dev:browser` in one terminal and use the browser URL shown
-by Vite. The real E2E runner starts and cleans up its own bridge host and Vite
-processes with `npm run test:e2e`.
-
-In dev mode, OfficeDex resolves the CLI in this order:
-
-1. `OFFICECLI_DESKTOP_BINARY` env var
-2. `officecli` on your `PATH`
-3. Auto-download from GitHub Releases (default source: `officecli/officecli`)
+The desktop end-to-end tests launch Electron and its local Host with an isolated
+profile. The Shell package also has a Vite development server for UI work.
 
 ---
 
@@ -264,32 +257,17 @@ npm run dist:mac      # macOS (auto-codesigns bundled officecli)
 npm run dist:win      # Windows
 ```
 
-Build artifacts land in `build/bin/`. CI (`.github/workflows/release.yml`) produces `.dmg / .zip / .exe` and publishes a GitHub Release on every `v*` tag.
+`scripts/build-v2-desktop.mjs` writes the signed installers and update metadata
+under the selected output directory. Publishing an update is a separate step.
 
 ---
 
 ## 🧩 Architecture
 
-```
-┌───────────────────────────────────────────────────┐
-│  OfficeDex (this repo)                            │
-│  ┌──────────────────┐    ┌────────────────────┐   │
-│  │  React 19 + Antd │ ←→ │  Wails Go runtime  │   │
-│  │  Notion-styled   │    │  (main.go/app.go)  │   │
-│  └──────────────────┘    └─────────┬──────────┘   │
-└─────────────────────────────────────┼─────────────┘
-                                      │ JSON-RPC stdio
-                                      ▼
-                          ┌────────────────────────┐
-                          │  officecli agent-bridge│
-                          │  (Go binary, sep. repo)│
-                          └────────────────────────┘
-```
-
-- **Frontend**: React 19 + Ant Design 6 + the shell's own tokens (`src/shell/tokens.css`)
-- **Desktop shell**: Wails v2 (Go backend + system WebView frontend) — compact bundle size (build output < 30MB)
-- **Generation engine**: decoupled `officecli` subprocess, communicating via JSON-RPC
-- **Preview**: `docx-preview` / `pdfjs-dist` / `xlsx` inline rendering — no Office install required
+The Electron desktop runs the React workbench in `apps/shell`. A local Host
+handles sessions, storage and document generation. The Host invokes OfficeCLI
+through its JSON-RPC `agent-bridge`. A separately bundled Offline Kit runtime
+opens and edits documents through the desktop's editor bridge.
 
 ---
 
@@ -297,7 +275,7 @@ Build artifacts land in `build/bin/`. CI (`.github/workflows/release.yml`) produ
 
 The single source of truth is the approved interaction prototype,
 `OfficeDex-Final-Light-Preview-2026-09-17.html`. Its tokens are projected into
-[`src/shell/tokens.css`](src/shell/tokens.css) — read that file before any UI work.
+[`apps/shell/src/shell/tokens.css`](apps/shell/src/shell/tokens.css) — read that file before any UI work.
 
 - **Ink** `#41464b` · **Chrome** `#f5f6f8` · **Accent** `#596f86`
 - **Typography** platform UI stack, `"PingFang SC"` first; 12px body
@@ -308,13 +286,9 @@ The single source of truth is the approved interaction prototype,
 
 ## 🛠 OfficeCLI Runtime Management
 
-On first launch, OfficeDex pulls the matching `officecli` binary from GitHub Releases:
-
-- Default source: `officecli/officecli` (override via `OFFICECLI_RELEASE_REPO`)
-- Cache directory: `~/Library/Application Support/OfficeDex/runtime/` (macOS)
-- Asset naming: `officecli-{darwin|win32|linux}-{arm64|x64}{.exe}`
-
-From **Settings → OfficeCLI Runtime** you can: check for updates / switch versions / specify a local binary / revert to auto-downloaded.
+OfficeDex ships a compatible OfficeCLI executable with the desktop application.
+The independent OfficeCLI updater checks the version, binary digest and bridge
+capabilities before selecting a replacement in the user's local data directory.
 
 ---
 
@@ -342,7 +316,9 @@ What's on the way (in priority order):
 <details>
 <summary><b>How does OfficeDex relate to OfficeCLI?</b></summary>
 
-OfficeCLI is the underlying command-line tool (a separate Go repo) that handles actual document generation, LLM calls, and file output. OfficeDex is its desktop GUI shell: a React UI wrapped in Wails, talking to the `officecli agent-bridge` subprocess via JSON-RPC. They release in **lockstep**: OfficeDex auto-downloads and manages a matching OfficeCLI binary at startup.
+OfficeDex is the open-source desktop workspace. OfficeCLI is a separately
+distributed, closed-source command-line engine that generates documents. The
+desktop includes a compatible version and supports independent engine updates.
 
 </details>
 
@@ -429,9 +405,29 @@ Copy the generated markdown and paste it into a GitHub Issue.
 
 ---
 
+## 💬 Practical Guides & Discussions
+
+Workflow checklists and format-handoff discussions (full step-by-step guides live on the [OfficeDex Blog](https://officedex.ai/blog/)):
+
+- **Word (`.docx`)**
+  - [Google Docs to Word (`.docx`): Fixing 5 Layout Settings Before Export](https://github.com/officecli/officedex/discussions/79)
+  - [Gemini to Word (`.docx`): Exporting Chats & Canvas Drafts Cleanly](https://github.com/officecli/officedex/discussions/78)
+  - [Claude to Word (`.docx`): Exporting Chats, Artifacts & Drafts Without Broken Styles](https://github.com/officecli/officedex/discussions/76)
+- **Excel (`.xlsx`)**
+  - [Google Sheets to Excel (`.xlsx`): Fixing Cloud Formulas Before Export](https://github.com/officecli/officedex/discussions/77)
+- **PowerPoint (`.pptx`)**
+  - [PDF to PowerPoint with AI: Building Editable Slides Instead of Flat Images](https://github.com/officecli/officedex/discussions/75)
+  - [Canva to PowerPoint (`.pptx`) Export: Preventing Font Shifts & Flattened Charts](https://github.com/officecli/officedex/discussions/74)
+  - [Google Gemini Slide Deck to PowerPoint (`.pptx`): Two-Step Canvas Export & Checks](https://github.com/officecli/officedex/discussions/73)
+  - [Claude Design Slide Decks to Editable PowerPoint (`.pptx`): Handoff Checklist](https://github.com/officecli/officedex/discussions/72)
+
+Browse all topics or start a new thread in **[GitHub Discussions](https://github.com/officecli/officedex/discussions)**.
+
+---
+
 ## 📚 Documentation
 
-- [`src/shell/tokens.css`](src/shell/tokens.css) — Design tokens, projected from the approved interaction prototype
+- [`apps/shell/src/shell/tokens.css`](apps/shell/src/shell/tokens.css) — Design tokens, projected from the approved interaction prototype
 - [`CLAUDE.md`](CLAUDE.md) — Project conventions & collaboration guidelines
 - [`docs/README.zh-CN.md`](docs/README.zh-CN.md) — 简体中文版
 - [`docs/aippt-jssdk-design-method.md`](docs/aippt-jssdk-design-method.md) — AI PPT JSSDK design, free composition, and layout acceptance method
@@ -443,7 +439,8 @@ Copy the generated markdown and paste it into a GitHub Issue.
 ## 🤝 Feedback & Contributing
 
 - 🐛 Bugs / suggestions: click "Report Issue" in-app — diagnostics are bundled automatically
-- 💬 Discussion: PRs and issues welcome
+- 💬 Discussions: [GitHub Discussions](https://github.com/officecli/officedex/discussions) — PRs, guides, and issues welcome
+- 📧 Email support: [support@officedex.ai](mailto:support@officedex.ai)
 - ⭐ Like it? A star is the best encouragement for the team
 
 <div align="center">

@@ -1,0 +1,25 @@
+{
+  "name": "@officedex/harness-core",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./agent-loop": "./src/agent-loop.ts",
+    "./waterfall": "./src/waterfall.ts",
+    "./session-agent": "./src/session-agent.ts",
+    "./compaction": "./src/compaction.ts",
+    "./spill": "./src/spill.ts",
+    "./session-store": "./src/session-store.ts",
+    "./session-disk": "./src/session-disk.ts",
+    "./session-input": "./src/session-input.ts",
+    "./projection": "./src/projection.ts",
+    "./outline": "./src/outline.ts",
+    "./queue": "./src/queue.ts",
+    "./documents": "./src/document-state.ts",
+    "./edits": "./src/edit-policy.ts"
+  },
+  "scripts": {
+    "test": "npm run test:core && npm run test:services",
+    "test:core": "node --experimental-strip-types --test test/*.test.mjs",
+    "test:services": "cd ../.. && vitest run --config packages/harness-core/service-regression.config.ts"
+  }
+}

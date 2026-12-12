@@ -1,115 +1,90 @@
-import {test, expect, type Page} from '@playwright/test';
-import {copyFile, mkdtemp, readFile, stat} from 'node:fs/promises';
-import {tmpdir} from 'node:os';
-import path from 'node:path';
-import {unzipSync, strFromU8} from 'fflate';
-import {openShell, queueFileDialog, openFromDisk} from './support/real-e2e';
+import { readFile, rename as moveFile, stat } from "node:fs/promises";
+import path from "node:path";
+import type { Page } from "@playwright/test";
+import { test, expect } from "./support/v2-desktop";
+import { editorTool, officeXml, realEditor } from "./support/v2-editing";
 
-async function rename(page: Page, name: string) {
-  await page.getByRole('button', {name:'File options',exact:true}).click();
-  await page.getByRole('menuitem', {name:'Rename',exact:true}).press('Enter');
-  const dialog=page.getByRole('dialog');
-  await dialog.locator('input[name=name]').fill(name);
-  await dialog.getByRole('button',{name:'Rename',exact:true}).click();
-  await expect(dialog).toHaveCount(0);
+async function rename(page: Page, id: string, name: string) {
+  await page.locator(`.dx-source-header-actions [data-act="file-menu"][data-id="${id}"]`).click({ timeout: 8_000 });
+  await page.getByRole("menuitem", { name: "Rename", exact: true }).click({ timeout: 8_000 });
+  const dialog = page.getByRole("dialog");
+  await dialog.locator("input[name=name]").fill(name);
+  await dialog.getByRole("button", { name: "Rename", exact: true }).click();
+  await expect(dialog).toBeHidden();
 }
-async function xml(file: string, match: RegExp) {
-  const entries=unzipSync(await readFile(file));
-  return Object.entries(entries).filter(([name])=>match.test(name)).map(([,bytes])=>strFromU8(bytes)).join('\n');
+
+const suites = { docx: "document", pptx: "presentation", xlsx: "sheet" } as const;
+for (const ext of ["docx", "pptx", "xlsx"] as const) {
+  test(`N26-01 ${ext}: rename preserves live edits and save/retry`, async ({ page, hostRequest, openFixture }, info) => {
+    const opened = await openFixture(`qa26/original.${ext}`);
+    const record = () => hostRequest<{ path: string; name: string; id: string; failure?: { kind: string } }>(
+      "GET", `/v1/files/${encodeURIComponent(opened.id)}`,
+    );
+    const source = (await record()).path;
+    const original = await readFile(source);
+    const editor = await realEditor(page, opened.name, suites[ext]);
+    const edit = async (retry: boolean, current: Awaited<ReturnType<typeof realEditor>>) => {
+      const marker = `QA26${ext.toUpperCase()}${retry ? "RETRY" : "AUTO"}`;
+      if (ext === "pptx") {
+        const notes = current.frame.getByRole("textbox", { name: /^(?:Speaker notes|\u6f14\u8bb2\u8005\u5907\u6ce8)$/i });
+        await notes.fill(marker);
+        await page.locator(`[data-act="save"][data-id="${opened.id}"]`).focus();
+      } else if (ext === "docx") {
+        await editorTool(page, current.id, { tool: "word.replaceSelection", args: { text: marker } });
+      } else {
+        await editorTool(page, current.id, { tool: "sheet.setData", args: { row: 1, column: 1, data: [[{ value: retry ? 19 : 17 }]] } });
+      }
+    };
+    const saved = async (file: string, retry: boolean) => {
+      const bytes = await readFile(file);
+      if (ext === "xlsx") return officeXml(bytes, /^xl\/worksheets\/sheet\d+\.xml$/)
+        .match(/<c\b[^>]*r="B2"[^>]*>[\s\S]*?<v>([^<]*)<\/v>/)?.[1];
+      return officeXml(bytes, ext === "docx" ? /^word\/document\.xml$/ : /^ppt\/notesSlides\/notesSlide\d+\.xml$/)
+        .includes(`QA26${ext.toUpperCase()}${retry ? "RETRY" : "AUTO"}`);
+    };
+    const saveButton = page.locator(`[data-act="save"][data-id="${opened.id}"]`);
+    const retrySave = page.locator(`[data-act="retry-save"][data-id="${opened.id}"]`);
+    await rename(page, opened.id, `after.${ext}`);
+    const renamed = path.join(path.dirname(source), `after.${ext}`);
+    expect(await record()).toMatchObject({ id: opened.id, path: renamed });
+    expect(await stat(source).catch(() => null)).toBeNull();
+    expect(await readFile(renamed)).toEqual(original);
+    const renamedEditor = await realEditor(page, `after.${ext}`, suites[ext]);
+    expect(renamedEditor.id).toBe(editor.id);
+    await edit(false, renamedEditor);
+    await saveButton.click();
+    await expect.poll(async () => {
+      if (await retrySave.isVisible()) return await saveButton.getAttribute("title") ?? "Retry Save appeared";
+      return saved(renamed, false);
+    }, { message: "Save after rename must persist the edit to the renamed file", timeout: 10_000 })
+      .toBe(ext === "xlsx" ? "17" : true);
+    await expect(page.getByText(`Saved · after.${ext}`, { exact: true })).toBeVisible({ timeout: 8_000 });
+
+    await edit(true, renamedEditor);
+    const held = `${renamed}.qa26-held`;
+    await moveFile(renamed, held);
+    try {
+      await saveButton.click();
+      await expect(retrySave).toBeVisible({ timeout: 12_000 });
+      expect((await record()).failure?.kind).toBe("save");
+    } finally {
+      await moveFile(held, renamed);
+    }
+    await rename(page, opened.id, `final.${ext}`);
+    const final = path.join(path.dirname(source), `final.${ext}`);
+    expect(await record()).toMatchObject({ id: opened.id, path: final });
+    expect((await realEditor(page, `final.${ext}`, suites[ext])).id).toBe(editor.id);
+    await retrySave.click();
+    await expect.poll(async () => {
+      const result = await saved(final, true);
+      if (result === (ext === "xlsx" ? "19" : true)) return result;
+      return await page.locator(".dx-failure-details pre").last().textContent({ timeout: 300 }).catch(() => result);
+    }, { timeout: 15_000 }).toBe(ext === "xlsx" ? "19" : true);
+    await expect(retrySave).toHaveCount(0);
+    expect((await realEditor(page, `final.${ext}`, suites[ext])).id).toBe(editor.id);
+    expect(await stat(source).catch(() => null)).toBeNull();
+    expect(await stat(renamed).catch(() => null)).toBeNull();
+    if (ext === "xlsx") expect(officeXml(await readFile(final), /^xl\/worksheets\/sheet\d+\.xml$/)).toContain("SUM(B2:B3)");
+    await page.screenshot({ path: info.outputPath(`${ext}-renamed-saved.png`) });
+  });
 }
-for (const ext of ['docx','pptx','xlsx'] as const) test(`N26-01 ${ext}: rename preserves live edits and save/retry`, async({page},info)=>{
-  test.setTimeout(150_000);
-  const dir=await mkdtemp(path.join(tmpdir(),'officedex-qa26-'));
-  const source=path.join(dir,`before.${ext}`);
-  await copyFile(path.resolve('e2e/fixtures/qa26',`original.${ext}`),source);
-  await openShell(page);
-  await queueFileDialog(source);
-  await openFromDisk(page);
-  const method=ext==='docx'?'SaveDocx':ext==='pptx'?'ExportPptxEditor':'SaveXlsxEditor';
-  const tokens = new Set<string>();
-  const sessions = new Set<string>();
-  page.on('request',request=>{
-    if(request.url().includes(`/rpc/${method}`)) {
-      const data=request.postDataJSON();
-      const input=data?.args?.[0]??data;
-      if(input.previewToken)tokens.add(input.previewToken);
-      if(input.sessionId)sessions.add(input.sessionId);
-    }
-  });
-  const edit = async(marker: string) => {
-    if(ext==='docx') {
-      const frame=page.frameLocator('iframe.writer-embed-frame');
-      await expect(frame.locator('.writer-document-preview__render-surface')).toBeVisible();
-      const input=frame.locator('[data-role=writer-document-input-surface]');
-      await input.focus();
-      await page.keyboard.type(marker);
-    } else if(ext==='pptx') {
-      const frame=page.frameLocator('iframe.pptx-embed-frame');
-      const notes=frame.getByRole('textbox',{name:'Speaker notes',exact:true});
-      await notes.fill(marker);
-      // Blur commits speaker notes to the model for automatic save.
-      await page.getByRole('button',{name:'File options',exact:true}).focus();
-    } else {
-      const grid=page.locator('.spreadsheet-canvas__editor');
-      await expect(grid.locator('canvas')).toBeVisible();
-      await expect(page.locator('.spreadsheet-canvas__loading')).toHaveCount(0);
-      const address=grid.getByRole('textbox').first();
-      // Go to B2 by name, not by pixel: a workbook opens at the shell's
-      // default zoom (80%, UI-14), and the cell under a fixed point moves
-      // with it.
-      await address.click();
-      await address.fill('B2');
-      await address.press('Enter');
-      await expect(address).toHaveValue('B2');
-      await page.keyboard.type(marker.endsWith('RETRY')?'19':'17');
-      await page.keyboard.press('Enter');
-    }
-  };
-  // Readiness before rename is essential: the stale session must already exist.
-  if(ext==='docx') await expect(page.frameLocator('iframe.writer-embed-frame').locator('.writer-document-preview__render-surface')).toBeVisible();
-  if(ext==='pptx') await expect(page.frameLocator('iframe.pptx-embed-frame').getByRole('textbox',{name:'Speaker notes',exact:true})).toBeVisible();
-  if(ext==='xlsx') {
-    await expect(page.locator('.spreadsheet-canvas__editor canvas')).toBeVisible();
-    await expect(page.locator('.spreadsheet-canvas__loading')).toHaveCount(0);
-  }
-  await rename(page,`after.${ext}`);
-  const renamed=path.join(dir,`after.${ext}`);
-  const match=ext==='docx'?/^word\/document.xml$/:ext==='pptx'?/^ppt\/notesSlides\/notesSlide\d+.xml$/:/^xl\/.*\.xml$/;
-  const marker=`QA26${ext.toUpperCase()}AUTO`;
-  await edit(marker);
-  // PPTX autosaves its working snapshot; explicit save exports OOXML.
-  if(ext==='pptx') await page.keyboard.press('Meta+s');
-  if(ext==='xlsx') await expect.poll(async()=>{
-    const content=await xml(renamed,match);
-    return content.match(/<c\b[^>]*r="B2"[^>]*>[\s\S]*?<v>([^<]*)<\/v>/)?.[1];
-  },{timeout:45_000}).toBe('17');
-  else await expect.poll(()=>xml(renamed,match),{timeout:45_000}).toContain(marker);
-  expect(await stat(source).catch(()=>null)).toBeNull();
-  // Make a real editor change BEFORE the second rename; prevent its writes
-  // temporarily to exercise Retry without discarding/recreating the session.
-  let refuse=true;
-  await page.route(`**/rpc/${method}`,async route=>{
-    if(refuse) await route.fulfill({status:500,contentType:'application/json',body:JSON.stringify({error:'N26 regression: temporary save failure'})});
-    else await route.continue();
-  });
-  const retried=`QA26${ext.toUpperCase()}RETRY`;
-  await edit(retried);
-  await page.keyboard.press('Meta+s');
-  await expect(page.locator('[data-act=retry-save]')).toBeVisible();
-  await rename(page,`final.${ext}`);
-  refuse=false;
-  await page.locator('[data-act=retry-save]').click();
-  const final=path.join(dir,`final.${ext}`);
-  if(ext==='xlsx') await expect.poll(async()=>{
-    const content=await xml(final,match);
-    return content.match(/<c\b[^>]*r="B2"[^>]*>[\s\S]*?<v>([^<]*)<\/v>/)?.[1];
-  },{timeout:45_000}).toBe('19');
-  else await expect.poll(()=>xml(final,match),{timeout:45_000}).toContain(retried);
-  await expect(page.locator('[data-act=retry-save]')).toHaveCount(0);
-  expect(await stat(renamed).catch(()=>null)).toBeNull();
-  expect(await stat(source).catch(()=>null)).toBeNull();
-  expect(tokens.size).toBe(1);
-  if(ext!=='docx')expect(sessions.size).toBe(1);
-  if(ext==='xlsx')expect(await xml(final,/^xl\/worksheets\/.*\.xml$/)).toContain('SUM(B2:B3)');
-  await page.screenshot({path:info.outputPath(`${ext}-renamed-saved.png`)});
-});

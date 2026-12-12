@@ -1,0 +1,5 @@
+{
+  "extends": "../../tsconfig.package.json",
+  "references": [{ "path": "../../packages/kit-host" }, { "path": "../../packages/contracts" }],
+  "exclude": ["dist", "smoke.mjs", "electron-builder.config.cjs"]
+}

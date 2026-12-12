@@ -1,0 +1,72 @@
+.dx-document-review {
+  min-width: 0;
+  font: var(--dx-type-ui);
+}
+.dx-document-review-item {
+  padding: 8px 0;
+  margin-top: 8px;
+  border-top: 1px solid var(--dx-line);
+  overflow-wrap: anywhere;
+}
+.dx-document-review-item > header {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+.dx-document-review-item > header small {
+  color: var(--dx-muted);
+  font: var(--dx-type-meta);
+}
+.dx-document-review-item .dx-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  gap: 6px;
+}
+.dx-document-review-diff,
+.dx-document-review-versions {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 8px;
+  padding: 8px;
+  margin: 8px 0;
+  border-radius: 6px;
+  background: var(--dx-canvas);
+}
+.dx-document-review-diff dt,
+.dx-document-review-versions dt {
+  color: var(--dx-muted);
+  font: var(--dx-type-meta);
+}
+.dx-document-review-diff dd,
+.dx-document-review-versions dd {
+  margin: 0;
+  white-space: pre-wrap;
+}
+.dx-document-review-item details {
+  margin-top: 8px;
+  color: var(--dx-muted);
+  font: var(--dx-type-meta);
+}
+.dx-document-review-item textarea {
+  width: 100%;
+  min-height: 64px;
+  padding: 8px;
+  margin-top: 8px;
+  border: 1px solid var(--dx-control);
+  border-radius: 6px;
+  color: var(--dx-text);
+  background: var(--dx-surface);
+  font: var(--dx-type-body);
+  resize: vertical;
+}
+.dx-document-review-item textarea:focus-visible {
+  outline: 2px solid var(--dx-focus);
+  outline-offset: 2px;
+}
+.dx-document-review-comment {
+  padding-inline-start: 8px;
+  border-inline-start: 2px solid var(--dx-line);
+  white-space: pre-wrap;
+}

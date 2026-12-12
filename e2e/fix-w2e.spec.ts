@@ -8,8 +8,8 @@
  * anywhere). Three of the four are about classes of defect that r10 can still
  * have, and they are asserted here against r10's own surfaces:
  *
- *   R5   Local's My Files table (`dx-local-page`) declares 64/12/18/6% and is
- *        `table-layout: fixed`; Home's Recent is the second list.
+ *   R5   Local's My Files table keeps its three columns at narrow widths and
+ *        uses `table-layout: fixed`; Home's Recent is the second list.
  *   R6   the only drag left in the shell is reordering document tabs, so the
  *        guarantee shrinks to "every draggable thing has somewhere to drop it".
  *   R16  the project row's and the conversation row's trailing ⋯ buttons.
@@ -30,69 +30,59 @@
  *   npx playwright test e2e/fix-w2e.spec.ts
  */
 
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./support/v2-layout";
 
 import { DRAG_HARNESS, focusRing, open } from "./r10-b-helpers";
-
-/** The column split Local's table declares, as `workspace-structure.css` states it. */
-const LOCAL_COLUMNS = [
-  { label: "Name", share: 0.64 },
-  { label: "Size", share: 0.12 },
-  { label: "Modified", share: 0.18 },
-  { label: "actions", share: 0.06 },
-];
 
 /** The cell heights the two lists declare, from the same stylesheets. */
 const ROW_HEIGHT = { local: 52, home: 48 };
 
 test.describe("W2-E R5 — the file list tables", () => {
   test("Local gives every column the width it declares, and no header wraps", async ({ page }) => {
-    await open(page, "C3");
-    await expect(page.locator(".dx-local-page table")).toBeVisible();
+    for (const { width, shares } of [
+      { width: 1280, shares: [0.76, 0.18, 0.06] },
+      { width: 560, shares: [0.60, 0.30, 0.10] },
+    ]) {
+      await page.setViewportSize({ width, height: 720 });
+      await open(page, "C3");
+      const locator = page.locator(".dx-local-page table");
+      await expect(locator).toBeVisible();
+      await expect(locator.locator("thead th")).toHaveText(["Name", /Modified/, ""]);
 
-    const measured = await page.evaluate(() => {
-      const table = document.querySelector<HTMLTableElement>(".dx-local-page table");
-      if (!table) return null;
-      const headers = [...table.querySelectorAll("thead th")];
-      const first = table.querySelector<HTMLTableRowElement>("tbody tr");
-      const name = first?.querySelector<HTMLElement>(".dx-local-file-name .dx-ellipsis");
-      return {
-        tableLayout: getComputedStyle(table).tableLayout,
-        tableWidth: table.getBoundingClientRect().width,
-        headerWidths: headers.map((th) => th.getBoundingClientRect().width),
-        // More than one client rect means the header broke over two lines.
-        headerLineBoxes: headers.map((th) => th.getClientRects().length),
-        nameTruncation: name
-          ? {
+      const report = await locator.evaluate(table => {
+        const headers = [...table.querySelectorAll("thead th")];
+        const first = table.querySelector<HTMLTableRowElement>("tbody tr");
+        const name = first?.querySelector<HTMLElement>(".dx-local-file-name .dx-ellipsis");
+        return {
+          tableLayout: getComputedStyle(table).tableLayout,
+          tableWidth: table.getBoundingClientRect().width,
+          headerWidths: headers.map(th => th.getBoundingClientRect().width),
+          headerLineBoxes: headers.map(th => {
+            const range = document.createRange();
+            range.selectNodeContents(th.querySelector("button") ?? th);
+            return new Set([...range.getClientRects()].map(rect => rect.top)).size;
+          }),
+          nameTruncation: name ? {
               overflow: getComputedStyle(name).overflow,
               whiteSpace: getComputedStyle(name).whiteSpace,
               textOverflow: getComputedStyle(name).textOverflow,
-            }
-          : null,
-      };
-    });
+          } : null,
+        };
+      });
 
-    expect(measured, "no table on Local").not.toBeNull();
-    const report = measured!;
-    expect(report.tableLayout).toBe("fixed");
-    expect(report.headerWidths).toHaveLength(4);
+      expect(report.tableLayout).toBe("fixed");
+      expect(report.headerWidths).toHaveLength(3);
+      for (const [index, name] of ["Name", "Modified", "actions"].entries()) {
+        expect(report.headerWidths[index] / report.tableWidth, `${width}px: ${name} column share`).toBeCloseTo(shares[index], 2);
+        expect(report.headerLineBoxes[index], `${width}px: ${name} header line count`).toBe(index === 2 ? 0 : 1);
+      }
 
-    LOCAL_COLUMNS.forEach((column, index) => {
-      const share = report.headerWidths[index] / report.tableWidth;
-      expect(
-        share,
-        `${column.label} is ${(share * 100).toFixed(1)}% of the table, declared ${column.share * 100}%`,
-      ).toBeCloseTo(column.share, 2);
-      expect(report.headerLineBoxes[index], `${column.label} broke over two lines`).toBe(1);
-    });
-
-    // The name is the only column whose content can be long, and it is the one
-    // that has to give way rather than push the others out.
-    expect(report.nameTruncation).toEqual({
-      overflow: "hidden",
-      whiteSpace: "nowrap",
-      textOverflow: "ellipsis",
-    });
+      expect(report.nameTruncation).toEqual({
+        overflow: "hidden",
+        whiteSpace: "nowrap",
+        textOverflow: "ellipsis",
+      });
+    }
   });
 
   test("the long Chinese file name does not make its row five lines tall", async ({ page }) => {
@@ -280,7 +270,8 @@ test.describe("W2-E R8 — focus is visible in the tree and the lists", () => {
 
     const report: Record<string, unknown> = {};
     for (const selector of [
-      "#dx-sidebar [data-act=new-file]",
+      "#dx-sidebar [data-act=new-conversation]",
+      "#dx-sidebar [data-act=search-conversations]",
       "#dx-sidebar [data-act=local]",
       "#dx-sidebar [data-act=project-library]",
       "#dx-sidebar [data-act=new-project]",

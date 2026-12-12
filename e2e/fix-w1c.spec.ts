@@ -28,27 +28,25 @@
  *   PLAYWRIGHT_BASE_URL=http://localhost:3131 npx playwright test e2e/fix-w1c.spec.ts
  */
 
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
+import { expect, test } from "./support/v2-layout";
 
 import { open } from "./r10-a-helpers";
 
 /**
  * The bridge's own values, and where each comes from.
  *
- * Read off `src/shell/tokens.css`, and every one of them is a value the design
- * states rather than a recording of what r10 happens to render: OD-UI-1.2 §05
- * gives `color.text #343A40`, `color.canvas #F5F6F8`, `color.borderSubtle
- * #D9DFE4`, 控件圆角 6 and 卡片与菜单 8; §08 gives 常规按钮 高 36. `guidance` is
- * the shell's accent.
+ * Values from the current 1.x `src/shell/tokens.css`. The light text override
+ * also flows through `--shell-ink` to the library's primary button.
  */
 const BRIDGE = {
   radiusDialog: "8px", // --shell-radius-card, §05 "卡片与菜单 8"
   radiusControl: "6px", // §05 "控件圆角 6"; the library default is 4px
   controlMd: "36px", // §08 常规按钮 高 36; the library default is 32px
-  primaryBg: "#343a40", // §05 color.text; the library default is #000000
-  guidance: "#596f86", // the shell's accent; the library default is a blue it has not got
-  surfaceMuted: "#f5f6f8", // §05 color.canvas
-  borderSubtle: "#d9dfe4", // §05 color.borderSubtle
+  primaryBg: "#1a1c1f", // --dx-text in the current light theme
+  guidance: "#9fc7ff", // Shell toast action and info ink
+  surfaceMuted: "#3a4651", // Shell toast hover
+  borderSubtle: "#46515c", // Shell toast border
 } as const;
 
 /** What `document.body` still resolves, i.e. what a portal to it used to pick up. */
@@ -86,19 +84,20 @@ function tokens(page: Page, selector: string) {
  * `.od-toast` from a browser: the shell's other `renderer/ui` overlays need the
  * desktop bridge (the diagnostics table, the report dialog's capability probe).
  *
- * It has to be a *real* notification, not a "not built yet" one: since r10 those
- * go through `kit/layers`' `notice()` into `#dx-notice` and never touch the
- * library's host at all.
+ * This exercises a caller of the shared service directly.
  */
-async function raiseToast(page: Page): Promise<void> {
-  await page.locator("#dx-conversation input[type=file]").first().setInputFiles(
+async function raiseToast(page: Page, placement: "docked" | "focus"): Promise<void> {
+  if (placement === "focus") await page.locator('[data-act="toggle-focus-peek"]').click();
+  const panel = page.locator(placement === "focus" ? "#dx-focus-panel" : "#dx-conversation");
+  await expect(panel).toBeVisible();
+  await panel.locator('input[type=file]:not([webkitdirectory])').setInputFiles(
     Array.from({ length: 12 }, (_, index) => ({
       name: `attachment-${index}.txt`,
       mimeType: "text/plain",
       buffer: Buffer.from("x"),
     })),
   );
-  await expect(page.locator(".od-toast").first()).toBeVisible();
+  await expect(page.locator(".od-toast").filter({ hasText: "Only the first 10 files were attached." })).toBeVisible();
 }
 
 /** C1 = Home with the sidebar showing, where the project tree's New is. */
@@ -112,10 +111,10 @@ async function openNameDialog(page: Page): Promise<Locator> {
 
 test.describe("W1-C overlays and the token bridge", () => {
   test("a portalled library overlay mounts inside #shell and reads the bridged tokens", async ({ page }) => {
-    // C7 = a document with the conversation floating: it has a composer to
+    // C6 = a document with a docked conversation: it has a composer to
     // refuse the attachments and a tab strip for the host to stay clear of.
-    await open(page, "C7");
-    await raiseToast(page);
+    await open(page, "C6");
+    await raiseToast(page, "docked");
 
     const inside = await page.evaluate(() => {
       const host = document.querySelector<HTMLElement>(".od-toast-host");
@@ -233,16 +232,15 @@ test.describe("W1-C overlays and the token bridge", () => {
     // The whole row, not the user agent's 173px default width.
     expect(widths.input).toBeGreaterThan(widths.field - 1);
     expect(widths.field).toBeGreaterThan(300);
-    // §08, 单行输入: "弹窗高 40；16/24，横 padding 12". 13.333px was the UA default
-    // showing through.
-    expect(widths.fontSize).toBe("16px");
-    expect(widths.lineHeight).toBe("24px");
+    // The current 1.x outer typography sets modal inputs to 14px/22px.
+    expect(widths.fontSize).toBe("14px");
+    expect(widths.lineHeight).toBe("22px");
     expect(widths.paddingLeft).toBe("12px");
     expect(widths.paddingRight).toBe("12px");
   });
 
   test("a notification leaves every document tab clickable", async ({ page }) => {
-    // C7 = a document with the conversation floating: seven tabs on the strip.
+    // C7 = a document in focus editing: seven tabs on the strip.
     await open(page, "C7");
     await expect(page.locator(".dx-file-tab")).not.toHaveCount(0);
 
@@ -256,7 +254,7 @@ test.describe("W1-C overlays and the token bridge", () => {
           return {
             name: tab.textContent?.trim().slice(0, 20) ?? "",
             hit: hit ? `${hit.tagName}.${hit.className}` : "null",
-            inOverlay: hit !== null && (hit.closest(".od-toast-host") !== null || hit.closest("#dx-notice") !== null),
+            inOverlay: hit?.closest(".od-toast-host") != null,
           };
         }),
       }));
@@ -264,27 +262,19 @@ test.describe("W1-C overlays and the token bridge", () => {
     const before = await hits();
     expect(before.tabs.length).toBeGreaterThan(0);
 
-    /*
-     * Both notification surfaces, because r10 has two and they fail differently.
-     *
-     * `#dx-notice` is the workspace's own (§08) and is what `notBuiltYet` raises
-     * since the r10 port — one line, bottom centre, gone in 3.2s. The library
-     * toast is now only for a real failure ("That did not work"), and it is the
-     * one with a host that has to keep clear of the tab strip.
-     */
-    await page.locator(".dx-source-header-actions [data-act=file-menu]").click();
-    await page.getByRole("menuitem", { name: "Preview" }).click();
-    await expect(page.locator("#dx-notice.dx-visible")).toBeVisible();
+    // Exercise both notification entry points through the same host.
+    await page.locator(".dx-source-header-actions [data-act=share]").click();
+    await page.locator("#dx-modal [data-act=export]").click();
+    await expect(page.locator(".od-toast").filter({ hasText: "Copy saved" })).toBeVisible();
 
     const withNotice = await hits();
     for (const tab of withNotice.tabs) {
       expect(tab.inOverlay, `"${tab.name}" centre hit ${tab.hit} while the notice was up`).toBe(false);
     }
-    // A notice cannot intercept anything at all: it is not an interactive
-    // surface, which is the structural half of the same promise.
-    expect(await page.locator("#dx-notice").evaluate((node) => getComputedStyle(node).pointerEvents)).toBe("none");
+    await expect(page.locator(".od-toast-host")).toHaveCSS("pointer-events", "none");
 
-    await raiseToast(page);
+    await raiseToast(page, "focus");
+    await expect(page.locator(".od-toast-host")).toHaveCount(1);
     const withToast = await hits();
 
     // The claim: a notification intercepts nothing. Three of seven tab centres
@@ -295,10 +285,10 @@ test.describe("W1-C overlays and the token bridge", () => {
     // And it changes nothing: whatever owned each centre before still owns it.
     expect(withToast.tabs.map((tab) => tab.hit)).toEqual(before.tabs.map((tab) => tab.hit));
 
-    // Geometry, independent of hit testing: the host opens below the strip,
-    // which is what `--od-toast-inset-top` is set for in `tokens.css`.
+    // Geometry, independent of hit testing: the host opens below the strip at the right edge.
     const host = await page.locator(".od-toast-host").boundingBox();
     expect(host).not.toBeNull();
     expect(host!.y).toBeGreaterThanOrEqual(withToast.strip);
+    expect(host!.x + host!.width).toBeCloseTo(await page.evaluate(() => innerWidth - 16), 0);
   });
 });

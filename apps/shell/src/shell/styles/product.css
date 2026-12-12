@@ -1,0 +1,2380 @@
+/*
+ * What the product needs that the prototype had no reason to say.
+ *
+ * The four files beside this one are the prototype's own stylesheets, ported
+ * and never edited (see scripts/port-prototype-styles.mjs). Anything the shell
+ * adds — because it mounts real editors, real dialogs and a desktop window
+ * where the prototype had stand-ins — is written here, by hand, in the same
+ * tokens.
+ */
+
+/* ------------------------------------------------------------ dex layer */
+
+/*
+ * Dex and its panel are positioned against the editor region. The wrapper
+ * exists only to mark them as OfficeDex outer UI; it must not become their
+ * containing block.
+ */
+.dx-dex-layer {
+  display: contents;
+}
+
+/* ---------------------------------------------------------------- dialogs */
+
+/* "Task context" and "Add": the lists the prototype sized inline. */
+.dx-context-current {
+  margin-bottom: 16px;
+}
+
+.dx-context-list {
+  max-height: 280px;
+  overflow: auto;
+}
+
+.dx-context-file {
+  padding: 8px 0;
+}
+
+/* A same-named file's name over where it came from (UX28-06). */
+.dx-context-name {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.dx-context-more {
+  margin-top: 16px;
+  justify-content: space-between;
+}
+
+.dx-context-output {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--dx-fs-14);
+  line-height: 20px;
+}
+
+.dx-context-output .dx-select-trigger {
+  width: auto;
+  min-width: 160px;
+  height: 36px;
+  padding: 4px 28px 4px 8px;
+  font-size: var(--dx-fs-14);
+}
+
+.dx-modal-body .dx-context-recipient {
+  margin-top: 16px;
+}
+
+
+.dx-review-card {
+  margin: 16px 0;
+}
+
+.dx-review-card .dx-helper {
+  margin-top: 12px;
+}
+
+/* ------------------------------------------------- projects & conversations */
+
+/* One leading column for New, Local, headings and every project folder. */
+#dx-sidebar .dx-group-heading {
+  padding-left: 12px;
+}
+
+#dx-sidebar .dx-project-row > button:first-child {
+  padding-left: 12px;
+  gap: 10px;
+}
+
+/* Keep the trailing hit target within the compact project row. */
+#dx-sidebar .dx-project-row > .dx-ib {
+  flex: none;
+  width: 28px;
+  height: 28px;
+}
+
+/* Child conversations follow the name column. */
+#dx-sidebar [data-project] .dx-chat-tree > button:first-child {
+  padding-left: 38px;
+}
+
+.dx-project-card {
+  margin-bottom: 16px;
+}
+
+.dx-project-card h2 {
+  font: var(--dx-type-section);
+}
+
+.dx-project-chat {
+  justify-content: flex-start;
+}
+
+/* --------------------------------------------------------------- agent run */
+
+/* A deck's pages, listed as a second Progress: a row, not a disclosure. */
+.dx-agent-page {
+  display: flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 4px;
+  font-size: var(--dx-fs-14);
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+
+/* The outline gate: the question card, holding the pages while they can still change. */
+.dx-agent-outline {
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.dx-agent-outline li {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) 32px;
+  align-items: center;
+  gap: 6px;
+}
+
+/* --------------------------------------------------------- image creator */
+
+/* The image creator keeps its own layout; the page only gives it room. */
+.dx-image-create {
+  background: var(--dx-surface);
+}
+
+/* A sidebar row for a chat that has no conversation yet keeps the action slot's width. */
+#dx-sidebar .dx-chat-tree > span.dx-ib {
+  display: block;
+}
+
+/* ----------------------------------------------------------------- settings */
+
+/* The prototype sets these three with inline styles; they are rules here. */
+.dx-models-heading {
+  margin-bottom: 24px;
+}
+
+.dx-models-heading h2 {
+  margin: 0;
+}
+
+.dx-settings-note {
+  margin-top: 24px;
+}
+
+.dx-settings-note[data-gap="20"] {
+  margin-top: 20px;
+}
+
+/* --------------------------------------------------------------------- tabs */
+
+/*
+ * A document tab answers a press.
+ *
+ * The standard names three compound click areas that follow one state layer —
+ * a conversation row, a compact Assets row, a document tab — and the prototype
+ * gives the first two a pressed state and leaves the tab without one, so a tab
+ * looks the same held down as hovered. This is the missing third, written the
+ * way the other two are.
+ */
+#dx-workspace .dx-file-tab:not(.dx-active):has(.dx-tab-title:active) {
+  background: var(--dx-pressed);
+}
+
+/* ----------------------------------------------------------------- features */
+
+/*
+ * A feature card's focus ring is drawn inside the card.
+ *
+ * The shelf scrolls sideways, so it clips, and the default ring sits 4px
+ * outside the box it belongs to: top, bottom and the first card's left edge
+ * were cut off. Rows and tabs that live in clipping containers already draw
+ * theirs inset; this is the same answer for the same reason.
+ */
+.dx-highlights .dx-highlight:focus-visible {
+  outline-offset: -2px;
+}
+
+/* ------------------------------------------------------------------ sidebar */
+
+/*
+ * The account row yields before the gift and settings buttons do.
+ *
+ * The ported rule makes the row a flex child of the footer with `flex: 1`, but
+ * a flex item's minimum width is its content unless told otherwise, so a long
+ * account id (an email, a dev identity) widened the row past the sidebar and
+ * pushed the two fixed buttons out of view. With a zero minimum the label's
+ * ellipsis — already on `.dx-footer-label` — gets to do its job.
+ */
+#dx-sidebar .dx-sidebar-footer .dx-account-row {
+  min-width: 0;
+}
+
+/* ----------------------------------------------------------- file failures */
+
+/*
+ * A file that could not be saved or opened.
+ *
+ * The prototype's status control knows Saved and Unsaved; a refused write was
+ * shown as neither, because the status was a projection of the dirty flag.
+ * This is the third state, in the error token, with the Retry control the
+ * design keeps beside the status rather than inside it.
+ */
+#dx-workspace .dx-save-failure {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 32px;
+  white-space: nowrap;
+  color: var(--dx-error);
+}
+
+#dx-workspace .dx-file-tab[data-failed] .dx-dirty-mark {
+  color: var(--dx-error);
+}
+
+#dx-workspace .dx-source-retry {
+  height: 32px;
+  padding: 6px 10px;
+  margin-right: 4px;
+  border-radius: 5px;
+  font-size: var(--dx-fs-13);
+  font-weight: 400;
+  line-height: 20px;
+  font-family: inherit;
+  white-space: nowrap;
+  color: var(--dx-error);
+  background: transparent;
+}
+
+#dx-workspace .dx-source-retry:hover {
+  background: var(--dx-hover);
+}
+
+/* Shell notifications keep clear of the title strip and share one palette. */
+#shell .od-toast-host:not(.od-toast-host--anchored) {
+  left: auto;
+  right: max(16px, env(safe-area-inset-right));
+  transform: none;
+}
+
+/* Keep the current menu or popover usable while a notification is showing. */
+#shell:has(#dx-layers > :is(.dx-menu, .dx-popover)) .od-toast-host {
+  z-index: var(--dx-z-toast-under-popup);
+}
+
+#shell .od-toast-host {
+  --od-surface: var(--dx-toast-surface);
+  --od-border-subtle: var(--dx-toast-line);
+  --od-surface-muted: var(--dx-toast-hover);
+  --od-ink: var(--dx-white);
+  --od-ink-secondary: var(--dx-toast-muted);
+  --od-guidance: var(--dx-toast-info);
+  --od-success: var(--dx-toast-success);
+  --od-warning: var(--dx-toast-warning);
+  --od-danger: var(--dx-toast-error);
+}
+
+/* The host's own text, folded away under the failure's sentence in the toast. */
+/* Keep descendants of collapsed task disclosures out of Chromium's hit testing. */
+.dx-agent-run details:not([open]) > :not(summary),
+.dx-task-details-card details:not([open]) > :not(summary) {
+  display: none;
+}
+
+.dx-failure-details summary {
+  cursor: pointer;
+}
+
+.dx-failure-details pre {
+  margin: 4px 0 0;
+  max-height: 160px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-all;
+  font-size: var(--dx-fs-12);
+}
+
+.dx-review-diff { max-height: 45vh; overflow: auto; }
+.dx-review-diff pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; padding: 8px; background: var(--dx-canvas); }
+
+#dx-workspace .dx-tabs-strip {
+  padding-right: 8px;
+}
+
+/* Flex centers the 32px tabs in the 39px left above the titlebar border. */
+#dx-workspace .dx-document-tabs {
+  padding-block: 0;
+  overflow-y: hidden;
+}
+
+/* A control with no backend yet looks unavailable before it is pressed (UX28-04). */
+#dx-workspace .dx-source-title-button[aria-disabled="true"] {
+  opacity: 0.4;
+  cursor: default;
+}
+#dx-workspace .dx-source-title-button[aria-disabled="true"]:hover {
+  background: transparent;
+}
+
+/*
+ * Narrow content area (UX28-07). The viewport breakpoints above cannot see the
+ * sidebar and the conversation column: at 1040×720 with both open the table
+ * has under 480px, and its right-hand columns, the row menu included, were cut
+ * off. The table measures its own width instead and lets low-priority columns
+ * go first, so the name, the status and the row menu stay reachable.
+ */
+.dx-table-wrap {
+  container-type: inline-size;
+  min-width: 0;
+}
+@container (max-width: 760px) {
+  .dx-table-wrap .dx-source-col,
+  .dx-table-wrap .dx-origin-col {
+    display: none;
+  }
+}
+@container (max-width: 600px) {
+  .dx-table-wrap table {
+    min-width: 0;
+  }
+  .dx-table-wrap .dx-time-col,
+  .dx-table-wrap .dx-format-col {
+    display: none;
+  }
+  .dx-file-row .dx-name-button .dx-ellipsis {
+    max-width: 160px;
+  }
+}
+
+/* A layout drag in progress selects nothing (UX28-11); see kit/dragSelection.ts. */
+.dx-dragging,
+.dx-dragging * {
+  -webkit-user-select: none !important;
+  user-select: none !important;
+}
+
+/*
+ * "Retry with another file" (UX30-03): the request as typed, kept to a few
+ * lines, and the unreadable file struck through beside its replacement.
+ */
+.dx-replace-request {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.dx-replace-old {
+  color: var(--dx-muted);
+  text-decoration: line-through;
+}
+
+/*
+ * A run's failure in Details (UX30-08). The runtime's text is one long line
+ * and often one long token; it wraps anywhere and scrolls inside the dialog
+ * instead of being cut off at its edge.
+ */
+.dx-modal-body pre.dx-error {
+  margin: 8px 0;
+  padding: 8px;
+  max-height: 40vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  font: inherit;
+  font-size: var(--dx-fs-13);
+  line-height: 20px;
+  background: var(--dx-canvas);
+  border-radius: 6px;
+}
+.dx-run-error > p {
+  overflow-wrap: anywhere;
+}
+.dx-batch-error pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.dx-run-error summary {
+  cursor: pointer;
+  color: var(--dx-muted);
+  font-size: var(--dx-fs-14);
+  line-height: 20px;
+}
+
+/* What a confirmation is about (UX30-05): each brief row keeps its label beside its value. */
+.dx-agent-question-details {
+  grid-template-columns: 1fr;
+  gap: 4px;
+  margin: 8px 0;
+  font-size: var(--dx-fs-14);
+  line-height: 20px;
+}
+.dx-agent-question-details > div {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr);
+  gap: 8px;
+}
+
+.dx-tool-result {
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+.dx-tool-result {
+  margin-block: 8px;
+  border: 1px solid var(--dx-line);
+}
+.dx-tool-result[data-web-lookups] {
+  margin-inline-start: -1px;
+}
+.dx-tool-result[data-web-lookups] > summary {
+  padding-inline-start: 0;
+}
+.dx-tool-node-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.dx-tool-node-heading > .dx-icon {
+  flex: none;
+}
+.dx-approval-details > div {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+}
+.dx-tool-node-output {
+  min-width: 0;
+  max-block-size: 12rem;
+  margin: 0 0 8px;
+  padding: 8px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--dx-canvas);
+  color: var(--dx-text);
+  font: var(--dx-type-meta);
+  font-family: var(--dx-font-mono);
+  border-radius: 6px;
+}
+
+/*
+ * Settings selects (UX30-09). 36px tall with the interface type (14/20/400);
+ * `appearance: none` is what makes WebKit honour the height at all. The focus
+ * ring is the base `select:focus` rule's; the chevron is the Local sort's icon.
+ */
+.dx-setting-select {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  max-width: 220px;
+}
+#shell .dx-setting-select .dx-select-trigger {
+  border: 1px solid var(--dx-control);
+  border-radius: 6px;
+  background: var(--dx-surface);
+  justify-content: flex-start;
+  -webkit-appearance: none;
+  appearance: none;
+  box-sizing: border-box;
+  width: auto;
+  min-width: 132px;
+  max-width: 220px;
+  height: 36px;
+  min-height: 36px;
+  padding: 7px 32px 7px 12px;
+  font: var(--dx-type-body);
+  color: var(--dx-text);
+  cursor: pointer;
+}
+#shell .dx-setting-select .dx-select-trigger:disabled {
+  cursor: default;
+  color: var(--dx-muted);
+}
+.dx-setting-select > .dx-icon {
+  position: absolute;
+  right: 10px;
+  top: 11px;
+  width: 14px;
+  height: 14px;
+  pointer-events: none;
+  color: var(--dx-muted);
+}
+
+/* Home's quick-start row: centered hero shortcut strip beneath the composer. */
+#shell .dx-quick-start {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 12px 16px;
+}
+
+.dx-mcp-settings { margin-block-start: 24px; }
+.dx-mcp-settings .dx-section-heading { flex-wrap: wrap; }
+.dx-mcp-settings .dx-section-heading h3 { margin: 0; font: var(--dx-type-section); }
+.dx-mcp-settings .dx-setting-row { flex-wrap: wrap; gap: 8px 16px; }
+.dx-mcp-settings .dx-setting-row .dx-grow { min-width: 0; overflow-wrap: anywhere; }
+.dx-mcp-settings .dx-setting-row > .dx-row { margin-inline-start: auto; gap: 8px; }
+.dx-mcp-arguments { min-width: 0; padding: 0; margin: 0; border: 0; }
+.dx-mcp-arguments legend { padding: 0; }
+.dx-mcp-arguments > * + * { margin-block-start: 8px; }
+.dx-mcp-arguments .dx-grow { min-width: 0; }
+.dx-word-stage {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  background: var(--dx-canvas);
+}
+.dx-word-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 6px 16px;
+  min-height: 36px;
+  border-bottom: 1px solid var(--dx-line);
+  background: var(--dx-surface);
+}
+.dx-word-actions > span { flex: 1; color: var(--dx-muted); font: var(--dx-type-meta); }
+.dx-word-scroll { flex: 1; min-height: 0; overflow: auto; padding: 18px; overflow-anchor: none; }
+.dx-word-draft {
+  padding: 8px 12px;
+  background: var(--dx-surface);
+  border: 1px solid var(--dx-line);
+  border-radius: 8px;
+  color: var(--dx-text);
+  overflow-wrap: anywhere;
+}
+.dx-word-draft > summary { font: var(--dx-type-label); cursor: pointer; }
+.dx-word-draft h3 { font: var(--dx-type-section); margin-top: 12px; }
+.dx-word-draft h4 { font: var(--dx-type-label); margin-top: 8px; }
+.dx-draft-paragraph { position: relative; padding: 4px 32px 4px 0; }
+.dx-draft-paragraph p { white-space: pre-wrap; font: var(--dx-type-body); margin: 4px 0; }
+.dx-draft-paragraph small { color: var(--dx-muted); }
+.dx-draft-paragraph > .dx-ib { position: absolute; top: 4px; right: 0; }
+.dx-draft-paragraph textarea { box-sizing: border-box; width: 100%; min-height: 96px; font: var(--dx-type-body); }
+.dx-draft-paragraph aside { border-inline-start: 2px solid var(--dx-warning); margin: 8px 0; padding-inline-start: 12px; }
+.dx-draft-paragraph .dx-actions { flex-wrap: wrap; }
+
+/* ----------------------------------------------------- conversation timeline */
+
+#dx-conversation > .dx-chat-scroll.dx-has-timeline {
+  padding-left: 30px;
+}
+
+.dx-chat-timeline {
+  position: absolute;
+  left: 0;
+  right: 0;
+  pointer-events: none;
+}
+
+.dx-chat-timeline-rail {
+  position: absolute;
+  left: 0;
+  width: 28px;
+  overflow: hidden;
+  pointer-events: auto;
+  cursor: pointer;
+  touch-action: none;
+}
+
+.dx-chat-timeline.dx-timeline-scrubbing .dx-chat-timeline-rail {
+  cursor: ns-resize;
+}
+
+.dx-chat-timeline-track {
+  position: relative;
+  left: 0;
+  width: 100%;
+  transition: top 140ms ease-out;
+}
+
+.dx-chat-timeline.dx-timeline-scrubbing .dx-chat-timeline-track {
+  transition: none;
+}
+
+.dx-chat-timeline-tick {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  padding: 0 0 0 6px;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  cursor: inherit;
+}
+
+.dx-chat-timeline-tick:focus-visible {
+  outline: 2px solid var(--dx-focus);
+  outline-offset: -2px;
+}
+
+.dx-chat-timeline-bar {
+  display: block;
+  height: 2px;
+  border-radius: 999px;
+  background: var(--dx-line);
+  transition: width 110ms ease-out, background-color 110ms ease-out, height 110ms ease-out;
+}
+
+.dx-chat-timeline.dx-timeline-scrubbing .dx-chat-timeline-bar {
+  transition: none;
+}
+
+.dx-chat-timeline-rail:hover .dx-chat-timeline-bar {
+  background: var(--dx-control);
+}
+
+.dx-chat-timeline-tick.dx-bookmarked .dx-chat-timeline-bar {
+  background: var(--dx-blue);
+  height: 2.5px;
+}
+
+.dx-chat-timeline-tick.dx-active .dx-chat-timeline-bar {
+  background: var(--dx-text);
+  height: 2.5px;
+}
+
+.dx-chat-timeline-tick.dx-active.dx-bookmarked .dx-chat-timeline-bar {
+  background: var(--dx-blue);
+}
+
+.dx-chat-timeline-tick.dx-hovered .dx-chat-timeline-bar {
+  background: var(--dx-text);
+  height: 3px;
+}
+
+.dx-chat-timeline-tick.dx-hovered.dx-bookmarked .dx-chat-timeline-bar {
+  background: var(--dx-blue);
+}
+
+.dx-chat-timeline-card {
+  position: absolute;
+  left: 30px;
+  right: 12px;
+  max-width: 308px;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 12px 12px 12px 14px;
+  border: 1px solid var(--dx-line);
+  border-radius: 12px;
+  background: var(--dx-surface);
+  color: var(--dx-text);
+  box-shadow: 0 8px 24px var(--dx-shade-14), 0 1px 4px var(--dx-shade-08);
+  pointer-events: auto;
+}
+
+.dx-chat-timeline-card-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.dx-chat-timeline-card-body:focus-visible {
+  outline: 2px solid var(--dx-focus);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+.dx-chat-timeline-card-title {
+  font-size: var(--dx-fs-13);
+  line-height: 19px;
+  font-weight: 600;
+  color: var(--dx-text);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.dx-chat-timeline-card-preview {
+  font-size: var(--dx-fs-12);
+  line-height: 18px;
+  font-weight: 400;
+  color: var(--dx-muted);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.dx-chat-timeline-bookmark {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  margin: -3px -4px 0 0;
+  border-radius: 6px;
+  color: var(--dx-muted);
+}
+
+.dx-chat-timeline-bookmark:hover {
+  background: var(--dx-hover);
+  color: var(--dx-text);
+}
+
+.dx-chat-timeline-bookmark.dx-bookmarked {
+  color: var(--dx-blue);
+}
+
+.dx-chat-timeline-bookmark.dx-bookmarked .dx-icon path {
+  fill: currentColor;
+}
+
+.dx-timeline-target {
+  animation: dx-timeline-pulse 1100ms ease-out;
+}
+
+@keyframes dx-timeline-pulse {
+  0% {
+    box-shadow: 0 0 0 2px var(--dx-focus), 0 0 0 6px var(--dx-focus-halo);
+  }
+  70% {
+    box-shadow: 0 0 0 2px var(--dx-focus), 0 0 0 4px var(--dx-focus-halo);
+  }
+  100% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dx-chat-timeline-track,
+  .dx-chat-timeline-bar {
+    transition: none;
+  }
+  .dx-timeline-target {
+    animation: none;
+  }
+}
+
+.dx-step-duration {
+  margin-left: auto;
+  flex-shrink: 0;
+  white-space: nowrap;
+  font: var(--dx-type-meta);
+  font-variant-numeric: tabular-nums;
+  color: var(--dx-muted);
+}
+
+.dx-step-status-issue {
+  color: var(--dx-error);
+}
+
+.dx-step-calls {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.dx-step-call-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font: var(--dx-type-meta);
+  color: var(--dx-text);
+}
+
+.dx-agent-run-status > span:not(.dx-spinner):not(.dx-file-icon),
+.dx-step-call-head > span:not(.dx-spinner):not(.dx-file-icon) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.shell svg.lucide {
+  flex-shrink: 0;
+}
+
+.dx-step-call-head > small {
+  margin-inline-start: auto;
+  flex-shrink: 0;
+  color: var(--dx-muted);
+}
+
+.dx-step-call[data-call-status="failed"] .dx-step-call-head {
+  color: var(--dx-error);
+}
+
+.dx-step-call-summary {
+  margin: 2px 0 0;
+  font: var(--dx-type-meta);
+  color: var(--dx-muted);
+  word-break: break-word;
+}
+
+/* ------------------------------------------- responsive page layout & scale */
+
+/*
+ * Keep every full-screen content page's scrollbar flush with the right edge of
+ * `#dx-content` while centering inner content to a two-tier max-width system:
+ *   - Focused / form pages: Home 840px, Settings 960px
+ *   - Library / table / grid pages: Local, Projects, Assets, Skills 1120px
+ *
+ * Container queries on `.dx-page-scroll` adapt every page to the real content
+ * pane width (accounting for sidebar resize/collapse and split chat panes).
+ *
+ * stacking-context: `.dx-page-scroll` only holds page flow; menus, tooltips,
+ * dialogs and flyouts portal to `#dx-layers` / `#shell` outside it.
+ */
+#dx-content > .dx-page-scroll,
+#dx-content > .dx-page-scroll.dx-local-page,
+#dx-content > .dx-page-scroll.dx-skills-page {
+  container-type: inline-size;
+  container-name: dx-page;
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  padding: 0;
+}
+
+#dx-content .dx-page-inner {
+  width: 100%;
+  max-width: 1184px;
+  margin: 0 auto;
+  padding: 28px 32px 40px;
+}
+
+#dx-content .dx-page-inner.dx-page-inner--settings {
+  max-width: 1024px;
+}
+
+/* Local now has Name, Modified, and actions. The generated prototype's
+   narrow four-column layout used to hide its second (Size) column. */
+#dx-content .dx-local-page th:first-child { width: 76%; }
+#dx-content .dx-local-page th:nth-child(2) { width: 18%; }
+#dx-content .dx-local-page th:last-child { width: 6%; }
+#dx-content .dx-local-page :is(th, td):nth-child(2) { display: table-cell; }
+
+/* Home: single 840px centered axis (904px border-box with 32px side gutters). */
+#dx-content .dx-home {
+  width: 100%;
+  max-width: 904px;
+  margin: 0 auto;
+  padding: 48px 32px 40px;
+}
+
+#dx-content .dx-home-composer {
+  width: 100%;
+  max-width: none;
+  margin: 0;
+}
+
+#dx-content .dx-quick-start .dx-quick-new {
+  align-items: center;
+  justify-content: center;
+}
+
+#dx-content .dx-highlights {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+  overflow: visible;
+  max-width: 100%;
+}
+
+#dx-content .dx-highlight {
+  width: 100%;
+  min-width: 0;
+}
+
+/* Image creator shares Home's centered 840px column and gutter rhythm. */
+#dx-content > .dx-page-scroll.dx-image-create .shell-hero {
+  width: 100%;
+  max-width: 904px;
+  margin: 0 auto;
+  padding: 48px 32px 40px;
+}
+
+/* Local: 5-column responsive grid at 1120px, stepping down cleanly without scroll. */
+#dx-content .dx-local-recent-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 184px), 1fr));
+  gap: 16px;
+  overflow-x: visible;
+  padding: 12px 0 4px;
+}
+
+#dx-content .dx-local-recent-card {
+  flex: unset;
+  width: 100%;
+  min-width: 0;
+}
+
+#dx-content .dx-local-card-label {
+  max-width: none;
+}
+
+/* Settings: header and 2-column layout share the 960px centered column. */
+#dx-workspace .dx-page-inner--settings .dx-settings-layout {
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr);
+  gap: 32px;
+  width: 100%;
+  max-width: none;
+  margin: 0;
+}
+
+#dx-workspace .dx-page-inner--settings .dx-settings-nav {
+  flex-direction: column;
+  overflow: visible;
+  margin-left: -12px;
+}
+
+@container dx-page (max-width: 840px) {
+  #dx-content .dx-page-inner {
+    padding: 24px 24px 36px;
+  }
+
+  #dx-content .dx-home,
+  #dx-content > .dx-page-scroll.dx-image-create .shell-hero {
+    padding: 36px 24px 36px;
+  }
+
+  #dx-workspace .dx-page-inner--settings .dx-settings-layout {
+    grid-template-columns: 176px minmax(0, 1fr);
+    gap: 24px;
+  }
+}
+
+@container dx-page (max-width: 680px) {
+  #dx-content .dx-home,
+  #dx-content > .dx-page-scroll.dx-image-create .shell-hero {
+    padding-top: 24px;
+  }
+
+  #dx-content .dx-highlights {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  #dx-workspace .dx-page-inner--settings .dx-settings-layout {
+    grid-template-columns: 1fr;
+    gap: 20px;
+  }
+
+  #dx-workspace .dx-page-inner--settings .dx-settings-nav {
+    flex-direction: row;
+    flex-wrap: wrap;
+    overflow-x: visible;
+    gap: 4px;
+    margin-left: 0;
+  }
+
+  #dx-workspace .dx-page-inner--settings .dx-settings-nav button {
+    white-space: nowrap;
+  }
+
+  #dx-content .dx-skills-section-head {
+    align-items: flex-start;
+    gap: 16px;
+  }
+
+  #dx-content .dx-skill-grid {
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 236px), 1fr));
+  }
+}
+
+@container dx-page (max-width: 560px) {
+  #dx-content .dx-page-inner {
+    padding: 16px 16px 32px;
+  }
+
+  #dx-content .dx-home,
+  #dx-content > .dx-page-scroll.dx-image-create .shell-hero {
+    padding: 20px 16px 32px;
+  }
+
+  #dx-content .dx-home-context-bar {
+    margin-inline: 10px;
+    gap: 8px;
+    padding-inline: 6px;
+  }
+
+  #dx-content .dx-local-page th:first-child {
+    width: 60%;
+  }
+
+  #dx-content .dx-local-page th:nth-child(2) {
+    width: 30%;
+  }
+
+  #dx-content .dx-local-page th:last-child {
+    width: 10%;
+  }
+
+  #dx-workspace .dx-page-inner--settings .dx-setting-row {
+    flex-wrap: wrap;
+    gap: 12px 16px;
+  }
+
+  #dx-workspace .dx-page-inner--settings .dx-definition {
+    grid-template-columns: 1fr;
+    gap: 4px;
+  }
+
+  #dx-workspace .dx-page-inner--settings .dx-definition dd {
+    margin-bottom: 12px;
+  }
+
+  #dx-content .dx-skills-section-head {
+    flex-wrap: wrap;
+  }
+
+  #dx-content .dx-skills-empty {
+    padding: 28px 16px;
+  }
+
+  #dx-content .dx-skills-empty-steps {
+    gap: 6px;
+  }
+
+  #dx-content .dx-skill-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@container dx-page (max-width: 380px) {
+  #dx-content .dx-highlights {
+    grid-template-columns: 1fr;
+  }
+
+  #dx-content .dx-composer-tools {
+    flex-wrap: wrap;
+    row-gap: 6px;
+  }
+
+  #dx-content .dx-composer-tools-end {
+    max-width: 100%;
+    gap: 4px;
+  }
+
+  #dx-content .dx-composer-tools .dx-context-button span {
+    display: none;
+  }
+
+  #dx-content .dx-composer-tools .dx-context-button {
+    padding: 0 7px;
+  }
+
+  #dx-content .dx-quick-start-sep {
+    display: none;
+  }
+}
+
+@media (max-width: 600px) {
+  #dx-workspace:not(.dx-compact) {
+    --dx-nav: 0px;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  #dx-workspace:not(.dx-compact) #dx-sidebar,
+  #dx-workspace:not(.dx-compact) #dx-sidebar-resizer {
+    display: none;
+  }
+
+  #dx-workspace:not(.dx-compact) #dx-global-controls {
+    width: auto;
+  }
+
+  #dx-workspace:not(.dx-compact) #dx-content {
+    grid-column: 1;
+  }
+}
+
+/* ==========================================================================
+ * Wave 2 — Modernized Layers (Popover & Modal), Turn Flow, Markdown,
+ * Humanized Approvals, and Composer Ergonomics
+ * ========================================================================== */
+
+#dx-modal {
+  width: min(450px, calc(100% - 32px));
+  border-radius: 14px;
+  box-shadow: 0 20px 56px var(--dx-shade-20), 0 2px 8px var(--dx-shade-08);
+}
+
+#dx-modal:focus {
+  outline: none;
+}
+
+#dx-modal.dx-wide {
+  width: min(820px, calc(100% - 32px));
+}
+
+#shell #dx-modal .dx-form-actions .dx-destructive {
+  background: var(--dx-surface);
+  color: var(--dx-error);
+  border-color: var(--dx-error);
+}
+
+#shell #dx-modal .dx-form-actions .dx-destructive:hover:not(:disabled) {
+  background: var(--dx-hover);
+}
+
+#dx-modal .dx-modal-head {
+  padding: 18px 20px 12px;
+}
+
+#dx-modal .dx-modal-body {
+  padding: 0 20px 20px;
+}
+
+#dx-modal .dx-modal-body .dx-btn {
+  height: 34px;
+  font-size: var(--dx-fs-13);
+  padding: 0 14px;
+  border-radius: 8px;
+}
+
+/* Non-blocking anchored popover (Task details, + Context, File details, Move) */
+.dx-popover {
+  position: fixed;
+  z-index: var(--dx-z-popover);
+  width: 312px;
+  max-width: calc(100vw - 20px);
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--dx-line);
+  border-radius: 12px;
+  background: var(--dx-surface);
+  color: var(--dx-text);
+  box-shadow: 0 12px 32px var(--dx-shade-14), 0 2px 6px var(--dx-shade-05);
+  overflow: hidden;
+  outline: none;
+}
+
+.dx-popover.dx-context-popover {
+  width: 344px;
+}
+
+.dx-popover.dx-file-details-popover {
+  width: 328px;
+}
+
+.dx-popover.dx-move-popover {
+  width: 248px;
+}
+
+.dx-popover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 10px 8px 14px;
+  border-bottom: 1px solid var(--dx-line);
+}
+
+.dx-popover-head h3 {
+  margin: 0;
+  font-size: var(--dx-fs-13);
+  line-height: 18px;
+  font-weight: 600;
+  color: var(--dx-text);
+}
+
+.dx-popover-head .dx-ib {
+  width: 26px;
+  height: 26px;
+}
+
+.dx-popover-body {
+  padding: 12px 14px 14px;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* Task details & File details popover contents */
+.dx-task-details-card,
+.dx-file-details-card,
+.dx-context-popover-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.dx-task-details-status-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.dx-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--dx-canvas);
+  border: 1px solid var(--dx-line);
+  font-size: var(--dx-fs-12);
+  line-height: 18px;
+  font-weight: 500;
+  color: var(--dx-text);
+}
+
+.dx-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--dx-muted);
+  flex: none;
+}
+
+.dx-status-pill[data-status="completed"] .dx-status-dot,
+.dx-status-pill[data-status="rejected"] .dx-status-dot {
+  background: var(--dx-success);
+}
+
+.dx-status-pill[data-status="running"] .dx-status-dot,
+.dx-status-pill[data-status="review"] .dx-status-dot {
+  background: var(--dx-blue);
+}
+
+.dx-status-pill[data-status="waiting"] .dx-status-dot,
+.dx-status-pill[data-status="paused"] .dx-status-dot,
+.dx-status-pill[data-status="stopped"] .dx-status-dot {
+  background: var(--dx-warning);
+}
+
+.dx-status-pill[data-status="failed"] .dx-status-dot,
+.dx-status-pill[data-status="partial"] .dx-status-dot,
+.dx-status-pill[data-status="offline"] .dx-status-dot {
+  background: var(--dx-error);
+}
+
+.dx-popover-meta {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 6px 12px;
+  margin: 0;
+  font-size: var(--dx-fs-12);
+  line-height: 18px;
+}
+
+.dx-popover-meta dt {
+  color: var(--dx-muted);
+  white-space: nowrap;
+}
+
+.dx-popover-meta dd {
+  margin: 0;
+  min-width: 0;
+  color: var(--dx-text);
+}
+
+.dx-tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.dx-meta-copyable {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.dx-task-id-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: var(--dx-fs-11);
+  line-height: 16px;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--dx-canvas);
+  color: var(--dx-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dx-meta-copy-btn {
+  width: 24px;
+  height: 24px;
+  flex: none;
+}
+
+.dx-task-details-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.dx-file-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 2px 8px;
+  border: 1px solid var(--dx-line);
+  border-radius: 6px;
+  background: var(--dx-canvas);
+  color: var(--dx-text);
+  font-size: var(--dx-fs-12);
+  line-height: 18px;
+  cursor: pointer;
+}
+
+.dx-file-chip:hover {
+  background: var(--dx-hover);
+}
+
+.dx-file-chip-static {
+  cursor: default;
+}
+
+.dx-file-chip-static:hover {
+  background: var(--dx-canvas);
+}
+
+.dx-task-details-footer {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 4px;
+  border-top: 1px solid var(--dx-line);
+}
+
+.dx-link-btn {
+  border: 0;
+  padding: 2px 4px;
+  background: transparent;
+  color: var(--dx-blue);
+  font-size: var(--dx-fs-12);
+  line-height: 18px;
+  font-weight: 500;
+  cursor: pointer;
+  border-radius: 4px;
+}
+
+.dx-link-btn:hover {
+  text-decoration: underline;
+}
+
+.dx-file-details-head {
+  align-items: center;
+  gap: 10px;
+}
+
+.dx-file-details-head .dx-grow {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.dx-context-filter {
+  width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--dx-line);
+  border-radius: 8px;
+  background: var(--dx-surface);
+  color: var(--dx-text);
+  font-size: var(--dx-fs-13);
+}
+
+.dx-context-popover-body .dx-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.dx-context-popover-body .dx-btn {
+  height: 32px;
+  padding: 0 12px;
+  font-size: var(--dx-fs-13);
+  border-radius: 8px;
+}
+
+.dx-move-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.dx-move-item {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 32px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--dx-text);
+  font-size: var(--dx-fs-13);
+  text-align: left;
+  cursor: pointer;
+}
+
+.dx-move-item:hover {
+  background: var(--dx-hover);
+}
+
+/* AgentRun compact header Details icon button */
+#dx-workspace .dx-agent-details {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dx-muted);
+  cursor: pointer;
+}
+
+#dx-workspace .dx-agent-details:hover,
+#dx-workspace .dx-agent-details[data-popup-open="true"] {
+  background: var(--dx-hover);
+  color: var(--dx-text);
+}
+
+/* The approval is a sibling of the composer, outside the scroll log. */
+.dx-approval-announcement {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.dx-approval-dock {
+  container-type: inline-size;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-block-size: min(var(--dx-approval-pane-half, 50vh), 420px);
+  margin-block-end: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--dx-line);
+  border-radius: 10px;
+  background: var(--dx-surface);
+  box-shadow: 0 2px 8px var(--dx-shade-07);
+  overflow-wrap: anywhere;
+}
+.dx-approval-dock.dx-approval-high-risk { border-color: var(--dx-warning); }
+.dx-approval-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  color: var(--dx-text);
+  font-size: var(--dx-fs-14);
+  line-height: 20px;
+}
+.dx-approval-heading strong { font-weight: 600; }
+.dx-approval-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  inline-size: 28px;
+  block-size: 28px;
+  border-radius: 50%;
+  background: var(--dx-canvas);
+}
+.dx-approval-content {
+  min-block-size: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.dx-approval-content .dx-tool-node-output,
+.dx-approval-content .dx-review-diff pre {
+  max-block-size: none;
+}
+
+.dx-approval-risk-badge {
+  margin-inline-start: auto;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--dx-warning);
+  background: var(--dx-canvas);
+  color: var(--dx-warning);
+  font-size: var(--dx-fs-12);
+  line-height: 16px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.dx-approval-purpose {
+  margin: 0;
+  font-size: var(--dx-fs-13);
+  line-height: 20px;
+  color: var(--dx-text);
+}
+.dx-approval-summary {
+  margin: 0;
+  color: var(--dx-muted);
+  font: var(--dx-type-meta);
+}
+
+.dx-approval-examples {
+  margin: 8px 0 0;
+  padding: 6px 10px;
+  list-style: none;
+  border-radius: 6px;
+  background: var(--dx-canvas);
+  font-family: var(--dx-font-mono);
+  font-size: var(--dx-fs-12);
+  line-height: 18px;
+  color: var(--dx-text);
+  overflow-wrap: anywhere;
+}
+
+.dx-approval-examples > li + li {
+  margin-top: 2px;
+}
+
+.dx-approval-dock .dx-review-diff {
+  margin-top: 8px;
+  max-height: none;
+  overflow: visible;
+}
+
+.dx-approval-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.dx-approval-file-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--dx-canvas);
+  border: 1px solid var(--dx-line);
+  font-size: var(--dx-fs-12);
+  line-height: 18px;
+  color: var(--dx-text);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dx-approval-footer,
+.dx-approval-footer-copy,
+.dx-approval-actions,
+.dx-approval-primary {
+  display: flex;
+  align-items: center;
+}
+.dx-approval-footer {
+  flex: none;
+  justify-content: space-between;
+  gap: 6px;
+}
+.dx-approval-footer-copy {
+  min-width: 0;
+  gap: 8px;
+}
+.dx-approval-actions {
+  margin-inline-start: auto;
+  gap: 6px;
+  flex: none;
+}
+#dx-workspace .dx-approval-actions .dx-btn {
+  height: 32px;
+  min-height: 32px;
+  padding: 0 8px;
+  font-size: var(--dx-fs-13);
+  border-radius: 8px;
+  white-space: nowrap;
+}
+#dx-workspace .dx-approval-primary[data-split="true"] .dx-primary:first-child {
+  border-start-end-radius: 0;
+  border-end-end-radius: 0;
+}
+#dx-workspace .dx-approval-primary .dx-approval-split {
+  border-start-start-radius: 0;
+  border-end-start-radius: 0;
+  border-inline-start: 1px solid var(--dx-control);
+}
+.dx-approval-split .dx-icon { width: 12px; height: 12px; }
+.dx-approval-shortcut {
+  margin-inline-start: 6px;
+  font: var(--dx-type-meta);
+  color: var(--dx-muted);
+}
+.dx-approval-allow .dx-approval-shortcut {
+  color: color-mix(in srgb, currentColor 76%, transparent);
+}
+.dx-approval-allow { position: relative; }
+.dx-approval-allow > [data-loading="true"] { visibility: hidden; }
+.dx-approval-spinner {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  inline-size: 10px;
+  block-size: 10px;
+  border: 1px solid currentColor;
+  border-inline-end-color: transparent;
+  border-radius: 50%;
+  animation: dx-approval-spin 700ms linear infinite;
+}
+@keyframes dx-approval-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .dx-approval-spinner { animation: none; }
+}
+.dx-approval-link,
+.dx-approval-hint {
+  color: var(--dx-muted);
+  font: var(--dx-type-meta);
+}
+.dx-approval-link {
+  border: 0;
+  background: transparent;
+  white-space: nowrap;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.dx-approval-link:hover { color: var(--dx-text); }
+.dx-approval-hint { white-space: normal; text-align: start; text-wrap: balance; }
+@container (width < 400px) {
+  .dx-approval-hint,
+  .dx-approval-shortcut { display: none; }
+}
+
+.dx-approval-record {
+  margin-block: 4px;
+  color: var(--dx-muted);
+  font: var(--dx-type-meta);
+}
+.dx-approval-record-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  list-style: none;
+}
+:where([data-ui-scope="officedex"]) summary.dx-approval-record-line { cursor: pointer; }
+.dx-approval-record-line::-webkit-details-marker { display: none; }
+.dx-approval-record-line .dx-icon { flex: none; }
+.dx-approval-record-line span {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dx-approval-record[open] .dx-approval-record-line .dx-icon:last-child { rotate: 90deg; }
+
+/* Chat turns are shared by the docked conversation and Dex. The generated
+   typography layer sets a margin shorthand, so match its workspace ID. */
+#dx-workspace .dx-turn .dx-message.dx-user {
+  box-sizing: border-box;
+  width: fit-content;
+  max-width: 80%;
+  margin-left: auto;
+  margin-right: 0;
+}
+
+#dx-workspace .dx-turn .dx-message:not(.dx-user) {
+  margin: 0;
+}
+
+#dx-workspace .dx-turn .dx-agent-run {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+}
+
+#dx-workspace .dx-turn .dx-agent-error-summary,
+#dx-workspace .dx-turn .dx-agent-run-actions {
+  margin: 0;
+}
+
+#dx-workspace .dx-turn .dx-agent-results {
+  margin-top: 2px;
+}
+
+.dx-turn {
+  display: flow-root;
+  margin-bottom: 16px;
+}
+
+.dx-dex-log .dx-turn {
+  margin-bottom: 10px;
+}
+
+#dx-workspace .dx-dex-log .dx-turn .dx-message.dx-user {
+  margin-block: 8px 12px;
+}
+
+.dx-turn-agent {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.dx-turn-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  transition: opacity 120ms ease;
+}
+
+.dx-turn-actions .dx-message-action {
+  width: 24px;
+  height: 24px;
+  justify-content: center;
+  padding: 0;
+}
+
+@media (hover: hover) {
+  .dx-turn:not([data-latest]) {
+    position: relative;
+  }
+
+  /* Reuse the space between turns without adding a row to the transcript. */
+  .dx-turn:not([data-latest]) .dx-turn-actions {
+    position: absolute;
+    inset-block-start: 100%;
+    inset-inline-start: 0;
+  }
+
+  .dx-dex-log .dx-turn:not([data-latest]) {
+    margin-bottom: 16px;
+  }
+
+  .dx-turn:not(:hover):not(:focus-within):not([data-latest]) .dx-turn-actions {
+    opacity: 0;
+    pointer-events: none;
+  }
+  .dx-agent-step:not(:hover):not(:focus-within) .dx-step-duration-value {
+    opacity: 0;
+  }
+}
+
+.dx-agent-process-summary .dx-agent-run-status {
+  flex: 0 1 auto;
+}
+
+.dx-turn .dx-agent-process > summary .dx-agent-process-meta {
+  margin-inline-start: 0;
+}
+
+.dx-agent-run-status .dx-agent-elapsed {
+  flex: none;
+}
+
+.dx-agent-run .dx-agent-earlier,
+.dx-agent-run .dx-agent-attempt {
+  color: var(--dx-muted);
+  font: var(--dx-type-meta);
+}
+
+.dx-agent-run .dx-agent-earlier {
+  padding-inline-start: 12px;
+}
+
+.dx-agent-run .dx-agent-status-live {
+  background: linear-gradient(100deg, var(--dx-muted) 35%, var(--dx-text) 50%, var(--dx-muted) 65%) 100% 0 / 230% 100%;
+  background-clip: text;
+  color: transparent;
+  animation: dx-turn-shimmer 2s linear infinite;
+}
+
+@keyframes dx-turn-shimmer {
+  to { background-position: -78% 0; }
+}
+
+#shell.dx-reduced .dx-agent-run .dx-agent-status-live {
+  animation: none;
+  background: none;
+  color: var(--dx-text);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dx-turn-actions { transition: none; }
+  .dx-agent-run .dx-agent-status-live {
+    animation: none;
+    background: none;
+    color: var(--dx-text);
+  }
+}
+
+/* Markdown assistant prose */
+.dx-markdown {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  word-break: break-word;
+}
+
+.dx-markdown p {
+  margin: 0;
+}
+
+.dx-markdown h3,
+.dx-markdown h4,
+.dx-markdown h5,
+.dx-markdown h6 {
+  margin: 6px 0 0;
+  font-size: var(--dx-fs-14);
+  line-height: 22px;
+  font-weight: 600;
+  color: var(--dx-text);
+}
+
+.dx-markdown ul,
+.dx-markdown ol {
+  margin: 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.dx-markdown blockquote {
+  margin: 0;
+  padding: 2px 0 2px 12px;
+  border-left: 2px solid var(--dx-line);
+  color: var(--dx-muted);
+}
+
+.dx-markdown hr {
+  border: 0;
+  border-top: 1px solid var(--dx-line);
+  margin: 4px 0;
+}
+
+.dx-markdown code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: var(--dx-fs-12);
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--dx-canvas);
+}
+
+.dx-markdown a {
+  color: var(--dx-blue);
+  text-decoration: underline;
+}
+
+.dx-md-codeblock {
+  border: 1px solid var(--dx-line);
+  border-radius: 8px;
+  background: var(--dx-canvas);
+  overflow: hidden;
+}
+
+.dx-md-codebar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 8px 4px 10px;
+  border-bottom: 1px solid var(--dx-line);
+  font-size: var(--dx-fs-11);
+  color: var(--dx-muted);
+}
+
+.dx-md-codeblock pre {
+  margin: 0;
+  padding: 10px 12px;
+  overflow-x: auto;
+  font-size: var(--dx-fs-12);
+  line-height: 18px;
+}
+
+.dx-md-codeblock pre code {
+  padding: 0;
+  background: transparent;
+}
+
+.dx-md-table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--dx-line);
+  border-radius: 8px;
+}
+
+.dx-md-table-wrap table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--dx-fs-12);
+  line-height: 18px;
+}
+
+.dx-md-table-wrap th,
+.dx-md-table-wrap td {
+  padding: 6px 10px;
+  text-align: left;
+  border-bottom: 1px solid var(--dx-line);
+}
+
+.dx-md-table-wrap tr:last-child td {
+  border-bottom: 0;
+}
+
+.dx-md-table-wrap th {
+  background: var(--dx-canvas);
+  font-weight: 600;
+}
+
+/* Scroll-to-bottom compact pill */
+.dx-agent-jump {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.dx-agent-jump-compact {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  justify-content: center;
+  border-radius: 999px;
+}
+
+/* Composer drop overlay, voice active tint, inline stop, @ / active option */
+.dx-composer {
+  position: relative;
+}
+
+.dx-composer-drop {
+  position: absolute;
+  inset: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px dashed var(--dx-focus);
+  border-radius: 12px;
+  background: var(--dx-canvas-veil);
+  color: var(--dx-text);
+  font-size: var(--dx-fs-13);
+  font-weight: 500;
+  pointer-events: none;
+}
+
+.dx-composer [data-act="voice"][aria-pressed="true"] {
+  background: var(--dx-selected);
+  color: var(--dx-error);
+}
+
+.dx-stop-inline {
+  border: 1px solid var(--dx-line);
+  border-radius: 999px;
+}
+
+.dx-menu .dx-option-active {
+  background: var(--dx-hover);
+}
+
+#dx-conversation .dx-composer-tools-end {
+  min-width: 0;
+  gap: 4px;
+}
+
+#dx-conversation .dx-composer-tools .dx-context-button span {
+  display: none;
+}
+
+#dx-conversation .dx-composer-tools .dx-context-button {
+  padding: 0 7px;
+}
+
+#dx-conversation .dx-approval-button {
+  max-width: 160px;
+}
+
+/* ==========================================================================
+ * Wave 1 — Windows Titlebar Overlay Clearance, Compact Global Controls,
+ * Save Status Indicator, and Clickable Local Sort Headers
+ * ========================================================================== */
+
+:root[data-window-chrome="win-overlay"] {
+  --dx-win-overlay-inset: calc(100vw - env(titlebar-area-width, calc(100vw - 138px)));
+}
+
+:root[data-window-chrome="win-overlay"] #dx-workspace-toggle {
+  right: calc(var(--dx-win-overlay-inset) + 6px);
+}
+
+:root[data-window-chrome="win-overlay"] #dx-content > .dx-tabs-strip {
+  padding-right: calc(var(--dx-win-overlay-inset) + 46px);
+}
+
+:root[data-window-chrome="win-overlay"] #dx-workspace:not(.dx-workspace-open) #dx-conversation > .dx-pane-top,
+:root[data-window-chrome="win-overlay"] #dx-workspace.dx-chat-right #dx-conversation > .dx-pane-top {
+  padding-right: calc(var(--dx-win-overlay-inset) + 46px);
+}
+
+/* Compact chrome still needs room for the full Logo tab and sidebar switch. */
+#dx-workspace.dx-compact #dx-global-controls {
+  width: auto;
+}
+
+#dx-workspace.dx-compact {
+  --dx-compact-chrome-inset: 244px;
+}
+
+:root[data-window-chrome="win-overlay"] #dx-workspace.dx-compact {
+  --dx-compact-chrome-inset: 188px;
+}
+
+#dx-workspace.dx-compact:not(.dx-with-chat) #dx-content > .dx-tabs-strip,
+#dx-workspace.dx-compact.dx-chat-right.dx-with-chat #dx-content > .dx-tabs-strip,
+#dx-workspace.dx-compact:not(.dx-chat-right) #dx-conversation > .dx-pane-top {
+  padding-left: var(--dx-compact-chrome-inset);
+}
+
+/* Clickable table column sort headers in LocalPage */
+.dx-sort-col-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.dx-sort-col-btn:hover {
+  color: var(--dx-text);
+}
+
+/* Clear ON/OFF contrast on Settings toggle switches in both themes. */
+#dx-workspace .dx-switch[aria-checked="false"] {
+  background: var(--dx-line);
+}
+
+#dx-workspace .dx-switch[aria-checked="true"] {
+  background: var(--dx-blue);
+}
+
+/* Smooth hover feedback on primary navigation & Home controls (pointer-gated). */
+@media (hover: hover) and (pointer: fine) {
+  #dx-sidebar .dx-nav-item,
+  #dx-sidebar .dx-project-library-link,
+  #dx-content .dx-home-context-bar button,
+  #dx-content .dx-quick-start button {
+    transition: background-color 120ms ease-out, border-color 120ms ease-out, color 120ms ease-out;
+  }
+}
+
+/* ==========================================================================
+ * Menus & Pickers — clean checkmark selection, soft hover/keyboard focus,
+ * optional heading, and single-line approval options
+ * ========================================================================== */
+
+#dx-layers .dx-menu [aria-checked="true"],
+#dx-layers .dx-home-context-menu [aria-checked="true"] {
+  background: transparent;
+  color: var(--dx-text);
+}
+
+#dx-layers .dx-menu [aria-checked="true"]:hover,
+#dx-layers .dx-home-context-menu [aria-checked="true"]:hover {
+  background: var(--dx-hover);
+}
+
+#dx-layers .dx-menu [aria-checked="true"]:active,
+#dx-layers .dx-home-context-menu [aria-checked="true"]:active {
+  background: var(--dx-pressed);
+}
+
+#shell .dx-menu[role="listbox"] button:focus-visible,
+#dx-layers .dx-menu button:focus-visible {
+  outline: none;
+}
+
+#shell .dx-menu[role="listbox"][data-keyboard-nav="true"] button:focus-visible,
+#dx-layers .dx-menu[data-keyboard-nav="true"] button:focus-visible {
+  background: var(--dx-hover);
+}
+
+#dx-layers .dx-menu-heading {
+  padding: 6px 8px 4px;
+  font: var(--dx-type-meta);
+  font-weight: 500;
+  color: var(--dx-muted);
+  user-select: none;
+}
+
+#dx-layers .dx-menu.dx-approval-menu {
+  min-width: 340px;
+  max-width: min(460px, calc(100vw - 32px));
+}
+
+#dx-layers .dx-menu.dx-approval-menu .dx-menu-heading {
+  padding: 6px 10px 4px;
+}
+
+#dx-layers .dx-skill-command-menu [aria-selected="true"] {
+  background: transparent;
+}
+
+#dx-layers .dx-skill-command-menu .dx-option-active,
+#dx-layers .dx-skill-command-menu button:hover {
+  background: var(--dx-hover);
+}
+
+#dx-layers .dx-new-popover:not([data-keyboard-nav="true"]) button:focus-visible {
+  outline: none;
+}
+
+/* Ensure in-app Reduce Motion suppresses decorative/transition motion across the shell,
+   while keeping activity spinners rotating gently so running tasks do not look frozen. */
+#shell.dx-reduced *:not(.dx-spinner),
+#shell.dx-reduced *::before,
+#shell.dx-reduced *::after {
+  animation-duration: 1ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 1ms !important;
+  scroll-behavior: auto !important;
+}
+
+#shell.dx-reduced .dx-spinner {
+  animation-duration: 2.4s !important;
+  animation-iteration-count: infinite !important;
+  transition-duration: 1ms !important;
+}
+#dx-workspace.dx-focus .dx-focus-layer {
+  --dx-focus-inset: 16px;
+  --dx-focus-bottom: 20px;
+}
+
+#dx-workspace.dx-focus.dx-compact #dx-content > .dx-tabs-strip {
+  padding-left: 244px;
+}
+
+@media (max-width: 960px) {
+  #dx-workspace.dx-with-chat #dx-conversation[data-local-chat] {
+    position: absolute;
+    inset: 0 0 0 auto;
+    display: flex;
+    width: min(var(--dx-chat), 100%);
+    border-inline-start: 1px solid var(--dx-line);
+  }
+
+  #dx-workspace.dx-with-chat #dx-conversation[data-local-chat] > .dx-pane-top {
+    padding-inline: 12px;
+  }
+}
+
+.dx-focus-launcher,
+.dx-focus-panel {
+  position: absolute;
+  right: var(--dx-focus-inset);
+}
+
+.dx-focus-layer[data-anchor="left"] :is(.dx-focus-launcher, .dx-focus-panel) {
+  right: auto;
+  left: var(--dx-focus-inset);
+}
+
+.dx-focus-launcher {
+  z-index: var(--dx-z-dex);
+  bottom: var(--dx-focus-bottom);
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 1px solid var(--dx-line);
+  border-radius: 14px;
+  background: var(--dx-surface);
+  box-shadow: 0 4px 16px var(--dx-shade-14);
+  cursor: pointer;
+}
+
+.dx-focus-launcher:hover,
+.dx-focus-launcher[aria-expanded="true"] {
+  background: var(--dx-hover);
+}
+
+.dx-focus-indicator {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  border-radius: 50%;
+  background: var(--dx-surface);
+  color: var(--dx-text);
+}
+
+.dx-focus-launcher[data-status="running"][data-motion="on"] .dx-focus-indicator {
+  animation: dx-approval-spin 850ms linear infinite;
+}
+
+.dx-focus-launcher[data-status="attention"] .dx-focus-indicator {
+  color: var(--dx-warning);
+}
+
+.dx-focus-launcher[data-status="unread"] .dx-focus-indicator {
+  width: 10px;
+  height: 10px;
+  border: 1px solid var(--dx-surface);
+  background: var(--dx-error);
+}
+
+#dx-workspace.dx-focus-peek .dx-focus-panel {
+  display: flex;
+}
+
+.dx-focus-panel {
+  z-index: var(--dx-z-dex-panel);
+  bottom: calc(var(--dx-focus-bottom) + 52px);
+  width: min(368px, calc(100% - 2 * var(--dx-focus-inset)));
+  max-height: min(420px, calc(100% - 120px));
+  flex-direction: column;
+  border: 1px solid var(--dx-line);
+  border-radius: 12px;
+  background: var(--dx-surface);
+  box-shadow: 0 8px 28px var(--dx-shade-14);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.dx-focus-panel[data-motion="on"] {
+  animation: dx-focus-appear 150ms ease-out;
+}
+
+@keyframes dx-focus-appear {
+  from { opacity: 0; transform: translateY(4px); }
+}
+
+.dx-focus-header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--dx-line);
+  font-size: var(--dx-fs-14);
+}
+
+.dx-focus-heading {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.dx-focus-history {
+  align-self: flex-start;
+  flex: none;
+  margin: 6px 10px 0;
+}
+
+.dx-focus-log {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 8px 10px;
+}
+
+.dx-focus-composer {
+  flex: none;
+  min-width: 0;
+  padding: 8px;
+}
+.shell-icon-button.shell-update-button {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  color: var(--dx-muted);
+  background: transparent;
+}
+
+.shell-update-button:hover { background: var(--dx-hover); }
+.shell-update-ring {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  fill: none;
+  stroke-width: 2px;
+  pointer-events: none;
+}
+.shell-update-ring-track { stroke: var(--dx-line); }
+.shell-update-ring-head { stroke: var(--dx-focus); }
+.shell-update-dot {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--dx-error);
+}
+#dx-sidebar [data-act="update-app"] { position: relative; flex: 0 0 28px; height: 28px; }
+#dx-sidebar .shell-update-dot {
+  position: absolute; top: 1px; right: 1px; width: 6px; height: 6px;
+  border-radius: 50%; background: var(--dx-blue);
+}
+#dx-sidebar .shell-update-ring {
+  position: absolute; inset: 0; width: 100%; height: 100%; fill: none; stroke-width: 2;
+}
+#dx-sidebar .shell-update-ring-track { stroke: var(--dx-line); }
+#dx-sidebar .shell-update-ring-head { stroke: var(--dx-blue); }
+.dx-control-tooltip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  border-radius: 14px;
+}
+.dx-control-tooltip kbd {
+  flex: none;
+  padding: 0 6px;
+  border-radius: 8px;
+  background: var(--dx-toast-line);
+  color: inherit;
+  font: inherit;
+  white-space: nowrap;
+}
+
+#shell [data-ui-scope=officedex] button:disabled:is([aria-label], [data-tooltip], [aria-keyshortcuts]) {
+  pointer-events: auto;
+}
+.dx-agent-timeline[aria-busy="true"] {
+  max-height: min(52vh, 460px);
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.dx-agent-timeline .dx-agent-thought-live {
+  max-height: 180px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .dx-agent-timeline[aria-busy="true"] { scroll-behavior: smooth; }
+}

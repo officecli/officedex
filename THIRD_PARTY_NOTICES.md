@@ -6,14 +6,78 @@ Release packages include the complete OfficeDex license as
 
 ## OfficeCLI
 
-OfficeDex bundles an OfficeCLI executable fetched from
-https://github.com/officecli/officecli-dist. OfficeCLI is distributed under
-the MIT License. Release packages include `OfficeCLI-MIT.txt`.
+OfficeCLI is a closed-source engine distributed as an independent binary.
+OfficeDex fetches release artifacts from https://github.com/officecli/officecli-dist.
+The OfficeDex source tree contains the integration code.
+Release packages include the existing distribution notice as `OfficeCLI-MIT.txt`.
 
+## Offline Kit
+
+OfficeDex fetches the independently distributed community `offline-kit-runtime`
+from the OfficeSDK release channel. Its binary is external to the GPL source tree.
+`OfflineKit-LICENSE.md` is the supplier's notice. Release acceptance requires
+separate redistribution evidence for the shipped binaries and use case.
+
+## DeepSeek Harness
+
+OfficeDex references DeepSeek Harness designs for its sandbox and agent host.
+Upstream: https://github.com/deepseek-ai/deepseek-harness
+
+MIT License
+
+Copyright (c) 2026 DeepSeek
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 
 ## STIX Two Math
 
-Writer includes STIXTwoMath-Regular.otf from the STIX Fonts Project
-(https://github.com/stipub/stixfonts), licensed under SIL Open Font License 1.1.
-Release packages include the complete copyright notice and license in
-`STIXTwoMath-Regular.OFL.txt`.
+`STIXTwoMath-Regular.OFL.txt` preserves the attribution and SIL Open Font License
+1.1 from the STIX Fonts Project (https://github.com/stipub/stixfonts). The
+generated font inventory records which font bytes are present in each build.
+
+## Electron, Chromium and dependencies
+
+`Electron-LICENSE.txt` and `LICENSES.chromium.html` are the original, verified
+notices from the matching platform's Electron release. The application's
+`BUNDLED_DEPENDENCY_LICENSES.txt` includes notices from the installed packages
+that contribute to the Shell, Desktop and Host bundles. The presentation
+runtime's loose npm packages are covered by `PRESENTATION_DEPENDENCY_LICENSES.txt`.
+For matching Lightning CSS 1.33.0 binaries and JavaScript modules that notice
+also identifies the exact corresponding upstream source.
+
+## Fonts in release resources
+
+`FONT_LICENSES.json` records the SHA-256 and locations of fonts in the staged
+app and external resources, including inline and compressed resources.
+`Adobe-Source.OFL.txt` includes Adobe's attributions and OFL 1.1 for Source Han
+Sans and Source Code Pro. `Go-Regular.BSD.txt` reproduces the Go font notice.
+Evidence for the shipped Source Han Sans and Go Regular bytes is recorded by
+digest. The supplied Source Code Pro WOFF still needs proof of its build
+provenance and Reserved Font Name compliance.
+
+The release gate reports unresolved material for the components and fonts
+actually shipped. Exact paths and open items appear in `LICENSE_REVIEW_REQUIRED.txt`.
+`REVIEWED_LICENSES.json` records the component identifiers, content digests and
+matching reviewed materials. Review entries are maintained in
+`third_party/release-license-reviews.json`. Each entry records the component,
+its reported SHA-256, review reference, reviewer, basis and one or more
+publicly redistributable evidence files from `third_party/license-evidence/`,
+each with its own SHA-256. For a confidential agreement use a publishable
+attribution and review record identifying the approved terms and scope.
+An entry applies only to its recorded component and digest.

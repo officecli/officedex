@@ -14,7 +14,7 @@ const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR
 const gif = Buffer.from("R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==", "base64");
 await writeFile(path.join(outputDir, "reference.png"), png);
 await writeFile(path.join(outputDir, "single-frame.gif"), gif);
-await cp(path.resolve("internal", "pptxeditor", "assets", "blank.pptx"), path.join(outputDir, "blank.pptx"));
+await cp(new URL("../../apps/host/assets/blank.pptx", import.meta.url), path.join(outputDir, "blank.pptx"));
 
 const manifest = {
   schema: "officedex.compatibility-fixture.v1",

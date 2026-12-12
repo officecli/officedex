@@ -8,16 +8,12 @@ function plistValue(plist, key) {
   return match?.[1]?.trim();
 }
 
-export async function verifyReleaseVersion({ expected, packagePath, wailsPath, appPath, tag }) {
-  if (!expected || !packagePath || !wailsPath) {
-    throw new Error("expected, packagePath, and wailsPath are required");
+export async function verifyReleaseVersion({ expected, packagePath, appPath, tag }) {
+  if (!expected || !packagePath) {
+    throw new Error("expected and packagePath are required");
   }
   const packageJson = JSON.parse(await readFile(packagePath, "utf8"));
-  const wailsJson = JSON.parse(await readFile(wailsPath, "utf8"));
-  const carriers = [
-    ["package.json version", packageJson.version],
-    ["wails.json info.productVersion", wailsJson.info?.productVersion],
-  ];
+  const carriers = [["package.json version", packageJson.version]];
 
   if (tag) carriers.push(["release tag", tag]);
   if (appPath) {
@@ -41,13 +37,14 @@ function parseArgs(argv) {
   for (let index = 0; index < argv.length; index += 2) {
     const key = argv[index];
     const value = argv[index + 1];
-    if (!key?.startsWith("--") || !value) throw new Error(`Invalid argument near ${key ?? "<end>"}`);
+    if (!["--expected", "--package", "--app", "--tag"].includes(key) || !value) {
+      throw new Error(`Invalid argument near ${key ?? "<end>"}`);
+    }
     values.set(key.slice(2), value);
   }
   return {
     expected: values.get("expected"),
     packagePath: values.get("package"),
-    wailsPath: values.get("wails"),
     appPath: values.get("app"),
     tag: values.get("tag"),
   };

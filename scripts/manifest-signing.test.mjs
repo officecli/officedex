@@ -7,11 +7,9 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import {
-  GO_CHANNEL_FILE,
   SIGNATURE_ALGORITHM,
   SIGNATURE_FORMAT,
   SIGNATURE_VERSION,
-  bakedPublicKeyFromSource,
   generateSigningKey,
   keyIdOf,
   loadSigningKey,
@@ -66,13 +64,20 @@ test("the public key derived from the private key is 32 raw bytes", async () => 
   assert.equal(Buffer.from(publicKey, "base64").length, 32);
 });
 
-test("the baked release key in app_update_channel.go is a valid ed25519 public key", async () => {
+test("the baked public key preserves the 1.x production updater identity", () => {
   const baked = readBakedPublicKey();
+  assert.equal(baked, "/ngH1E85kcD3oOYsQXv9LM6xGalN2O37jOqvq44OSLE=");
   assert.equal(Buffer.from(baked, "base64").length, 32);
   assert.match(keyIdOf(baked), /^[0-9a-f]{16}$/);
-  const source = await readFile(GO_CHANNEL_FILE, "utf8");
-  assert.equal(bakedPublicKeyFromSource(source), baked);
-  assert.throws(() => bakedPublicKeyFromSource("package main\n"), /not found/);
+});
+
+test("verifies the exact manifest and signature produced by the 1.x golden fixture", async () => {
+  const fixture = name => readFile(new URL(`../test/fixtures/v2/legacy-update/${name}`, import.meta.url));
+  const [manifest, signature, key] = await Promise.all([
+    fixture("manifest.json"), fixture("manifest.json.sig"), fixture("public-key.txt"),
+  ]);
+  assert.equal(verifyManifest(manifest, signature, key.toString().trim()), true);
+  assert.throws(() => verifyManifest(manifest, signature, readBakedPublicKey()), /client trusts/);
 });
 
 test("loadSigningKey reports a missing key by path", async () => {

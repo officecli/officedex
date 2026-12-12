@@ -1,0 +1,22 @@
+{
+  "title": "Quarterly finance",
+  "subtitle": "Operating statement",
+  "theme": { "preset": "executive" },
+  "sheets": [
+    {
+      "name": "Operations",
+      "columns": [
+        { "label": "Line item", "width": 20, "type": "text" },
+        { "label": "Actual", "width": 16, "type": "currency" },
+        { "label": "Variance", "width": 16, "type": "percent" }
+      ],
+      "rows": [
+        ["Revenue", 12500, "8.5%"],
+        ["Payroll", 5250, "2.0%"],
+        ["Facilities", 1500, "-1.4%"],
+        ["Reserve", 500, "0%"],
+        ["Total", 19250, "9.1%"]
+      ]
+    }
+  ]
+}
