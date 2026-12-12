@@ -45,7 +45,15 @@ regexes = [
   '''\[A-Z\]:/Users/''',
 ]
 
-[allowlist]
+[[allowlists]]
+description = "Minified KeyboardEvent property reads in the SDK and renderer, not credentials"
+regexTarget = "match"
+regexes = [
+  '''^pr\.(?:altKey,ye=pr\.shiftKey|ctrlKey,fo=pr\.altKey);$''',
+  '''^(?:w\.altKey,W=w\.shiftKey|Ct\.altKey,Nn=Ct\.shiftKey);$''',
+]
+
+[[allowlists]]
 description = "Files and fixture values that may legitimately trip a rule"
 regexTarget = "line"
 regexes = [
@@ -57,11 +65,6 @@ paths = [
   # Sample stderr corpus the diagnostics scrubber is tested against; every
   # token in it is synthetic.
   '''^internal/diagnostics/testdata/stderr-samples/''',
-  # The lockfile resolves the @shimo scope from the internal registry until a
-  # public distribution exists; CONTRIBUTING.md explains.
-  '''^package-lock\.json$''',
-  # Internal developers copy this to .npmrc; it exists to name the registry.
-  '''^\.npmrc\.example$''',
   '''^\.gitleaks\.toml$''',
   '''^node_modules/''',
   '''^build/''',

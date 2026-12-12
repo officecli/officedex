@@ -10,8 +10,9 @@
     "react-dom": "^19.0.0",
     "lucide-react": "^0.546.0",
     "fflate": "^0.8.3",
-    "@shimo/sdk-sheet": "5.1.0-beta.1",
-    "@shimo/simple-i18n": "4.0.27"
+    "@shimo/editor-sdk-core": "file:../../vendor/editor-sdk-core.tgz",
+    "@shimo/sdk-sheet": "file:../../vendor/sdk-sheet.tgz",
+    "@shimo/simple-i18n": "file:../../vendor/simple-i18n.tgz"
   },
   "devDependencies": {
     "@testing-library/jest-dom": "^6.8.0",

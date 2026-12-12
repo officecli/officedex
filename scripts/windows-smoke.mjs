@@ -16,10 +16,8 @@ const ROOT = path.resolve(HERE, "..");
 
 /**
  * Extra redaction patterns, one regex source per line or comma-separated, from
- * OFFICEDEX_SCRUB_PATTERNS. The built-in list below names only what the
- * public tree already names (.npmrc.example carries the registry domain);
- * anything more specific to the company's network -- machine name prefixes,
- * further domains -- is supplied by the environment (a repository variable in
+ * OFFICEDEX_SCRUB_PATTERNS. Details specific to the company's network, such
+ * as machine name prefixes and domains, come from the environment (a repository variable in
  * CI, a shell variable on a developer machine) so it never has to appear in
  * this file.
  */

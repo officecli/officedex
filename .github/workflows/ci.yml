@@ -13,9 +13,7 @@ permissions:
 jobs:
   test:
     name: OfficeDex 2.0 CI
-    # Override only with a PR-safe runner that can access the locked SDK registry.
-    runs-on: ${{ vars.OFFICEDEX_CI_RUNNER || 'ubuntu-latest' }}
-    environment: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'officecli/officedex' && !vars.OFFICEDEX_CI_RUNNER && 'sdk-main' || 'public-ci' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - name: Checkout
@@ -50,21 +48,18 @@ jobs:
           node-version: '24'
           package-manager-cache: false
 
-      # Do not give PR code the SDK mirror credentials or a reusable npm cache.
-      - name: Stage integrity-checked SDK packages for main
-        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'officecli/officedex' && !vars.OFFICEDEX_CI_RUNNER }}
-        env:
-          GH_TOKEN: ${{ secrets.OFFICEDEX_SDK_READ_TOKEN }}
-          OFFICEDEX_SDK_REPOSITORY: ${{ secrets.OFFICEDEX_SDK_REPOSITORY }}
-        run: |
-          : "${GH_TOKEN:?Configure a read-only SDK mirror token}"
-          node scripts/stage-ci-sdk.mjs
-
       - name: Install npm dependencies
         run: |
           npm ci
           npm ci --prefix scripts/v2-packaging
           npm exec -- playwright install --with-deps chromium
+
+      - name: Scan unpacked SDK files
+        working-directory: node_modules/@shimo
+        run: |
+          "${RUNNER_TEMP}/gitleaks/gitleaks" dir . \
+            --config "${GITHUB_WORKSPACE}/.gitleaks.toml" \
+            --no-banner --redact=100 --exit-code 1
 
       - name: Type, boundaries, unit, and renderer checks
         run: bash scripts/verify-acceptance-regressions.sh --ci

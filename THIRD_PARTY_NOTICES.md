@@ -19,6 +19,9 @@ The Kit, Offline Editor, Presentation runtime and Sheet SDK are separately
 licensed components. Their inclusion does not grant rights to redistribute
 them independently under the OfficeDex license. See `OfflineKit-LICENSE.md`
 and the matching records in `REVIEWED_LICENSES.json` for the release scope.
+For the compiled SDK packages included in this repository, see
+[vendor/LICENSES.md](vendor/LICENSES.md). Their inclusion does not grant
+rights to redistribute the other editor components.
 
 ## DeepSeek Harness
 

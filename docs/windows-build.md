@@ -154,23 +154,17 @@ in `PINNED_CONVERTER_BUILDS` (`scripts/dist-win.mjs`).
 
 ## Proving it on Windows
 
-Two facts shape this:
-
 - **This repository is public.** Workflow logs and run artifacts of a public
   repository can be read by anyone signed in to GitHub, and the Windows package
   contains private components (presentation SSR runtime, mop-convert,
   office2modoc DLL, Writer payloads), unsigned. So no workflow in this
   repository builds or verifies the Windows package; the manual
   `windows-smoke.yml` that briefly existed here was removed for that reason.
-- **`npm ci` needs the company's private npm registry** (the `@shimo` scope,
-  `.npmrc.example`), which GitHub-hosted runners cannot reach.
 
-Both are solved the same way as for the macOS test builds: the private
-repository **officecli/officedex-private-builds** runs the Windows checks. It
-vendors the three `@shimo/*` tarballs integrity-verified against this
-repository's lockfile (`ci/stage-private-npm.mjs`), takes the parts only a Mac
-can produce as a private release asset, and its artifacts are readable only by
-people with access to that repository. The workflow there
+`npm ci` installs the compiled `@shimo/*` packages from this repository's
+`vendor/` directory. The Windows packaging checks still run privately
+because they take the parts only a Mac can produce as a private release
+asset and restrict access to the resulting artifacts. The workflow there
 (`private-windows-smoke.yml`) is a thin shell around the scripts in this
 repository, which is why they stay here:
 
@@ -196,7 +190,7 @@ the `gh workflow run` invocation.
 ### On a Windows machine instead
 
 The same scripts run on a Windows 10/11 x64 machine on the company network
-(Go from `go.mod`, Node 22, NSIS on PATH, `.npmrc` from `.npmrc.example`,
+(Go from `go.mod`, Node 22, NSIS on PATH,
 checkouts of this repository and of `officecli-internal`):
 
 ```powershell

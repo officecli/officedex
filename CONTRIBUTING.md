@@ -37,22 +37,15 @@ cd officedex
 npm ci
 ```
 
-> **Note on the `@shimo` scope.** Three `@shimo/*` packages (`@shimo/sdk-sheet`,
-> `@shimo/editor-sdk-core`, `@shimo/simple-i18n`) are currently published only to an internal npm registry, so
-> `npm ci` cannot complete from outside the organisation yet. Internal
-> developers copy `.npmrc.example` to `.npmrc` (git-ignored) to point the
-> scope at that registry. We are working on a public distribution; until then
-> a full renderer install needs access to those packages.
+The three `@shimo` dependencies are local archives in [vendor](vendor/LICENSES.md).
+`npm ci` verifies their locked SHA-512 digests and needs no SDK credentials.
+Run `npm run build:shell` to build the renderer.
 
-For hosted CI on pushes to `main`, restrict the `sdk-main` environment to
-the `main` branch before adding its two environment secrets:
-`OFFICEDEX_SDK_REPOSITORY` (the private mirror's `owner/repo`) and
-`OFFICEDEX_SDK_READ_TOKEN` (Contents: read on that mirror only). Do not
-use repository-wide secrets. The staging step verifies the SHA-512 of each
-`vendor/npm/shimo-<name>-<version>.tgz` before `npm ci`. Do not cache or
-upload the staged packages. PRs and other refs have no mirror access;
-full checks there require a PR-safe `OFFICEDEX_CI_RUNNER` with the
-SDK scope configured. Never run untrusted PR code with private credentials.
+To reproduce the SDK archives from approved packages at the locked versions,
+run `node scripts/vendor-sdk.mjs /path/to/node_modules` after installing the
+project dependencies. Only commit reviewed runtime files and declarations.
+Verify the archives, notices, lockfile and distribution review digests on
+every update, then rerun a clean install and `npm run test:scripts`.
 
 Prepare the OfficeCLI executable and compiled presentation resources for the target architecture before packaging.
 

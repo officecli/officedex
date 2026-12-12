@@ -3,7 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const packages = ["sdk-sheet", "editor-sdk-core"];
-const sdkPath = /(?:^|\/)(?:sdk-sheet(?:-locales)?|editor-sdk-core)(?:\/|$)/i;
+const sdkPath = /(?:^|\/)(?:sdk-sheet(?:-locales)?|editor-sdk-core|simple-i18n)(?:\/|$)/i;
 const sourceFile = /(?<!\.d)\.[cm]?tsx?$|\.map$/i;
 const scriptFile = /\.(?:[cm]?js|css|html?)$/i;
 // Match a data payload, not css-loader's string for constructing a map URL.
@@ -28,7 +28,7 @@ export function sheetRuntimeFile(file) {
 }
 
 export function distributionBytes(file, bytes) {
-  if (scriptFile.test(file)) {
+  if (scriptFile.test(file) || /\.d\.[cm]?ts$/i.test(file)) {
     // Remove standalone compiler-generated trailing directives only. Anything
     // embedded in executable code is left intact and checked below.
     const text = bytes.toString("utf8");
@@ -49,7 +49,7 @@ export async function prepareSdkDistribution(modules, destination) {
       if (manifest.name !== `@shimo/${name}`) throw new Error(`Unexpected package identity for ${name}`);
       await mkdir(target, { recursive: true });
       const metadata = Object.fromEntries(["name", "version", "main", "module", "type", "types", "exports", "typesVersions",
-        "sideEffects", "dependencies", "peerDependencies", "optionalDependencies", "license", "author", "copyright"]
+        "sideEffects", "dependencies", "peerDependencies", "optionalDependencies", "license", "copyright"]
         .filter(key => key in manifest).map(key => [key, manifest[key]]));
       await writeFile(path.join(target, "package.json"), JSON.stringify({ ...metadata, private: true }, null, 2) + "\n");
       for (const entry of await readdir(input, { withFileTypes: true, recursive: true })) {
