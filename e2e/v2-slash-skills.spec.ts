@@ -5,6 +5,29 @@ import type { AddressInfo } from "node:net";
 import { expect, test } from "./support/v2-desktop";
 import { configureLiveGeneration } from "./support/v2-generation";
 
+test("clicking outside slash skills dismisses the menu and preserves the draft", async ({ page, openFixture }) => {
+  const notice = page.getByRole("button", { name: "Got it", exact: true });
+  await page.addLocatorHandler(notice, () => notice.click());
+  const file = await openFixture("qa24/visible.docx");
+  const input = page.getByLabel("Message Dex about this document");
+  if (!await input.isVisible()) await page.locator('button.dx-dex[data-act="dex"]').click();
+  const menu = page.locator(".dx-skill-command-menu");
+  await input.click();
+  await input.fill("/");
+  await expect(menu).toBeVisible();
+  await input.click();
+  await expect(menu).toBeHidden();
+  await expect(input).toHaveValue("/");
+
+  await input.press("End");
+  await input.pressSequentially("aippt");
+  await expect(menu.getByRole("option").first()).toBeVisible();
+  const editor = page.frameLocator(`iframe[title="${file.name}"]`);
+  await editor.locator('html[data-ready="document"]').click();
+  await expect(menu).toBeHidden();
+  await expect(input).toHaveValue("/aippt");
+});
+
 test("slash skills are selectable together and reach the model only on send", async ({ page, userData, hostRequest, openFixture }) => {
   const messages: string[] = [];
   const notice = page.getByRole("button", { name: "Got it", exact: true });

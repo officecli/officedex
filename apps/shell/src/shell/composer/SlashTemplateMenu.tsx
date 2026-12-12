@@ -103,15 +103,18 @@ export function SlashTemplateMenu({
     };
     const onPointerDown = (event: PointerEvent) => {
       const target = event.target as Node;
-      if (panel.current?.contains(target) || input?.contains(target)) return;
+      if (panel.current?.contains(target)) return;
       onClose();
     };
     // Capture: the composer's own Enter handler must not send the message.
     document.addEventListener("keydown", onKeyDown, true);
     document.addEventListener("pointerdown", onPointerDown, true);
+    // A click in the embedded editor moves focus into its own window.
+    window.addEventListener("blur", onClose);
     return () => {
       document.removeEventListener("keydown", onKeyDown, true);
       document.removeEventListener("pointerdown", onPointerDown, true);
+      window.removeEventListener("blur", onClose);
     };
   }, [open, inputId, onClose, onPick, onSkill, options, activeIndex]);
 
