@@ -12,7 +12,7 @@ const INITIALIZE_ID = 1;
 
 export function verifyVersionOutput(output, expectedVersion) {
   const text = String(output ?? "").trim();
-  const match = text.match(/officecli\s+version\s+v?(\d+\.\d+\.\d+)/i);
+  const match = text.match(/officecli\s+version\s+v?(\d+\.\d+\.\d+(?:-[\w.-]+)?)(?=\s|$)/i);
   const actual = match?.[1];
   if (actual !== expectedVersion) {
     throw new Error(`expected OfficeCLI ${expectedVersion}, got ${actual || text || "unknown"}`);
@@ -30,6 +30,9 @@ export function verifyInitializeResult(result, expectedVersion) {
   const eventTypes = result.capabilities?.event_types;
   if (!Array.isArray(eventTypes) || !eventTypes.includes("task.vibe_tree")) {
     throw new Error("OfficeCLI Canvas contract is missing task.vibe_tree");
+  }
+  if (!eventTypes.includes("task.vibe_ops") || result.capabilities.live_stream !== 2) {
+    throw new Error("OfficeCLI Canvas requires task.vibe_ops with live_stream protocol 2");
   }
 
   const generateTool = Array.isArray(result.tools)

@@ -37,7 +37,7 @@ const event = (id, type, payload, other) => {
 };
 
 function handle(request) {
-  appendFileSync(logPath, `${JSON.stringify({ request, runtimeDir, pid: process.pid })}\n`);
+  appendFileSync(logPath, `${JSON.stringify({ request, runtimeDir, pid: process.pid, timeout: process.env.OFFICE_CLI_LLM_TIMEOUT_SEC })}\n`);
   const { id, method, params } = request;
   switch (method) {
     case "capabilities/get":

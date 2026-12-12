@@ -9,7 +9,8 @@ import {
 const validInitializeResult = {
   server_version: "0.2.118",
   capabilities: {
-    event_types: ["task.started", "task.vibe_tree", "task.completed"],
+    event_types: ["task.started", "task.vibe_tree", "task.vibe_ops", "task.completed"],
+    live_stream: 2,
   },
   tools: [
     {
@@ -36,6 +37,21 @@ test("rejects a mismatched OfficeCLI version", () => {
 
 test("accepts the Canvas Vibe initialize contract", () => {
   assert.doesNotThrow(() => verifyInitializeResult(validInitializeResult, "0.2.118"));
+});
+
+test("distinguishes a pinned prerelease from the stable engine", () => {
+  const output = "officecli version 0.2.122-officedex.rc.2 (abc, date)";
+  verifyVersionOutput(output, "0.2.122-officedex.rc.2");
+  assert.throws(() => verifyVersionOutput(output, "0.2.122"), /expected OfficeCLI/);
+});
+
+test("rejects engines whose slide events cannot be correlated with the active attempt", () => {
+  const result = structuredClone(validInitializeResult);
+  delete result.capabilities.live_stream;
+  assert.throws(() => verifyInitializeResult(result, result.server_version), /live_stream/);
+  result.capabilities.live_stream = 2;
+  result.capabilities.event_types = ["task.vibe_tree"];
+  assert.throws(() => verifyInitializeResult(result, result.server_version), /task\.vibe_ops/);
 });
 
 test("rejects a runtime without task.vibe_tree", () => {

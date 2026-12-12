@@ -17,6 +17,7 @@ async function setup(t, scenario = "success", options = {}) {
     mkdir(outputDir),
     copyFile(new URL("./fixtures/officecli-bridge.cjs", import.meta.url), join(cwd, "agent-bridge")),
   ]);
+  const { env, ...settings } = options;
   const runner = createOfficecliGeneration({
     binary: process.execPath,
     cwd,
@@ -24,9 +25,10 @@ async function setup(t, scenario = "success", options = {}) {
       CLI_SCENARIO: scenario,
       CLI_TEST_LOG: log,
       OFFICECLI_AGENT_RUNTIME_DIR: join(cwd, "must-not-be-used"),
+      ...env,
       ...(process.platform === "win32" && { SystemRoot: process.env.SystemRoot }),
     },
-    ...options,
+    ...settings,
   });
   const readLog = async () => (await readFile(log, "utf8")).trim().split("\n").map(line => JSON.parse(line));
   return { runner, input: { prompt: "Build a draft \u4e2d\u6587\nMore detail", outputDir }, cwd, log, readLog };
@@ -315,6 +317,19 @@ test("task.completed locks terminal success even if child closes immediately, se
       assert.equal(slides[i].assets?.["big.png"]?.mimeType, "image/png");
     }
     assert.deepEqual(slides[4], { taskId: result.taskId, slideIndex: 4, reason: "invalid-assets", phase: "ready" });
+  }
+});
+
+test("only BYOK image requests get a longer blocking timeout, without mutating the runner", async t => {
+  const { runner, input, readLog } = await setup(t, "success", { env: { OFFICE_CLI_RUNTIME_MODE: "custom" } });
+  await runner.generateImage(input);
+  await runner.generateDocument(input);
+  assert.deepEqual((await readLog()).map(call => call.timeout), ["300", "300", undefined, undefined]);
+  for (const env of [{ OFFICE_CLI_RUNTIME_MODE: "hosted" },
+    { OFFICE_CLI_RUNTIME_MODE: "custom", OFFICE_CLI_LLM_TIMEOUT_SEC: "90" }]) {
+    const run = await setup(t, "success", { env });
+    await run.runner.generateImage(run.input);
+    assert.equal((await run.readLog())[0].timeout, env.OFFICE_CLI_LLM_TIMEOUT_SEC);
   }
 });
 

@@ -1377,7 +1377,14 @@ export function createOfficecliGeneration({ binary, env, cwd, timeoutMs = DEFAUL
       document_type: documentType, prompt, topic: topic ?? prompt.trim().split(/\r?\n/, 1)[0].slice(0, 160).trim(),
       out: outputDir, output_file_name: outputFileName, publish: false, ...modeArgs, ...extra,
     };
-    const result = await withBridge({ ...settings, cwd: cwd ?? outputDir }, { args, tool }, options);
+    // Image responses are buffered, so the CLI's 60s text idle timeout would
+    // also cap the entire download. Leave room for the fallback request.
+    const bridge = { ...settings, cwd: cwd ?? outputDir };
+    if (documentType === "img" && bridge.env.OFFICE_CLI_RUNTIME_MODE === "custom" &&
+        !bridge.env.OFFICE_CLI_LLM_TIMEOUT_SEC) {
+      bridge.env = { ...bridge.env, OFFICE_CLI_LLM_TIMEOUT_SEC: "300" };
+    }
+    const result = await withBridge(bridge, { args, tool }, options);
     options.signal?.throwIfAborted();
     return readArtifact(documentType, outputDir, result);
   }
