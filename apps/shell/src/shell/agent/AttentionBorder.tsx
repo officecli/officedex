@@ -4,18 +4,7 @@ import { useCanvasSurface } from "../editor/canvasSurface";
 import { AttentionOverlay, type AttentionBox } from "./attentionOverlay";
 import "./agent.css";
 
-/**
- * How far the border keeps off the edge it is framing.
- *
- * Ten was too tight once an editor filled the canvas: the workspace's edge is
- * the *canvas host's* edge, so the frame landed on the embedded editor's
- * scrollbar and grazed its bottom controls. Sixteen clears both and still reads
- * as a frame around the document rather than a box floating inside it.
- *
- * It is a fixed inset rather than a proportional one because the strokes are a
- * fixed width: the number that matters is "wider than the glow", not a fraction
- * of the pane.
- */
+/** Default clearance for surfaces that don't frame the full viewport. */
 const INSET = 16;
 
 export interface AttentionBorderProps {
@@ -42,14 +31,7 @@ export interface AttentionBorderProps {
    * the day the adapter can say "this paragraph", it says it through here.
    */
   box?: AttentionBox | null;
-  /**
-   * Margin between the host's edge and the frame, when framing the whole host.
-   *
-   * The canvas wants breathing room — the border is around the document, not
-   * on it. The hero composer wants zero: there the border *is* the composer's
-   * edge lighting up, and an inset would draw a second, smaller rectangle
-   * floating inside the input.
-   */
+  /** Override the whole-host margin, e.g. zero for the composer's focus glow. */
   inset?: number;
   /** Corner radius of the frame; see `AttentionBox.radius`. */
   radius?: number;
@@ -101,33 +83,9 @@ export function AttentionBorder({
 }: AttentionBorderProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const overlayRef = useRef<AttentionOverlay | null>(null);
-  /*
-   * Controls the editor draws for itself along the canvas edges.
-   *
-   * The frame has to clear those, not just the canvas box: the deck runs its
-   * own status bar 32px tall along the bottom and a scrollbar down the side,
-   * and a frame drawn INSET pixels inside the box sits on them. This is the
-   * channel that already knows — the same numbers the floating agent panel
-   * keeps out of the way with (`editorChrome.ts`) — so the frame uses them
-   * rather than carrying a second, soon-stale guess.
-   *
-   * It also makes the border honest about what it frames: what is inside the
-   * editor's own chrome is the document, which is the thing the light is about.
-   *
-   * ── Which is why the box has to be there too ────────────────────────────────
-   *
-   * `insets` are measured inward from the *canvas box* (`CanvasInsets` in
-   * canvasSurface.ts), so with no canvas on screen they are not a distance from
-   * anything. That is not hypothetical, and it is the bug the hero glow shipped
-   * with: the canvas host is kept mounted behind Home on purpose
-   * (`EditorCanvasHost visible={false}`, so a document keeps its session, its
-   * scroll position and its undo stack), and an editor that is merely hidden
-   * keeps reporting. Home's composer then read the open *deck's* 32px status bar
-   * as though it were its own and lit the top 129px of a 161px input, its
-   * bottom edge crossing the scope chips. `canvasKeepOut` in the same module
-   * answers "no information" the same way, for the same reason: either half
-   * missing is silence.
-   */
+  // Office editors and live stages include their ribbon and footer in the frame.
+  // A hidden editor can still report chrome behind Home; without a canvas box
+  // neither its framing mode nor its insets should affect the composer.
   const { box: canvasBox, chrome } = useCanvasSurface();
   const frameEdge = frameEditorEdge || Boolean(canvasBox && chrome?.frameStageEdge);
   const insets = canvasBox && !frameEdge ? chrome?.insets : undefined;
@@ -178,7 +136,7 @@ export function AttentionBorder({
         overlay.hide(true);
         return;
       }
-      overlay.focus({ left, top, width, height, radius: frameEditorEdge ? 0 : radius });
+      overlay.focus({ left, top, width, height, radius: radius ?? (frameEdge ? 0 : undefined) });
     };
 
     paint();
@@ -190,7 +148,7 @@ export function AttentionBorder({
     active,
     box,
     effectiveInset,
-    frameEditorEdge,
+    frameEdge,
     radius,
     reducedMotion,
     insets?.bottom,

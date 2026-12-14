@@ -298,6 +298,7 @@ function Workspace({ hostConnection }: { hostConnection?: () => Promise<HostConn
   // A conversation resumed with no file it can show (1.0.12 §四).
   const chatEmpty = onEditor && state.chat !== null && state.activeFileId === null && !state.stage && !state.demo;
   const closed = workspaceClosed(state);
+  const officeEditorOpen = activeFile !== null && activeFile.type !== "image";
   const editorKind = activeFile?.type === "sheet" || hostWorkbookStage ? "sheet" : "other";
   /*
    * The attention border shows while the agent is touching the document on
@@ -405,10 +406,10 @@ function Workspace({ hostConnection }: { hostConnection?: () => Promise<HostConn
             <ImageWorkspace agent={agent} />
             <AttentionBorder
               active={attentionActive}
-              frameEditorEdge={activeFile?.type === "sheet"}
+              frameEditorEdge={officeEditorOpen}
               reducedMotion={reduceMotion}
             />
-            {!focus && !state.localChatOpen && onEditor && activeFile && activeFile.type !== "image"
+            {!focus && !state.localChatOpen && onEditor && officeEditorOpen
               ? <Dex host={editorWrapper} editorKind={editorKind} /> : null}
           </section>
           {focus && <DexLauncher unread={unseen} />}

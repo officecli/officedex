@@ -73,7 +73,7 @@ test.describe("E2E-T2-W: unified native Kit Writer live stage", () => {
 
       // Stream first paragraph -> real native Kit Writer live stage mounts.
       first.resolve();
-      await expect(page.locator('[data-live-stage-draft="doc"]')).toContainText("Launch on");
+      await expect(page.locator('[data-live-stage-draft="doc"]')).toContainText("本节汇总报告所覆盖的议题。");
       const trace = (await readLiveStageTrace(page)).at(-1)!;
       const firstContent = trace.marks.find(mark => mark.name === "first_real_content")!;
       expect(firstParagraphSentAt).toBeGreaterThan(0);

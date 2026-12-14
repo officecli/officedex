@@ -53,38 +53,23 @@ describe("AttentionBorder", () => {
     expect(overlay(container)?.style.display).toBe("none");
   });
 
-  it("frames the canvas while the agent works", () => {
+  it("keeps the rounded inset for surfaces without edge framing", () => {
     withSize(800, 600);
     const { container } = render(<AttentionBorder active />);
     const svg = overlay(container);
     expect(svg?.style.display).toBe("block");
 
-    /*
-     * Every stroke in the stack sits on the same inset box, and that box clears
-     * the editor's own chrome.
-     *
-     * The number is asserted rather than derived because it is the thing that
-     * regressed: at 10 the frame landed on an embedded editor's scrollbar and
-     * its bottom controls. See the constant.
-     */
     const rects = [...(svg?.querySelectorAll("g rect") ?? [])];
     expect(rects.length).toBeGreaterThan(5);
     for (const rect of rects) {
       expect(rect.getAttribute("x")).toBe("16");
       expect(rect.getAttribute("width")).toBe("768");
       expect(rect.getAttribute("height")).toBe("568");
+      expect(rect.getAttribute("rx")).toBe("18");
     }
   });
 
-  /*
-   * The frame clears the editor's own chrome, not just the canvas box.
-   *
-   * Reported from a screenshot: with a deck open, a 10px frame sat on the
-   * editor's scrollbar and grazed its bottom controls — that editor runs a
-   * 32px status bar along the bottom. The channel that knows those numbers is
-   * the one the floating panel already keeps off with.
-   */
-  it("insets the frame by the editor's own chrome", () => {
+  it("adds reported chrome to the inset only outside edge framing", () => {
     withSize(800, 600);
     publishCanvasBox(ON_SCREEN);
     publishEditorChrome(SLIDES_CHROME);
@@ -94,6 +79,32 @@ describe("AttentionBorder", () => {
     expect(rect?.getAttribute("x")).toBe("16");
     // 600 - 16 - (16 + 32): the deck's status bar is kept out of the frame.
     expect(rect?.getAttribute("height")).toBe("536");
+  });
+
+  it.each(["editor", "live stage"])("frames the entire %s with square corners", (surface) => {
+    withSize(800, 600);
+    publishCanvasBox(ON_SCREEN);
+    publishEditorChrome({
+      insets: { top: 31, right: 0, bottom: 32, left: 0 },
+      ownsStatusBar: true,
+      frameStageEdge: surface === "live stage",
+    });
+    const { container } = render(<AttentionBorder active frameEditorEdge={surface === "editor"} />);
+    const rects = overlay(container)!.querySelectorAll("g rect");
+    expect(rects.length).toBeGreaterThan(5);
+    for (const rect of rects) {
+      expect(rect.getAttribute("x")).toBe("0");
+      expect(rect.getAttribute("y")).toBe("0");
+      expect(rect.getAttribute("width")).toBe("800");
+      expect(rect.getAttribute("height")).toBe("600");
+      expect(rect.getAttribute("rx")).toBe("0");
+    }
+  });
+
+  it("respects an explicit radius even when framing the editor edge", () => {
+    withSize(800, 600);
+    const { container } = render(<AttentionBorder active frameEditorEdge radius={12} />);
+    expect(overlay(container)?.querySelector("g rect")?.getAttribute("rx")).toBe("12");
   });
 
   /*
@@ -201,23 +212,4 @@ describe("AttentionBorder as the hero composer's focus glow", () => {
     rerender(<AttentionBorder active inset={0} radius={20} reducedMotion={false} />);
     expect(frame).toHaveBeenCalled();
   });
-
-  it("frames the entire live stage while its banner and footer reserve space for floating controls", () => {
-    withSize(1000, 700);
-    publishCanvasBox({ left: 0, top: 0, right: 1000, bottom: 700 });
-    publishEditorChrome({
-      insets: { top: 31, right: 0, bottom: 32, left: 0 },
-      ownsStatusBar: true,
-      frameStageEdge: true,
-    });
-    const { container, unmount } = render(<AttentionBorder active />);
-    const rect = overlay(container)?.querySelector("g rect");
-    expect(rect?.getAttribute("x")).toBe("0");
-    expect(rect?.getAttribute("y")).toBe("0");
-    expect(rect?.getAttribute("width")).toBe("1000");
-    expect(rect?.getAttribute("height")).toBe("700");
-    unmount();
-
-  });
 });
-

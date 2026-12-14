@@ -26,15 +26,13 @@
  *    good. So "the editor's status bar takes the shell's place" is no longer a
  *    decision the shell makes each time; what survives is that there is never a
  *    second row, whatever an editor reports.
- *  - The reader that does act on `chrome.insets` is the attention border
- *    (`agent/AttentionBorder.tsx`), which pushes its frame in by the editor's
- *    own chrome so the light traces the document rather than the deck's status
- *    bar. That is where the reported strips are checked here.
+ *  - The attention border frames the whole Office editor, including its ribbon
+ *    and footer. The chrome channel still reports those strips for layout.
  *
  * **No `test.skip`, conditional or otherwise.** `e2e/ui-audit-s4.spec.ts` is 30
  * cases gated on `S4_BRIDGE`; run without it they print `30 skipped` and exit 0,
  * which reads like success and once was reported as such. Everything here runs
- * against the fixture server, which needs a dev server and nothing else —
+ * against the Electron layout fixture —
  * `?canvasChrome=` exists precisely so the channel is reachable without a real
  * editor (see `dev/fixture.ts`).
  *
@@ -44,10 +42,11 @@
  * this file proves the shell does the right thing *with* them, not that they are
  * still the right numbers. Nothing here has a real editor in it.
  *
- *   PLAYWRIGHT_BASE_URL=http://localhost:3131 npx playwright test e2e/fix-w3h.spec.ts
+ *   npm run test:e2e -- fix-w3h.spec.ts
  */
 
 import type { Page } from "@playwright/test";
+import { expectStageEdge } from "./support/stage-edge";
 import { expect, openLayout, test } from "./support/v2-layout";
 
 test.use({ viewport: { width: 1280, height: 800 } });
@@ -78,55 +77,6 @@ function readChannels(page: Page) {
   });
 }
 
-/**
- * How far the attention border's frame sits inside each edge of its host.
- *
- * Read off the overlay's `<rect>` geometry, not off the `<svg>`: the svg fills
- * the host, and the frame is the rectangle painted inside it, in the host's own
- * coordinates. Those are the numbers `AttentionBorder` computes from `inset` plus
- * whatever the editor reported, so they are the thing under test.
- *
- * The geometry eases toward its target rather than jumping, so this waits for two
- * identical readings — a measurement taken mid-transition is a position on its
- * way somewhere else, which is the hazard the audit specs recorded as MERGE-002.
- */
-interface FrameInsets {
-  left: number;
-  top: number;
-  right: number;
-  bottom: number;
-}
-
-async function frameInsets(page: Page): Promise<FrameInsets> {
-  const frame = await page.waitForFunction<FrameInsets | null>(
-    () => {
-      const host = document.querySelector<HTMLElement>(".dx-editor-wrapper .shell-attention");
-      const rect = host?.querySelector("rect");
-      if (!host || !rect) return null;
-      const read = (name: string) => Math.round(parseFloat(rect.getAttribute(name) ?? "NaN"));
-      const now = {
-        left: read("x"),
-        top: read("y"),
-        right: Math.round(host.clientWidth) - (read("x") + read("width")),
-        bottom: Math.round(host.clientHeight) - (read("y") + read("height")),
-      };
-      const key = JSON.stringify(now);
-      const store = window as unknown as { __w3hLast?: string };
-      const settled = store.__w3hLast === key;
-      store.__w3hLast = key;
-      return settled ? now : null;
-    },
-    undefined,
-    { polling: 120 },
-  );
-  // `waitForFunction` only resolves once the predicate returns something truthy,
-  // so the null branch above is what the wait is made of rather than a result.
-  return (await frame.jsonValue())!;
-}
-
-/** The frame's own clearance from the host edge, with no editor reporting. */
-const INSET = 16;
-
 /* ───────────────────────────────── silence ───────────────────────────────── */
 
 test("with no editor mounted the channel is empty, not zero", async ({ page }) => {
@@ -140,14 +90,10 @@ test("with no editor mounted the channel is empty, not zero", async ({ page }) =
   expect(channels!.surface.chrome).toBeNull();
 });
 
-test("silence leaves the attention frame exactly where it was", async ({ page }) => {
-  // The "no information" answer has to be the additive identity: with nothing
-  // reported the frame sits its own 16px inside the host and no further. A
-  // channel that answered zeros as though they were a measurement would be
-  // indistinguishable here, which is why the reporting cases below exist.
+test("an open document is framed edge to edge before any chrome report", async ({ page }) => {
   await open(page, "shell=C5");
   expect((await readChannels(page))!.surface.chrome).toBeNull();
-  expect(await frameInsets(page)).toEqual({ left: INSET, top: INSET, right: INSET, bottom: INSET });
+  await expectStageEdge(page);
 });
 
 test("the shell draws no status bar of its own, reporting editor or not", async ({ page }) => {
@@ -169,40 +115,22 @@ test("the shell draws no status bar of its own, reporting editor or not", async 
 
 /* ─────────────────────────── a reporting editor ──────────────────────────── */
 
-test("a reported bottom strip pushes the attention frame off it", async ({ page }) => {
-  await open(page, "shell=C5");
-  const before = await frameInsets(page);
-
-  await open(page, "shell=C5&canvasChrome=sheet");
-  const channels = await readChannels(page);
-  expect(channels!.surface.chrome).not.toBeNull();
-  expect(channels!.surface.chrome!.insets.bottom).toBe(36);
-
-  const after = await frameInsets(page);
-  // eslint-disable-next-line no-console
-  console.log(`W3H frame ${JSON.stringify({ before, after })}`);
-  // The workbook's footer owns the bottom 36px of the canvas. The frame used to
-  // be drawn 16px inside the host whatever was in it, i.e. 20px inside the
-  // footer, tracing a line across the sheet tab strip (S4-002, S6-015).
-  expect(after.bottom).toBe(INSET + 36);
-  // Only the edge the editor claimed moves; the other three are the editor's
-  // business to claim too, and it claimed nothing there.
-  expect({ ...after, bottom: INSET }).toEqual(before);
-});
-
-test("the three editors report three different strips, and each is honoured", async ({ page }) => {
-  for (const [name, bottom] of [
-    ["sheet", 36],
-    ["slides", 32],
-    ["doc", 32],
-  ] as const) {
-    await open(page, `shell=C5&canvasChrome=${name}`);
+for (const [name, file, bottom] of [
+  ["sheet", "file-forecast", 36],
+  ["slides", "file-deck", 32],
+  ["doc", "file-plan", 32],
+] as const) {
+  test(`the ${name} editor reports its footer without insetting the attention frame`, async ({ page }) => {
+    await open(page, `shell=C5&file=${file}&canvasChrome=${name}`);
+    await expect(page.locator(".dx-editor-wrapper")).toHaveAttribute("data-file-editor", file);
     const channels = await readChannels(page);
-    expect(channels!.surface.chrome!.insets.bottom, name).toBe(bottom);
-    expect(channels!.surface.chrome!.ownsStatusBar, name).toBe(true);
-    expect((await frameInsets(page)).bottom, name).toBe(INSET + bottom);
-  }
-});
+    expect(channels?.surface.chrome).toMatchObject({
+      insets: { top: 0, right: 0, bottom, left: 0 },
+      ownsStatusBar: true,
+    });
+    await expectStageEdge(page);
+  });
+}
 
 test("going to a page without a canvas withdraws the box, so nothing is reserved", async ({ page }) => {
   await open(page, "shell=C5&canvasChrome=sheet");
