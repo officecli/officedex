@@ -737,7 +737,7 @@ function ActivityDisclosure({
           }
         }}
       >
-        <ActivityTimeline task={task} running={false} state={state} allCalls={allCalls} t={t} />
+        <ActivityTimeline task={task} running={false} expanded={expanded} state={state} allCalls={allCalls} t={t} />
         {task.plan?.length ? <PlanChecklist task={task} running={false} state={state} /> : null}
         {task.outline?.length && !outlineGate ? <Pages task={task} running={false} /> : null}
         {expanded && (task.error || task.errorDetail) ? <RunError summary={humanizeRunError(task, t)} detail={task.errorDetail ?? task.error} /> : null}
@@ -894,10 +894,12 @@ function ThoughtContent({ text, live }: { text: string; live: boolean }) {
 function ThoughtBlock({
   text,
   live,
+  expanded,
   duration,
 }: {
   text: string;
   live: boolean;
+  expanded: boolean;
   duration?: string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -941,6 +943,7 @@ function ThoughtBlock({
     <details
       className="dx-agent-tool dx-agent-thought-fold"
       data-agent-thought="folded"
+      open={expanded}
     >
       <summary>
         <span className="dx-agent-thought-preview">{preview}</span>
@@ -957,6 +960,7 @@ function ThoughtBlock({
 function ActivityTimeline({
   task,
   running,
+  expanded = false,
   state,
   allCalls,
   t,
@@ -964,6 +968,7 @@ function ActivityTimeline({
 }: {
   task: AgentTask;
   running: boolean;
+  expanded?: boolean;
   state: RunState;
   allCalls: NonNullable<AgentStep["calls"]>;
   t: Translate;
@@ -978,6 +983,7 @@ function ActivityTimeline({
   const matchedToolCallIds = new Set<string>();
   const stepEntries: ReactNode[] = [];
   const currentStep = [...task.steps].reverse().find(step => step.state === "active");
+  const latestThought = expanded ? [...task.steps].reverse().find(step => reasoningTextOf(step)) : undefined;
 
   for (let index = 0; index < task.steps.length; index += 1) {
     const step = task.steps[index];
@@ -999,6 +1005,7 @@ function ActivityTimeline({
           <ThoughtBlock
             text={reasoning}
             live={live}
+            expanded={step === latestThought}
             duration={thoughtDuration}
           />
         </li>,
