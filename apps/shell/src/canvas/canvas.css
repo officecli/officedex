@@ -182,8 +182,8 @@
 }
 
 .shell-live-deck[data-stage-kind="slides"] {
-  --shell-accent: var(--shell-slides-accent);
-  --shell-tint: color-mix(in srgb, var(--shell-slides-accent) 10%, var(--dx-surface, var(--shell-paper)));
+  --shell-accent: var(--dx-blue);
+  --shell-tint: var(--dx-canvas);
 }
 
 .shell-live-deck[data-stage-kind="doc"] {
@@ -209,6 +209,26 @@
   color: var(--shell-ink-title);
   font-size: var(--shell-text-sm);
   line-height: 16px;
+}
+
+/* Kit writes textContent directly. A block can ellipsize that text; a flex
+   container would wrap it in an anonymous item. Leave the alert row alone. */
+.shell-live-deck[data-stage-kind="slides"] > .shell-live-deck-note[role="status"] {
+  display: block;
+  position: relative;
+  padding-inline: 33px var(--shell-live-deck-note-end-pad, 14px);
+  transition-property: none;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.shell-live-deck[data-stage-kind="slides"] > .shell-live-deck-note[role="status"]::before {
+  position: absolute;
+  box-sizing: border-box;
+  inset-inline-start: 14px;
+  inset-block: 0;
+  margin-block: auto;
 }
 
 /* The same spinner the task panel uses for a page in progress. One vocabulary:

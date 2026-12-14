@@ -4047,11 +4047,86 @@ describe("EditorCanvasHost live stage slide warnings", () => {
     }
   });
 
+  it("reserves the native PPT status row for the whole camera and releases it on fallback", () => {
+    const showLiveStage = vi.fn<(stage: CanvasLivePresentationStage | null) => void>();
+    const adapter: CanvasAdapter = { supportsLiveStage: true, mount: vi.fn(), show: vi.fn(), hide: vi.fn(), unmount: vi.fn(), showLiveStage };
+    const { container } = render(<LocaleProvider initialLocale="en">
+      <EditorCanvasHost file={null} visible stage adapter={adapter} hostStage={{ taskId: "banner", slide: {
+        type: "pptx.vibe_ops", sessionId: "banner", taskId: "banner", slideIndex: 0, totalSlides: 18,
+        phase: "ready", svg: '<svg xmlns="http://www.w3.org/2000/svg"/>',
+      } }} />
+    </LocaleProvider>);
+    const host = container.querySelector<HTMLElement>("[data-canvas-host]")!;
+    const camera = host.querySelector<HTMLElement>(".dx-live-stage-camera")!;
+    const padding = () => host.style.getPropertyValue("--shell-live-deck-note-end-pad");
+    expect(padding()).toBe("");
+    const bounds = vi.spyOn(camera, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 255.5, 30));
+    let resize: (() => void) | undefined;
+    vi.stubGlobal("ResizeObserver", class extends ResizeObserver {
+      constructor(private callback: ResizeObserverCallback) { super(callback); }
+      override observe(target: Element) {
+        if (target === camera) resize = () => this.callback([], this);
+      }
+      override disconnect() { resize = undefined; }
+    });
+    try {
+      act(() => showLiveStage.mock.lastCall?.[0]?.onFirstFrame?.());
+      expect(camera.dataset.stageSuite).toBe("presentation");
+      expect(padding()).toBe("256px");
+      const bar = camera.querySelector('[data-live-stage-slide-bar="true"]')!;
+      expect(bar.querySelectorAll('[data-act="live-slide-focus"]')).toHaveLength(18);
+      fireEvent.click(bar.querySelector('[data-slide="18"]')!);
+      expect(bar.nextElementSibling?.getAttribute("data-act")).toBe("live-stage-follow");
+      bounds.mockReturnValue(new DOMRect(0, 0, 342, 30));
+      resize!();
+      expect(padding()).toBe("342px");
+      fireEvent.click(bar.nextElementSibling!);
+      bounds.mockReturnValue(new DOMRect(0, 0, 210, 30));
+      resize!();
+      expect(padding()).toBe("210px");
+      act(() => showLiveStage.mock.lastCall?.[0]?.onSessionFallback?.({ retrySession: true }));
+      expect(padding()).toBe("");
+      expect(resize).toBeUndefined();
+    } finally {
+      vi.unstubAllGlobals();
+      bounds.mockRestore();
+    }
+  });
+
+  it.each(["sheet", "doc"])("keeps %s controls outside the PPT status row", suite => {
+    const adapter: CanvasAdapter = {
+      supportsLiveStage: true, mount: vi.fn(), show: vi.fn(), hide: vi.fn(), unmount: vi.fn(),
+      showLiveWorkbookStage: vi.fn(), showLiveDocumentStage: vi.fn(),
+    };
+    const props: Partial<EditorCanvasHostProps> = suite === "sheet" ? {
+      hostWorkbookStage: { taskId: suite, statusText: "Writing", regions: [
+        { sequence: 1, region: { kind: "workbook_meta", title: "Sales", sheetNames: ["One", "Two"] } },
+      ] },
+    } : {
+      hostDocumentStage: { taskId: suite, statusText: "Writing", blocks: [
+        { sequence: 1, key: "title", op: { kind: "meta", title: "Report" } },
+      ] },
+    };
+    const { container } = render(<LocaleProvider initialLocale="en">
+      <EditorCanvasHost file={null} visible stage adapter={adapter} {...props} />
+    </LocaleProvider>);
+    const host = container.querySelector<HTMLElement>("[data-canvas-host]")!;
+    fireEvent.wheel(host, { deltaY: 100 });
+    const camera = host.querySelector<HTMLElement>(".dx-live-stage-camera")!;
+    expect(camera.dataset.stageSuite).toBeUndefined();
+    expect(host.style.getPropertyValue("--shell-live-deck-note-end-pad")).toBe("");
+    expect(camera.querySelector("[data-live-stage-slide-bar]")).toBeNull();
+    expect(camera.querySelector('[data-act="live-stage-follow"]')).not.toBeNull();
+  });
+
   it("ignores input on the PPT lock but pauses for an explicit page selection", () => {
     const task: NonNullable<EditorCanvasHostProps["stageTask"]> = {
       id: "lock-ppt", title: "Quarterly review", folderId: "folder-1", documentType: "pptx",
       status: "working", phase: "Drawing slides", steps: [], messages: [], question: null, suggestion: null,
-      outline: Array.from({ length: 8 }, (_, i) => ({ slide: i + 1, title: `Page ${i + 1}` })),
+      outline: Array.from({ length: 8 }, (_, i) => ({
+        slide: i + 1, title: `Page ${i + 1}`,
+        state: i === 1 ? "generating" : i === 2 ? "repairing" : "queued",
+      })),
     };
     const slides = [0, 7].map(slideIndex => ({
       type: "pptx.vibe_ops" as const, sessionId: "lock", taskId: task.id, slideIndex,
@@ -4072,10 +4147,14 @@ describe("EditorCanvasHost live stage slide warnings", () => {
     const bar = container.querySelector('[data-live-stage-slide-bar="true"]')!;
     const pills = bar.querySelectorAll("button");
     expect(pills).toHaveLength(8);
+    expect(Array.from(pills, pill => pill.dataset.slideState).slice(0, 4)).toEqual(["ready", "generating", "repairing", "queued"]);
+    expect(pills[0]?.getAttribute("aria-current")).toBe("true");
     expect(pills[7]?.getAttribute("data-slide-state")).toBe("ready");
     expect(pills[2]?.getAttribute("title")).toBe("Page 3");
     fireEvent.click(pills[7]!);
     expect(showLiveStage.mock.lastCall?.[0]?.camera).toMatchObject({ mode: "paused", inspectingSlide: 7 });
+    act(() => showLiveStage.mock.lastCall?.[0]?.onDisplayChange?.({ selectedSlideIndex: 7, blank: false }));
+    expect(bar.querySelector('[aria-current="true"]')).toBe(pills[7]);
     fireEvent.click(pills[2]!);
     expect(showLiveStage.mock.lastCall?.[0]?.camera?.inspectingSlide).toBe(2);
     fireEvent.click(container.querySelector('[data-act="live-stage-follow"]')!);

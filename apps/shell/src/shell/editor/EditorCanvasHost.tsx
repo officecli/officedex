@@ -1407,11 +1407,31 @@ export function EditorCanvasHost({
   const omissionCount = (frameLoss && [hostStageKey, workbookStageKey, documentStageKey].includes(frameLoss.key)
     ? frameLoss.losses.length : 0) + currentIssues.filter(issue => issue.kind !== "cache").length;
   const canInspect = Boolean(renderDraft && !stageTask?.outcome);
+  const cameraRef = useRef<HTMLDivElement>(null);
   const slideBar = useRef<HTMLDivElement>(null);
+  const dockPresentation = canInspect && nativePresentation;
+  useLayoutEffect(() => {
+    const host = hostRef.current;
+    const controls = cameraRef.current;
+    if (!dockPresentation || !host || !controls) return;
+    // The adapter owns the status text. Reserve the controls' full box, including
+    // both gutters, without coupling the first row to the optional warning below.
+    const measure = () => {
+      const width = Math.ceil(controls.getBoundingClientRect().width);
+      host.style.setProperty("--shell-live-deck-note-end-pad", `${width}px`);
+    };
+    measure();
+    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
+    observer?.observe(controls, { box: "border-box" });
+    return () => {
+      observer?.disconnect();
+      host.style.removeProperty("--shell-live-deck-note-end-pad");
+    };
+  }, [dockPresentation]);
   const currentSlideIndex = kitDisplay?.stageKey === hostStageKey ? kitDisplay?.selectedSlideIndex : null;
   useEffect(() => {
     slideBar.current?.querySelector('[aria-current="true"]')?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
-  }, [currentSlideIndex, nativePresentation]);
+  }, [currentSlideIndex, dockPresentation, camera.mode]);
   const outlineStates = new Map(stageTask?.outline?.map(page => [page.slide, page.state]));
   const completedSlides = draft?.suite === "slides" ? draft.slides.filter(slide => slide.state === "ready").length : 0;
   const completedBlocks = draft?.suite === "doc" ? Math.floor(draft.blocks.length / 5) * 5 : 0;
@@ -1473,7 +1493,7 @@ export function EditorCanvasHost({
         {canceled ? t("shell.liveStage.canceled") : omissionCount > 0
           ? t("shell.liveStage.pendingInFinal", { count: omissionCount }) : t("shell.liveStage.cacheEvicted")}
       </p>}
-      {canInspect && <div className="dx-live-stage-camera" data-stage-suite={nativePresentation ? "presentation" : undefined}>
+      {canInspect && <div ref={cameraRef} className="dx-live-stage-camera" data-stage-suite={nativePresentation ? "presentation" : undefined}>
         {nativePresentation && draft?.suite === "slides" && draft.totalSlides > 0 &&
           <div ref={slideBar} className="dx-live-stage-slide-bar" data-live-stage-slide-bar="true"
             role="group" aria-label={t("shell.liveStage.slideProgressAria")}>

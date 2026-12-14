@@ -863,42 +863,95 @@
 .dx-live-stage-camera { position: absolute; inset-inline: 8px; inset-block-end: 8px; display: flex; gap: 6px; align-items: center; justify-content: end; pointer-events: none; }
 .dx-live-stage-camera > * { pointer-events: auto; }
 .dx-live-stage-camera > .dx-btn { flex: none; }
-.dx-live-stage-camera[data-stage-suite="presentation"] { inset-block-end: 32px; }
+/* Center in the status row's 30px content area, above its 1px divider. */
+.dx-live-stage-camera[data-stage-suite="presentation"] {
+  inset-block: 0 auto;
+  inset-inline: auto 0;
+  box-sizing: border-box;
+  block-size: 30px;
+  inline-size: max-content;
+  /* Allow longer translations on narrow canvases, leaving room for progress. */
+  max-inline-size: min(max(60%, 224px), 100% - 64px);
+  padding-inline: 8px;
+}
+#shell .dx-live-stage-camera[data-stage-suite="presentation"] .dx-btn {
+  height: 22px;
+  cursor: pointer;
+  font-family: var(--dx-font);
+  font-size: var(--dx-fs-12);
+  line-height: 1;
+}
+#shell .dx-live-stage-camera[data-stage-suite="presentation"] [data-act="live-stage-follow"] {
+  /* Keep a two-digit pill and the gap visible even at the smallest width. */
+  display: block;
+  max-inline-size: calc(100% - 40px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: var(--dx-text);
+  color: var(--dx-white);
+  font-weight: 500;
+}
+#shell .dx-live-stage-camera[data-stage-suite="presentation"] [data-act="live-stage-follow"]:hover {
+  background: var(--dx-primary-hover);
+}
+#shell[data-theme="dark"] .dx-live-stage-camera[data-stage-suite="presentation"] [data-act="live-stage-follow"] {
+  color: var(--dx-dark-on-primary);
+}
+#shell[data-theme="dark"] .dx-live-stage-camera[data-stage-suite="presentation"] [data-act="live-stage-follow"]:hover {
+  background: var(--dx-dark-primary-hover);
+}
 .dx-live-stage-slide-bar {
   display: flex;
-  gap: 4px;
+  box-sizing: border-box;
+  gap: 2px;
   min-inline-size: 0;
-  max-inline-size: 100%;
-  margin-inline: auto;
+  max-inline-size: min(240px, 42vw);
   overflow-x: auto;
-  padding: 4px;
+  scrollbar-width: none;
+  padding: 2px;
   scroll-behavior: smooth;
-  border: 1px solid var(--dx-line);
-  border-radius: 18px;
-  background: var(--dx-surface);
-  box-shadow: 0 2px 8px var(--dx-shade-09);
+  border: 1px solid color-mix(in srgb, var(--dx-line) 75%, transparent);
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--dx-text) 5%, transparent);
 }
-.dx-live-stage-slide-pill {
+.dx-live-stage-slide-bar .dx-live-stage-slide-pill {
   position: relative;
   flex: none;
-  min-inline-size: 26px;
-  min-block-size: 26px;
-  padding: 0 4px;
-  border-radius: 14px;
-  color: var(--dx-muted);
-  font: var(--dx-type-meta);
+  min-inline-size: 22px;
+  padding: 0 5px;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--dx-text);
   font-variant-numeric: tabular-nums;
 }
-.dx-live-stage-slide-pill[data-slide-state="ready"] { background: var(--dx-success); color: var(--dx-surface); }
-.dx-live-stage-slide-pill[aria-current="true"] { outline: 2px solid var(--dx-focus); outline-offset: -2px; }
-.dx-live-stage-slide-pill[data-slide-state="generating"]::after,
-.dx-live-stage-slide-pill[data-slide-state="repairing"]::after {
+#shell .dx-live-stage-slide-bar .dx-live-stage-slide-pill[data-slide-state="queued"] {
+  color: color-mix(in srgb, var(--dx-muted) 75%, transparent);
+  font-weight: 400;
+}
+#shell .dx-live-stage-slide-bar .dx-live-stage-slide-pill[data-slide-state="ready"] { font-weight: 500; }
+.dx-live-stage-slide-bar .dx-live-stage-slide-pill:hover { background: var(--dx-hover); }
+#shell .dx-live-stage-slide-bar .dx-live-stage-slide-pill[aria-current="true"] {
+  background: var(--dx-surface);
+  border-color: var(--dx-line);
+  color: var(--dx-text);
+  font-weight: 600;
+  box-shadow: 0 1px 2px var(--dx-shade-07);
+}
+.dx-live-stage-slide-pill:focus-visible {
+  outline: 2px solid var(--dx-focus);
+  outline-offset: 0;
+}
+.dx-live-stage-slide-pill:where([data-slide-state="generating"], [data-slide-state="repairing"])::after {
   content: "";
   position: absolute;
-  inset-block-start: 2px;
-  inset-inline-end: 2px;
-  inline-size: 5px;
-  block-size: 5px;
+  inset-block-start: 1px;
+  inset-inline-end: 1px;
+  inline-size: 4px;
+  block-size: 4px;
   border-radius: 50%;
   background: var(--dx-blue);
   animation: dx-draft-pulse 1.5s ease-in-out infinite;
