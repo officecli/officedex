@@ -309,6 +309,21 @@ describe("openModal", () => {
     expect(modalIsOpen()).toBe(true);
   });
 
+  it("groups a supplied header action with the close button after the title", () => {
+    mount();
+    act(() => openModal({
+      title: "Preview",
+      headerAction: <button type="button">Open</button>,
+      render: () => null,
+    }));
+
+    const actions = dialog()!.querySelector("#dx-modal-title + .dx-modal-head-actions")!;
+    expect(Array.from(actions.children)).toEqual([
+      screen.getByRole("button", { name: "Open" }),
+      dialog()!.querySelector("[data-act=modal-close]"),
+    ]);
+  });
+
   it("closes any open menu on the way up", () => {
     const { trigger } = mount();
     open(trigger, [{ label: "Rename", onSelect: () => {} }]);

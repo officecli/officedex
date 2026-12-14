@@ -112,6 +112,96 @@
   justify-content: flex-start;
 }
 
+.dx-skill-card:has([data-act="skill-details"]:hover) {
+  border-color: var(--dx-card-hover-line);
+}
+
+.dx-skill-card-preview-trigger,
+.dx-skill-card-title-trigger {
+  display: block;
+  width: 100%;
+  padding: 0;
+  text-align: start;
+}
+
+.dx-skill-card-preview-trigger {
+  border-radius: 0;
+}
+
+.dx-skill-card-preview-trigger:hover,
+.dx-skill-card-preview-trigger:active,
+.dx-skill-card-title-trigger:hover,
+.dx-skill-card-title-trigger:active {
+  background: transparent;
+}
+
+/* The card and its truncated heading both clip outlines outside their edges. */
+.dx-skill-card [data-act="skill-details"]:focus-visible {
+  outline-offset: -2px;
+}
+
+.dx-skill-ready-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.dx-skill-ready-row > .dx-skill-card-status {
+  margin-bottom: 0;
+}
+
+.dx-skill-ready-row + .dx-metadata {
+  margin: 8px 0 0;
+}
+
+.dx-skill-use-action {
+  height: 28px;
+  padding: 0 8px 0 10px;
+  gap: 4px;
+  border-radius: 6px;
+  font-size: var(--dx-fs-13);
+  line-height: 20px;
+  color: var(--dx-text);
+  white-space: nowrap;
+  background: transparent;
+}
+
+.dx-skill-use-action,
+#dx-modal .dx-skill-use-action {
+  font-weight: 500;
+}
+
+.dx-skill-use-action:hover {
+  background: var(--dx-hover);
+}
+
+.dx-skill-use-action:active {
+  background: var(--dx-pressed);
+}
+
+.dx-skill-use-action > .dx-icon {
+  width: 14px;
+  height: 14px;
+}
+
+.dx-skill-details-dialog .dx-modal-head {
+  align-items: flex-start;
+}
+
+/* Center the 32px close control on the title's first 28px line. */
+.dx-skill-details-dialog .dx-modal-head-actions {
+  margin-top: -2px;
+}
+
+.dx-skill-details-dialog #dx-modal-title {
+  overflow-wrap: anywhere;
+}
+
+.dx-skill-details-dialog .dx-skill-definition:last-child {
+  margin-bottom: 0;
+}
+
 /* --------------------------------------------------------------- agent run */
 
 /* A deck's pages, listed as a second Progress: a row, not a disclosure. */
@@ -1197,6 +1287,13 @@
 
 #dx-modal .dx-modal-head {
   padding: 18px 20px 12px;
+}
+
+.dx-modal-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
 }
 
 #dx-modal .dx-modal-body {

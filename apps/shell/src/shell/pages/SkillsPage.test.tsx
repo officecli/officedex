@@ -70,6 +70,65 @@ describe("Skills in the sidebar", () => {
 });
 
 describe("the PPT Templates page", () => {
+  it("shows only a visible Use action beside Ready", async () => {
+    const view = await shell(createFakePptxTemplates([quarterly]));
+    await openTemplates(view);
+    const row = within(view.find(".dx-skill-ready-row")!);
+    expect(row.getByRole("status").textContent).toBe("Ready");
+    const use = row.getByRole("button");
+    expect(use.textContent).toBe("Use");
+    expect(use.dataset.act).toBe("skill-use");
+    expect(use.dataset.id).toBe(quarterly.id);
+    expect(use.hasAttribute("aria-label")).toBe(false);
+    expect(use.hasAttribute("data-tooltip")).toBe(false);
+    expect(use.querySelector('svg.dx-icon[width="14"][height="14"]')).not.toBeNull();
+    expect(view.find(".dx-skill-card button button")).toBeNull();
+  });
+
+  it("opens details from the template title", async () => {
+    const view = await shell(createFakePptxTemplates([quarterly]));
+    await openTemplates(view);
+    const title = within(view.find(".dx-skill-card-title")!).getByRole("button", { name: quarterly.name });
+    await press(title);
+    expect(screen.getByRole("dialog", { name: quarterly.name }).textContent).toContain(quarterly.sourceFileName);
+  });
+
+  it("offers Use template before Close in the details header without a duplicate footer", async () => {
+    const view = await shell(createFakePptxTemplates([quarterly]));
+    await openTemplates(view);
+    await press(view.find("button[data-act=skill-details] .dx-skill-preview"));
+    const dialog = screen.getByRole("dialog", { name: quarterly.name });
+    const use = within(dialog).getByRole("button", { name: "Use template" });
+    const close = within(dialog).getByRole("button", { name: "Close dialog" });
+    const actions = dialog.querySelector<HTMLElement>(".dx-modal-head .dx-modal-head-actions")!;
+    expect(within(actions).getAllByRole("button")).toEqual([use, close]);
+    expect(use.textContent).toBe("Use template");
+    expect(use.hasAttribute("data-tooltip")).toBe(false);
+    expect(use.hasAttribute("aria-label")).toBe(false);
+    expect(dialog.querySelector(".dx-form-actions")).toBeNull();
+    expect(dialog.textContent).not.toContain("Type /");
+    await press(use);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await waitFor(() => expect(view.find<HTMLTextAreaElement>(".dx-home-composer textarea[data-draft]")?.value)
+      .toBe("/Quarterly review "));
+  });
+
+  it("keeps warnings and only the close action for a template that is not ready", async () => {
+    const view = await shell(createFakePptxTemplates([{ ...quarterly, status: "analyzing", warnings: ["Check the source"] }]));
+    await openTemplates(view);
+    await press(view.find("[data-act=skill-menu]"));
+    expect(screen.getByRole("menuitem", { name: "Rename" })).toBeDefined();
+    expect(screen.getByRole("menuitem", { name: "Remove" })).toBeDefined();
+    await press(screen.getByRole("menuitem", { name: "Details" }));
+    const dialog = screen.getByRole("dialog", { name: quarterly.name });
+    expect(dialog.textContent).toContain("Check the source");
+    const close = within(dialog.querySelector("header")!).getByRole("button", { name: "Close dialog" });
+    expect(within(dialog).getAllByRole("button")).toEqual([close]);
+    await press(close);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(view.state().page).toBe("skills");
+  });
+
   it("chooses a file, confirms its name, and learns only when asked", async () => {
     const view = await shell();
     await openTemplates(view);
@@ -114,6 +173,7 @@ describe("the PPT Templates page", () => {
     await press(dialog.querySelector("[data-act=skill-learn]"));
 
     await waitFor(() => expect(view.find(".dx-skill-card[data-status=failed]")).not.toBeNull());
+    expect(view.find(".dx-skill-card[data-status=failed] [data-act=skill-details]")).toBeNull();
     expect(view.find(".dx-skill-card[data-status=failed] .dx-skill-error")!.textContent).toContain("could not be learned");
     await press(view.find("[data-act=skill-retry]"));
     await waitFor(() => expect(view.find(".dx-skill-card[data-status=failed]")).toBeNull());
