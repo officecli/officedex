@@ -74,6 +74,7 @@ interface MenuRequest {
 
 export interface ModalRequest {
   title: string;
+  headerAction?: ReactNode;
   /** `wide` is reserved for content comparisons. */
   className?: string;
   /** `close` dismisses the dialog and returns focus to whatever opened it. */
@@ -646,17 +647,20 @@ function ModalLayer({ request }: { request: NonNullable<LayerState["modal"]> }) 
     >
       <header className="dx-modal-head">
         <h2 id="dx-modal-title">{request.title}</h2>
-        <button
-          type="button"
-          className="dx-ib"
-          aria-label={t("dx.dialog.close")}
-          title={t("dx.dialog.close")}
-          data-act="modal-close"
-          disabled={busy}
-          onClick={closeModal}
-        >
-          <Icon name="X" />
-        </button>
+        <div className="dx-modal-head-actions">
+          {request.headerAction}
+          <button
+            type="button"
+            className="dx-ib"
+            aria-label={t("dx.dialog.close")}
+            title={t("dx.dialog.close")}
+            data-act="modal-close"
+            disabled={busy}
+            onClick={closeModal}
+          >
+            <Icon name="X" />
+          </button>
+        </div>
       </header>
       <div className="dx-modal-body">{request.render(closeModal)}</div>
     </dialog>

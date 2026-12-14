@@ -206,13 +206,13 @@ function LearningSteps({ job }: { job: TemplateJob }) {
 function SamplePreview({ name }: { name: string }) {
   const t = useT();
   return (
-    <div className="dx-skill-preview" aria-label={t("dx.skills.sampleAria")}>
-      <div className="dx-skill-preview-cover">
+    <span className="dx-skill-preview" role="img" aria-label={t("dx.skills.sampleAria")}>
+      <span className="dx-skill-preview-cover">
         <span>{t("dx.skills.sampleCover")}</span>
         <strong>{name}</strong>
         <i />
-      </div>
-      <div className="dx-skill-preview-pages" aria-hidden="true">
+      </span>
+      <span className="dx-skill-preview-pages" aria-hidden="true">
         <span>
           <b />
           <i />
@@ -222,9 +222,24 @@ function SamplePreview({ name }: { name: string }) {
           <b />
           <em />
         </span>
-      </div>
+      </span>
       <small>{t("dx.skills.sampleLayout")}</small>
-    </div>
+    </span>
+  );
+}
+
+function UseTemplateButton({ id, label, onUse }: { id: string; label: string; onUse: () => void }) {
+  return (
+    <button
+      type="button"
+      className="dx-skill-use-action"
+      data-act="skill-use"
+      data-id={id}
+      onClick={onUse}
+    >
+      {label}
+      <Icon name="ArrowUpRight" size={14} />
+    </button>
   );
 }
 
@@ -240,18 +255,38 @@ function TemplateCard({
   const t = useT();
   const ready = template.status === "ready";
   const replacing = useReplacing(template.id);
+  const showDetails = () => openDetails(t, template, onUse);
   return (
     <article className="dx-skill-card" data-skill={template.id}>
-      {ready ? (
-        <SamplePreview name={template.name} />
-      ) : (
-        <div className="dx-skill-learning-preview">
-          <FileIcon ext="pptx" size={48} />
-        </div>
-      )}
+      <button
+        type="button"
+        className="dx-skill-card-preview-trigger"
+        data-act="skill-details"
+        aria-label={`${t("dx.skills.details")}: ${template.name}`}
+        aria-haspopup="dialog"
+        onClick={showDetails}
+      >
+        {ready ? (
+          <SamplePreview name={template.name} />
+        ) : (
+          <span className="dx-skill-learning-preview">
+            <FileIcon ext="pptx" size={48} />
+          </span>
+        )}
+      </button>
       <div className="dx-skill-card-body">
         <div className="dx-skill-card-title">
-          <h3 title={template.name}>{template.name}</h3>
+          <h3 title={template.name}>
+            <button
+              type="button"
+              className="dx-skill-card-title-trigger dx-ellipsis"
+              data-act="skill-details"
+              aria-haspopup="dialog"
+              onClick={showDetails}
+            >
+              {template.name}
+            </button>
+          </h3>
           <button
             type="button"
             className="dx-ib"
@@ -261,7 +296,7 @@ function TemplateCard({
             title={t("dx.skills.optionsFor", { name: template.name })}
             onClick={(event) =>
               openMenu(event.currentTarget, [
-                { label: t("dx.skills.details"), onSelect: () => openDetails(t, template, onUse) },
+                { label: t("dx.skills.details"), onSelect: showDetails },
                 { label: t("dx.menu.rename"), onSelect: () => renameTemplate(t, library, template) },
                 { label: t("dx.skills.remove"), onSelect: () => removeTemplate(t, library, template) },
               ])
@@ -273,27 +308,21 @@ function TemplateCard({
         <p className="dx-skill-source dx-ellipsis" title={template.sourceFileName}>
           {template.sourceFileName}
         </p>
-        <div className="dx-skill-card-status" role="status">
-          <Icon name={ready ? "Check" : "CircleHelp"} size={14} />
-          <span>{t(ready ? "dx.skills.ready" : "dx.skills.notReady")}</span>
+        <div className={ready ? "dx-skill-ready-row" : undefined}>
+          <div className="dx-skill-card-status" role="status">
+            <Icon name={ready ? "Check" : "CircleHelp"} size={14} />
+            <span>{t(ready ? "dx.skills.ready" : "dx.skills.notReady")}</span>
+          </div>
+          {ready && <UseTemplateButton id={template.id} label={t("dx.skills.use")} onUse={onUse} />}
         </div>
         {replacing ? <p className="dx-metadata">{t("dx.skills.replacing")}</p> : null}
-        <div className="dx-skill-card-actions">
-          {ready ? (
-            <>
-              <button type="button" className="dx-btn dx-primary" data-act="skill-use" data-id={template.id} onClick={onUse}>
-                {t("dx.skills.use")}
-              </button>
-              <button type="button" className="dx-btn" data-act="skill-details" onClick={() => openDetails(t, template, onUse)}>
-                {t("dx.skills.details")}
-              </button>
-            </>
-          ) : (
+        {!ready && (
+          <div className="dx-skill-card-actions">
             <button type="button" className="dx-btn" data-act="skill-replace" onClick={() => openUploadDialog(t, library, template)}>
               {t("dx.skills.replace")}
             </button>
-          )}
-        </div>
+          </div>
+        )}
       </div>
     </article>
   );
@@ -494,7 +523,8 @@ function openDetails(t: ReturnType<typeof useT>, template: PptxTemplateAssetSumm
   openModal({
     title: template.name,
     className: "skill-details-dialog",
-    render: (close) => (
+    headerAction: ready ? <UseTemplateButton id={template.id} label={t("dx.skills.useTemplate")} onUse={onUse} /> : null,
+    render: () => (
       <section data-skill-detail={template.id}>
         {ready ? <SamplePreview name={template.name} /> : null}
         <dl className="dx-skill-definition">
@@ -514,17 +544,6 @@ function openDetails(t: ReturnType<typeof useT>, template: PptxTemplateAssetSumm
             ))}
           </ul>
         ) : null}
-        <p>{t("dx.skills.templatesHelp")}</p>
-        <div className="dx-form-actions">
-          <button type="button" className="dx-btn" data-act="modal-close" onClick={close}>
-            {t("dx.action.close")}
-          </button>
-          {ready ? (
-            <button type="button" className="dx-btn dx-primary" data-act="skill-use" onClick={onUse}>
-              {t("dx.skills.use")}
-            </button>
-          ) : null}
-        </div>
       </section>
     ),
   });
