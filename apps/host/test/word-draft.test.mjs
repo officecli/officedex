@@ -1,6 +1,25 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { checkDraftSource, createWordEditors, wordPayload } from "../src/word-draft.mjs";
+import { changeParagraph, checkDraftSource, createWordEditors, draftTask, wordPayload } from "../src/word-draft.mjs";
+
+test("paragraph events carry title corrections but never rename a document after a later section", () => {
+  const events = [
+    { sessionId: "s", type: "session.created", payload: { title: "Chat" } },
+    { sessionId: "s", type: "turn.start", payload: { turnId: "t", messageId: "m", documentType: "docx" } },
+  ];
+  const store = { read: () => events, append: (sessionId, event) => events.push({ sessionId, ...event }) };
+  const write = (id, title, section) => {
+    changeParagraph(store, "s", "t", { id, title, section, text: "Body" }, "agent");
+    return draftTask(store, "s", "t").task.wordDraft;
+  };
+  assert.equal(write("p1", "Working title", "Working title").title, "Working title");
+  assert.equal(write("p2", "Final report", "Overview").title, "Final report");
+  const draft = write("p3", " Sources ", "Sources");
+  assert.equal(draft.title, "Final report");
+  assert.equal(wordPayload(draft).sections.at(-1).heading, "Sources");
+  changeParagraph(store, "s", "t", { id: "p3", title: "Sources", remove: true }, "agent");
+  assert.equal(wordPayload(draftTask(store, "s", "t").task.wordDraft).title, "Final report");
+});
 
 test("only the editor holding a paragraph can release it for final rendering", async () => {
   const editors = createWordEditors();

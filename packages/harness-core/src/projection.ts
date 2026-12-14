@@ -283,6 +283,7 @@ export function projectUiTask(events: readonly SessionEvent[], labels?: GateLabe
     if (event.type === "draft.paragraph") {
       const { title, paragraph, id } = event.payload;
       const draft = task.wordDraft ??= { title, paragraphs: [] };
+      draft.title = title;
       const index = draft.paragraphs.findIndex(item => item.id === id);
       if (paragraph && index < 0) draft.paragraphs.push(paragraph);
       else if (index >= 0) draft.paragraphs.splice(index, 1, ...(paragraph ? [paragraph] : []));

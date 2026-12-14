@@ -208,6 +208,7 @@ test("live-stage ttfc docx: late title and repeated blocks keep their anchors", 
     const savedText = await partText(file.path, /^word\/document\.xml$/);
     expect(savedText.split(finalText)).toHaveLength(2);
     expect(savedText).not.toContain("Working title");
+    expect(savedText).toContain("Twenty-block report");
     expect(savedText.indexOf("Twenty-block report")).toBeLessThan(savedText.indexOf("Paragraph 1 was written"));
     const final = await editorReady(page, file, "docx");
     await expect(final.locator("html")).toHaveAttribute("data-fixture-restored-paragraph", "5");

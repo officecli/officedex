@@ -177,14 +177,16 @@ export function changeParagraph(store, sessionId, turnId, args, actor, editors) 
   if (!/^[\w-]+$/.test(id)) throw invalid("Invalid paragraph ID.");
   const current = draft?.paragraphs.find(p => p.id === id);
   const owner = editors?.owner(sessionId, turnId, id);
-  const suppliedTitle = actor === "agent" ? field(args.title, 240) : undefined;
-  const title = draft?.title ?? suppliedTitle;
+  let title = draft?.title;
   let paragraph;
   if (actor === "agent") {
+    const suppliedTitle = field(args.title, 240);
     const next = args.remove === true ? null : {
       section: field(args.section, 240, true), text: field(args.text, 12_000),
       ...(args.source && { source: field(args.source, 1500) }),
     };
+    // A later paragraph may correct the document title, but not by echoing its section heading.
+    if (next && (!draft || suppliedTitle !== next.section)) title = suppliedTitle;
     if (!current && !next) throw invalid("Unknown paragraph to remove.");
     if (!current && (draft?.paragraphs.length ?? 0) >= 400) throw invalid("The draft has reached its paragraph limit.");
     if (current && (current.edited || owner)) {
