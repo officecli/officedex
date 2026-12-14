@@ -303,7 +303,7 @@ describe("reviewed tools in the conversation", () => {
     expect(lookups.open).toBe(false);
     expect(progress.querySelectorAll("[data-web-lookups]")).toHaveLength(1);
     const summary = lookups.querySelector("summary")!;
-    expect(summary).toHaveTextContent("Attempts: 3");
+    expect(summary).toHaveTextContent("3 searches");
     const heading = within(summary).getByText("Source lookups").parentElement!;
     expect(heading.firstElementChild?.matches("svg[aria-hidden='true']")).toBe(true);
     fireEvent.click(summary);
@@ -321,6 +321,88 @@ describe("reviewed tools in the conversation", () => {
     await waitFor(() => expect(send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       text: "Source excerpt begins here", conversationId: PROTOTYPE_CHAT_IDS.plan,
     })));
+  });
+
+  it("lets both turn grids and the progress timeline shrink around single-line lookups", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { resolve } = await import("node:path");
+    const css = readFileSync(resolve(process.cwd(), "src/shell/styles/product.css"), "utf8");
+    const column = /grid-template-columns:\s*minmax\(0,\s*1fr\)/;
+    expect(/^\.dx-turn-agent\s*\{([^}]*)\}/m.exec(css)?.[1]).toMatch(column);
+    expect(/^#dx-workspace \.dx-turn \.dx-agent-run\s*\{([^}]*)\}/m.exec(css)?.[1]).toMatch(column);
+    expect(/^\.dx-agent-process,\s*\.dx-agent-timeline\s*\{([^}]*)\}/m.exec(css)?.[1]).toContain("min-width: 0");
+  });
+
+  it("keeps mixed lookups in call order with concise counts and quiet successes", async () => {
+    const url = `https://www.example.org/news/${"a".repeat(128)}#notes`;
+    const run = await stage("complete", task => ({
+      ...task, id: "mixed-lookups", steps: [{
+        id: "s1", label: "Model request", state: "done", calls: [
+          { callId: "q", name: "web_search", status: "done", target: "release notes", sourceLookup: "found", summary: "8 results" },
+          { callId: "old", name: "web_search", status: "skipped", target: "superseded" },
+          { callId: "p", name: "web_fetch", status: "done", target: url, sourceLookup: "found", summary: "  December update  " },
+          { callId: "p2", name: "web_fetch", status: "done", target: "http://www.example.net/news", summary: "http://www.example.net/news" },
+          { callId: "q2", name: "web_search", status: "done", target: "other notes", summary: "1 results" },
+        ],
+      }],
+    }));
+    const group = run.card().querySelector<HTMLElement>("[data-web-lookups]")!;
+    expect(group.querySelector("summary")).toHaveTextContent("2 searches · 2 pages");
+    expect([...group.querySelectorAll("li.dx-step-call .dx-lookup-label")].map(el => el.textContent))
+      .toEqual(["release notes", "December update", "example.net/news", "other notes"]);
+    expect(group).not.toHaveTextContent(/Web search:|Fetch webpage:|Results found|Finished|superseded/);
+    expect(within(group).getByText("release notes")).toHaveAttribute("title", "release notes");
+    expect(within(group).getByText("December update")).toHaveAttribute("title", url);
+    expect([...group.querySelectorAll("li small")].map(el => el.textContent))
+      .toEqual(["8 results", "example.org", "example.net", "1 result"]);
+    const open = vi.spyOn(run.port.system, "openExternal").mockResolvedValue(undefined);
+    fireEvent.click(within(group).getByText("December update"));
+    expect(open).toHaveBeenCalledExactlyOnceWith(url);
+  });
+
+  it("opens blocked and failed HTTP(S) pages manually but never opens other targets", async () => {
+    const blocked = "https://www.example.org/private";
+    const failed = "http://example.net/missing";
+    const run = await stage("complete", task => ({
+      ...task, id: "blocked-pages", steps: [{
+        id: "s1", label: "Model request", state: "done", calls: [
+          { callId: "blocked", name: "web_fetch", status: "done", sourceLookup: "unavailable", target: blocked, summary: "403 Forbidden" },
+          { callId: "failed", name: "web_fetch", status: "failed", target: failed, summary: "Request failed" },
+          ...["file:///etc/hosts", "javascript:alert(1)", "https://", "not a URL"].map(target =>
+            ({ callId: target, name: "web_fetch", status: "done" as const, target })),
+        ],
+      }],
+    }));
+    const group = run.card().querySelector<HTMLElement>("[data-web-lookups]")!;
+    expect(group.querySelector("summary")).toHaveTextContent("6 pages");
+    expect(group).not.toHaveTextContent(/403 Forbidden|Request failed/);
+    expect(within(group).getAllByText("Unavailable")).toHaveLength(2);
+    const open = vi.spyOn(run.port.system, "openExternal").mockRejectedValue(new Error("blocked"));
+    expect(group.querySelectorAll("li button[type=button]")).toHaveLength(2);
+    fireEvent.click(within(group).getByText("example.org/private"));
+    fireEvent.click(within(group).getByText("example.net/missing"));
+    expect(open.mock.calls).toEqual([[blocked], [failed]]);
+  });
+
+  it("shows the first eight lookups and reveals the remainder inline", async () => {
+    const run = await stage("complete", task => ({
+      ...task, id: "many-lookups", steps: [{
+        id: "s1", label: "Model request", state: "done", calls: Array.from({ length: 10 }, (_, i) => ({
+          callId: `q${i}`, name: "web_search", status: "done", target: `Query ${i + 1}`, summary: "0 results",
+        })),
+      }],
+    }));
+    const group = run.card().querySelector<HTMLElement>("[data-web-lookups]")!;
+    fireEvent.click(group.querySelector("summary")!);
+    expect(group.querySelector("summary")).toHaveTextContent("10 searches");
+    expect(group.querySelectorAll("li.dx-step-call")).toHaveLength(8);
+    expect(group).toHaveTextContent("Query 8");
+    expect(group).not.toHaveTextContent(/Query 9|0 results/);
+    fireEvent.click(within(group).getByText("Show 2 more"));
+    expect(group.querySelectorAll("li.dx-step-call")).toHaveLength(10);
+    expect(within(group).getAllByText("No results")).toHaveLength(10);
+    expect(group).toHaveTextContent("Query 10");
+    expect(group).not.toHaveTextContent("Show 2 more");
   });
 
   it("offers an explicit retry after refusing network access", async () => {
@@ -1844,6 +1926,33 @@ describe("UX30 — 1.0.30 interaction review", () => {
     const view = render(wrap(initial));
     return { view, update: (task: AgentTask) => view.rerender(wrap(task)) };
   }
+
+  it("remembers the lookup disclosure per task across updates and remounts", async () => {
+    const task: AgentTask = {
+      ...prototypeRun("complete", Date.now())!, id: "lookup-choice",
+      steps: [{ id: "s1", label: "Model request", state: "done", calls: [
+        { callId: "q", name: "web_search", status: "done", target: "release notes" },
+        { callId: "p", name: "web_fetch", status: "done", target: "https://www.example.org/notes" },
+      ] }],
+    };
+    const other = { ...task, id: "other-lookup-choice" };
+    const { view, update } = await renderGenerationRun(task);
+    const group = () => view.container.querySelector<HTMLDetailsElement>("[data-web-lookups]")!;
+    expect(group().open).toBe(false);
+    expect(group().querySelector("summary")).toHaveTextContent("1 search · 1 page");
+    expect(group().querySelector("button")).toHaveTextContent("example.org/notes");
+    fireEvent.click(group().querySelector("summary")!);
+    update({ ...task });
+    expect(group().open).toBe(true);
+    update(other);
+    expect(group().open).toBe(false);
+    update(task);
+    expect(group().open).toBe(true);
+    fireEvent.click(group().querySelector("summary")!);
+    update(other);
+    update(task);
+    expect(group().open).toBe(false);
+  });
 
   it("follows new steps and reasoning only while the running timeline is pinned", async () => {
     const task: AgentTask = {
