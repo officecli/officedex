@@ -43,7 +43,7 @@ test("S21 live-stage shows a PPT SVG draft, retains it during repair, then draws
       draftSrc = await image.getAttribute("src");
       await expect(overlay).toHaveAttribute("data-phase", "draft");
       await expect(overlay.getByRole("img", { name: "Quarterly draft", exact: true })).toBeVisible();
-      await expect(overlay.locator(".dx-draft-svg-art")).toHaveCSS("opacity", "0.6");
+      await expect(overlay.locator(".dx-draft-svg-art")).toHaveCSS("opacity", "0.88");
       await expect(native).not.toHaveAttribute("data-drawn-slides", "1");
       await page.locator("[data-canvas-host]").screenshot({ path: info.outputPath("p4-draft.png") });
     });
