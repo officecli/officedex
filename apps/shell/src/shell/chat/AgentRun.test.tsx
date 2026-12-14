@@ -1430,6 +1430,10 @@ describe("UX30 — 1.0.30 interaction review", () => {
     );
     expect(doneProgress.querySelector('[data-agent-thought="folded"] .dx-step-duration')).toHaveTextContent("15.0s");
 
+    fireEvent.click(doneProgress.querySelector("summary")!);
+    expect(doneProgress.open).toBe(true);
+    expect(doneProgress.querySelector<HTMLDetailsElement>('[data-agent-thought="folded"]')?.open).toBe(true);
+
     // Long persisted reasoning with a surrogate pair spanning the 140-char cutoff truncates safely.
     const longReasoning = `${"a".repeat(139)}🚀${"b".repeat(100)}`;
     const folded = await stage("complete", (task) => ({

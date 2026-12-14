@@ -4,7 +4,7 @@ import path from "node:path";
 import { expect, launchDesktop, requestDesktopHost, test } from "./support/v2-desktop";
 
 test.describe("spinner reduced-motion, Responses CoT UX, and natural-language document routing", () => {
-  test("keeps .dx-spinner rotating gently at 2.4s under reduceMotion, streams Responses CoT into 220px viewport, and expands in 1 click on completion", async ({ page, hostRequest }) => {
+  test("keeps .dx-spinner rotating gently at 2.4s under reduceMotion, streams Responses CoT into 180px viewport, and expands in 1 click on completion", async ({ page, hostRequest }) => {
     test.setTimeout(90_000);
     const cotGate = Promise.withResolvers<void>();
     const finishGate = Promise.withResolvers<void>();
@@ -101,7 +101,7 @@ test.describe("spinner reduced-motion, Responses CoT UX, and natural-language do
       expect(preToken.s0.side?.transform).not.toBe(preToken.s1.side?.transform);
       expect(preToken.s0.run?.transform).not.toBe(preToken.s1.run?.transform);
 
-      // Release Responses CoT summary and verify reasoning.summary="auto" + 220px live viewport.
+      // Release Responses CoT summary and verify reasoning.summary="auto" + 180px live viewport.
       cotGate.resolve();
       const liveThought = page.locator('[data-agent-thought="live"]');
       await expect(liveThought).toBeVisible();
@@ -114,7 +114,7 @@ test.describe("spinner reduced-motion, Responses CoT UX, and natural-language do
           awaitingToken: label?.getAttribute("data-awaiting-token"),
         };
       });
-      expect(liveMetrics.maxHeight).toBe("220px");
+      expect(liveMetrics.maxHeight).toBe("180px");
       expect(liveMetrics.awaitingToken).toBeNull();
       const streamReq = seenBodies.find(item => item.body.stream === true);
       expect(streamReq?.body.reasoning).toEqual({ summary: "auto" });
@@ -126,6 +126,7 @@ test.describe("spinner reduced-motion, Responses CoT UX, and natural-language do
       const folded = page.locator('[data-agent-thought="folded"]');
       await expect(folded).toBeVisible();
       await expect(folded).toHaveAttribute("open", "");
+      await expect(folded.locator(".dx-agent-thought-body")).toBeVisible();
     } finally {
       cotGate.resolve();
       finishGate.resolve();
