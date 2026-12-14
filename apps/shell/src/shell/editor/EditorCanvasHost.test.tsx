@@ -4119,6 +4119,27 @@ describe("EditorCanvasHost live stage slide warnings", () => {
     expect(camera.querySelector('[data-act="live-stage-follow"]')).not.toBeNull();
   });
 
+  it("keeps a failed Writer stage's actions uncovered until the native stage goes away", () => {
+    const task: NonNullable<EditorCanvasHostProps["stageTask"]> = {
+      id: "failed-doc", title: "Report", folderId: "folder-1", documentType: "docx",
+      status: "done", outcome: "failed", phase: "Writing", steps: [], messages: [], question: null, suggestion: null,
+    };
+    const adapter: CanvasAdapter = {
+      supportsLiveStage: true, mount: vi.fn(), show: vi.fn(), hide: vi.fn(), unmount: vi.fn(), showLiveDocumentStage: vi.fn(),
+    };
+    const view = (native: boolean) => <LocaleProvider initialLocale="en">
+      <EditorCanvasHost file={null} visible stage stageTask={task} adapter={native ? adapter : undefined}
+        hostDocumentStage={{ taskId: task.id, failureText: "Failed", blocks: [
+          { sequence: 1, op: { kind: "meta", title: "Partial report" } },
+        ] }} />
+    </LocaleProvider>;
+    const { container, rerender } = render(view(true));
+    const draft = () => container.querySelector('[data-live-stage-draft="doc"]');
+    expect(draft()?.getAttribute("data-draft-concealed")).toBe("true");
+    rerender(view(false));
+    expect(draft()?.getAttribute("data-draft-concealed")).toBeNull();
+  });
+
   it("ignores input on the PPT lock but pauses for an explicit page selection", () => {
     const task: NonNullable<EditorCanvasHostProps["stageTask"]> = {
       id: "lock-ppt", title: "Quarterly review", folderId: "folder-1", documentType: "pptx",

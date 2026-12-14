@@ -136,7 +136,10 @@ export function useAgentTask() {
   /** The newest snapshot of the local edit, for handing to the conversation when it ends. */
   const localSnapshot = useRef<AgentTask | null>(null);
   const lastLocalSubmission = useRef<ComposerSubmission | null>(null);
-  const workbookRequests = useRef(new Map<string, { text: string; appendFileId?: string; generationMode?: "fast" | "plan" }>());
+  const documentRequests = useRef(new Map<string, {
+    messageId: string; text: string; skillNames?: ComposerSubmission["skillNames"];
+    generation: { kind: "document"; documentType: "docx" | "xlsx"; appendFileId?: string; generationMode?: "fast" | "plan" };
+  }>());
   const localAttempt = useRef(1);
   const [localQueue, setLocalQueue] = useState<Array<{ id: string; input: ComposerSubmission }>>([]);
   const queueRef = useRef(localQueue);
@@ -427,15 +430,17 @@ export function useAgentTask() {
             dispatch({ type: "resume-chat", chat: { folderId, conversationId: id }, fileId: null, fromRun: true });
             dispatch({ type: "enter-stage" });
           }
-          if (outputType === "xlsx") {
-            workbookRequests.current.set(id, { text: submission.text, ...mode, ...(appendFile && { appendFileId: appendFile.id }) });
-          }
-          await hostEditor.generate(id, submission.text, outputType === "pptx"
+          const generation: Parameters<typeof hostEditor.generate>[2] = outputType === "pptx"
             ? { kind: "pptx", documentType: outputType, templateId: submission.pptxTemplate?.id, ...mode,
                 includeImages: !textOnly && defaults!.enableImages, ...(defaults!.enableWebSearch && { enableWebSearch: true }) }
-            : { kind: "document", documentType: outputType, ...mode, ...(appendFile && { appendFileId: appendFile.id }) }, () => queueTarget
+            : { kind: "document", documentType: outputType, ...mode, ...(appendFile && { appendFileId: appendFile.id }) };
+          const messageId = submission.messageId || crypto.randomUUID();
+          if (generation.kind === "document") {
+            documentRequests.current.set(id, { messageId, text: submission.text, skillNames: submission.skillNames, generation });
+          }
+          await hostEditor.generate(id, submission.text, generation, () => queueTarget
               ? isVisibleHostTask(queueTarget, shellState.activeFileId)
-              : visibleScope.current === `conversation:${folderId}:${id}`, submission);
+              : visibleScope.current === `conversation:${folderId}:${id}`, { ...submission, messageId });
         });
       }
       const hostFile = hostEditor && canvas?.executeClientTool
@@ -840,11 +845,14 @@ export function useAgentTask() {
       const requested = shown?.id === taskId ? shown : shown?.history?.find(run => run.id === taskId);
       if (requested && hostEditor?.owns(requested)) {
         const sessionId = requested.conversationId;
-        const request = sessionId && workbookRequests.current.get(sessionId);
-        if (request && sessionId && requested.id === shown?.id && requested.documentType === "xlsx" && requested.outcome === "failed") {
-          const { text, ...options } = request;
-          await attempt(() => hostEditor.generate(sessionId, text, { kind: "document", documentType: "xlsx", ...options },
-            () => visibleScope.current === `conversation:${requested.folderId}:${sessionId}`));
+        const request = sessionId && documentRequests.current.get(sessionId);
+        if (request && sessionId && requested.id === shown?.id && requested.outcome === "failed" &&
+            requested.documentType === request.generation.documentType && requested.sourceMessageId === request.messageId) {
+          const retry = { ...request, messageId: crypto.randomUUID() };
+          documentRequests.current.set(sessionId, retry);
+          const sent = await attempt(() => hostEditor.generate(sessionId, retry.text, retry.generation,
+            () => visibleScope.current === `conversation:${requested.folderId}:${sessionId}`, retry));
+          if (!sent && documentRequests.current.get(sessionId) === retry) documentRequests.current.set(sessionId, request);
           return;
         }
         reportPortFailure(new Error(requested.error ?? "Check the document before sending another edit."));

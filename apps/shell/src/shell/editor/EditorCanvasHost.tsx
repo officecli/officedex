@@ -1397,8 +1397,10 @@ export function EditorCanvasHost({
   const pipFrame = pipSlide?.advisory?.draft;
   const pipKey = pipFrame ? `${hostStageKey}:${pipFrame.slideIndex}` : undefined;
   const [dismissedPipKey, dismissPip] = useState<string>();
-  // Reveal the draft as soon as the native stage is removed, before the lifecycle effect runs.
-  const concealDraft = nativePresentation || (!showAdvisory && !coverWordReset && observedLifecycle?.phase !== "frozen" &&
+  // The native error banner owns Retry and Close. Reveal the draft again if that stage goes away.
+  const nativeFailure = Boolean((useNativeDocumentLiveStage && hostDocumentStage?.failureText) ||
+    (useNativeWorkbookLiveStage && hostWorkbookStage?.failureText));
+  const concealDraft = nativeFailure || nativePresentation || (!showAdvisory && !coverWordReset && observedLifecycle?.phase !== "frozen" &&
     ((observedLifecycle?.phase === "native" && anyNativeLiveStage) ||
     (draft?.suite === "slides" && (coverLayers.some(layer => layer.visible) || (!useNativeLiveStage && hasHostSlides)))));
   const canceled = stageTask?.outcome === "stopped";

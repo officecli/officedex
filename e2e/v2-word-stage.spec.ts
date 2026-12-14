@@ -143,7 +143,7 @@ test.describe("E2E-T2-W: unified native Kit Writer live stage", () => {
         return;
       }
       const n = ++step;
-      if (n === 1) {
+      if (n === 1 || n === 3) {
         await first.promise;
         res.writeHead(200, { "Content-Type": "text/event-stream" });
         res.end(`data: ${JSON.stringify({
@@ -152,7 +152,7 @@ test.describe("E2E-T2-W: unified native Kit Writer live stage", () => {
             delta: {
               tool_calls: [{
                 index: 0,
-                id: "write1",
+                id: `write${n}`,
                 type: "function",
                 function: {
                   name: "write_draft_paragraph",
@@ -201,6 +201,11 @@ test.describe("E2E-T2-W: unified native Kit Writer live stage", () => {
       await expect(errorBanner.locator("[data-act='live-stage-retry']")).toBeVisible();
       const closeBtn = errorBanner.locator("[data-act='live-stage-close']");
       await expect(closeBtn).toBeVisible();
+
+      // Retry must reach the model again. Fail that attempt too so we can exercise Close.
+      await errorBanner.locator("[data-act='live-stage-retry']").click();
+      await expect.poll(() => step).toBe(4);
+      await expect(errorBanner).toBeVisible({ timeout: 20_000 });
 
       // Click Close -> cleanly unmounts live stage.
       await closeBtn.click();
