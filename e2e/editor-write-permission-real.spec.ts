@@ -2,9 +2,47 @@ import { readFile } from "node:fs/promises";
 import { test, expect } from "./support/v2-desktop";
 import { editorTool, realEditor } from "./support/v2-editing";
 
-type Deck = { slideCount: number; slides: { shapeCount: number; shapes: { text: string }[] }[] };
+type Deck = {
+  slideCount: number;
+  nextSlideOffset?: number;
+  slides: { id: string; shapeCount: number; shapes: { text: string }[] }[];
+};
+
+async function replayShapeCount(inspect: (slideOffset?: number) => Promise<Deck>) {
+  const ids = new Set<string>();
+  let count = 0;
+  let offset = 0;
+  let page = await inspect();
+  for (;;) {
+    expect(page.slideCount).toBe(8);
+    for (const slide of page.slides) {
+      expect(slide.id).toBeTruthy();
+      expect(ids.has(slide.id), `Duplicate slide ${slide.id}`).toBe(false);
+      ids.add(slide.id);
+      count += slide.shapeCount;
+    }
+    const next = page.nextSlideOffset;
+    if (next === undefined) break;
+    expect(Number.isSafeInteger(next) && next > offset && next < page.slideCount, `Invalid slide offset ${next}`).toBe(true);
+    offset = next;
+    page = await inspect(offset);
+  }
+  expect(ids.size).toBe(8);
+  return count;
+}
 
 test.describe("frame editor write permission", () => {
+  test("counts paged and single-page replays and rejects repeated cursors or slides", async () => {
+    const slides = [15, 15, 15, 15, 15, 18, 15, 15].map((shapeCount, index) => ({ id: `s${index}`, shapeCount, shapes: [] }));
+    const first = { slideCount: 8, slides: slides.slice(0, 6), nextSlideOffset: 6 };
+    const last = { slideCount: 8, slides: slides.slice(6) };
+    expect(await replayShapeCount(async () => ({ slideCount: 8, slides }))).toBe(123);
+    expect(await replayShapeCount(async offset => offset === 6 ? last : first)).toBe(123);
+    await expect(replayShapeCount(async offset => offset === 6 ? { ...last, nextSlideOffset: 6 } : first))
+      .rejects.toThrow("Invalid slide offset");
+    await expect(replayShapeCount(async () => first)).rejects.toThrow("Duplicate slide");
+  });
+
   test("reports which gate refuses a draw into the embedded editor", async ({ page, hostRequest, openFixture }, info) => {
     const file = await openFixture("qa26/original.pptx");
     const record = await hostRequest<{ path: string }>("GET", `/v1/files/${file.id}`);
@@ -76,15 +114,15 @@ test.describe("frame editor write permission", () => {
       .rejects.toThrow("Invalid recording command");
     await expect(editorTool(page, id!, { tool: "presentation.inspect", args: { slideOffset: -1 } }))
       .rejects.toThrow("Invalid editor tool or arguments");
-    const inspect = () => editorTool<Deck>(page, id!, { tool: "presentation.inspect", args: {} });
+    const inspect = (slideOffset?: number) => editorTool<Deck>(page, id!, {
+      tool: "presentation.inspect", args: slideOffset === undefined ? {} : { slideOffset },
+    });
     const before = await inspect();
     await expect.poll(async () => {
       const current = await inspect();
       return current.slideCount > Math.max(1, before.slideCount) && current.slides[0].shapeCount >= 3;
     }, { timeout: 60_000 }).toBe(true);
     await expect(stage).toHaveAttribute("data-replay-complete", "true", { timeout: 60_000 });
-    const finished = await inspect();
-    expect(finished.slideCount).toBe(8);
-    expect(finished.slides.reduce((count, slide) => count + slide.shapeCount, 0)).toBe(123);
+    expect(await replayShapeCount(inspect)).toBe(123);
   });
 });
