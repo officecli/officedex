@@ -206,6 +206,17 @@ test("projects tool call targets, summaries, durations, and plan updates onto st
   assert.equal(task.phase, "Draft slides");
 });
 
+test("keeps full source lookup targets for tooltips and external links", () => {
+  const query = "release notes ".repeat(12).trim();
+  const url = `https://example.org/news/${"a".repeat(120)}?lang=en#changes`;
+  const task = projectUiTask(toLog(user, start,
+    ["step.start", { turnId: "t1", stepId: "s1", label: "Model request" }],
+    ["tool.call", { turnId: "t1", callId: "search", name: "web_search", args: { query } }],
+    ["tool.call", { turnId: "t1", callId: "fetch", name: "web_fetch", args: { url } }],
+  ));
+  assert.deepEqual(task.steps[0].calls.map(call => call.target), [query, url]);
+});
+
 test("distinguishes empty and unavailable lookups from obtaining source material", () => {
   const lookup = (callId, name, result) => [
     ["tool.call", { turnId: "t1", callId, name, args: {} }],

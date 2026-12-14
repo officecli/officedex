@@ -134,6 +134,9 @@ function compactText(value: string, limit: number): string {
 }
 
 function extractCallTarget(name: string, args: Record<string, unknown>): string | undefined {
+  // Source lookups truncate visually; the link destination and tooltip need the original.
+  if (name === "web_fetch" && typeof args.url === "string") return args.url.trim();
+  if (name === "web_search" && typeof args.query === "string") return args.query.trim();
   if (name === "plan_update" && Array.isArray(args.steps)) {
     const active = args.steps.find(s => s && typeof s === "object" && (s as { status?: unknown }).status === "in_progress") as { title?: unknown } | undefined;
     if (typeof active?.title === "string" && active.title.trim()) return compactText(active.title, 120);

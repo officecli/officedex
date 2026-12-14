@@ -970,7 +970,7 @@ function ActivityTimeline({
   liveLabel?: string;
 }) {
   const toolText = toolResultCopy(useLocale());
-  const hasWebLookups = allCalls.some(call => call.status !== "skipped" && (call.name === "web_search" || call.name === "web_fetch"));
+  const lookupKey = `${task.id}:web-lookups`;
   const toolResultsByCallId = new Map<string, ToolResult>();
   for (const result of task.toolResults ?? []) {
     toolResultsByCallId.set(result.callId, result);
@@ -1170,7 +1170,15 @@ function ActivityTimeline({
 
   return (
     <>
-      {!running && hasWebLookups ? <WebLookupAttempts calls={allCalls} taskStatus={task.status} /> : null}
+      {!running ? (
+        <WebLookupAttempts
+          key={lookupKey}
+          calls={allCalls}
+          taskStatus={task.status}
+          initialOpen={stepChoice.get(lookupKey) ?? false}
+          onOpenChange={open => stepChoice.set(lookupKey, open)}
+        />
+      ) : null}
       {stepEntries.length > 0 ? <ol className="dx-agent-steps">{stepEntries}</ol> : null}
     </>
   );

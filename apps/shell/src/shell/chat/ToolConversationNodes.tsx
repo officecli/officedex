@@ -1,6 +1,8 @@
+import { useState } from "react";
 import { useLocale, useT } from "@officedex/ui-shared/i18n";
 import type { AgentStepCall, AgentTask } from "../../shared/uiPort";
 import { Icon } from "../kit/Icon";
+import { usePort } from "../port/PortContext";
 
 const copy = {
   de: { mcpResult: "Externes Werkzeug", failed: "Fehlgeschlagen", exit: "Exitcode", signal: "Signal", stdout: "Ausgabe", stderr: "Fehlerprotokoll", permissionRequired: "Zusätzliche Berechtigung erforderlich.", nonText: "Nichttextausgabe", noOutput: "Keine Ausgabe.", preview: "Ausgabevorschau", unverified: "Quelle konnte nicht verifiziert werden", certificate: "Zertifikatsprüfung fehlgeschlagen. Fügen Sie den Quelltext ein, um fortzufahren." },
@@ -105,51 +107,106 @@ export function sourceIssueOf(task: AgentTask): { kind: "declined" | "empty" | "
   if (task.sourceLookup) return { kind: task.sourceLookup };
 }
 
-export function WebLookupAttempts({ calls, taskStatus }: { calls: AgentStepCall[]; taskStatus?: AgentTask["status"] }) {
+const LOOKUP_PREVIEW_LIMIT = 8;
+
+function lookupUrl(target: string) {
+  try {
+    const url = new URL(target);
+    if (url.protocol === "https:" || url.protocol === "http:") return url;
+  } catch {
+    // Malformed targets are still useful as plain text.
+  }
+}
+
+function WebLookupRow({ call, taskStatus }: { call: AgentStepCall; taskStatus: AgentTask["status"] }) {
   const t = useT();
+  const port = usePort();
+  const page = call.name === "web_fetch";
+  const target = call.target ?? "";
+  const url = page ? lookupUrl(target) : undefined;
+  const summary = call.summary?.trim() ?? "";
+  const status = call.status === "running" && taskStatus === "done" ? "stopped" : call.status;
+  const unavailable = status === "failed" || call.sourceLookup === "unavailable";
+  const empty = call.sourceLookup === "empty" || (!page && summary === "0 results");
+  const resultCount = !page && /^([1-9]\d*) results$/.exec(summary)?.[1];
+  const host = url?.hostname.replace(/^www\./i, "");
+  const fallback = page ? target.replace(/^https?:\/\//i, "").replace(/^www\./i, "") : target;
+  // A title-less fetch can project a URL or a raw JSON excerpt as its summary.
+  const hasTitle = page && !unavailable && !empty && summary && !/^(?:https?:\/\/|www\.|[{\[])/i.test(summary);
+  const label = (hasTitle ? summary : fallback) || t(`dx.run.tool.${call.name}`);
+  const icon = status === "stopped" ? "Clock3" : unavailable ? "CircleHelp" : page ? "Globe" : "Search";
+  const meta = status === "running" ? t("dx.run.aria.inProgress")
+    : status === "stopped" ? t("dx.run.aria.stopped")
+    : unavailable ? t("dx.run.lookup.unavailable")
+    : empty ? t("dx.run.lookup.empty")
+    : resultCount ? t(resultCount === "1" ? "dx.run.lookup.result" : "dx.run.lookup.results", { count: resultCount })
+    : host;
+  const content = (
+    <>
+      <span className="dx-step-indicator" aria-hidden="true">
+        {status === "running" ? <span className="dx-spinner" /> : <Icon name={icon} size={14} />}
+      </span>
+      <span className="dx-lookup-label" title={target}>{label}</span>
+      {meta ? <small title={meta}>{meta}</small> : null}
+      {url ? <Icon name="ArrowUpRight" size={12} className="dx-lookup-external" /> : null}
+    </>
+  );
+  return (
+    <li className="dx-step-call" data-call-status={status} data-unavailable={unavailable || undefined}>
+      {url ? (
+        <button type="button" className="dx-step-call-head" data-act="open-lookup"
+          onClick={() => void port.system.openExternal(target).catch(() => undefined)}>
+          {content}
+        </button>
+      ) : <div className="dx-step-call-head">{content}</div>}
+    </li>
+  );
+}
+
+export function WebLookupAttempts({ calls, taskStatus, initialOpen, onOpenChange }: {
+  calls: AgentStepCall[];
+  taskStatus: AgentTask["status"];
+  initialOpen: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const t = useT();
+  const [open, setOpen] = useState(initialOpen);
+  const [showAll, setShowAll] = useState(false);
   const lookups = calls.filter(call => call.status !== "skipped" && (call.name === "web_search" || call.name === "web_fetch"));
   if (!lookups.length) return null;
 
-  function effectiveStatus(call: AgentStepCall): AgentStepCall["status"] | "stopped" {
-    if (call.status !== "running") return call.status;
-    return taskStatus === "done" ? "stopped" : "running";
-  }
-
-  function outcome(call: AgentStepCall) {
-    const status = effectiveStatus(call);
-    if (status === "running") return t("dx.run.aria.inProgress");
-    if (status === "stopped") return t("dx.run.aria.stopped");
-    if (call.sourceLookup === "empty" || (call.name === "web_search" && call.summary === "0 results")) {
-      return t("dx.run.lookup.empty");
-    }
-    if (call.sourceLookup === "unavailable" || call.status === "failed") return t("dx.run.lookup.unavailable");
-    if (call.sourceLookup === "found") return t("dx.run.lookup.found");
-    return t("dx.run.lookup.finished");
-  }
+  const searches = lookups.filter(call => call.name === "web_search").length;
+  const pages = lookups.length - searches;
+  const counts = [
+    searches && t(searches === 1 ? "dx.run.lookup.search" : "dx.run.lookup.searches", { count: searches }),
+    pages && t(pages === 1 ? "dx.run.lookup.page" : "dx.run.lookup.pages", { count: pages }),
+  ].filter(Boolean).join(" · ");
+  const visible = showAll ? lookups : lookups.slice(0, LOOKUP_PREVIEW_LIMIT);
 
   return (
-    <details className="dx-agent-tool dx-tool-result" data-web-lookups>
-      <summary>
+    <details className="dx-agent-tool" data-web-lookups open={open}>
+      <summary onClick={event => {
+        event.preventDefault();
+        setOpen(!open);
+        onOpenChange(!open);
+      }}>
         <span className="dx-tool-node-heading">
-          <Icon name="Search" />
-          <span>{t("dx.run.lookup.title")}</span>
+          <Icon name="Search" size={14} />
+          <span title={t("dx.run.lookup.title")}>{t("dx.run.lookup.title")}</span>
         </span>
-        <small>{t("dx.run.lookup.attemptCount", { count: lookups.length })}</small>
+        <small title={counts}>{counts}</small>
         <Icon name="ChevronRight" size={12} />
       </summary>
-      <ul className="dx-step-calls dx-agent-tool-detail">
-        {lookups.map(call => (
-          <li key={call.callId} className="dx-step-call" data-call-status={effectiveStatus(call)}>
-            <div className="dx-step-call-head">
-              <span>{t(`dx.run.tool.${call.name}`)}{call.target ? `: ${call.target}` : ""}</span>
-              <small>{outcome(call)}</small>
-            </div>
-            {call.name === "web_search" && /^[1-9]\d* results$/.test(call.summary ?? "") ? (
-              <p className="dx-step-call-summary">{call.summary}</p>
-            ) : null}
-          </li>
-        ))}
-      </ul>
+      <div className="dx-lookup-rail">
+        <ul className="dx-step-calls">
+          {visible.map(call => <WebLookupRow key={call.callId} call={call} taskStatus={taskStatus} />)}
+        </ul>
+        {visible.length < lookups.length ? (
+          <button type="button" data-act="show-more-lookups" onClick={() => setShowAll(true)}>
+            {t("dx.run.lookup.showMore", { count: lookups.length - visible.length })}
+          </button>
+        ) : null}
+      </div>
     </details>
   );
 }
