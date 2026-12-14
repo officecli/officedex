@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { initialLiveStageCamera, liveStageCamera } from "./liveStageCamera";
+import { initialLiveStageCamera, liveStageCamera, nextWritingSheet } from "./liveStageCamera";
 
 describe("liveStageCamera", () => {
   it("records explicit slide inspection and drops it on resume", () => {
@@ -9,7 +9,7 @@ describe("liveStageCamera", () => {
     expect(inspecting).toMatchObject({ mode: "paused", inspectingSlide: 7 });
     const next = liveStageCamera(inspecting, { kind: "inspect", slide: 2 });
     expect(next.inspectingSlide).toBe(2);
-    expect(liveStageCamera(next, { kind: "resume" })).toEqual(initial);
+    expect(liveStageCamera(next, { kind: "resume", at: 100 })).toEqual(initial);
   });
   it("follows the first writing sheet, waits for silence, and visits each sheet once", () => {
     let state = initialLiveStageCamera();
@@ -29,12 +29,31 @@ describe("liveStageCamera", () => {
     state = liveStageCamera(state, { kind: "inspect", sheet: 3 });
     expect(state).toMatchObject({ mode: "paused", inspectingSheet: 3 });
     state = liveStageCamera(state, { kind: "rows", at: 3200, sheet: 1 });
-    expect(state).toMatchObject({ mode: "paused", sheet: 1, inspectingSheet: 3 });
-    state = liveStageCamera(state, { kind: "resume" });
+    expect(state).toMatchObject({ mode: "paused", inspectingSheet: 3 });
+    expect(state.sheet).toBeUndefined();
+    expect(state.activity.get(1)?.latest).toBe(3200);
+    state = liveStageCamera(state, { kind: "resume", at: 3300 });
     expect(state).toMatchObject({ mode: "following", sheet: 1 });
     expect(state.inspectingSheet).toBeUndefined();
     state = liveStageCamera(state, { kind: "handoff" });
     expect(liveStageCamera(state, { kind: "inspect" })).toBe(state);
+  });
+
+  it("resumes at the first unseen sheet even after several dwell periods on a manual tab", () => {
+    let state = initialLiveStageCamera();
+    for (const sheet of [0, 1, 2, 3]) state = liveStageCamera(state, { kind: "rows", sheet, at: 100 + sheet });
+    state = liveStageCamera(state, { kind: "inspect", sheet: 3 });
+    expect(nextWritingSheet(state)).toBeUndefined();
+    expect(liveStageCamera(state, { kind: "tick", at: 2100 })).toBe(state);
+    state = liveStageCamera(state, { kind: "rows", sheet: 1, at: 4200 });
+    state = liveStageCamera(state, { kind: "rows", sheet: 2, at: 6300 });
+    expect(state.sheet).toBe(0);
+    expect([...state.visited]).toEqual([0]);
+    state = liveStageCamera(state, { kind: "resume", at: 8500 });
+    expect(state).toMatchObject({ mode: "following", sheet: 1, switchedAt: 8500 });
+    expect(nextWritingSheet(state)).toEqual({ sheet: 2, at: 10500 });
+    expect(liveStageCamera(state, { kind: "tick", at: 10499 })).toBe(state);
+    expect(liveStageCamera(state, { kind: "tick", at: 10500 }).sheet).toBe(2);
   });
 
   it("honors dwell on sheet_done, skips completed sheets, and clears activity on fallback", () => {

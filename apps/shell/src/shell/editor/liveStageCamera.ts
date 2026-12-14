@@ -14,7 +14,8 @@ export type LiveStageCameraEvent =
   | { kind: "reset" }
   | { kind: "tick"; at: number }
   | { kind: "inspect"; sheet?: number; slide?: number; programmatic?: boolean }
-  | { kind: "resume" | "handoff" };
+  | { kind: "resume"; at: number }
+  | { kind: "handoff" };
 
 export function initialLiveStageCamera(): LiveStageCamera {
   return { mode: "following", switchedAt: 0, activity: new Map(), visited: new Set() };
@@ -34,8 +35,9 @@ export function liveStageCamera(state: LiveStageCamera, event: LiveStageCameraEv
     ...state, mode: "paused", inspectingSheet: event.sheet ?? state.inspectingSheet,
     inspectingSlide: event.slide ?? state.inspectingSlide,
   };
-  if (event.kind === "resume") return { ...state, mode: "following", inspectingSheet: undefined, inspectingSlide: undefined };
-  if (event.kind !== "rows" && event.kind !== "sheet_done" && event.kind !== "tick") return state;
+  if (event.kind === "resume") {
+    state = { ...state, mode: "following", inspectingSheet: undefined, inspectingSlide: undefined };
+  }
   const at = event.at;
   if (event.kind === "rows") {
     const activity = new Map(state.activity);
@@ -54,6 +56,8 @@ export function liveStageCamera(state: LiveStageCamera, event: LiveStageCameraEv
 }
 
 export function nextWritingSheet(state: LiveStageCamera) {
+  // Keep recording activity during inspection, but don't schedule or consume unseen sheets.
+  if (state.mode !== "following") return undefined;
   const next = [...state.activity].filter(([index, activity]) => !state.visited.has(index) && !activity.done)
     .sort((a, b) => a[1].first - b[1].first)[0];
   if (!next) return undefined;

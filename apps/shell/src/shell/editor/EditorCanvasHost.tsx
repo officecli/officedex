@@ -311,7 +311,7 @@ export function EditorCanvasHost({
   }, [hostWorkbookStage, sendCamera, workbookStageKey]);
   useEffect(() => {
     const next = nextWritingSheet(camera);
-    if (!workbookStageKey || !next || camera.mode === "handoff") return;
+    if (!workbookStageKey || !next) return;
     const timer = setTimeout(() => sendCamera({ kind: "tick", at: performance.now() }),
       Math.max(1, Math.ceil(next.at - performance.now())));
     return () => clearTimeout(timer);
@@ -1522,7 +1522,7 @@ export function EditorCanvasHost({
             ))}
           </div>}
         {camera.mode === "paused" && <button type="button" className="dx-btn" data-act="live-stage-follow"
-          onClick={() => sendCamera({ kind: "resume" })}>{t("shell.liveStage.backToLive")}</button>}
+          onClick={() => sendCamera({ kind: "resume", at: performance.now() })}>{t("shell.liveStage.backToLive")}</button>}
       </div>}
       {visible && stage && !file && hostStage && !useNativeLiveStage && allHostSlides.length > 0 ?
         <PresentationStage
