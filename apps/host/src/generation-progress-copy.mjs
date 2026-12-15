@@ -47,6 +47,12 @@ const svgDone = ["$1/$2 slides ready", "已完成 $1/$2 页", "$1/$2 枚が完�
 const svgWorking = ["Drawing slides $1", "正在绘制第 $1 页", "$1 枚目を描画中", "Folien $1 werden gezeichnet", "Dibujando diapositivas $1", "Création des diapositives $1"];
 const svgRepairing = ["Reviewing slides $1", "正在校对第 $1 页", "$1 枚目を修正中", "Folien $1 werden korrigiert", "Revisando diapositivas $1", "Correction des diapositives $1"];
 const patterns = [
+  [/^Planning the DOCX structure/i, ["Planning document structure", "规划文档结构", "文書構成を計画", "Dokumentstruktur planen", "Planificando la estructura del documento", "Planification du document"]],
+  [/^DOCX structure planned: (\d+) sections/i, ["Planned $1 sections", "已规划 $1 节", "$1 セクションを計画", "$1 Abschnitte geplant", "$1 secciones previstas", "$1 sections prévues"]],
+  [/^Writing the DOCX sections/i, ["Writing sections", "正在撰写各节", "セクションを執筆中", "Abschnitte schreiben", "Redactando secciones", "Rédaction des sections"]],
+  [/^Wrote DOCX section (\d+)\/(\d+): (.+)/i, ["Wrote section $1/$2: $3", "已完成第 $1/$2 节：$3", "セクション $1/$2 完了：$3", "Abschnitt $1/$2 fertig: $3", "Sección $1/$2 lista: $3", "Section $1/$2 terminée : $3"]],
+  [/^Planning the XLSX structure/i, ["Planning workbook structure", "规划工作簿结构", "ブック構成を計画", "Arbeitsmappe planen", "Planificando el libro", "Planification du classeur"]],
+  [/^Writing (\d+) XLSX sheets in parallel/i, ["Writing $1 sheets in parallel", "正在并行写入 $1 张工作表", "$1 シートを並行作成中", "$1 Blätter parallel schreiben", "Escribiendo $1 hojas en paralelo", "Rédaction simultanée de $1 feuilles"]],
   [/^Grounded the deck in (\d+) web facts from (\d+) sources/i, ["Collected $1 facts from $2 sources", "已从 $2 个来源收集 $1 条事实", "$2 件の情報源から $1 件の事実を収集", "$1 Fakten aus $2 Quellen gesammelt", "$1 datos recopilados de $2 fuentes", "$1 faits recueillis auprès de $2 sources"]],
   [/^(?:Outlined\s+|Restored approved outline\s*\()?(\d+) slides\b/i, ["Outlined $1 slides", "已规划 $1 页大纲", "$1 枚の構成を作成", "$1 Folien geplant", "Esquema de $1 diapositivas listo", "Plan de $1 diapositives prêt"]],
   [/^Design system: preset ([^\s(]+)/i, ["Selected style: $1", "已选定视觉风格：$1", "選択したスタイル：$1", "Gewählter Stil: $1", "Estilo elegido: $1", "Style choisi : $1"]],

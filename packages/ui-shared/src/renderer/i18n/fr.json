@@ -1,4 +1,12 @@
 {
+  "shell.liveStage.placeholderText": "Rédaction…",
+  "shell.liveStage.sections": "Sections du document",
+  "shell.liveStage.sectionPill": "Aller à la section {index} : {section}",
+  "shell.liveStage.sheets": "Feuilles de calcul",
+  "shell.liveStage.sectionProgress": "Rédaction : {done}/{total} sections ({section}) · modifiable à la fin",
+  "shell.liveStage.docProgress": "Rédaction du document · {section} · modifiable à la fin",
+  "shell.liveStage.sheetProgress": "Écriture de « {sheet} » ({rows} lignes) · modifiable à la fin",
+  "shell.liveStage.bookProgress": "Écriture : {done}/{total} feuilles ({sheet} · {rows} lignes) · modifiable à la fin",
   "dx.assets.backToChat": "Revenir à la conversation",
   "dx.focus.maximizePane": "Agrandir le volet du document",
   "dx.focus.restorePane": "Restaurer le volet du document",

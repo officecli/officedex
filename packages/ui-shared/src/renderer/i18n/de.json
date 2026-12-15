@@ -1,4 +1,12 @@
 {
+  "shell.liveStage.placeholderText": "In Arbeit…",
+  "shell.liveStage.sections": "Dokumentabschnitte",
+  "shell.liveStage.sectionPill": "Zu Abschnitt {index}: {section}",
+  "shell.liveStage.sheets": "Arbeitsblätter",
+  "shell.liveStage.sectionProgress": "{done}/{total} Abschnitte geschrieben ({section}) · danach bearbeitbar",
+  "shell.liveStage.docProgress": "Dokument wird erstellt · {section} · danach bearbeitbar",
+  "shell.liveStage.sheetProgress": "„{sheet}“ wird erstellt ({rows} Zeilen) · danach bearbeitbar",
+  "shell.liveStage.bookProgress": "{done}/{total} Blätter erstellt ({sheet} · {rows} Zeilen) · danach bearbeitbar",
   "dx.assets.backToChat": "Zurück zur Unterhaltung",
   "dx.focus.maximizePane": "Dokumentbereich maximieren",
   "dx.focus.restorePane": "Dokumentbereich wiederherstellen",
