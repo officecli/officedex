@@ -1092,6 +1092,53 @@ it("does not bypass the 2s static fallback when switching tasks before openLiveS
   }
 });
 
+it.each([false, true])("waits for a fade only when a native stage is leaving (native: %s)", async native => {
+  const { container, emit, editor, canvas, close } = host();
+  const taskId = "handoff";
+  const onReady = vi.fn();
+  const onFirstFrame = vi.fn();
+  editor.openLiveStage.mockResolvedValue(recording("live-handoff"));
+  editor.open.mockResolvedValue(recording("final-deck"));
+  editor.command.mockImplementation(async (_id, cmd) => {
+    if (cmd.method === "stage.drawSlide") return { ok: true, result: { slide: cmd.slide, objects: 1 } };
+    if (cmd.method === "stage.captureCamera") return null;
+    return { ok: true };
+  });
+  try {
+    if (native) {
+      canvas.showLiveStage?.({
+        taskId, statusText: "Drawing", onFirstFrame,
+        slides: [{ slideIndex: 0, revision: 1, svg: "<svg><text>Hi</text></svg>" }],
+      });
+      await waitFor(() => expect(container.querySelector('iframe[src*="session=live-handoff&"]')).not.toBeNull());
+      emit({ type: "state", sessionId: "live-handoff", dirty: false });
+      await waitFor(() => expect(onFirstFrame).toHaveBeenCalledOnce());
+    }
+    vi.useFakeTimers();
+    canvas.show({ ...file("final-deck"), type: "slides", name: "Report.pptx", artifactTaskId: taskId }, {
+      liveStageHandoff: { taskId, openingText: "Opening", stillOpeningText: "Still opening", onReady },
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    const frame = container.querySelector('iframe[data-live-stage-incoming="true"]');
+    expect(frame).not.toBeNull();
+    expect(onReady).not.toHaveBeenCalled();
+    emit({ type: "firstPaint", sessionId: "final-deck" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(frame?.hasAttribute("data-live-stage-incoming")).toBe(false);
+    if (native) {
+      expect(container.querySelector('[data-live-stage-handoff="leaving"]')).not.toBeNull();
+      await vi.advanceTimersByTimeAsync(199);
+      expect(onReady).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+    }
+    expect(onReady).toHaveBeenCalledOnce();
+    expect(container.querySelector("[data-live-stage-handoff]")).toBeNull();
+  } finally {
+    vi.useRealTimers();
+    close();
+  }
+});
+
 it("seeds missing pages once and replaces the placeholders when ready SVG arrives", async () => {
   const { container, emit, editor, canvas, close } = host();
   editor.openLiveStage.mockResolvedValue(recording("live-seed"));

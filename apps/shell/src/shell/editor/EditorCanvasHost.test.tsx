@@ -51,6 +51,187 @@ it.each(["content", "failed", "completed"] as const)(
   },
 );
 
+describe("EditorCanvasHost final file handoff", () => {
+  function taskFiles(id: string, type: "slides" | "sheet" | "doc", replacesWorkbook = false) {
+    const documentType = { slides: "pptx", sheet: "xlsx", doc: "docx" } as const;
+    const running: NonNullable<EditorCanvasHostProps["stageTask"]> = {
+      id, title: "Report", folderId: "folder", documentType: documentType[type],
+      status: "working", phase: "保存文件", steps: [], messages: [], question: null, suggestion: null,
+      outline: [{ slide: 1, title: "Sales", state: "ready" }],
+    };
+    const file: NonNullable<EditorCanvasHostProps["file"]> = {
+      id: `file-${id}`, type, name: `Report.${documentType[type]}`, folderId: "folder",
+      artifactTaskId: replacesWorkbook ? "original" : id, pinned: false, dirty: false,
+      createdAt: 1, updatedAt: 1, lastOpenedAt: null,
+    };
+    const completed: typeof running = {
+      ...running, status: "done", outcome: "completed", artifact: { path: file.name, fileId: file.id },
+    };
+    const live = { visible: true, stage: true, file: null, stageTask: running };
+    const final = { visible: true, stage: false, file, stageTask: completed };
+    const stream: Partial<EditorCanvasHostProps> = type === "slides" ? {
+      hostStage: { taskId: id, slide: {
+        type: "pptx.vibe_ops", taskId: id, sessionId: id, slideIndex: 0, phase: "ready",
+        svg: '<svg xmlns="http://www.w3.org/2000/svg"/>',
+      } },
+    } : type === "sheet" ? {
+      hostWorkbookStage: { taskId: id, statusText: "Writing", regions: [
+        { sequence: 1, region: { kind: "workbook_meta", title: "Report", sheetNames: ["Sales"] } },
+      ] },
+    } : {
+      hostDocumentStage: { taskId: id, statusText: "Writing", blocks: [
+        { sequence: 1, op: { kind: "meta", title: "Report" } },
+      ] },
+    };
+    return { live, final, stream };
+  }
+
+  function mount(initial: EditorCanvasHostProps) {
+    const draft = () => document.querySelector("[data-live-stage-draft]");
+    const draftsAtShow: Array<Element | null> = [];
+    const show = vi.fn<CanvasAdapter["show"]>(() => { draftsAtShow.push(draft()); });
+    const adapter = {
+      supportsLiveStage: true, mount: vi.fn(), show, hide: vi.fn(), unmount: vi.fn(),
+      showLiveStage: vi.fn<NonNullable<CanvasAdapter["showLiveStage"]>>(),
+      showLiveWorkbookStage: vi.fn<NonNullable<CanvasAdapter["showLiveWorkbookStage"]>>(),
+      showLiveDocumentStage: vi.fn<NonNullable<CanvasAdapter["showLiveDocumentStage"]>>(),
+    };
+    const view = (props: EditorCanvasHostProps) => (
+      <LocaleProvider initialLocale="en"><EditorCanvasHost {...props} adapter={adapter} /></LocaleProvider>
+    );
+    const { rerender } = render(view(initial));
+    return {
+      draft, show, draftsAtShow, switchTo: (props: EditorCanvasHostProps) => rerender(view(props)),
+      handoff: () => show.mock.lastCall?.[1]?.liveStageHandoff,
+      native: () => adapter.showLiveStage.mock.lastCall?.[0] ?? adapter.showLiveWorkbookStage.mock.lastCall?.[0] ??
+        adapter.showLiveDocumentStage.mock.lastCall?.[0],
+    };
+  }
+
+  it.each([
+    ["slides", false], ["sheet", false], ["sheet", true], ["doc", false],
+  ] as const)("opens completed %s directly (replacement: %s), even with persisted content", (type, replace) => {
+    const { final, stream } = taskFiles(`history-${type}-${replace}`, type, replace);
+    const host = mount(type === "doc" ? { ...final, ...stream } : final);
+    expect(host.draft()).toBeNull();
+    host.switchTo(taskFiles("other-file", "doc").final);
+    host.switchTo({ ...final, ...stream, stage: true });
+    expect(host.draft()).toBeNull();
+    expect(host.show.mock.lastCall?.[0]).toBe(final.file);
+    expect(host.draftsAtShow.every(node => !node)).toBe(true);
+    for (const [, options] of host.show.mock.calls) expect(options).not.toHaveProperty("liveStageHandoff");
+  });
+
+  it("does not start a handoff for a task seen only while hidden or in demo mode", () => {
+    const { live, final } = taskFiles("unwatched", "slides");
+    const host = mount({ ...live, visible: false });
+    host.switchTo({ ...live, fileless: true });
+    host.switchTo(final);
+    expect(host.draftsAtShow).toEqual([null]);
+    expect(host.handoff()).toBeUndefined();
+  });
+
+  it("preserves native ownership across Home but discards it on visible demo navigation", () => {
+    const { live, final, stream } = taskFiles("native-home", "slides");
+    const host = mount({ ...live, ...stream });
+    act(() => host.native()!.onFirstFrame!());
+    host.switchTo({ visible: false, file: null });
+    host.switchTo(final);
+    expect(host.handoff()?.taskId).toBe(live.stageTask.id);
+    expect(host.draftsAtShow).toEqual([null]);
+    host.switchTo({ ...live, fileless: true });
+    host.switchTo(final);
+    expect(host.handoff()).toBeUndefined();
+    expect(host.draft()).toBeNull();
+  });
+
+  it("forgets a watched stage on a conversation switch and does not trace a historical completion", () => {
+    const a = taskFiles("watched-a", "slides");
+    const b = taskFiles("completed-b", "sheet");
+    const host = mount(a.live);
+    expect(host.draft()).not.toBeNull();
+    host.switchTo(b.final);
+    expect(host.draft()).toBeNull();
+    host.switchTo(a.final);
+    expect(host.draft()).toBeNull();
+    expect(host.draftsAtShow).toEqual([null, null]);
+    for (const [, options] of host.show.mock.calls) expect(options).not.toHaveProperty("liveStageHandoff");
+    const traces = JSON.parse(document.documentElement.dataset.liveStageTrace ?? "[]");
+    expect(traces.find((trace: { taskId: string }) => trace.taskId === a.live.stageTask.id).marks)
+      .toEqual([{ name: "task.start", ms: expect.any(Number) }, { name: "first_real_content", ms: expect.any(Number) }]);
+  });
+
+  it("retains the slide draft across Home, replaces the phase once, and never repeats a finished handoff", () => {
+    const { live, final } = taskFiles("home", "slides");
+    const host = mount(live);
+    const status = () => host.draft()?.querySelector(".dx-draft-status-text")?.textContent;
+    expect(status()).toBe("保存文件");
+    host.switchTo({ visible: false, file: null });
+    host.switchTo(final);
+    expect(host.handoff()?.taskId).toBe(live.stageTask.id);
+    expect(status()).toBe("Opening final file");
+    expect(document.querySelector(".dx-live-stage-notice")).toBeNull();
+    expect(document.documentElement.dataset.liveStageTrace).toContain("task.completed");
+    act(() => host.handoff()!.onReady());
+    expect(host.draft()).toBeNull();
+    host.switchTo({ ...final, visible: false });
+    host.switchTo(final);
+    expect(host.draft()).toBeNull();
+    expect(host.show.mock.calls.filter(([, options]) => options?.liveStageHandoff)).toHaveLength(1);
+  });
+
+  it("uses just the slide status bar while awaiting the artifact and until first paint", () => {
+    const { live, final } = taskFiles("fast", "slides");
+    const host = mount(live);
+    host.switchTo({ ...live, stageTask: final.stageTask });
+    expect(host.draft()?.querySelector(".dx-draft-status-text")?.textContent).toBe("Opening final file");
+    expect(document.querySelector(".dx-live-stage-notice")).toBeNull();
+    host.switchTo({ ...final, stageTask: null });
+    expect(host.draft()?.querySelector(".dx-draft-status-text")?.textContent).toBe("Opening final file");
+    act(() => host.handoff()!.onReady());
+    expect(host.draft()).toBeNull();
+  });
+
+  it("hands off an existing workbook only after watching its append task", () => {
+    const { live, final } = taskFiles("append", "sheet", true);
+    const host = mount(live);
+    host.switchTo({ ...live, stageTask: final.stageTask });
+    expect(document.querySelector(".dx-live-stage-notice")?.textContent).toBe("Opening final file");
+    host.switchTo(final);
+    expect(host.handoff()).toMatchObject({ taskId: "append", replacesWorkbook: true });
+    expect(host.draft()).not.toBeNull();
+    act(() => host.handoff()!.onReady());
+    expect(host.draft()).toBeNull();
+    expect(host.handoff()).toBeUndefined();
+  });
+
+  describe.each(["slides", "sheet", "doc"] as const)("%s", type => {
+    it.each([false, true])("keeps only the actual handoff cover (session lost: %s)", lost => {
+      const { live, final, stream } = taskFiles(`native-${type}-${lost}`, type);
+      const host = mount({ ...live, ...stream });
+      act(() => host.native()!.onFirstFrame!());
+      expect(host.draft()?.getAttribute("data-draft-concealed")).toBe("true");
+      if (lost) act(() => host.native()!.onSessionFallback!());
+      host.switchTo({ ...live, ...stream, stageTask: final.stageTask });
+      if (!lost) expect(document.querySelector(".dx-live-stage-notice")?.textContent).toBe("Opening final file");
+      host.switchTo({ ...final, ...stream });
+      expect(host.handoff()?.taskId).toBe(live.stageTask.id);
+      if (lost) {
+        expect(host.draft()?.getAttribute("data-draft-concealed")).toBeNull();
+        expect(host.draftsAtShow[0]).toBe(host.draft());
+        const selector = type === "slides" ? ".dx-draft-status-text" : ".dx-live-stage-notice";
+        expect(document.querySelector(selector)?.textContent).toBe("Opening final file");
+      } else {
+        expect(host.draftsAtShow).toEqual([null]);
+        expect(host.draft()).toBeNull();
+      }
+      act(() => host.handoff()!.onReady());
+      expect(host.draft()).toBeNull();
+      expect(document.querySelector(".dx-live-stage-notice")).toBeNull();
+    });
+  });
+});
+
 /**
  * The guard for decision 4.
  *

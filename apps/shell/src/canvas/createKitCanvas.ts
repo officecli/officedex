@@ -1816,7 +1816,7 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
       handoff.complete();
     };
     clearTimeout(handoff.timer);
-    if (isMotionReduced(element)) complete();
+    if (!handoff.stage || isMotionReduced(element)) complete();
     else handoff.timer = setTimeout(complete, 200);
   }
 
