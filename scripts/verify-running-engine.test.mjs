@@ -65,6 +65,7 @@ test('rejects a substituted engine and a recycled app PID after capturing a chil
 test('reads the actual RC version formats and refuses unrelated output', () => {
   assert.equal(parseEngineVersion('officecli', 'officecli version 0.2.122-officedex.rc.1 (bb0e245, 2026-12-05)\n'), '0.2.122-officedex.rc.1');
   assert.equal(parseEngineVersion('offline-kit-runtime', 'OfficeSDK Core (Community) 0.3.0-rc.22 (protocol 5, index 3, dev)\n'), '0.3.0-rc.22');
+  assert.equal(parseEngineVersion('offline-kit-runtime', 'OfficeSDK (Commercial) 0.3.0-rc.45 (protocol 5, index 3, rc)\n', 'commercial'), '0.3.0-rc.45');
   assert.throws(() => parseEngineVersion('officecli', 'offline-kit-runtime 0.2.122-officedex.rc.1'));
 });
 

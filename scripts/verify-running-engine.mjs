@@ -239,7 +239,7 @@ export function verifySettings(settingsPath, v2) {
 
 export function parseEngineVersion(name, output, expectedKitEdition) {
   if (name === 'offline-kit-runtime') {
-    const match = /^OfficeSDK Core \((Community|Commercial)\) (\S+) \(protocol (\d+),[^\r\n]+\)$/.exec(output.trim());
+    const match = /^OfficeSDK(?: Core)? \((Community|Commercial)\) (\S+) \(protocol (\d+),[^\r\n]+\)$/.exec(output.trim());
     if (!match) throw new Error(`Unable to parse ${name} version output`);
     const [, edition, version, protocol] = match;
     if (expectedKitEdition !== undefined && edition.toLowerCase() !== expectedKitEdition) {

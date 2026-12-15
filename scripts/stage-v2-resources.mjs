@@ -7,7 +7,7 @@ import { brotliCompress, constants as zlib } from "node:zlib";
 import { maxPackedResourceBytes, packedResourcePath } from "../packages/kit-host/src/resources.mjs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-export const kitVersion = "0.3.0-rc.22";
+export const kitVersion = "0.3.0-rc.45";
 import { assertPortableExecutable } from "./pe-executable.mjs";
 import { assertMacBinary } from "./macho-executable.mjs";
 import { presentationBundle, presentationHost, verifyPresentationRuntime } from "./presentation-runtime.mjs";

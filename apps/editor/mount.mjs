@@ -1758,7 +1758,7 @@ globalThis.window?.addEventListener("message", async function connect(e) {
   };
   try {
     const bootstrap = await call("bootstrap");
-    const { createOfflineEditor } = await import("/sdk.mjs");
+    const { createOfflineEditor, EDITOR_CAPABILITIES } = await import("/sdk.mjs");
     const baseUrl = new URL("/offline-resources/", location.origin).href;
     catalog = await (await fetch(baseUrl + "catalog.json")).json();
     productionBridge = bootstrap.mode === "edit" || bootstrap.mode === "readonly";
@@ -1794,7 +1794,11 @@ globalThis.window?.addEventListener("message", async function connect(e) {
     container.ownerDocument.documentElement.lang = sdkLanguage;
     const editor = await create({
       suite, container, content,
-      ...(toolbar === "full" ? {} : { toolbar: toolbarOptions(toolbar, suite, catalog) }),
+      ...(toolbar === "full"
+        ? {}
+        : EDITOR_CAPABILITIES?.hostUndoRedo
+          ? { hostUndoRedo: true }
+          : { toolbar: toolbarOptions(toolbar, suite, catalog) }),
       ...(mode === "edit" ? { mode,
         ...(suite === "sheet" ? { user: user ?? { uid: "1", name: "OfficeDex" } } : { nextChangeSetRevision }),
         attachment: { store: {

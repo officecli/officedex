@@ -16,7 +16,7 @@
   "officecliVersion": "0.2.121",
   "officecliSourceRevision": "56b157e7a2549e3f4290cc2b14c3d358a8b7e468",
   "officecliV2Version": "0.2.123-officedex.1.2.0",
-  "officecliV2SourceRevision": "0eb2170f85dca016b0b085aa4221ef72a7bd6f4c",
+  "officecliV2SourceRevision": "aeb805a89f69a9cd8541d676785130b85881b1a0",
   "scripts": {
     "typecheck": "tsc -b tsconfig.workspace.json && node scripts/verify-package-boundaries.mjs && node scripts/verify-license-boundaries.mjs",
     "prefetch:officecli": "node scripts/fetch-officecli.mjs",
