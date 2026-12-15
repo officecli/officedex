@@ -210,7 +210,7 @@
   align-items: center;
   min-height: 32px;
   padding: 4px;
-  font-size: var(--dx-fs-14);
+  font-size: var(--dx-fs-13);
   line-height: 20px;
   overflow-wrap: anywhere;
 }
@@ -495,7 +495,7 @@
 .dx-run-error summary {
   cursor: pointer;
   color: var(--dx-muted);
-  font-size: var(--dx-fs-14);
+  font-size: var(--dx-fs-13);
   line-height: 20px;
 }
 
@@ -504,7 +504,7 @@
   grid-template-columns: 1fr;
   gap: 4px;
   margin: 8px 0;
-  font-size: var(--dx-fs-14);
+  font-size: var(--dx-fs-13);
   line-height: 20px;
 }
 .dx-agent-question-details > div {
@@ -1628,7 +1628,7 @@
   gap: 8px;
   flex: none;
   color: var(--dx-text);
-  font-size: var(--dx-fs-14);
+  font-size: var(--dx-fs-13);
   line-height: 20px;
 }
 .dx-approval-heading strong { font-weight: 600; }
@@ -1987,8 +1987,8 @@
 .dx-markdown h5,
 .dx-markdown h6 {
   margin: 6px 0 0;
-  font-size: var(--dx-fs-14);
-  line-height: 22px;
+  font-size: var(--dx-fs-13);
+  line-height: 20px;
   font-weight: 600;
   color: var(--dx-text);
 }
@@ -2511,7 +2511,8 @@
   gap: 6px;
   padding: 8px 10px;
   border-bottom: 1px solid var(--dx-line);
-  font-size: var(--dx-fs-14);
+  font-size: var(--dx-fs-13);
+  line-height: 20px;
 }
 
 .dx-focus-heading {

@@ -661,7 +661,7 @@
 #shell {
   --dx-type-ui: 400 13px/20px var(--dx-font); /* nav, menus, buttons, tabs */
   --dx-type-body: 400 14px/22px var(--dx-font); /* form inputs, settings body */
-  --dx-type-chat: 400 14px/22px var(--dx-font);
+  --dx-type-chat: 400 13px/20px var(--dx-font);
   --dx-type-code: 400 13px/20px var(--dx-font-mono);
   --dx-type-hero: 500 24px/32px var(--dx-font);
   --dx-type-title: 500 20px/28px var(--dx-font);

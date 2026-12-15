@@ -455,4 +455,35 @@ describe("colour and size come from the token table", () => {
     expect(propOf(productCss, "#dx-workspace .dx-source-retry", "font-size")).toBe("var(--dx-fs-13)");
     expect(propOf(composerCss, ".shell-cx--home .shell-cx-input", "font-size")).toBe("var(--shell-text-lg)");
   });
+
+  it("keeps conversation and Dex typography on the compact 13/20 scale while leaving Home and Settings at 14/22", () => {
+    const tokensCss = parseCss("src/shell/tokens.css");
+    const typeCss = parseCss("src/shell/styles/typography.css");
+    const productCss = parseCss("src/shell/styles/product.css");
+    const propOf = (decls: CssDeclaration[], selector: string, property: string) =>
+      decls.find((d) => d.selector === selector && d.property === property)?.value;
+
+    expect(propOf(tokensCss, "#shell", "--dx-type-chat")).toBe("400 13px/20px var(--dx-font)");
+    expect(propOf(tokensCss, "#shell", "--dx-type-body")).toBe("400 14px/22px var(--dx-font)");
+    expect(
+      propOf(
+        typeCss,
+        "#dx-workspace :is(.dx-message, .dx-dex-log, .dx-task-card, .dx-agent-summary, .dx-agent-access, .dx-agent-question, .dx-dex-empty, .dx-chat-start p)",
+        "font-size",
+      ),
+    ).toBe("var(--dx-fs-13)");
+    expect(
+      propOf(
+        typeCss,
+        "#dx-workspace :is(#dx-conversation, .dx-focus-panel, .dx-dex-panel) .dx-composer textarea",
+        "font-size",
+      ),
+    ).toBe("var(--dx-fs-13)");
+    expect(
+      propOf(typeCss, "#dx-workspace :is(.dx-agent-run-status, .dx-agent-process > summary)", "font-size"),
+    ).toBe("var(--dx-fs-12)");
+    expect(propOf(typeCss, "#dx-workspace .dx-agent-result strong", "font-weight")).toBe("500");
+    expect(propOf(typeCss, "#dx-workspace .dx-message :is(pre, code)", "font-size")).toBe("var(--dx-fs-12)");
+    expect(propOf(productCss, ".dx-focus-header", "font-size")).toBe("var(--dx-fs-13)");
+  });
 });

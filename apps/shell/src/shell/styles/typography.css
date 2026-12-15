@@ -1,12 +1,11 @@
 /*
  * Product type rules — the ones the 1.0.12 outer typography layer
- * (`outer-typography.css`, generated) has no selector for. That layer owns the
- * scale (§三 of the 1.0.12 handoff): 13/20 for navigation, menus and buttons,
- * 14/22 for conversation, form and settings body, 12/18 for metadata. Roles
- * here use the same values through the `--dx-type-*` tokens.
+ * (`outer-typography.css`, generated) has no selector for, plus product-level
+ * overrides (e.g., compact 13/20 conversation typography aligned with the
+ * docked side column while keeping Home composer and Settings body at 14/22).
  */
 #shell :is(.dx-modal header h2) { font:var(--dx-type-title); }
-#shell .dx-chat-heading h2 { font:var(--dx-type-label); }
+#shell .dx-chat-heading h2 { font:var(--dx-type-chat); font-weight:500; }
 #shell :is(.dx-diff pre,.dx-diff code) { font:var(--dx-type-code); }
 #shell :is(.dx-page-scroll,.dx-chat-scroll) { background:var(--dx-surface); }
 #shell :is(.dx-btn.dx-primary,.dx-primary,.dx-composer .dx-send) { background:var(--dx-primary); border-color:var(--dx-primary); }
@@ -53,3 +52,45 @@
 }
 #shell .dx-toolbar .dx-select-trigger { font:var(--dx-type-ui); }
 #dx-workspace .dx-home h1 { text-wrap: balance; }
+
+/* Conversation & Dex compact type scale (13/20 body & chat composer, 12/18 process & code).
+   Home composer and Settings body remain on 14/22. */
+#dx-conversation :is(.dx-conversation-title, .dx-chat-start h3, .dx-asset-pane-heading h3),
+#dx-workspace .dx-dex-heading strong {
+  font-size: var(--dx-fs-13);
+  line-height: 20px;
+  font-weight: 500;
+}
+#dx-workspace :is(.dx-message, .dx-dex-log, .dx-task-card, .dx-agent-summary, .dx-agent-access, .dx-agent-question, .dx-dex-empty, .dx-chat-start p) {
+  font-size: var(--dx-fs-13);
+  line-height: 20px;
+}
+#dx-workspace :is(#dx-conversation, .dx-focus-panel, .dx-dex-panel) .dx-composer textarea {
+  font-size: var(--dx-fs-13);
+  line-height: 20px;
+}
+#dx-workspace :is(.dx-message .dx-author, .dx-agent-run-heading strong, .dx-task-card h3, .dx-message strong, .dx-message b) {
+  font-size: var(--dx-fs-13);
+  line-height: 20px;
+  font-weight: 500;
+}
+#dx-workspace .dx-message :is(h1, h2, h3, h4, h5, h6) {
+  font-size: var(--dx-fs-13);
+  line-height: 20px;
+  font-weight: 600;
+}
+#dx-workspace :is(.dx-agent-run-status, .dx-agent-process > summary) {
+  font-size: var(--dx-fs-12);
+  line-height: 18px;
+}
+#dx-workspace .dx-agent-result strong {
+  font-size: var(--dx-fs-13);
+  line-height: 20px;
+  font-weight: 500;
+}
+#dx-workspace .dx-message :is(pre, code) {
+  font-family: var(--dx-font-mono);
+  font-size: var(--dx-fs-12);
+  line-height: 18px;
+  font-weight: 400;
+}
