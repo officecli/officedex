@@ -310,7 +310,50 @@ async function replayPresentationStep(api, { slide: number, background, shape: i
   });
 }
 
-async function inspectPresentation(api, { slideId, shapeId, slideOffset = 0, shapeOffset = 0 }) {
+// Load one level per sync. Keep the SDK's group-scoped objects for writes:
+// slide.shapes.getItem(childId) cannot address a group member.
+async function presentationShapes(context, slides, geometry) {
+  const rows = slides.map(slide => ({ slide, ids: new Set(), children: [] }));
+  let level = rows.map(row => ({ row, collection: row.slide.shapes, children: row.children }));
+  for (let depth = 0; level.length; depth++) {
+    if (depth > 32) return { inspectionError: "traversal_limit" };
+    for (const { collection } of level) {
+      collection.load(geometry ? "items/id,name,type,left,top,width,height" : "items/id,type");
+    }
+    await context.sync();
+    const next = [];
+    for (const { row, collection, children, parentId } of level) {
+      if (row.ids.size + collection.items.length > 10_000) return { inspectionError: "traversal_limit" };
+      for (const shape of collection.items) {
+        const id = shape.id;
+        if (!id?.trim() || id.length > 256 || id !== id.trim() || row.ids.has(id)) {
+          return { inspectionError: "ambiguous_shape_id" };
+        }
+        row.ids.add(id);
+        const item = { shape, parentId, children: [] };
+        children.push(item);
+        if (shape.type === "Group") {
+          next.push({ row, collection: shape.group.shapes, children: item.children, parentId: id });
+        }
+      }
+    }
+    level = next;
+  }
+  function flatten(items, out) {
+    for (const item of items) {
+      out.push(item);
+      flatten(item.children, out);
+    }
+    return out;
+  }
+  return { rows: rows.map(({ slide, children }) => ({ slide, shapes: flatten(children, []) })) };
+}
+
+const inspectionEncoder = new TextEncoder();
+const inspectionBytes = value => inspectionEncoder.encode(JSON.stringify(value)).length;
+const inspectionBudget = 24 * 1024;
+
+async function inspectPresentation(api, { slideId, shapeId, slideOffset = 0, shapeOffset = 0, textOnly = false, textOffset = 0 }) {
   return api.getJsApi().PowerPoint.run(async context => {
     const presentation = context.presentation;
     const slides = presentation.slides;
@@ -322,44 +365,75 @@ async function inspectPresentation(api, { slideId, shapeId, slideOffset = 0, sha
     await context.sync();
     const targetSlides = slideId === undefined ? slides.items.slice(slideOffset, slideOffset + 8) :
       slides.items.filter(slide => slide.id === slideId);
-    if (slideId !== undefined && !targetSlides.length) throw new Error("Slide ID is no longer present");
-    if (slideOffset > 0 && !targetSlides.length) throw new Error("Slide offset out of bounds");
-    for (const slide of targetSlides) slide.shapes.load("items/id,name,type,left,top,width,height");
-    if (targetSlides.length) await context.sync();
-    const rows = targetSlides.map(slide => ({
-      slide,
-      shapes: shapeId === undefined ? slide.shapes.items.slice(shapeOffset, shapeOffset + 32) :
-        slide.shapes.items.filter(shape => shape.id === shapeId),
-    }));
-    if (shapeId !== undefined && !rows[0]?.shapes.length) throw new Error("Shape ID is no longer present on this slide");
-    if (shapeOffset > 0 && !rows[0]?.shapes.length) throw new Error("Shape offset out of bounds");
+    if (slideId !== undefined && !targetSlides.length) return { inspectionError: "slide_not_found" };
+    if (slideOffset > 0 && !targetSlides.length) return { inspectionError: "offset_out_of_bounds" };
+    const loaded = await presentationShapes(context, targetSlides, !textOnly);
+    if (loaded.inspectionError) return loaded;
+    const limit = textOnly ? 128 : 32;
     let hasText = false;
-    for (const { shapes } of rows) {
-      for (const shape of shapes) {
+    for (const row of loaded.rows) {
+      if (shapeId !== undefined) {
+        row.page = row.shapes.filter(({ shape }) => shape.id === shapeId);
+        if (!row.page.length) return { inspectionError: "shape_not_found" };
+      } else {
+        row.page = textOnly ? row.shapes : row.shapes.slice(shapeOffset, shapeOffset + limit);
+      }
+      for (const { shape } of row.page) {
         if (!editablePresentationShapes.has(shape.type)) continue;
         shape.textFrame.textRange.load("text");
         hasText = true;
       }
     }
     if (hasText) await context.sync();
-    const maxText = shapeId === undefined ? 400 : 32_767;
-    return {
-      slideCount: slides.items.length,
-      truncated: (slideId === undefined && (slideOffset > 0 || targetSlides.length !== slides.items.length)) ||
-        (shapeId === undefined && rows.some(({ slide, shapes }) => shapes.length !== slide.shapes.items.length)),
-      slides: rows.map(({ slide, shapes }) => ({
-        id: slide.id, index: slide.index, shapeCount: slide.shapes.items.length,
-        shapes: shapes.map(shape => {
-          const textEditable = editablePresentationShapes.has(shape.type);
-          const text = textEditable ? shape.textFrame.textRange.text ?? "" : "";
-          return { id: shape.id, name: shape.name.slice(0, 128), type: shape.type,
-            left: shape.left, top: shape.top, width: shape.width, height: shape.height,
-            text: text.slice(0, maxText), textEditable, textTruncated: text.length > maxText };
-        }),
-      })),
+    const result = {
+      slideCount: slides.items.length, truncated: false, slides: [],
       selectedSlideIds: selectedSlides.items.map(slide => slide.id),
       selectedShapes: selectedShapes.items.map(shape => ({ id: shape.id, name: shape.name.slice(0, 128), type: shape.type })),
     };
+    if (inspectionBytes(result) > 2048) {
+      result.selectedSlideIds = [];
+      result.selectedShapes = [];
+      result.selectionTruncated = true;
+    }
+    // Leave room for the continuation fields and stay below the Host spill threshold.
+    let remaining = inspectionBudget - inspectionBytes(result) - 512;
+    const readText = shape => editablePresentationShapes.has(shape.type) ? shape.textFrame.textRange.text ?? "" : "";
+    for (const { slide, shapes, page } of loaded.rows) {
+      const filtered = textOnly && shapeId === undefined ? shapes.filter(({ shape }) => readText(shape).trim()) : undefined;
+      const items = filtered ? filtered.slice(shapeOffset, shapeOffset + limit) : page;
+      if (shapeOffset && !items.length) return { inspectionError: "offset_out_of_bounds" };
+      const row = { id: slide.id, index: slide.index, shapeCount: (filtered ?? shapes).length, shapes: [] };
+      let size = inspectionBytes(row) + 1;
+      for (const { shape, parentId } of items) {
+        const text = readText(shape);
+        if (textOffset && textOffset >= text.length) return { inspectionError: "offset_out_of_bounds" };
+        let end = Math.min(text.length, textOffset + (shapeId === undefined ? 400 : 3000));
+        if (end < text.length && /[\uD800-\uDBFF]/.test(text[end - 1])) end--;
+        const item = {
+          id: shape.id, ...(parentId && { parentId }),
+          ...(!textOnly && { name: shape.name.slice(0, 128), type: shape.type,
+            left: shape.left, top: shape.top, width: shape.width, height: shape.height }),
+          text: text.slice(textOffset, end), textEditable: editablePresentationShapes.has(shape.type) && text.length <= 32_767,
+          textTruncated: end < text.length, ...(end < text.length && { nextTextOffset: end }),
+        };
+        const bytes = inspectionBytes(item) + 1;
+        if (size + bytes > remaining) break;
+        size += bytes;
+        row.shapes.push(item);
+      }
+      if (result.slides.length && (row.shapes.length < items.length || size > remaining)) break;
+      if (shapeId === undefined && shapeOffset + row.shapes.length < row.shapeCount) {
+        row.nextShapeOffset = shapeOffset + row.shapes.length;
+        result.truncated = true;
+      }
+      result.slides.push(row);
+      remaining -= size;
+    }
+    if (slideId === undefined && slideOffset + result.slides.length < result.slideCount) {
+      result.nextSlideOffset = slideOffset + result.slides.length;
+      result.truncated = true;
+    }
+    return result;
   });
 }
 
@@ -385,7 +459,10 @@ async function editPresentation(api, tool, args, markMutation) {
     const slides = context.presentation.slides;
     slides.load("items/id");
     await context.sync();
-    const byId = new Set(slides.items.map(slide => slide.id));
+    const requested = new Set(operations.filter(op => op.op === "replaceShapeText").map(op => op.slideId));
+    const loaded = await presentationShapes(context, slides.items.filter(slide => requested.has(slide.id)), false);
+    if (loaded.inspectionError) throw new Error("Cannot safely resolve presentation shape IDs");
+    const byId = new Map(loaded.rows.map(({ slide, shapes }) => [slide.id, new Map(shapes.map(({ shape }) => [shape.id, shape]))]));
     const targets = new Set();
     const edits = operations.map(op => {
       if (op.op === "addTextBox") {
@@ -396,11 +473,10 @@ async function editPresentation(api, tool, args, markMutation) {
       const key = JSON.stringify([op.slideId, op.shapeId]);
       if (targets.has(key)) throw new Error("A shape can only be replaced once per reviewed plan");
       targets.add(key);
-      const shape = slides.getItem(op.slideId).shapes.getItem(op.shapeId);
-      shape.load("id,type");
+      const shape = byId.get(op.slideId).get(op.shapeId);
+      if (!shape) throw new Error("Shape ID is no longer present on this slide");
       return { op, shape };
     });
-    if (targets.size) await context.sync();
     for (const edit of edits) {
       if (!edit.shape) continue;
       if (edit.shape.id !== edit.op.shapeId || !editablePresentationShapes.has(edit.shape.type)) {

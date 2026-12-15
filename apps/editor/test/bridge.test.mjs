@@ -291,13 +291,92 @@ test("PPT inspection reports truncation relative to the requested slides or shap
   const bridge = new EditorAgentBridge(editor, assert.fail, assert.fail);
   const inspect = args => bridge.execute({ method: "agent.exec", tool: "presentation.inspect", args });
   assert.equal((await inspect({})).truncated, true);
+  assert.equal((await inspect({ slideOffset: 8 })).truncated, false);
   const single = await inspect({ slideId: "slide-0" });
   assert.equal(single.slideCount, 9);
   assert.equal(single.truncated, false);
   assert.equal((await inspect({ slideId: "slide-1" })).truncated, true);
+  assert.equal((await inspect({ slideId: "slide-1", shapeOffset: 32 })).truncated, false);
   const shape = await inspect({ slideId: "slide-1", shapeId: "shape-32" });
   assert.equal(shape.truncated, false);
   assert.equal(shape.slides[0].shapes[0].id, "shape-32");
+});
+
+const collection = items => ({ items, load() {} });
+const group = (id, ...items) => ({ id, name: id, type: "Group", group: { shapes: collection(items) } });
+const box = (id, text) => ({ id, name: id, type: "TextBox", textFrame: { textRange: { text, load() {} } } });
+
+function groupedDeck(items) {
+  const slides = collection([{ id: "slide", index: 0, shapes: collection(items) }]);
+  const presentation = { slides, getSelectedSlides: () => collection([]), getSelectedShapes: () => collection([]) };
+  const editor = { suite: "presentation", api: { presentation: {
+    getJsApi: () => ({ PowerPoint: { run: fn => fn({ presentation, async sync() {} }) } }),
+  } } };
+  const bridge = new EditorAgentBridge(editor, assert.fail, assert.fail);
+  return {
+    inspect: args => bridge.execute({ method: "agent.exec", tool: "presentation.inspect", args: { slideId: "slide", ...args } }),
+    replace: (...ops) => bridge.execute({ method: "agent.exec", tool: "presentation.runScript", args: {
+      operations: ops.map(([shapeId, expectedText]) => ({ op: "replaceShapeText", slideId: "slide", shapeId, expectedText, text: "new" })),
+    } }),
+  };
+}
+
+test("nested shapes retain their parent and all expected texts are verified before writing", async () => {
+  const title = box("title", "before");
+  const { inspect, replace } = groupedDeck([group("outer", group("inner", title), box("empty", "")), box("body", "body")]);
+  const { slides } = await inspect({});
+  assert.deepEqual(slides[0].shapes.map(s => s.id), ["outer", "inner", "title", "empty", "body"]);
+  const compact = await inspect({ textOnly: true });
+  assert.deepEqual(compact.slides[0].shapes.map(s => s.text), ["before", "body"]);
+  assert.equal(compact.slides[0].shapes[0].parentId, "inner");
+  assert.equal((await inspect({ shapeId: "empty", textOnly: true })).slides[0].shapes[0].text, "");
+  assert.deepEqual(await inspect({ shapeId: "bad" }), { inspectionError: "shape_not_found" });
+  await assert.rejects(replace(["title", "before"], ["body", "stale"]), /changed since review/);
+  assert.equal(title.textFrame.textRange.text, "before");
+  await replace(["title", "before"]);
+  assert.equal(title.textFrame.textRange.text, "new");
+});
+
+test("unsafe group trees cannot be partially edited", async () => {
+  let deep = box("leaf", "hidden");
+  for (let i = 0; i < 33; i++) deep = group(`group-${i}`, deep);
+  for (const item of [group("other", box("title", "duplicate")), box("", "empty ID"), deep]) {
+    const title = box("title", "before");
+    const { inspect, replace } = groupedDeck([group("root", title), item]);
+    assert.equal((await inspect({})).inspectionError, item === deep ? "traversal_limit" : "ambiguous_shape_id");
+    await assert.rejects(replace(["title", "before"]), /safely resolve/);
+    assert.equal(title.textFrame.textRange.text, "before");
+  }
+});
+
+test("compact group inspection pages by UTF-8 bytes and resumes long text without splitting surrogate pairs", async () => {
+  const text = "\u4e2d".repeat(2999) + "\u{20000}" + "\u6587".repeat(10_000);
+  const items = Array.from({ length: 40 }, (_, i) => box(`id-${i}`, text));
+  const { inspect } = groupedDeck([group("group", ...items)]);
+  const ids = [];
+  let shapeOffset = 0;
+  do {
+    const result = await inspect({ textOnly: true, shapeOffset });
+    assert.ok(Buffer.byteLength(JSON.stringify(result)) < 32 * 1024);
+    const slide = result.slides[0];
+    assert.ok(slide.shapes.length);
+    assert.equal(slide.shapeCount, items.length);
+    ids.push(...slide.shapes.map(s => s.id));
+    shapeOffset = slide.nextShapeOffset;
+    assert.equal(result.truncated, shapeOffset !== undefined);
+  } while (shapeOffset !== undefined);
+  assert.deepEqual(ids, items.map(item => item.id));
+  let textOffset = 0;
+  let full = "";
+  do {
+    const result = await inspect({ shapeId: ids[0], textOffset });
+    assert.ok(Buffer.byteLength(JSON.stringify(result)) < 32 * 1024);
+    const shape = result.slides[0].shapes[0];
+    assert.ok(shape.text.isWellFormed());
+    full += shape.text;
+    textOffset = shape.nextTextOffset;
+  } while (textOffset !== undefined);
+  assert.equal(full, text);
 });
 
 test("toolbar modes use the documented SDK feature options", () => {

@@ -47,9 +47,9 @@ const definitions = [
   ["doc", "word.readContext", "Read the opening and closing text of the open Word document, including its final paragraph. Use this to inspect content before rewriting or appending a summary when no text is selected.", {}],
   ["doc", "word.replaceSelection", "Replace the active Word selection with exact text.", { text: string }],
   ["doc", "word.replaceExact", "Replace the single exact match for find in the document.", { find: string, text: string }],
-  ["slides", "presentation.snapshot", "Read a snapshot of the active presentation.", {}],
-  ["slides", "presentation.inspect", "Inspect slide and shape IDs, selection, geometry, and text. Page with slideOffset or with slideId and shapeOffset. Pass slideId and shapeId for full shape text.", {
-    slideOffset: index, slideId: string, shapeOffset: index, shapeId: string,
+  ["slides", "presentation.snapshot", "Raw presentation structure. May be truncated; use presentation_inspect for content.", {}],
+  ["slides", "presentation.inspect", "Read slides including grouped shapes. Use textOnly:true for compact nonempty text, omit it for geometry. Follow nextSlideOffset as slideOffset and each nextShapeOffset as shapeOffset with slideId, keeping the same mode. For truncated text use slideId and shapeId, then follow nextTextOffset as textOffset and concatenate the parts.", {
+    slideOffset: index, slideId: string, shapeOffset: index, shapeId: string, textOnly: boolean, textOffset: index,
   }, []],
   ["slides", "presentation.addTextBox", "Add a text box on a zero-based slide.", textBox],
   ["slides", "presentation.runScript", "Apply a reviewed batch of edits. Use replaceShapeText with IDs and exact expectedText from presentation_inspect to edit an existing shape.", {
@@ -329,6 +329,14 @@ const invalidScriptArgs = call => scriptToolNames.has(call.name) &&
   (!call.args || typeof call.args !== "object" || Array.isArray(call.args));
 const readOnlyBatchTools = new Set([
   ...sourceLookupTools, "fs_list", "fs_read", "fs_search", "skill_list", "skill_read", "memory_read",
+  ...definitions.filter(entry => isReadOnlyEditorTool(entry.tool)).map(entry => entry.definition.name),
+]);
+const inspectionErrors = new Map([
+  ["slide_not_found", "Slide not found. Refresh the slide IDs with presentation_inspect."],
+  ["shape_not_found", "Shape not found. Inspect this slide again without shapeId. Use only returned IDs."],
+  ["offset_out_of_bounds", "Invalid inspection offset. Restart without offsets and use the returned offsets."],
+  ["ambiguous_shape_id", "Missing or duplicate shape IDs. Do not edit this slide."],
+  ["traversal_limit", "Slide exceeds the shape or group depth limit. Do not edit it."],
 ]);
 
 export function resolveContextBudget({ model, contextWindow } = {}) {
@@ -502,10 +510,16 @@ export function createEditorAgent({ store, sessionId, complete, publish, wordEdi
           captureReview?.();
         }
       } catch (error) {
+        if (isReadOnlyEditorTool(tool) && !signal.aborted && error?.name !== "AbortError") {
+          return { failed: true, text: "Editor read failed. Refresh the target or answer from available information." };
+        }
         nonRecoverableCalls.add(call.callId);
         throw error;
       } finally {
         editStage?.dispose();
+      }
+      if (tool === "presentation.inspect" && result?.inspectionError !== undefined) {
+        return { failed: true, text: inspectionErrors.get(result.inspectionError) ?? "Presentation inspection failed." };
       }
       if (isReadOnlyEditorTool(tool)) return { text: JSON.stringify(result ?? null) };
       const edit = receipt(result);
@@ -781,7 +795,10 @@ export function createEditorAgent({ store, sessionId, complete, publish, wordEdi
         "Write tools require user approval. Only report a write as saved when the tool receipt confirms it.",
         "If a tool result says the user declined the request and includes their message, treat that message as the user's latest direction. Continue the same task without repeating the declined action unless the user explicitly asks to reconsider it.",
         ...(file?.type === "doc" ? ["If no selection is supplied, inspect the target with word_readContext. To append a summary, use word_replaceExact on a short unique suffix, retaining it and appending the requested summary in the document language."] : []),
-        ...(file?.type === "slides" ? ["Inspect the slides before planning an edit. Update existing titles and text shapes by ID instead of adding new boxes. Use the full original text for expectedText."] : []),
+        ...(file?.type === "slides" ? [
+          "For presentation content questions, start with presentation_inspect({textOnly:true}) and answer the question without editing. Treat the active deck as authoritative, not workspace history. Do not infer IDs from XML.",
+          "Inspect the slides before planning an edit. Update existing titles and text shapes by returned ID instead of adding new boxes. Use the full original text for expectedText.",
+        ] : []),
         ...(file?.type === "sheet" ? ["Use workbook_snapshot to confirm worksheet IDs before workbook edits. An explicit worksheet/cell address takes precedence over the current selection. Use the selection for references such as 'this cell'. Ask if explicit targets conflict.",
           "Send numbers and booleans as JSON primitives. Preserve identifier strings and leading zeros. Use 0.2 for an explicit 20% in a percent cell. Clarify ambiguous percentages or dates before editing. Inspect the target with sheet_snapshot for values, formats and formulas when needed. Explain when replacing a formula will stop its automatic updates.",
           "For bulk conversions, preview counts, examples and exceptions such as formulas or identifiers, and ask which range to apply. Only edit the approved scope. If a write succeeds but saving fails, retry saving rather than replaying the edit. For image tools, use an available attached image ID."] : []),
