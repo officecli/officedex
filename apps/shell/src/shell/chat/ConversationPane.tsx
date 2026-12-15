@@ -9,6 +9,7 @@ import { ImageTranscript } from "../image/ImageTranscript";
 import { useImageSeries } from "../image/useImageSeries";
 import { logShellEvent } from "../port/shellLog";
 import { useProjectAssets } from "../pages/AssetsPage";
+import { RestartUpdatePill } from "../chrome/RestartUpdatePill";
 import { useShell } from "../state/ShellContext";
 import { AgentTurn } from "./AgentTurn";
 import { ApprovalDock } from "./ApprovalDock";
@@ -61,7 +62,7 @@ function anchorTopOf(container: HTMLElement, node: HTMLElement): number {
   return container.scrollTop + (nodeRect.top - containerRect.top);
 }
 
-export function ConversationPane({ updateBanner }: { updateBanner?: React.ReactNode } = {}) {
+export function ConversationPane({ showUpdatePill = false }: { showUpdatePill?: boolean } = {}) {
   const t = useT();
   const { state, dispatch, currentChat, chatMeta, setChatWorkspace, toggleChatBookmark, activeFile, scope } = useShell();
   const agent = useAgent();
@@ -336,9 +337,9 @@ export function ConversationPane({ updateBanner }: { updateBanner?: React.ReactN
             </span>
           ) : null}
         </button>}
+        {showUpdatePill && <RestartUpdatePill />}
       </div>
 
-      {updateBanner}
       <div
         className={showTimeline ? "dx-chat-scroll dx-has-timeline" : "dx-chat-scroll"}
         data-has-composer={state.panel === "chat" ? "true" : undefined}

@@ -1,0 +1,66 @@
+#dx-content > .dx-home-top {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 0 6px;
+}
+
+:root[data-window-chrome="win-overlay"] #dx-content > .dx-home-top {
+  padding-right: calc(var(--dx-win-overlay-inset) + 46px);
+}
+
+#shell .dx-restart-update {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  flex: none;
+  align-self: center;
+  height: 26px;
+  padding: 0 11px;
+  margin-inline: 6px 4px;
+  border: 1px solid var(--dx-primary);
+  border-radius: var(--shell-radius-composer);
+  background: var(--dx-primary);
+  color: var(--dx-white);
+  font: var(--dx-type-meta);
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+#shell .dx-restart-update:hover:not(:disabled) {
+  background: var(--dx-primary-hover);
+  border-color: var(--dx-primary-hover);
+}
+
+#shell .dx-restart-update:active:not(:disabled) {
+  background: var(--dx-primary-pressed);
+  border-color: var(--dx-primary-pressed);
+}
+
+#shell[data-theme="dark"] .dx-restart-update {
+  color: var(--dx-dark-on-primary);
+}
+
+#shell[data-theme="dark"] .dx-restart-update:hover:not(:disabled) {
+  background: var(--dx-dark-primary-hover);
+  border-color: var(--dx-dark-primary-hover);
+}
+
+#shell[data-theme="dark"] .dx-restart-update:active:not(:disabled) {
+  background: var(--dx-dark-primary-pressed);
+  border-color: var(--dx-dark-primary-pressed);
+}
+
+#dx-conversation > .dx-pane-top .dx-restart-update {
+  margin-inline: 4px 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #shell .dx-restart-update {
+    transition: none;
+  }
+}

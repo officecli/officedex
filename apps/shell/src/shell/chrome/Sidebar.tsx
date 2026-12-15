@@ -17,7 +17,6 @@ import { activeProject, usableChat, useShell, type Chat, type Project } from "..
 import { sameChat, type AvatarId, type ChatRef } from "../state/shellReducer";
 import { openSkills } from "../skills/templateLibrary";
 import { useChatEntry } from "./useChatEntry";
-import { UpdateButton } from "./UpdateButton";
 import { useWorkspaceMenus } from "./useWorkspaceMenus";
 
 import giftIcon from "../assets/ui/ic_fluent_gift_open_20_regular.svg";
@@ -403,7 +402,6 @@ export function Sidebar({
             />
           </button>
         ) : null}
-        <UpdateButton />
         <button
           type="button"
           className={state.page === "settings" ? "dx-footer-item dx-selected" : "dx-footer-item"}

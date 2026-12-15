@@ -17,7 +17,6 @@ import { DexLauncher, useUnseenOutput } from "./chat/DexLauncher";
 import { runStateOf, isRunning } from "./chat/runState";
 import { DocumentTabs } from "./chrome/DocumentTabs";
 import { resolveLiveStageTab } from "./chrome/liveStageTab";
-import { UpdateBanner } from "./chrome/UpdateBanner";
 import { useShellAppUpdate } from "./chrome/UpdateGate";
 import { GlobalControls } from "./chrome/GlobalControls";
 import { useChatEntry } from "./chrome/useChatEntry";
@@ -376,7 +375,7 @@ function Workspace({ hostConnection }: { hostConnection?: () => Promise<HostConn
 
         <SidebarResizer onResizing={setSidebarResizing} />
 
-        {docked && <ConversationPane updateBanner={closed ? <UpdateBanner /> : undefined} />}
+        {docked && <ConversationPane showUpdatePill={closed} />}
         {docked && <Splitter onResizing={setResizing} />}
 
         <main id="dx-content" inert={closed ? true : undefined} onPointerDownCapture={event => {
@@ -384,8 +383,7 @@ function Workspace({ hostConnection }: { hostConnection?: () => Promise<HostConn
             dispatch({ type: "close-focus-peek" });
           }
         }}>
-          <DocumentTabs workingFileIds={touched.working} stageTab={liveStageTab} />
-          {!closed && <UpdateBanner />}
+          <DocumentTabs workingFileIds={touched.working} stageTab={liveStageTab} showUpdatePill={!closed} />
 
           {state.page === "home" ? <Home onQuickStart={createOfType} /> : null}
           {state.page === "local" ? <LocalPage /> : null}
