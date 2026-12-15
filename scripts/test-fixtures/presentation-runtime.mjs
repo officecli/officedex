@@ -11,20 +11,16 @@ export async function writePresentationRuntime(put) {
   for (const kind of ["lo", "qs", "cs"]) {
     await put(`packages/presentation-app/public/presentation-assets/diagram/${kind}/sample.json`, "{}");
   }
-  for (const [name, dependencies] of [["vite", { helper: "1.0.0" }], ["helper", { leaf: "1.0.0" }], ["leaf", {}]]) {
-    await put(`node_modules/${name}/package.json`, JSON.stringify({
-      name, version: "1.0.0", type: "module", main: "index.js", dependencies,
-    }));
-  }
-  await put("node_modules/vite/LICENSE.md", "Vite license");
-  await put("node_modules/vite/dist/node/index.js", 'export { createServer } from "./chunks/node.js";');
-  await put("node_modules/vite/dist/node/chunks/node.js", `
-    import { ready } from "helper";
-    export const createServer = async () => {
-      if (!ready) throw new Error("The transitive dependency did not load");
-      return { close() {} };
-    };
+  await put("dist-ssr/chunk-SHARED.js", "export const ready = true;");
+  await put("dist-ssr/svg-slide.js", `
+    import { ready } from "./chunk-SHARED.js";
+    export const lintSvg = svg => ({ ok: ready && svg.includes("<rect"), ir: { nodes: [{}] } });
   `);
-  await put("node_modules/helper/index.js", 'export { ready } from "leaf";');
-  await put("node_modules/leaf/index.js", "export const ready = true;");
+  await put("tools/lib/svg-slide-host.mjs", `
+    import * as compiler from "../../dist-ssr/svg-slide.js";
+    export function createSvgSlideHost() {
+      if (process.env.SVG_SLIDE_MEASURE !== "estimate") throw new Error("Unexpected SVG measurement");
+      return { mode: process.env.SVG_SLIDE_RUNTIME, compiler, close() {} };
+    }
+  `);
 }

@@ -81,10 +81,24 @@ test("v2 requires loose runtime files in the selected resource root even with AS
   await assert.rejects(verifyPackagedRuntime(bin, options), /app\.asar/);
 });
 
-test("packaged runtime verification fails when a Vite dependency was dropped", async t => {
+test("packaged runtime verification rejects even empty or nested node_modules", async t => {
   const { bin, resources, options } = await v2Package(t);
-  await rm(path.join(resources, "presentation/node_modules/leaf"), { recursive: true });
-  await assert.rejects(verifyPackagedRuntime(bin, options), /Missing presentation dependency manifest.*leaf/);
+  for (const directory of ["presentation/node_modules", "presentation/tools/node_modules"]) {
+    await mkdir(path.join(resources, directory));
+    await assert.rejects(verifyPackagedRuntime(bin, options), /must not contain node_modules/);
+    await rm(path.join(resources, directory), { recursive: true });
+  }
+});
+
+test("packaged runtime verification requires the SVG tools, blank deck and both WASM copies", async t => {
+  const { bin, resources, options } = await v2Package(t);
+  for (const file of ["tools/svg-lint.mjs", "tools/fixtures/blank-presentation/content.json",
+    "packages/mop-wasm/mop_wasm_bg.wasm", "bos/dist/mop-wasm/pkg/mop_wasm_bg.wasm"]) {
+    const target = path.join(resources, "presentation", file);
+    await rm(target);
+    await assert.rejects(verifyPackagedRuntime(bin, options), error => error.message.includes(path.basename(file)));
+    await writeFile(target, "fixture");
+  }
 });
 
 test("rejects compiled presentation resources staged for a different target", async t => {

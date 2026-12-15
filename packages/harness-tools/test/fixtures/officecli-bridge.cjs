@@ -46,6 +46,7 @@ function handle(request) {
           methods: ["capabilities/get", "pptx/analyze-template"],
           live_stream: 2,
           pptx_svg_design: { v1: true, backend: "svg-design", contract: "svg-design/v1" },
+          ...(scenario !== "legacy-svg" && { pptx_presentation_runtime: { ssr_bundle_v1: true, vite_free: true } }),
         }),
       }));
       return;

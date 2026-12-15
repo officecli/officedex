@@ -618,7 +618,7 @@ async function acquireTaskRootAnchor(
 }
 
 async function openBridge(
-  { binary, env, cwd, timeoutMs, onCapabilities },
+  { binary, env, cwd, timeoutMs, onCapabilities, requireViteFreePresentation },
   operation,
   {
     signal,
@@ -1240,6 +1240,11 @@ async function openBridge(
             (svg?.v1 !== true || svg.backend !== "svg-design" || svg.contract !== "svg-design/v1")) {
           throw new Error("This OfficeCLI build lacks svg-design/v1. Install an OfficeCLI build with SVG slide support.");
         }
+        const runtime = capabilities.pptx_presentation_runtime;
+        if (operation.args.document_type === "pptx" && requireViteFreePresentation &&
+            (runtime?.ssr_bundle_v1 !== true || runtime?.vite_free !== true)) {
+          throw new Error("This OfficeCLI build lacks Vite-free presentation SSR bundle v1 support. Update OfficeCLI.");
+        }
         startGeneration();
       });
     } else startGeneration();
@@ -1336,9 +1341,9 @@ function imageArgs({ ratio, size, style, referenceImage }) {
  * The Host selects a trusted executable, prepares its environment, and grants
  * an existing output directory. Tool arguments never select the binary or env.
  * @param {{binary: string, env: Record<string, string | undefined>, cwd?: string, timeoutMs?: number,
- *   onCapabilities?: (capabilities: Record<string, unknown>) => void}} settings
+ *   requireViteFreePresentation?: boolean, onCapabilities?: (capabilities: Record<string, unknown>) => void}} settings
  */
-export function createOfficecliGeneration({ binary, env, cwd, timeoutMs = DEFAULT_TIMEOUT, onCapabilities }) {
+export function createOfficecliGeneration({ binary, env, cwd, timeoutMs = DEFAULT_TIMEOUT, onCapabilities, requireViteFreePresentation = false }) {
   if (!absolutePath(binary) || (cwd !== undefined && !absolutePath(cwd))) {
     throw new Error("OfficeCLI executable and working directory must be absolute paths.");
   }
@@ -1346,7 +1351,7 @@ export function createOfficecliGeneration({ binary, env, cwd, timeoutMs = DEFAUL
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 2_147_483_647) {
     throw new Error("Invalid OfficeCLI timeout.");
   }
-  const settings = { binary, env: { ...env }, cwd, timeoutMs, onCapabilities };
+  const settings = { binary, env: { ...env }, cwd, timeoutMs, onCapabilities, requireViteFreePresentation };
 
   /** @returns {Promise<GenerationResult>} */
   async function generate(documentType, { prompt, outputDir, topic, outputFileName, generationMode }, options, extra, tool = "office.generate") {

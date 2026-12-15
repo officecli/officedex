@@ -124,14 +124,24 @@ async function lightningCssSource(entry) {
   }
 }
 
+const optionalStat = path => lstat(path).catch(error => {
+  if (error.code !== "ENOENT") throw error;
+});
+
 async function dependencyEvidence({ resources, readApp, write, reviews }) {
   const bundled = readEntries(await readApp("BUNDLED_DEPENDENCY_LICENSES.json"));
   const notice = await readApp("BUNDLED_DEPENDENCY_LICENSES.txt");
   if (!notice.equals(Buffer.from(renderNotices(bundled)))) throw new Error("Bundled dependency text disagrees with build inventory");
 
-  const loose = await looseDependencyNotices(join(resources, "presentation/node_modules"), { includeLocations: true });
-  if (!loose.length) throw new Error("Presentation runtime dependency inventory is empty");
+  const directory = join(resources, "presentation/node_modules");
+  const modules = await optionalStat(directory);
+  if (modules && !modules.isDirectory()) throw new Error(`Expected a regular directory: ${directory}`);
+  const loose = modules ? await looseDependencyNotices(directory, { includeLocations: true }) : [];
+  if (modules && !loose.length) throw new Error("Presentation runtime dependency inventory is empty");
   const noticeFile = join(resources, "licenses/PRESENTATION_DEPENDENCY_LICENSES.txt");
+  if (!modules && !write && await optionalStat(noticeFile)) {
+    throw new Error(`Stale presentation dependency notices: ${noticeFile}`);
+  }
   const components = [];
   for (const entry of [...bundled, ...loose]) {
     const component = `${entry.name}@${entry.version}`;
@@ -151,9 +161,11 @@ async function dependencyEvidence({ resources, readApp, write, reviews }) {
       }
     }
   }
-  const text = Buffer.from(renderNotices(loose));
-  if (write) await writeFile(noticeFile, text);
-  else if (!(await regular(noticeFile)).equals(text)) throw new Error("Presentation dependency notices disagree with bundled packages");
+  if (modules) {
+    const text = Buffer.from(renderNotices(loose));
+    if (write) await writeFile(noticeFile, text);
+    else if (!(await regular(noticeFile)).equals(text)) throw new Error("Presentation dependency notices disagree with bundled packages");
+  }
   return components;
 }
 

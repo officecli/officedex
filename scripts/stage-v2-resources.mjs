@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 export const kitVersion = "0.3.0-rc.22";
 import { assertPortableExecutable } from "./pe-executable.mjs";
 import { assertMacBinary } from "./macho-executable.mjs";
-import { presentationBundle, presentationHost, presentationVitePackages, verifyPresentationRuntime } from "./presentation-runtime.mjs";
+import { presentationBundle, presentationHost, verifyPresentationRuntime } from "./presentation-runtime.mjs";
 import { MAX_RELATIVE_PATH } from "./verify-packaged-runtime.mjs";
 import { releaseLicenseFiles } from "./bundle-licenses.mjs";
 
@@ -160,7 +160,6 @@ export async function stageV2Resources(options) {
   if (typeof sourceRevision === "string" && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(sourceRevision)) {
     presentationMetadata.sourceRevision = sourceRevision;
   }
-  const vitePackages = await presentationVitePackages(presentation, { platform, arch });
   const blankDeck = "tools/fixtures/blank-presentation";
   await regular(presentation, `${blankDeck}/content.json`);
   if (windows) {
@@ -258,10 +257,6 @@ export async function stageV2Resources(options) {
     const runtimeMetadataPath = "presentation/runtime.json";
     claim(runtimeMetadataPath);
     await writeFile(path.join(temporary, runtimeMetadataPath), JSON.stringify(presentationMetadata, null, 2) + "\n");
-    // Keep Vite's package files and installed runtime dependencies together.
-    for (const name of vitePackages) {
-      await copyTree(path.join(presentation, name), `presentation/${name}`);
-    }
     for (const name of await readdir(path.join(presentation, "dist-ssr"))) {
       if (/^[\w-]+\.js$/.test(name)) {
         await copy(await regular(presentation, `dist-ssr/${name}`), `presentation/dist-ssr/${name}`);

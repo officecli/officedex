@@ -115,7 +115,10 @@ function serveOfficeCli() {
   }
   function receive({ id, method, params }) {
     if (method === "capabilities/get") {
-      frame({ id, result: { pptx_svg_design: { v1: true, backend: "svg-design", contract: "svg-design/v1" } } });
+      frame({ id, result: {
+        pptx_svg_design: { v1: true, backend: "svg-design", contract: "svg-design/v1" },
+        pptx_presentation_runtime: { ssr_bundle_v1: true, vite_free: true },
+      } });
       return;
     }
     if (method === "session/open") {

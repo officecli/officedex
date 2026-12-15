@@ -39,7 +39,7 @@ function notRunning(pid) {
 }
 
 test("PPT streams accepted, correlated slides before returning a local artifact", async t => {
-  const { runner, input, readLog } = await setup(t);
+  const { runner, input, readLog } = await setup(t, "success", { requireViteFreePresentation: true });
   const slides = [];
   const result = await runner.generatePptx({
     ...input, topic: "Quarterly report", outputFileName: "Quarterly draft.pptx", enableImages: false, enableWebSearch: true,
@@ -475,6 +475,14 @@ test("template learning uses facts and isolates concurrent one-shot bridges", as
     assert.ok(facts.some(item => JSON.stringify({ facts: item }) === JSON.stringify(invocation[1].request.params)));
     await assert.rejects(stat(runtime), { code: "ENOENT" });
   }
+});
+
+test("packaged PPT rejects an SVG-only bridge before dispatch but development still supports it", async t => {
+  const packaged = await setup(t, "legacy-svg", { requireViteFreePresentation: true });
+  await assert.rejects(packaged.runner.generatePptx(packaged.input), /Vite-free/);
+  assert.deepEqual((await packaged.readLog()).map(item => item.request.method), ["capabilities/get"]);
+  const dev = await setup(t, "legacy-svg");
+  await dev.runner.generatePptx(dev.input);
 });
 
 test("missing specialist capabilities fail before dispatch", async t => {

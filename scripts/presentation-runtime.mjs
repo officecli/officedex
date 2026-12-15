@@ -1,13 +1,14 @@
 import { execFile } from "node:child_process";
 import { lstat, mkdtemp, readFile, readdir, realpath, rm } from "node:fs/promises";
+import { isBuiltin } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 
 const exec = promisify(execFile);
 
-export const viteEntry = "node_modules/vite/dist/node/index.js";
 export const presentationHost = "quality/deps-golden/lib/node-presentation-host.mjs";
+const svgHost = "tools/lib/svg-slide-host.mjs";
 const diagramRoots = ["packages", "apps"].map(base =>
   `${base}/presentation-app/public/presentation-assets/diagram`);
 export const presentationSsrEntries = Object.freeze([
@@ -38,53 +39,6 @@ async function artifactPath(root, relative, directory = false) {
   return at;
 }
 
-function supports(values, target) {
-  return !values || (!values.includes(`!${target}`) &&
-    (!values.some(value => !value.startsWith("!")) || values.includes(target)));
-}
-
-export async function presentationVitePackages(root, { platform, arch }) {
-  const packages = new Set();
-  async function visit(name, optional = false) {
-    if (!/^(?:@[a-z0-9][a-z0-9_.-]*\/)?[a-z0-9][a-z0-9_.-]*$/i.test(name)) {
-      throw new Error(`Invalid presentation dependency name: ${name}`);
-    }
-    const relative = `node_modules/${name}`;
-    if (packages.has(relative)) return;
-    let manifest;
-    try {
-      const file = await artifactPath(root, `${relative}/package.json`);
-      manifest = JSON.parse(await readFile(file, "utf8"));
-    } catch (error) {
-      if (error.code === "ENOENT") {
-        if (optional && error.path !== path.join(root, relative, "package.json")) return;
-        throw new Error(`Missing presentation dependency manifest: ${path.join(root, relative, "package.json")}`);
-      }
-      throw error;
-    }
-    if (manifest.name !== name || typeof manifest.version !== "string" || !manifest.version) {
-      throw new Error(`Invalid presentation dependency manifest: ${relative}/package.json`);
-    }
-    if (!supports(manifest.os, platform) || !supports(manifest.cpu, arch)) {
-      if (optional) return;
-      throw new Error(`Incompatible presentation dependency ${name} for ${platform}-${arch}`);
-    }
-    packages.add(relative);
-    const optionalDependencies = manifest.optionalDependencies ?? {};
-    for (const dependency of Object.keys(manifest.dependencies ?? {})) {
-      if (!Object.hasOwn(optionalDependencies, dependency)) await visit(dependency);
-    }
-    for (const dependency of Object.keys(optionalDependencies)) await visit(dependency, true);
-    for (const dependency of Object.keys(manifest.peerDependencies ?? {})) {
-      if (!manifest.peerDependenciesMeta?.[dependency]?.optional) await visit(dependency);
-    }
-  }
-  await visit("vite");
-  await artifactPath(root, viteEntry);
-  await artifactPath(root, "node_modules/vite/LICENSE.md");
-  return packages;
-}
-
 export async function presentationBundle(root, { platform, arch }) {
   const metadataPath = await artifactPath(root, "runtime.json");
   const metadata = JSON.parse(await readFile(metadataPath, "utf8"));
@@ -98,13 +52,32 @@ export async function presentationBundle(root, { platform, arch }) {
       throw new Error(`Missing compiled presentation runtime entry: ${entry}`);
     }
   }
-  for (const name of new Set(Object.values(entryPoints))) {
+  if (entryPoints["packages/svg-slide/src/index.ts"] !== "svg-slide") {
+    throw new Error("Expected compiled presentation entry dist-ssr/svg-slide.js");
+  }
+  const entries = new Set(presentationSsrEntries.map(entry => entryPoints[entry]));
+  if (entries.size !== presentationSsrEntries.length) throw new Error("Duplicate compiled presentation runtime entries");
+  for (const name of Object.values(entryPoints)) {
     if (typeof name !== "string" || !/^[\w-]+$/.test(name)) {
       throw new Error(`Invalid compiled presentation runtime entry in ${manifestPath}`);
     }
     await artifactPath(root, `dist-ssr/${name}.js`);
   }
+  // Cross-target builds cannot run the host probe. Check the flat SSR import graph there too.
+  const { default: ts } = await import("typescript");
+  const files = (await readdir(path.join(root, "dist-ssr"))).filter(name => name.endsWith(".js"));
+  const available = new Set(files);
+  for (const file of files) {
+    if (!/^[\w-]+\.js$/.test(file)) throw new Error(`Invalid presentation bundle filename: ${file}`);
+    const source = await readFile(await artifactPath(root, `dist-ssr/${file}`), "utf8");
+    for (const { fileName } of ts.preProcessFile(source, true, true).importedFiles) {
+      if (!isBuiltin(fileName) && !(fileName.startsWith("./") && available.has(fileName.slice(2)))) {
+        throw new Error(`Missing or external presentation import in ${file}: ${fileName}`);
+      }
+    }
+  }
   await artifactPath(root, presentationHost);
+  await artifactPath(root, svgHost);
   let diagrams;
   for (const relative of diagramRoots) {
     try {
@@ -122,53 +95,64 @@ export async function presentationBundle(root, { platform, arch }) {
     if (!definitions.length) throw new Error(`Missing SmartArt definitions in ${directory}`);
     for (const name of definitions) await artifactPath(root, `${diagrams}/${kind}/${name}`);
   }
-  return { entries: new Set(presentationSsrEntries.map(entry => entryPoints[entry])), diagrams, metadata };
+  return { entries, files, diagrams, metadata };
 }
 
 const probe = `
   import { registerHooks } from "node:module";
   import { isAbsolute, relative, resolve, sep } from "node:path";
   import { fileURLToPath, pathToFileURL } from "node:url";
-  const [root, cacheDir, viteEntry, host, ...entries] = process.argv.slice(1);
+  const [root, host, svgHost, ...files] = process.argv.slice(1);
   registerHooks({
     resolve(specifier, context, next) {
+      if (specifier === "vite" || specifier.startsWith("vite/") || specifier.split("/").includes("node_modules")) {
+        throw new Error("Forbidden presentation dependency: " + specifier);
+      }
       const result = next(specifier, context);
       if (result.url.startsWith("node:")) return result;
       const local = result.url.startsWith("file:") && relative(root, fileURLToPath(result.url));
-      if (!local || isAbsolute(local) || local === ".." || local.startsWith(".." + sep)) {
+      if (!local || isAbsolute(local) || local === ".." || local.startsWith(".." + sep) ||
+          local.split(sep).includes("node_modules")) {
         throw new Error("Presentation dependency resolved outside its artifact: " + result.url);
       }
       return result;
     }
   });
   const load = file => import(pathToFileURL(resolve(root, file)).href);
-  const { createServer } = await load(viteEntry);
-  const server = await createServer({
-    root, cacheDir, configFile: false, envFile: false,
-    server: { middlewareMode: true, watch: null, ws: false },
-    optimizeDeps: { noDiscovery: true },
-  });
+  for (const file of files) await load("dist-ssr/" + file);
+  await load(host);
+  const { createSvgSlideHost } = await load(svgHost);
+  const slide = await createSvgSlideHost(root);
   try {
-    for (const name of entries) await load("dist-ssr/" + name + ".js");
-    await load(host);
+    if (slide.mode !== "bundle") throw new Error("Expected bundled SVG slide host");
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" width="1280" height="720">' +
+      '<rect x="40" y="40" width="100" height="80" fill="#123456"/></svg>';
+    const result = await slide.compiler.lintSvg(svg, {});
+    if (!result.ok || !result.ir?.nodes?.length) {
+      throw new Error("SVG compilation failed: " + JSON.stringify(result.diagnostics));
+    }
   } finally {
-    await server.close();
+    await slide.close();
   }
 `;
 
 export async function verifyPresentationRuntime(root, {
   platform, arch, hostPlatform = process.platform, hostArch = process.arch,
 }) {
-  const { entries } = await presentationBundle(root, { platform, arch });
-  await presentationVitePackages(root, { platform, arch });
+  const paths = await readdir(root, { recursive: true, withFileTypes: true });
+  if (paths.some(file => file.name.toLowerCase() === "node_modules")) {
+    throw new Error(`Packaged presentation runtime must not contain node_modules: ${root}`);
+  }
+  const { files } = await presentationBundle(root, { platform, arch });
   if (platform !== hostPlatform || arch !== hostArch) return { probed: false };
   const cache = await mkdtemp(path.join(tmpdir(), "officedex-ppt-probe-"));
   try {
-    const env = { ...process.env };
+    const env = { ...process.env, SVG_SLIDE_RUNTIME: "bundle", SVG_SLIDE_MEASURE: "estimate" };
+    delete env.MOP_SSR_BUNDLE_DIR;
     delete env.NODE_OPTIONS;
     delete env.NODE_PATH;
     await exec(process.execPath, [
-      "--input-type=module", "--eval", probe, await realpath(root), cache, viteEntry, presentationHost, ...entries,
+      "--input-type=module", "--eval", probe, await realpath(root), presentationHost, svgHost, ...files,
     ], { cwd: cache, env, timeout: 30_000, maxBuffer: 256 * 1024, windowsHide: true });
   } catch (error) {
     const diagnostics = [error.stderr?.trim(), error.stdout?.trim()].filter(Boolean).join("\n");

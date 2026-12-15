@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -115,7 +115,7 @@ test("rejects replacement Electron notices and mismatched target archives", asyn
   await assert.rejects(verifyElectronNotices(out, "darwin"), { code: "ENOENT" });
 });
 
-test("release gate accepts only registry evidence matching the shipped component and material bytes", async t => {
+async function releaseFixture(t) {
   const { root, put } = await fixture(t);
   const resources = join(root, "resources");
   const appTree = join(root, "app");
@@ -139,10 +139,54 @@ test("release gate accepts only registry evidence matching the shipped component
   await put("resources/licenses/OfflineKit-LICENSE.md", "fixture supplier notice");
   await put("resources/offline-kit/compose-worker", "worker");
   await put("resources/offline-editor/resources/catalog.json", '{"format":1,"files":{}}');
-  await put("resources/presentation/node_modules/demo/package.json", JSON.stringify(notices[0]));
-  await put("resources/presentation/node_modules/demo/LICENSE", notices[0].notices.LICENSE);
+  await put("resources/presentation/runtime.json", "{}");
 
   const generate = () => auditReleaseLicenses({ ...options, write: true }, checks);
+  return { put, resources, appTree, options, registry, checks, notices, generate };
+}
+
+test("absent presentation dependencies omit notices and verification rejects stale ones", async t => {
+  const { resources, options, checks, generate } = await releaseFixture(t);
+  const file = join(resources, "licenses/PRESENTATION_DEPENDENCY_LICENSES.txt");
+  const audit = await generate();
+  await assert.rejects(lstat(file), { code: "ENOENT" });
+  assert.deepEqual(await auditReleaseLicenses(options, checks), audit);
+  await writeFile(file, "stale");
+  await assert.rejects(auditReleaseLicenses(options, checks), /Stale presentation dependency notices/);
+});
+
+test("empty, unreadable or linked presentation dependencies are not absent", async t => {
+  const { resources, generate } = await releaseFixture(t);
+  const directory = join(resources, "presentation/node_modules");
+  await mkdir(directory);
+  await assert.rejects(generate, /inventory is empty/);
+  if (process.platform !== "win32" && process.getuid() !== 0) {
+    await chmod(directory, 0);
+    try {
+      await assert.rejects(generate, { code: "EACCES" });
+    } finally {
+      await chmod(directory, 0o700);
+    }
+  }
+  await rm(directory, { recursive: true });
+  await symlink(join(resources, "licenses"), directory, "junction");
+  await assert.rejects(generate, /Expected a regular directory/);
+});
+
+test("loose presentation packages still require matching notices and MPL source evidence", async t => {
+  const { put, resources, options, checks, notices, generate } = await releaseFixture(t);
+  await put("resources/presentation/node_modules/demo/package.json", JSON.stringify({ ...notices[0], license: "MPL-2.0" }));
+  await put("resources/presentation/node_modules/demo/LICENSE", notices[0].notices.LICENSE);
+  const audit = await generate();
+  assert.ok(audit.blockers.some(reason => reason.includes("demo@1.0.0:source")));
+  await writeFile(join(resources, "licenses/PRESENTATION_DEPENDENCY_LICENSES.txt"), "wrong");
+  await assert.rejects(auditReleaseLicenses(options, checks), /notices disagree/);
+});
+
+test("release gate accepts only registry evidence matching the shipped component and material bytes", async t => {
+  const { put, resources, appTree, options, registry, checks, notices, generate } = await releaseFixture(t);
+  await put("resources/presentation/node_modules/demo/package.json", JSON.stringify(notices[0]));
+  await put("resources/presentation/node_modules/demo/LICENSE", notices[0].notices.LICENSE);
   const first = await generate();
   assert.equal(first.blockers.length, 5);
   const { components } = JSON.parse(await readFile(join(resources, "licenses/REVIEWED_LICENSES.json")));

@@ -63,8 +63,8 @@ async function fixture(t, platform = "darwin", arch = "arm64") {
   await writePresentationRuntime((name, data) => put("presentation", name, data));
   for (const name of ["bos/dist/mop-wasm/pkg/mop_wasm_bg.wasm",
     "packages/mop-wasm/mop_wasm_bg.wasm", "tools/fixtures/blank-presentation/content.json", "tools/execute-svg.mjs",
-    "tools/svg-lint.mjs", "tools/lib/svg-slide-host.mjs", "tools/lib/svg-slide-runtime.mjs", "tools/lib/jssdk-vibe-ops.mjs",
-    "tools/lib/mop-converter-client.mjs", "tools/batch-convert-pptx-to-mop.mjs", "dist-ssr/chunk-SHARED.js",
+    "tools/svg-lint.mjs", "tools/lib/svg-slide-runtime.mjs", "tools/lib/jssdk-vibe-ops.mjs",
+    "tools/lib/mop-converter-client.mjs", "tools/batch-convert-pptx-to-mop.mjs",
     "dist-ssr/engine.js.map",
     "dist/assets/legacy.js", "tools/execute-jssdk.mjs", "tools/._junk"]) {
     await put("presentation", name);
@@ -103,14 +103,15 @@ test("CLI stages exactly the macOS resource roots from explicit artifacts", asyn
   const presentation = path.join(out, "presentation");
   await assert.rejects(access(path.join(presentation, "dist")), { code: "ENOENT" });
   await assert.rejects(access(path.join(presentation, "dist-ssr/engine.js.map")), { code: "ENOENT" });
-  assert.deepEqual((await readdir(path.join(presentation, "node_modules"))).sort(), ["helper", "leaf", "vite"]);
-  await assert.rejects(access(path.join(presentation, "node_modules/vite/node_modules/.bin")), { code: "ENOENT" });
+  await assert.rejects(access(path.join(presentation, "node_modules")), { code: "ENOENT" });
   assert.deepEqual(await verifyPresentationRuntime(presentation, {
     platform: "darwin", arch: "arm64", hostPlatform: "darwin", hostArch: "arm64",
   }), { probed: true });
   assert.deepEqual((await readdir(path.join(presentation, "tools"))).sort(),
     ["batch-convert-pptx-to-mop.mjs", "bin", "execute-svg.mjs", "fixtures", "lib", "svg-lint.mjs"]);
-  assert.equal(await readFile(path.join(presentation, "dist-ssr/chunk-SHARED.js"), "utf8"), "fixture");
+  for (const name of ["dist-ssr/chunk-SHARED.js", "bos/dist/mop-wasm/pkg/mop_wasm_bg.wasm", "packages/mop-wasm/mop_wasm_bg.wasm"]) {
+    assert.deepEqual(await readFile(path.join(presentation, name)), await readFile(path.join(options.presentation, name)));
+  }
   const relative = "offline-kit/compose-worker";
   assert.deepEqual(await readFile(path.join(out, relative)), await readFile(path.join(options.kit, "compose-worker")));
   if (process.platform !== "win32") assert.equal((await stat(path.join(out, relative))).mode & 0o777, 0o755);
@@ -185,7 +186,7 @@ test("Windows stages target executables and ignores foreign compiler packages", 
   assert.deepEqual((await readdir(path.join(out, "officecli"))).sort(), ["officecli.exe", "version.json"]);
   assert.deepEqual(await readFile(path.join(out, "officecli/version.json")), await readFile(path.join(options.officecli, "version.json")));
   assert.deepEqual(await readdir(path.join(out, "presentation/tools/bin")), ["mop-convert.exe"]);
-  assert.deepEqual((await readdir(path.join(out, "presentation/node_modules"))).sort(), ["helper", "leaf", "vite"]);
+  await assert.rejects(access(path.join(out, "presentation/node_modules")), { code: "ENOENT" });
 });
 
 test("a changed file fails checksum validation and leaves the inputs and output intact", async t => {
@@ -250,21 +251,59 @@ test("requires the compiled SVG compiler entry", async t => {
   await assertCleanFailure(root);
 });
 
-test("rejects an incomplete Vite dependency tree without publishing staged resources", async t => {
-  const { options, root } = await fixture(t);
-  await rm(path.join(options.presentation, "node_modules/leaf"), { recursive: true });
-  await assert.rejects(stageV2Resources(options), /node_modules.*leaf.*package\.json/);
+test("extra entries cannot mask a missing or duplicate required SSR mapping", async t => {
+  const { options, put, root } = await fixture(t);
+  const manifest = "dist-ssr/manifest.json";
+  const { entryPoints } = JSON.parse(await readFile(path.join(options.presentation, manifest)));
+  const [first, second] = Object.keys(entryPoints);
+  entryPoints.extra = entryPoints[first];
+  delete entryPoints[first];
+  await put("presentation", manifest, { entryPoints });
+  await assert.rejects(stageV2Resources(options), /Missing compiled presentation runtime entry/);
+  entryPoints[first] = entryPoints[second];
+  await put("presentation", manifest, { entryPoints });
+  await assert.rejects(stageV2Resources(options), /Duplicate compiled presentation runtime entries/);
   await assertCleanFailure(root);
 });
 
-test("the load probe catches missing Vite chunks and broken transitive package entrypoints", async t => {
-  const { options, put } = await fixture(t);
+test("rejects a missing SSR chunk even when targeting a different architecture", async t => {
+  const { options, root } = await fixture(t, "win32", "x64");
+  await rm(path.join(options.presentation, "dist-ssr/chunk-SHARED.js"));
+  await assert.rejects(stageV2Resources(options), /Missing or external presentation import.*chunk-SHARED/);
+  await assertCleanFailure(root);
+});
+
+test("staging needs no input node_modules", async t => {
+  const { options } = await fixture(t);
+  await rm(path.join(options.presentation, "node_modules"), { recursive: true });
+  const out = await stageV2Resources(options);
+  await assert.rejects(access(path.join(out, "presentation/node_modules")), { code: "ENOENT" });
+});
+
+test("rejects incomplete SmartArt resources", async t => {
+  const { options, root } = await fixture(t);
+  await rm(path.join(options.presentation, "packages/presentation-app/public/presentation-assets/diagram/qs/sample.json"));
+  await assert.rejects(stageV2Resources(options), /Missing SmartArt definitions/);
+  await assertCleanFailure(root);
+});
+
+test("the probe rejects Vite, escaped imports, unlisted broken chunks and SVG compiler failure", async t => {
+  const { options, put, root } = await fixture(t);
   const probeTarget = { platform: "darwin", arch: "arm64", hostPlatform: "darwin", hostArch: "arm64" };
-  const chunk = "node_modules/vite/dist/node/chunks/node.js";
-  const chunkBytes = await readFile(path.join(options.presentation, chunk));
-  await rm(path.join(options.presentation, chunk));
-  await assert.rejects(verifyPresentationRuntime(options.presentation, probeTarget), /Cannot find module.*chunks\/node\.js/);
-  await put("presentation", chunk, chunkBytes);
-  await rm(path.join(options.presentation, "node_modules/leaf/index.js"));
-  await assert.rejects(verifyPresentationRuntime(options.presentation, probeTarget), /Cannot find package.*leaf\/index\.js/);
+  const verify = () => verifyPresentationRuntime(options.presentation, probeTarget);
+  await assert.rejects(verify, /must not contain node_modules/);
+  await rm(path.join(options.presentation, "node_modules"), { recursive: true });
+  await writeFile(path.join(root, "outside.mjs"), "export {};");
+  const extra = "dist-ssr/extra.js";
+  for (const [source, expected] of [
+    ['const name = "vite"; await import(name);', /Forbidden presentation dependency: vite/],
+    ['const name = "../../outside.mjs"; await import(name);', /outside its artifact/],
+    ['throw new Error("broken chunk");', /broken chunk/],
+  ]) {
+    await put("presentation", extra, source);
+    await assert.rejects(verify, expected);
+  }
+  await rm(path.join(options.presentation, extra));
+  await put("presentation", "dist-ssr/svg-slide.js", "export const lintSvg = () => ({ ok: false });");
+  await assert.rejects(verify, /SVG compilation failed/);
 });
