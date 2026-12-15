@@ -122,6 +122,340 @@ export function toolbarOptions(mode, suite, catalog) {
   return { features: { undo: { hidden: true }, redo: { hidden: true } } };
 }
 
+const WRITER_FIT_WIDTH_HYSTERESIS_PX = 4;
+
+/**
+ * Decides the next Writer adaptive fit-page-width action for a container resize
+ * or zoom update. Narrow / split-pane viewports stay in native fit-page-width,
+ * while wide viewports cap at `maxPercent` (default 100%) so text does not
+ * scale past 100%. Once `mode` enters `"user-manual"`, auto-zoom yields forever.
+ */
+export function decideWriterFitWidthAction({
+  mode,
+  containerWidth,
+  currentPercent,
+  thresholdWidth,
+  maxPercent = 100,
+}) {
+  if (mode === "user-manual" || !Number.isFinite(containerWidth) || containerWidth <= 0) {
+    return { action: "none", nextMode: mode, nextThresholdWidth: thresholdWidth };
+  }
+  if (mode === "init") {
+    return { action: "fit-page-width", nextMode: "fit-width", nextThresholdWidth: thresholdWidth };
+  }
+  if (mode === "fit-width") {
+    if (Number.isFinite(currentPercent) && currentPercent > 0) {
+      const nextThresholdWidth = Math.round((containerWidth * maxPercent) / currentPercent);
+      if (currentPercent > maxPercent) {
+        return { action: "cap-percent", nextMode: "capped-100", nextThresholdWidth };
+      }
+      return { action: "none", nextMode: "fit-width", nextThresholdWidth };
+    }
+    return { action: "none", nextMode: "fit-width", nextThresholdWidth: thresholdWidth };
+  }
+  if (mode === "capped-100") {
+    if (thresholdWidth !== null && containerWidth < thresholdWidth - WRITER_FIT_WIDTH_HYSTERESIS_PX) {
+      return { action: "fit-page-width", nextMode: "fit-width", nextThresholdWidth: thresholdWidth };
+    }
+    return { action: "none", nextMode: "capped-100", nextThresholdWidth: thresholdWidth };
+  }
+  return { action: "none", nextMode: mode, nextThresholdWidth: thresholdWidth };
+}
+
+function nextUiFrame(win) {
+  return new Promise(resolve => {
+    if (typeof win?.requestAnimationFrame === "function") win.requestAnimationFrame(() => resolve());
+    else setTimeout(resolve, 16);
+  });
+}
+
+async function withSilentUi(doc, fn) {
+  const root = doc?.documentElement;
+  if (!root) return fn();
+  const prevDepth = Number(root.dataset.officedexSilentUiDepth ?? 0);
+  root.dataset.officedexSilentUiDepth = String(prevDepth + 1);
+  root.dataset.officedexSilentUi = "true";
+  const prevFocus = doc.activeElement;
+  try {
+    return await fn();
+  } finally {
+    const active = doc.activeElement;
+    if (active && active !== prevFocus && active !== doc.body) {
+      if (prevFocus && prevFocus !== doc.body && prevFocus.isConnected && typeof prevFocus.focus === "function") {
+        prevFocus.focus({ preventScroll: true });
+      } else if (typeof active.blur === "function") {
+        active.blur();
+      }
+    }
+    const remaining = Math.max(0, Number(root.dataset.officedexSilentUiDepth ?? 1) - 1);
+    if (remaining === 0) {
+      delete root.dataset.officedexSilentUi;
+      delete root.dataset.officedexSilentUiDepth;
+    } else {
+      root.dataset.officedexSilentUiDepth = String(remaining);
+    }
+  }
+}
+
+function isSingleLineRibbon(container) {
+  const body = container?.querySelector?.(".toolbar-ribbon-body");
+  if (!body) return false;
+  if (body.getAttribute("data-toolbar-variant") === "single-line") return true;
+  return Boolean(container.querySelector(".toolbar-root--single-line"));
+}
+
+/**
+ * Switches the mounted @shimo/suite-components-toolbar-kit ribbon to its native
+ * single-line layout without flashing the layout-switch popover.
+ */
+export async function applySingleLineToolbar(container, { signal, timeoutMs = 3000 } = {}) {
+  const doc = container?.ownerDocument;
+  const win = doc?.defaultView;
+  if (!doc || signal?.aborted || container.childElementCount === 0) return false;
+  const deadline = Date.now() + timeoutMs;
+  while (
+    !signal?.aborted &&
+    !isSingleLineRibbon(container) &&
+    !(container.querySelector('[data-role="toolbar-extra-menu"]') ?? doc.querySelector('[data-role="toolbar-extra-menu"]')) &&
+    Date.now() < deadline
+  ) {
+    await nextUiFrame(win);
+  }
+  if (signal?.aborted) return false;
+  if (isSingleLineRibbon(container)) return true;
+  const trigger = container.querySelector('[data-role="toolbar-extra-menu"]') ??
+    doc.querySelector('[data-role="toolbar-extra-menu"]');
+  if (!trigger || trigger.disabled) return false;
+  return withSilentUi(doc, async () => {
+    const optionSelector = '[data-role="toolbar-ribbon-layout-switch-menu-layout-option"][data-layout="single-line"]';
+    let option = doc.querySelector(optionSelector);
+    const openedByUs = !option;
+    if (openedByUs) trigger.click();
+    for (let attempt = 0; attempt < 4 && !option && !signal?.aborted; attempt++) {
+      await nextUiFrame(win);
+      option = doc.querySelector(optionSelector);
+    }
+    if (option && !signal?.aborted) {
+      option.click();
+      await nextUiFrame(win);
+    } else if (openedByUs && doc.querySelector('[data-role="toolbar-ribbon-layout-switch-menu"]')) {
+      trigger.click();
+      await nextUiFrame(win);
+    }
+    return isSingleLineRibbon(container);
+  });
+}
+
+function parseZoomPercent(text) {
+  if (typeof text !== "string") return null;
+  const match = text.match(/(\d+)\s*%/);
+  return match ? Number(match[1]) : null;
+}
+
+function readWriterZoomPercent(container) {
+  const el = container?.querySelector?.('[data-testid="statusbar.zoom.value"]');
+  return parseZoomPercent(el?.textContent);
+}
+
+async function selectWriterZoomMenuItem(container, target, signal) {
+  const doc = container?.ownerDocument;
+  const win = doc?.defaultView;
+  if (!doc || signal?.aborted) return false;
+  const trigger = container.querySelector('[data-testid="statusbar.zoom.value"]');
+  if (!trigger || trigger.disabled) return false;
+  return withSilentUi(doc, async () => {
+    const panelSelector = '[data-role="zoom-dropdown-panel"]';
+    let panel = doc.querySelector(panelSelector);
+    const openedByUs = !panel;
+    if (openedByUs) trigger.click();
+    for (let attempt = 0; attempt < 4 && !panel && !signal?.aborted; attempt++) {
+      await nextUiFrame(win);
+      panel = doc.querySelector(panelSelector);
+    }
+    if (!panel || signal?.aborted) return false;
+    const items = [...panel.querySelectorAll('[data-testid="statusbar.zoom.menu.item"]')];
+    let item;
+    if (target === "fit-page-width") {
+      // WriterZoomDropdown always places fit-page-width second-to-last, right before fit-whole-page.
+      item = items.length >= 2 ? items[items.length - 2] : undefined;
+    } else if (target === "cap-percent") {
+      item = items.find(entry => /^100\s*%$/.test(entry.textContent?.trim() ?? ""));
+    }
+    if (item && !item.disabled && item.getAttribute("aria-disabled") !== "true") {
+      item.click();
+      await nextUiFrame(win);
+      return true;
+    }
+    if (openedByUs && doc.querySelector(panelSelector)) {
+      trigger.click();
+      await nextUiFrame(win);
+    }
+    return false;
+  });
+}
+
+/**
+ * Initializes Writer to fit-page-width capped at 100%, keeping it responsive
+ * to container width changes (e.g. toggling sidebars or resizing the window)
+ * until the user explicitly adjusts zoom.
+ */
+export async function installWriterAdaptiveFitWidthZoom(container, { signal, maxPercent = 100, timeoutMs = 2000 } = {}) {
+  const doc = container?.ownerDocument;
+  const win = doc?.defaultView;
+  if (!doc || signal?.aborted || container.childElementCount === 0) return () => {};
+  const deadline = Date.now() + timeoutMs;
+  while (!signal?.aborted && !container.querySelector('[data-testid="statusbar.zoom.value"]') && Date.now() < deadline) {
+    await nextUiFrame(win);
+  }
+  if (signal?.aborted || !container.querySelector('[data-testid="statusbar.zoom.value"]')) return () => {};
+
+  let disposed = false;
+  let mode = "init";
+  let thresholdWidth = null;
+  let applyingAutoZoom = false;
+  let scheduled = false;
+  let resizeObserver;
+  let zoomObserver;
+
+  const isUserZoomControl = target => Boolean(
+    target?.closest?.('[data-testid^="statusbar.zoom"], [data-role="zoom-dropdown-panel"], [data-item-id*="zoom"]'),
+  );
+  const stopObserving = () => {
+    resizeObserver?.disconnect();
+    resizeObserver = undefined;
+    zoomObserver?.disconnect();
+    zoomObserver = undefined;
+  };
+  const enterUserManual = () => {
+    mode = "user-manual";
+    stopObserving();
+  };
+  const onPointerOrKey = event => {
+    if (disposed || applyingAutoZoom) return;
+    if (event.type === "keydown" && (event.ctrlKey || event.metaKey) &&
+        ["+", "=", "-", "_", "0"].includes(event.key)) {
+      enterUserManual();
+      return;
+    }
+    if (isUserZoomControl(event.target)) enterUserManual();
+  };
+  const onWheel = event => {
+    if (disposed || applyingAutoZoom) return;
+    if (event.ctrlKey || event.metaKey) enterUserManual();
+  };
+
+  const runAction = async action => {
+    applyingAutoZoom = true;
+    try {
+      return await selectWriterZoomMenuItem(container, action, signal);
+    } finally {
+      await nextUiFrame(win);
+      applyingAutoZoom = false;
+    }
+  };
+
+  const reconcile = async () => {
+    if (disposed || signal?.aborted || applyingAutoZoom || mode === "user-manual") return;
+    const containerWidth = container.clientWidth || Math.round(container.getBoundingClientRect().width);
+    const currentPercent = readWriterZoomPercent(container);
+    const decision = decideWriterFitWidthAction({
+      mode,
+      containerWidth,
+      currentPercent,
+      thresholdWidth,
+      maxPercent,
+    });
+    thresholdWidth = decision.nextThresholdWidth;
+    if (decision.action === "none") {
+      mode = decision.nextMode;
+      return;
+    }
+    const ok = await runAction(decision.action);
+    if (disposed || signal?.aborted || mode === "user-manual") return;
+    if (ok) {
+      mode = decision.nextMode;
+      // After switching to fit-page-width, inspect the settled percent so wide
+      // viewports cap immediately at 100% rather than waiting for another resize.
+      if (decision.action === "fit-page-width") {
+        await nextUiFrame(win);
+        await nextUiFrame(win);
+        if (!disposed && !signal?.aborted && mode === "fit-width") {
+          const settledPercent = readWriterZoomPercent(container);
+          const settledWidth = container.clientWidth || Math.round(container.getBoundingClientRect().width);
+          const followUp = decideWriterFitWidthAction({
+            mode,
+            containerWidth: settledWidth,
+            currentPercent: settledPercent,
+            thresholdWidth,
+            maxPercent,
+          });
+          thresholdWidth = followUp.nextThresholdWidth;
+          if (followUp.action === "cap-percent") {
+            const capped = await runAction("cap-percent");
+            if (!disposed && !signal?.aborted && capped && mode !== "user-manual") mode = "capped-100";
+          }
+        }
+      }
+    }
+  };
+
+  const scheduleReconcile = () => {
+    if (disposed || scheduled || mode === "user-manual") return;
+    scheduled = true;
+    void nextUiFrame(win).then(() => {
+      scheduled = false;
+      return reconcile();
+    });
+  };
+
+  doc.addEventListener("pointerdown", onPointerOrKey, true);
+  doc.addEventListener("keydown", onPointerOrKey, true);
+  doc.addEventListener("wheel", onWheel, { capture: true, passive: true });
+
+  const zoomValueEl = container.querySelector('[data-testid="statusbar.zoom.value"]');
+  if (typeof win?.ResizeObserver === "function") {
+    resizeObserver = new win.ResizeObserver(() => scheduleReconcile());
+    resizeObserver.observe(container);
+  }
+  if (zoomValueEl && typeof win?.MutationObserver === "function") {
+    zoomObserver = new win.MutationObserver(() => {
+      if (disposed || applyingAutoZoom || mode === "user-manual") return;
+      const percent = readWriterZoomPercent(container);
+      if (mode === "capped-100" && percent !== null && percent !== maxPercent) {
+        enterUserManual();
+        return;
+      }
+      if (mode === "fit-width") scheduleReconcile();
+    });
+    zoomObserver.observe(zoomValueEl, { characterData: true, childList: true, subtree: true });
+  }
+
+  // Initial pass: retry briefly if Writer's layout has not enabled fit-page-width yet.
+  for (let attempt = 0; attempt < 8 && !disposed && !signal?.aborted && mode === "init"; attempt++) {
+    await reconcile();
+    if (mode === "init") await nextUiFrame(win);
+  }
+
+  return () => {
+    if (disposed) return;
+    disposed = true;
+    stopObserving();
+    doc.removeEventListener("pointerdown", onPointerOrKey, true);
+    doc.removeEventListener("keydown", onPointerOrKey, true);
+    doc.removeEventListener("wheel", onWheel, true);
+  };
+}
+
+export async function installEditorViewportDefaults(container, suite, { signal } = {}) {
+  if (suite === "document" || suite === "presentation" || suite === "sheet") {
+    await applySingleLineToolbar(container, { signal });
+  }
+  if (suite === "document") {
+    return installWriterAdaptiveFitWidthZoom(container, { signal });
+  }
+  return () => {};
+}
+
 const unchanged = () => ({ noChanges: true });
 const changed = () => ({ noChanges: false });
 const uncertainEdit = () => ({
@@ -1038,6 +1372,7 @@ globalThis.window?.addEventListener("message", async function connect(e) {
   }
   let uninstallSvgSlideHost;
   let uninstallLiveStageAttentionAlignment;
+  let uninstallEditorViewportDefaults;
   let svgSlideCompilerPromise;
   function loadSvgSlideCompiler() {
     svgSlideCompilerPromise ??= import("/svg-slide.js").catch(error => {
@@ -1465,6 +1800,8 @@ globalThis.window?.addEventListener("message", async function connect(e) {
       uninstallLiveStageAttentionAlignment = undefined;
       uninstallSvgSlideHost?.();
       uninstallSvgSlideHost = undefined;
+      uninstallEditorViewportDefaults?.();
+      uninstallEditorViewportDefaults = undefined;
       await activeEditor.destroy();
       if (liveStage && activeEditor.suite === "presentation") {
         clearPresentationStageStats();
@@ -1712,6 +2049,14 @@ globalThis.window?.addEventListener("message", async function connect(e) {
       replacement.style.position = "";
       replacement.style.inset = "";
       replacement.style.visibility = "";
+    }
+    uninstallEditorViewportDefaults?.();
+    uninstallEditorViewportDefaults = undefined;
+    try {
+      uninstallEditorViewportDefaults = await installEditorViewportDefaults(container, suite, { signal: resetSignal });
+    } catch (error) {
+      if (resetSignal?.aborted) throw error;
+      console.warn("[editor] viewport defaults unavailable:", error?.message ?? error);
     }
     if (suite === "presentation") {
       uninstallLiveStageAttentionAlignment?.();

@@ -22,6 +22,12 @@
 [data-role="toolbar-ribbon-layout-switch-menu-toggle-group-name"] {
   display: none !important;
 }
+html[data-officedex-silent-ui="true"] .toolbar-extra-menu__chrome,
+html[data-officedex-silent-ui="true"] [data-role="toolbar-extra-menu-panel"] {
+  opacity: 0 !important;
+  pointer-events: none !important;
+  transition: none !important;
+}
 .spreadsheet-canvas__loading { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 10px; background: var(--n-canvas); color: var(--n-steel); font-size: 12px; }
 .spreadsheet-canvas__loading svg { width: 36px; height: 36px; color: var(--n-secondary); stroke-width: 1.2; }
 .spreadsheet-canvas--error { display: grid; place-items: center; }

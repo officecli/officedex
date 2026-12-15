@@ -75,5 +75,6 @@ describe("ribbon group-title row is hidden across suites", () => {
     expect(source).toMatch(/--toolbar-section-title-row-gap:\s*0px\s*!important/);
     expect(source).toContain(".toolbar-section__title");
     expect(source).toContain('[data-role="toolbar-ribbon-layout-switch-menu-toggle-group-name"]');
+    expect(source).toContain('html[data-officedex-silent-ui="true"]');
   });
 });

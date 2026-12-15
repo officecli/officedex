@@ -109,6 +109,80 @@ const WORKSHEET_HYDRATION_TIMEOUT_MS = 2_000;
 const CHART_PLUGIN_TIMEOUT_MS = 15_000;
 const CHART_PLUGIN_POLL_MS = 100;
 
+function nextAnimationFrame(): Promise<void> {
+  return new Promise((resolve) => {
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => resolve());
+    else setTimeout(resolve, 16);
+  });
+}
+
+/**
+ * Switches the Sheet SDK ribbon to its native single-line layout without
+ * flashing the layout-switch dropdown, matching apps/editor/mount.mjs for Word
+ * and PowerPoint.
+ */
+async function applySheetSingleLineToolbar(
+  container: HTMLElement,
+  isDisposed: () => boolean,
+  timeoutMs = 3000,
+): Promise<void> {
+  if (container.childElementCount === 0) return;
+  const doc = container.ownerDocument;
+  const deadline = Date.now() + timeoutMs;
+  while (
+    !isDisposed() &&
+    !container.querySelector('.toolbar-ribbon-body[data-toolbar-variant="single-line"]') &&
+    !container.querySelector('[data-role="toolbar-extra-menu"]') &&
+    Date.now() < deadline
+  ) {
+    await nextAnimationFrame();
+  }
+  if (isDisposed()) return;
+  const body = container.querySelector(".toolbar-ribbon-body");
+  if (!body || body.getAttribute("data-toolbar-variant") === "single-line") return;
+  const trigger = container.querySelector<HTMLButtonElement>('[data-role="toolbar-extra-menu"]');
+  if (!trigger || trigger.disabled) return;
+  const root = doc.documentElement;
+  const prevDepth = Number(root.dataset.officedexSilentUiDepth ?? 0);
+  root.dataset.officedexSilentUiDepth = String(prevDepth + 1);
+  root.dataset.officedexSilentUi = "true";
+  const prevFocus = doc.activeElement;
+  try {
+    const optionSelector =
+      '[data-role="toolbar-ribbon-layout-switch-menu-layout-option"][data-layout="single-line"]';
+    let option = doc.querySelector<HTMLButtonElement>(optionSelector);
+    const openedByUs = !option;
+    if (openedByUs) trigger.click();
+    for (let attempt = 0; attempt < 4 && !option && !isDisposed(); attempt++) {
+      await nextAnimationFrame();
+      option = doc.querySelector<HTMLButtonElement>(optionSelector);
+    }
+    if (option && !isDisposed()) {
+      option.click();
+      await nextAnimationFrame();
+    } else if (openedByUs && doc.querySelector('[data-role="toolbar-ribbon-layout-switch-menu"]')) {
+      trigger.click();
+      await nextAnimationFrame();
+    }
+  } finally {
+    const active = doc.activeElement;
+    if (active && active !== prevFocus && active !== doc.body) {
+      if (prevFocus instanceof HTMLElement && prevFocus !== doc.body && prevFocus.isConnected) {
+        prevFocus.focus({ preventScroll: true });
+      } else if (active instanceof HTMLElement) {
+        active.blur();
+      }
+    }
+    const remaining = Math.max(0, Number(root.dataset.officedexSilentUiDepth ?? 1) - 1);
+    if (remaining === 0) {
+      delete root.dataset.officedexSilentUi;
+      delete root.dataset.officedexSilentUiDepth;
+    } else {
+      root.dataset.officedexSilentUiDepth = String(remaining);
+    }
+  }
+}
+
 async function waitForChartPlugin(editor: AbstractedSheetSDK, timeoutMs = CHART_PLUGIN_TIMEOUT_MS): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
@@ -551,8 +625,14 @@ export const SpreadsheetCanvas = forwardRef<SpreadsheetCanvasHandle, Spreadsheet
             await teardown();
             return;
           }
+          await applySheetSingleLineToolbar(container, () => disposed);
+          if (disposed) {
+            await teardown();
+            return;
+          }
           observer = new ResizeObserver(() => window.dispatchEvent(new Event("resize")));
           observer.observe(container);
+          window.dispatchEvent(new Event("resize"));
           /*
            * What the workbook looked like the moment it finished loading.
            *
