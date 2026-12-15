@@ -57,6 +57,7 @@ test("ppt-stage S-P1–S-P6: draws out of order, inspects placeholders, and repl
     await host("PUT", "/v1/models/selection", { id: "custom" });
     const id = await submitOffice(page, "pptx", `Create a PowerPoint ${scenario.promptFlag}`, { explicit: true });
     const stage = page.getByTestId("shell-live-deck");
+    const stageTab = page.locator('.dx-file-tab.dx-active[data-stage-tab="true"]');
     const bar = page.locator('[data-live-stage-slide-bar="true"]');
     const pill = (slide: number) => bar.locator(`[data-slide="${slide}"]`);
     const follow = page.locator('[data-act="live-stage-follow"]');
@@ -65,6 +66,10 @@ test("ppt-stage S-P1–S-P6: draws out of order, inspects placeholders, and repl
     let placeholderIDs: string[] = [];
     await scenario.atCheckpoint("out-of-order", async () => {
       await expect(stage).toHaveAttribute("data-drawn-slides", "2", { timeout: 15_000 });
+      await expect(stageTab).toBeVisible();
+      await expect(stageTab.locator(".dx-tab-title")).toHaveAttribute("aria-selected", "true");
+      await expect(stageTab.locator(".dx-ellipsis")).toHaveText("Topic 1");
+      await page.locator("#dx-content").screenshot({ path: info.outputPath("s-p1-live-stage-tab.png") });
       await expect(stage.locator(".shell-live-deck-note[role=status]")).toContainText("2/8");
       await expect(bar.getByRole("button")).toHaveCount(8);
       await expect(pill(1)).toHaveAttribute("data-slide-state", "ready");
@@ -128,6 +133,8 @@ test("ppt-stage S-P1–S-P6: draws out of order, inspects placeholders, and repl
       await expect(genericRows).toHaveCount(0);
     });
     await generatedFile(page, host, id, "pptx");
+    await expect(stageTab).toHaveCount(0);
+    await expect(page.locator(".dx-file-tab.dx-active")).toHaveCount(1);
     const conversation = page.locator("#dx-conversation");
     await conversation.locator("summary.dx-agent-process-summary").click();
     await expect(conversation.locator(".dx-agent-step").filter({ hasText: /Presentation exported|演示文稿导出完成/i })).toBeVisible();
