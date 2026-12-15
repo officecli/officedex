@@ -1,7 +1,18 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
-import { AgentMutationGuard, EditQueue, EditorAgentBridge, mediaBuffer, sheetCalculationMetadata, toolbarOptions } from "../mount.mjs";
+import { JSDOM } from "jsdom";
+import {
+  AgentMutationGuard,
+  EditQueue,
+  EditorAgentBridge,
+  applySingleLineToolbar,
+  decideWriterFitWidthAction,
+  installWriterAdaptiveFitWidthZoom,
+  mediaBuffer,
+  sheetCalculationMetadata,
+  toolbarOptions,
+} from "../mount.mjs";
 
 test("only a standalone Sheet calculation cache update leaves the save indicator unchanged", () => {
   const cache = '1t:1r@1j@T0$1d:3@1#17@13@De:3@3#9@1# 0 1 2["$2ev","$2ef","$2et"] 0 1["$mspread-custom-calc-csr","G:Ldy0t"]';
@@ -387,4 +398,144 @@ test("toolbar modes use the documented SDK feature options", () => {
   const rc22 = { files: { "ppt/ppt-sdk/code/sdk-66561b0e.js": "sha256-MV9bcn61N8VgVKldelHEK2iMMr4tEtF5HNKqy8EI7H4=" } };
   assert.throws(() => toolbarOptions("compact", "presentation", rc22), /Presentation SDK/);
   assert.throws(() => toolbarOptions("unknown"));
+});
+
+test("Writer adaptive fit-page-width decision caps at 100% on wide viewports and yields on manual zoom", () => {
+  assert.deepEqual(
+    decideWriterFitWidthAction({ mode: "init", containerWidth: 700, currentPercent: 65, thresholdWidth: null }),
+    { action: "fit-page-width", nextMode: "fit-width", nextThresholdWidth: null },
+  );
+  // Narrow split pane (<= 100%): stay in native fit-page-width and learn the 100% width threshold.
+  assert.deepEqual(
+    decideWriterFitWidthAction({ mode: "fit-width", containerWidth: 700, currentPercent: 86, thresholdWidth: null }),
+    { action: "none", nextMode: "fit-width", nextThresholdWidth: 814 },
+  );
+  // Wide viewport (> 100%): cap at 100% and record threshold width.
+  assert.deepEqual(
+    decideWriterFitWidthAction({ mode: "fit-width", containerWidth: 1150, currentPercent: 141, thresholdWidth: 814 }),
+    { action: "cap-percent", nextMode: "capped-100", nextThresholdWidth: 816 },
+  );
+  // Resizing wider or inside hysteresis keeps 100% without redundant menu clicks.
+  assert.deepEqual(
+    decideWriterFitWidthAction({ mode: "capped-100", containerWidth: 1400, currentPercent: 100, thresholdWidth: 816 }),
+    { action: "none", nextMode: "capped-100", nextThresholdWidth: 816 },
+  );
+  assert.deepEqual(
+    decideWriterFitWidthAction({ mode: "capped-100", containerWidth: 814, currentPercent: 100, thresholdWidth: 816 }),
+    { action: "none", nextMode: "capped-100", nextThresholdWidth: 816 },
+  );
+  // Shrinking past hysteresis returns to native fit-page-width.
+  assert.deepEqual(
+    decideWriterFitWidthAction({ mode: "capped-100", containerWidth: 700, currentPercent: 100, thresholdWidth: 816 }),
+    { action: "fit-page-width", nextMode: "fit-width", nextThresholdWidth: 816 },
+  );
+  // Manual user zoom permanently disables automatic overrides.
+  assert.deepEqual(
+    decideWriterFitWidthAction({ mode: "user-manual", containerWidth: 700, currentPercent: 125, thresholdWidth: 816 }),
+    { action: "none", nextMode: "user-manual", nextThresholdWidth: 816 },
+  );
+});
+
+test("applySingleLineToolbar silently switches a multi-line ribbon to single-line", async () => {
+  const dom = new JSDOM(`<!doctype html><html><body><div id="canvas">
+    <div class="toolbar-root">
+      <div class="toolbar-ribbon-body" data-toolbar-variant="multi-line"></div>
+      <button data-role="toolbar-extra-menu"></button>
+    </div>
+  </div></body></html>`);
+  try {
+    const doc = dom.window.document;
+    const container = doc.querySelector("#canvas");
+    const body = doc.querySelector(".toolbar-ribbon-body");
+    const trigger = doc.querySelector('[data-role="toolbar-extra-menu"]');
+    let sawSilentFlag = false;
+    trigger.addEventListener("click", () => {
+      sawSilentFlag = doc.documentElement.dataset.officedexSilentUi === "true";
+      const panel = doc.createElement("div");
+      panel.setAttribute("data-role", "toolbar-extra-menu-panel");
+      const option = doc.createElement("button");
+      option.setAttribute("data-role", "toolbar-ribbon-layout-switch-menu-layout-option");
+      option.setAttribute("data-layout", "single-line");
+      option.addEventListener("click", () => {
+        body.setAttribute("data-toolbar-variant", "single-line");
+        panel.remove();
+      });
+      panel.append(option);
+      doc.body.append(panel);
+    });
+    assert.equal(await applySingleLineToolbar(container), true);
+    assert.equal(sawSilentFlag, true);
+    assert.equal(body.getAttribute("data-toolbar-variant"), "single-line");
+    assert.equal(doc.documentElement.dataset.officedexSilentUi, undefined);
+    // Already single-line is a no-op.
+    assert.equal(await applySingleLineToolbar(container), true);
+  } finally {
+    dom.window.close();
+  }
+});
+
+test("installWriterAdaptiveFitWidthZoom caps wide viewports at 100% and yields on manual zoom", async () => {
+  const dom = new JSDOM(`<!doctype html><html><body><div id="canvas">
+    <button data-testid="statusbar.zoom.value">65%</button>
+  </div></body></html>`);
+  try {
+    const doc = dom.window.document;
+    const win = dom.window;
+    const container = doc.querySelector("#canvas");
+    const zoomBtn = doc.querySelector('[data-testid="statusbar.zoom.value"]');
+    let width = 1200;
+    Object.defineProperty(container, "clientWidth", { get: () => width, configurable: true });
+    let resizeCallback;
+    win.ResizeObserver = class {
+      constructor(cb) { resizeCallback = cb; }
+      observe() {}
+      disconnect() { resizeCallback = undefined; }
+    };
+    const selections = [];
+    zoomBtn.addEventListener("click", () => {
+      const existing = doc.querySelector('[data-role="zoom-dropdown-panel"]');
+      if (existing) { existing.remove(); return; }
+      const panel = doc.createElement("div");
+      panel.setAttribute("data-role", "zoom-dropdown-panel");
+      const entries = [
+        ["200%", () => { zoomBtn.textContent = "200%"; selections.push("200%"); }],
+        ["100%", () => { zoomBtn.textContent = "100%"; selections.push("100%"); }],
+        ["Page Width", () => {
+          zoomBtn.textContent = `${Math.round((width / 800) * 100)}%`;
+          selections.push("fit-page-width");
+        }],
+        ["Whole Page", () => { zoomBtn.textContent = "65%"; selections.push("fit-whole-page"); }],
+      ];
+      for (const [label, handler] of entries) {
+        const item = doc.createElement("button");
+        item.setAttribute("data-testid", "statusbar.zoom.menu.item");
+        item.textContent = label;
+        item.addEventListener("click", () => { handler(); panel.remove(); });
+        panel.append(item);
+      }
+      doc.body.append(panel);
+    });
+
+    const cleanup = await installWriterAdaptiveFitWidthZoom(container);
+    // 1200px wide -> fit-page-width (150%) -> immediately capped to 100%.
+    assert.deepEqual(selections, ["fit-page-width", "100%"]);
+    assert.equal(zoomBtn.textContent, "100%");
+
+    // Narrow to 700px -> automatically returns to fit-page-width (88%).
+    width = 700;
+    resizeCallback?.();
+    await new Promise(resolve => setTimeout(resolve, 120));
+    assert.deepEqual(selections, ["fit-page-width", "100%", "fit-page-width"]);
+    assert.equal(zoomBtn.textContent, "88%");
+
+    // User presses Cmd+0 -> auto-zoom yields permanently even if resized back to 1200px.
+    doc.dispatchEvent(new win.KeyboardEvent("keydown", { key: "0", metaKey: true, bubbles: true }));
+    width = 1200;
+    resizeCallback?.();
+    await new Promise(resolve => setTimeout(resolve, 80));
+    assert.deepEqual(selections, ["fit-page-width", "100%", "fit-page-width"]);
+    cleanup();
+  } finally {
+    dom.window.close();
+  }
 });

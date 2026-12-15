@@ -6,5 +6,9 @@ html,body,#canvas{height:100%;width:100%;margin:0}
 .toolbar-ribbon-body:not([data-toolbar-variant="single-line"]){--toolbar-ribbon-body-min-height:60px!important;--toolbar-section-title-row-height:0px!important;--toolbar-section-title-row-gap:0px!important}
 .toolbar-section__title,
 [data-role="toolbar-ribbon-layout-switch-menu-toggle-group-name"]{display:none!important}
+html[data-officedex-silent-ui="true"] .toolbar-extra-menu__chrome,
+html[data-officedex-silent-ui="true"] [data-role="toolbar-extra-menu-panel"],
+html[data-officedex-silent-ui="true"] .writer-statusbar__zoom-dropdown,
+html[data-officedex-silent-ui="true"] [data-role="zoom-dropdown-panel"]{opacity:0!important;pointer-events:none!important;transition:none!important}
 </style>
 <div id="canvas"></div><script type="module" src="/frame-clock.mjs"></script><script type="module" src="/mount.mjs"></script></html>
