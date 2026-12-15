@@ -7,6 +7,15 @@ const copy = {
   fr: ["French", "Création du fichier…", "Le fichier « {name} » a été créé."],
 };
 
+const imageCreditNotice = {
+  en: "Some images were skipped because guest credits ran out. Sign in to use account credits.",
+  zh: "游客配图额度已用完，未能生成全部配图。登录后可使用账户额度。",
+  ja: "ゲストの画像生成枠を使い切ったため、一部の画像を生成できませんでした。ログインするとアカウントのクレジットを利用できます。",
+  de: "Das Gastguthaben ist aufgebraucht. Nicht alle Bilder konnten erstellt werden. Melde dich an, um dein Kontoguthaben zu nutzen.",
+  es: "Se agotaron los créditos de invitado y no se generaron todas las imágenes. Inicia sesión para usar los créditos de tu cuenta.",
+  fr: "Les crédits invités sont épuisés. Certaines images n’ont pas pu être générées. Connectez-vous pour utiliser les crédits de votre compte.",
+};
+
 export async function generationLanguage(complete, history, requestId, signal) {
   const turns = history.filter(m => m.role === "user").slice(-3).map(m => m.content.slice(0, 4000));
   let chat;
@@ -34,6 +43,7 @@ export async function generationLanguage(complete, history, requestId, signal) {
     chat,
     document: copy[document ?? chat][0],
     activity: copy[chat][1],
-    created: name => copy[chat][2].replace("{name}", () => name),
+    created: (name, imageCreditsExhausted) => copy[chat][2].replace("{name}", () => name) +
+      (imageCreditsExhausted ? `\n\n${imageCreditNotice[chat]}` : ""),
   };
 }

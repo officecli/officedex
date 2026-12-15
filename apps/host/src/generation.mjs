@@ -231,7 +231,10 @@ export function createGeneration({ library, templates, openRunner, publish }) {
       if (output.documentType !== documentType) throw new Error("OfficeCLI returned the wrong artifact format.");
       validateDraft?.();
       const { artifact, sha256 } = stage.register(output.filePath, documentType);
-      return { artifact, announce: () => publish({
+      // The bridge returns free-form warnings. Only pass known conditions to chat.
+      const imageCreditsExhausted = documentType === "pptx" &&
+        output.warnings?.includes("Anonymous image credits exhausted. Sign in to use account credits.");
+      return { artifact, imageCreditsExhausted, announce: () => publish({
         type: "artifact.changed", fileId: artifact.id, filePath: artifact.path, sha256, source: "officecli",
       }) };
     } finally {
@@ -267,7 +270,7 @@ export function createHostGenerationRunner({ env = process.env, getProvider } = 
       throw new Error("OfficeCLI generation resources are missing from this build.");
     }
     const runner = createOfficecliGeneration({
-      binary: location.binary, env: childEnv,
+      binary: location.binary, env: childEnv, requireViteFreePresentation: location.packaged,
       ...(!location.packaged && {
         onCapabilities(capabilities) {
           const protocol = Number.isSafeInteger(capabilities.live_stream) ? capabilities.live_stream : 0;
