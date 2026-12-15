@@ -85,12 +85,14 @@ module.exports = async function desktopBuilderConfig({ env = process.env } = {})
     mac: {
       target: ["dmg", "zip"],
       icon: path.join(repo, "build/icon.icns"),
+      extraResources: [{ from: path.join(repo, "build/darwin/Assets.car"), to: "Assets.car" }],
       hardenedRuntime: true,
       forceCodeSigning: true,
       identity: releaseIdentity,
       strictVerify: true,
       binaries: macHelpers,
       extendInfo: {
+        CFBundleIconName: "Icon",
         CFBundleDocumentTypes: documents.map(([extension, name, contentType]) => ({
           CFBundleTypeExtensions: [extension],
           CFBundleTypeName: name,

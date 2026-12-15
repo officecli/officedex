@@ -41,6 +41,11 @@ test("desktop release config uses staged paths and preserves macOS bundle identi
   ]);
   assert.deepEqual(settings.protocols, [{ name: "OfficeDex", schemes: ["officedex"] }]);
   assert.deepEqual(settings.mac.target, ["dmg", "zip"]);
+  assert.equal(settings.mac.extendInfo.CFBundleIconName, "Icon");
+  assert.deepEqual(settings.mac.extraResources, [
+    { from: path.resolve(import.meta.dirname, "../../../build/darwin/Assets.car"), to: "Assets.car" },
+  ]);
+  await readFile(settings.mac.extraResources[0].from);
   assert.deepEqual(settings.dmg, { sign: true, writeUpdateInfo: false });
   assert.equal(typeof settings.artifactBuildCompleted, "function");
   assert.equal(settings.mac.hardenedRuntime, true);
