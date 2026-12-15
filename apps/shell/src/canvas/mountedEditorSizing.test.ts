@@ -61,3 +61,19 @@ describe("mounted editors are sized", () => {
       .toContain("styles/spreadsheet.css");
   });
 });
+
+describe("ribbon group-title row is hidden across suites", () => {
+  it.each([
+    { label: "editor iframe host (Word/PPT/Kit)", file: "../editor/index.html" },
+    { label: "shell workbook host (Sheet)", file: "src/renderer/styles/spreadsheet.css" },
+  ])("$label collapses multi-line section titles and hides the menu toggle", ({ file }) => {
+    const source = readFileSync(file, "utf8");
+    expect(source).toContain(".toolbar-root:not(.toolbar-root--single-line)");
+    expect(source).toContain('.toolbar-ribbon-body:not([data-toolbar-variant="single-line"])');
+    expect(source).toMatch(/--toolbar-ribbon-body-min-height:\s*60px\s*!important/);
+    expect(source).toMatch(/--toolbar-section-title-row-height:\s*0px\s*!important/);
+    expect(source).toMatch(/--toolbar-section-title-row-gap:\s*0px\s*!important/);
+    expect(source).toContain(".toolbar-section__title");
+    expect(source).toContain('[data-role="toolbar-ribbon-layout-switch-menu-toggle-group-name"]');
+  });
+});
