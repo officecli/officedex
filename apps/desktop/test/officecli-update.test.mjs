@@ -19,6 +19,7 @@ const compatibility = {
   server_version: "1.2.4",
   protocol_version: "2026-09-04",
   capabilities: { methods: ["session/open", "task/invoke", "task/respond", "task/cancel", "pptx/analyze-template"],
+    pptx_presentation_runtime: { ssr_bundle_v1: true, vite_free: true },
     pptx_svg_design: { v1: true, backend: "svg-design", contract: "svg-design/v1" } },
 };
 
@@ -92,6 +93,19 @@ test("a bridge regression cannot replace the active binary", async t => {
   await assert.rejects(readFile(pointer), { code: "ENOENT" });
   assert.equal(resolve().binary, bundled);
   assert.equal(await readFile(bundled, "utf8"), "bundled");
+});
+
+test("an SVG-capable update must explicitly support the Vite-free SSR bundle", async t => {
+  for (const runtime of [undefined, { ssr_bundle_v1: true }, { vite_free: true }, { ssr_bundle_v1: true, vite_free: "true" }]) {
+    const { updater, bundled, pointer, resolve } = await fixture(t, {
+      async probe() {
+        return { ...compatibility, capabilities: { ...compatibility.capabilities, pptx_presentation_runtime: runtime } };
+      },
+    });
+    await assert.rejects(updater.apply(), /Vite-free/);
+    await assert.rejects(readFile(pointer), { code: "ENOENT" });
+    assert.equal(resolve().binary, bundled);
+  }
 });
 
 test("validates the real subprocess handshake before activating a temporary copy", { skip: process.platform === "win32" }, async t => {

@@ -61,8 +61,10 @@ generated font inventory records which font bytes are present in each build.
 `Electron-LICENSE.txt` and `LICENSES.chromium.html` are the original, verified
 notices from the matching platform's Electron release. The application's
 `BUNDLED_DEPENDENCY_LICENSES.txt` includes notices from the installed packages
-that contribute to the Shell, Desktop and Host bundles. The presentation
-runtime's loose npm packages are covered by `PRESENTATION_DEPENDENCY_LICENSES.txt`.
+that contribute to the Shell, Desktop and Host bundles. The packaged presentation
+runtime uses precompiled SSR bundles without a loose `presentation/node_modules`
+tree. `PRESENTATION_DEPENDENCY_LICENSES.txt` is generated only for builds that
+include loose presentation npm packages.
 For matching Lightning CSS 1.33.0 binaries and JavaScript modules that notice
 also identifies the exact corresponding upstream source.
 

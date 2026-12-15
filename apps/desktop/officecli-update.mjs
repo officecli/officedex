@@ -108,8 +108,9 @@ function requireCompatibility(result, identity) {
       !/^\d{4}-\d{2}-\d{2}$/.test(result.protocol_version ?? "") || result.protocol_version < "2026-09-04" ||
       !Array.isArray(caps?.methods) || !requiredMethods.every(method => caps.methods.includes(method)) ||
       caps.pptx_svg_design?.v1 !== true || caps.pptx_svg_design.backend !== "svg-design" ||
-      caps.pptx_svg_design.contract !== "svg-design/v1") {
-    throw new Error("OfficeCLI update does not support this desktop build's bridge and SVG contract");
+      caps.pptx_svg_design.contract !== "svg-design/v1" ||
+      caps.pptx_presentation_runtime?.ssr_bundle_v1 !== true || caps.pptx_presentation_runtime?.vite_free !== true) {
+    throw new Error("OfficeCLI update does not support this desktop build's bridge and SVG contract with a Vite-free presentation runtime");
   }
 }
 

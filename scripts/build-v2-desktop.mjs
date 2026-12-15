@@ -69,9 +69,12 @@ if (values.arch === process.arch) {
     const probe = spawnSync(binary, ["agent-bridge"], { encoding: "utf8", timeout: 15000,
       env: runtimeProbeEnv(cliHome), input: `Content-Length: ${Buffer.byteLength(request)}\r\n\r\n${request}` });
     const response = probe.stdout?.split("\r\n\r\n")[1];
-    const svg = response && JSON.parse(response).result?.pptx_svg_design;
-    if (probe.status !== 0 || svg?.v1 !== true || svg.contract !== "svg-design/v1") {
-      throw new Error("The bundled OfficeCLI must support svg-design/v1");
+    const caps = response && JSON.parse(response).result;
+    const svg = caps?.pptx_svg_design;
+    const presentation = caps?.pptx_presentation_runtime;
+    if (probe.status !== 0 || svg?.v1 !== true || svg.backend !== "svg-design" || svg.contract !== "svg-design/v1" ||
+        presentation?.ssr_bundle_v1 !== true || presentation?.vite_free !== true) {
+      throw new Error("The bundled OfficeCLI must support svg-design/v1 and the Vite-free presentation SSR bundle v1");
     }
   } finally { await rm(cliHome, { recursive: true, force: true }); }
 }
