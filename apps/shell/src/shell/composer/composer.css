@@ -75,6 +75,7 @@
 
 .shell-cx-toolbar {
   display: flex;
+  flex-wrap: nowrap;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
@@ -202,38 +203,13 @@
   cursor: default;
 }
 
-/* Narrow placements shed labels before they shed controls. */
-/*
- * Narrow placements shed controls in priority order. The two chips on the left
- * are last in that order on purpose: both are properties of the message being
- * composed — where it writes, and what it produces — while everything on the
- * right is a setting that happens to live beside them.
- *
- * Order dropped: permission label → dictate → output name → scope name.
- *
- * Below 340px the toolbar wraps instead of truncating. The docked column is
- * 320px by design, so its composer sits at ~288px permanently, and four
- * controls do not fit on one line there at any truncation: measured, the two
- * chips had ~34px between them for two names, which is an ellipsis and nothing
- * else. Two lines cost 34px of height in a column that has hundreds to spare,
- * and they buy back the model name that the single-line version had to drop.
- * Wrapping is also why the names below are capped rather than hidden — each
- * group gets the full width of the toolbar, so there is room to read them.
- */
-
 @container (max-width: 340px) {
   .shell-cx-toolbar {
-    flex-wrap: wrap;
-    row-gap: 2px;
     gap: 6px;
   }
   .shell-cx-left,
   .shell-cx-right {
-    flex: 1 1 100%;
     gap: 3px;
-  }
-  .shell-cx-right {
-    justify-content: flex-end;
   }
   .shell-cx-model-name {
     max-width: 120px;
@@ -376,82 +352,3 @@
 
 .dx-compose-queue-edit > div { display: flex; justify-content: flex-end; gap: 6px; }
 .dx-compose-queue-edit button { padding-inline: 8px; }
-
-.dx-composer-tools:has(.dx-compose-intent),
-.shell-cx-toolbar:has(.dx-compose-intent) {
-  flex-wrap: wrap;
-  row-gap: 4px;
-}
-
-.dx-composer-tools:has(.dx-compose-intent) .dx-composer-tools-start {
-  flex: 1 1 auto;
-  min-width: 0;
-  flex-wrap: wrap;
-}
-
-.dx-composer-tools:has(.dx-compose-intent) .dx-composer-tools-end {
-  flex: 0 1 auto;
-  max-width: 100%;
-  min-width: 0;
-}
-
-.dx-compose-intent {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  height: 32px;
-  border-radius: 6px;
-  color: var(--dx-muted);
-  cursor: pointer;
-  flex: 0 1 auto;
-  min-width: 0;
-  max-width: 100%;
-}
-
-.dx-compose-intent:hover {
-  background: var(--dx-hover);
-  color: var(--dx-text);
-}
-
-.dx-compose-intent:has(.dx-select-trigger:focus-visible) {
-  outline: 2px solid var(--dx-focus);
-  outline-offset: 1px;
-}
-
-.dx-compose-intent .dx-select-trigger {
-  appearance: none;
-  -webkit-appearance: none;
-  width: auto;
-  max-width: 100%;
-  height: 100%;
-  padding: 0 22px 0 8px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: inherit;
-  font-size: var(--dx-fs-13);
-  line-height: 20px;
-  font-weight: 400;
-  cursor: pointer;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.dx-compose-intent .dx-select-trigger:focus {
-  outline: none;
-}
-
-.dx-compose-intent .dx-select-trigger:disabled {
-  color: var(--dx-muted);
-  cursor: default;
-}
-
-.dx-compose-intent .dx-icon {
-  position: absolute;
-  right: 6px;
-  pointer-events: none;
-  width: 12px;
-  height: 12px;
-  color: currentColor;
-}

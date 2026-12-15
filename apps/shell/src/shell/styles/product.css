@@ -1213,24 +1213,6 @@
     grid-template-columns: 1fr;
   }
 
-  #dx-content .dx-composer-tools {
-    flex-wrap: wrap;
-    row-gap: 6px;
-  }
-
-  #dx-content .dx-composer-tools-end {
-    max-width: 100%;
-    gap: 4px;
-  }
-
-  #dx-content .dx-composer-tools .dx-context-button span {
-    display: none;
-  }
-
-  #dx-content .dx-composer-tools .dx-context-button {
-    padding: 0 7px;
-  }
-
   #dx-content .dx-quick-start-sep {
     display: none;
   }
@@ -2154,21 +2136,53 @@
   background: var(--dx-hover);
 }
 
-#dx-conversation .dx-composer-tools-end {
-  min-width: 0;
+/* The model name can shrink; the add, permission and send controls stay put. */
+.dx-composer-tools {
+  flex-wrap: nowrap;
+}
+
+.dx-composer-tools-start,
+.dx-composer-tools-end {
   gap: 4px;
 }
 
-#dx-conversation .dx-composer-tools .dx-context-button span {
-  display: none;
+.dx-composer-tools .dx-context-button {
+  flex: 0 0 32px;
+  width: 32px;
+  padding: 0;
+  justify-content: center;
 }
 
-#dx-conversation .dx-composer-tools .dx-context-button {
-  padding: 0 7px;
-}
-
-#dx-conversation .dx-approval-button {
+.dx-composer-tools .dx-approval-button {
   max-width: 160px;
+  color: var(--dx-muted);
+}
+
+.dx-composer-tools .dx-approval-button > svg {
+  flex: none;
+}
+
+.dx-composer-tools .dx-approval-button[data-approval-mode="full"] {
+  color: var(--dx-warning);
+}
+
+/* Keep the current task's permission tooltip reachable while steering. */
+.dx-composer-tools .dx-approval-button:disabled {
+  pointer-events: auto;
+  background: transparent;
+}
+
+@container (width < 410px) {
+  .dx-composer-tools .dx-approval-button {
+    flex: 0 0 32px;
+    width: 32px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .dx-approval-button > span {
+    display: none;
+  }
 }
 
 /* ==========================================================================

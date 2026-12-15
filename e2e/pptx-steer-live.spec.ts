@@ -50,16 +50,14 @@ test("steers a live fast PPT specialist from eight to five saved slides", async 
     return task.acceptsSteering;
   }, { timeout: 30_000 }).toBe(true);
   const initial = await projection();
-  const mode = page.locator('#dx-conversation [data-act="running-input-intent"]');
-  await expect(mode).toBeEnabled();
-  await expect(mode).toHaveAttribute("value", "steer");
+  const composer = page.locator('#dx-conversation textarea[data-draft="chat"]');
+  await composer.fill(adjustment);
+  await expect(page.locator('#dx-conversation [data-act="send"]')).toHaveAccessibleName("Adjust current task");
   await info.attach("eight-slide-request.png", { body: await page.screenshot(), contentType: "image/png" });
 
   const endpoint = `/v1/sessions/${session}/turns/${initial.id}/intervene`;
   const receipt = page.waitForResponse(response => response.request().method() === "POST" &&
     new URL(response.url()).pathname === endpoint);
-  const composer = page.locator('#dx-conversation textarea[data-draft="chat"]');
-  await composer.fill(adjustment);
   await composer.press("Enter");
   const accepted = await receipt;
   expect(accepted.status()).toBe(202);
