@@ -134,6 +134,10 @@ function compactText(value: string, limit: number): string {
 }
 
 function extractCallTarget(name: string, args: Record<string, unknown>): string | undefined {
+  if (name === "office_create_document") {
+    if (typeof args.fileName === "string" && args.fileName.trim()) return compactText(args.fileName, 80);
+    if (typeof args.documentType === "string") return args.documentType.toUpperCase();
+  }
   // Source lookups truncate visually; the link destination and tooltip need the original.
   if (name === "web_fetch" && typeof args.url === "string") return args.url.trim();
   if (name === "web_search" && typeof args.query === "string") return args.query.trim();
@@ -155,6 +159,9 @@ function summarizeToolResult(text: string, failed?: boolean): string | undefined
   if (!failed && trimmed.startsWith("{")) {
     try {
       const parsed = JSON.parse(trimmed) as Record<string, unknown>;
+      if ((parsed.status === "created" || parsed.status === "updated") && parsed.fileId && typeof parsed.name === "string") {
+        return compactText(parsed.name, 120);
+      }
       if (Array.isArray(parsed.results)) return `${parsed.results.length} results`;
       if (Array.isArray(parsed.skills)) return `${parsed.skills.length} skills`;
       if (Array.isArray(parsed.steps) && typeof parsed.total === "number") {
@@ -314,13 +321,18 @@ export function projectUiTask(events: readonly SessionEvent[], labels?: GateLabe
       case "tool.call": {
         actionStarted.add(task.id);
         const { name, turnId, callId, args } = event.payload;
+        if (name === "office_create_document" &&
+            (args.documentType === "xlsx" || args.documentType === "docx" || args.documentType === "pptx")) {
+          task.documentType = args.documentType;
+        }
         const kind = name.startsWith("mcp_") ? "mcp" : name.startsWith("script_run") ? "script" : undefined;
         const purpose = args.purpose;
         if (kind) pendingTools.set(JSON.stringify([turnId, callId]), { kind, name,
           ...(name === "script_run_with_network" && typeof purpose === "string" && { purpose: purpose.slice(0, 240) }) });
         const target = extractCallTarget(name, args);
         const callEntry: AgentStepCall = { callId, name, ...(target ? { target } : {}), status: "running" };
-        const currentStep = task.steps.at(-1);
+        // Progress steps from a previous sibling may already have finished.
+        const currentStep = task.steps.find(step => step.state === "active" && step.label === "Model request") ?? task.steps.at(-1);
         if (currentStep) {
           (currentStep.calls ??= []).push(callEntry);
           stepCalls.set(JSON.stringify([turnId, callId]), { call: callEntry, startedAt: event.at });

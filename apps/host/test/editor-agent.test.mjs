@@ -21,8 +21,9 @@ test("a Word turn publishes a disclaimed draft when all web sources are unavaila
   const drafts = [];
   const sessions = createSessions(userData, {
     agentCapabilities: createGeneralCapabilities({ fetchImpl: async () => new Response(null, { status: 403 }) }),
-    async complete({ messages, requestId }) {
+    async complete({ messages, requestId, tools }) {
       if (requestId.endsWith(":language")) return { text: "en en" };
+      assert.ok(!tools.some(tool => tool.name === "office_create_document"));
       assert.match(messages[0].content, /unverified=true/);
       const tool = messages.findLast(message => message.role === "tool");
       if (!tool) return { text: "", calls: [
@@ -59,6 +60,170 @@ test("a Word turn publishes a disclaimed draft when all web sources are unavaila
   assert.equal(end.outcome, "completed", end.error);
   assert.deepEqual(drafts, [{ title: "Update", sections: [{ heading: "Background", level: 1, paragraphs: [text] }] }]);
   assert.ok(events.some(event => event.type === "artifact.changed"));
+});
+
+const officeTool = "office_create_document";
+const workbook = { ...file, name: "Sales.xlsx", type: "sheet" };
+const brief = { documentType: "xlsx", prompt: "Sales: Jan 10, Feb 20. Total = SUM(B2:B3)." };
+
+async function officeTurn(t, args, { input, source = workbook, unavailable, fail, agentCapabilities } = {}) {
+  const dir = await mkdtemp(path.join(tmpdir(), "officedex-office-tool-"));
+  const events = [], requests = [], generations = [], announcements = [];
+  const end = Promise.withResolvers();
+  const gate = Promise.withResolvers();
+  const sessions = createSessions(dir, {
+    agentCapabilities,
+    findFile: id => id === source.id ? source : undefined,
+    onEvent(event) {
+      events.push(event);
+      if (event.type === "turn.end") end.resolve(event.payload);
+      if (event.type === "gate.requested") gate.resolve(event.payload);
+    },
+    async complete(request) {
+      if (request.requestId.endsWith(":language")) return { text: "zh en" };
+      requests.push(request);
+      return requests.length === 1 ? { text: "", calls: args.map((args, i) =>
+        ({ name: officeTool, callId: `create${i}`, args })) } : { text: "Final model summary" };
+    },
+    generate: unavailable ? undefined : Object.assign(async request => {
+      generations.push(request);
+      request.onProgress({ step: "generate_llm", status: "running" });
+      if (fail) throw new Error("Generation failed");
+      const { documentType, appendFileId } = request.options;
+      const name = appendFileId ? source.name : `Output.${documentType}`;
+      const artifact = { id: appendFileId ?? documentType, name, path: `/project/${name}` };
+      return { artifact, imageCreditsExhausted: documentType === "pptx", announce() {
+        announcements.push(events.at(-1).payload.fileId);
+      } };
+    }, { supportsWordDraft: true }),
+  });
+  t.after(async () => {
+    await sessions.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+  const post = (suffix, body) => sessions.route({ method: "POST", pathname: `/v1/sessions${suffix}`, body });
+  const { body: { id } } = await post("", { title: "Office", folderId: "local" });
+  await post(`/${id}/turns`, { messageId: "user", text: "把上面的内容做成 Excel", approvalMode: "ask", ...input });
+  const first = await Promise.race([gate.promise, end.promise]);
+  return { first, events, requests, generations, announcements, async resolve(optionId) {
+    await post(`/${id}/gates/${encodeURIComponent(first.gateId)}/resolve`, { messageId: "decision", optionId });
+    return end.promise;
+  } };
+}
+
+test("office_create_document publishes all formats in one batch and returns receipts to the model", { timeout: 5000 }, async t => {
+  const calls = [{ ...brief, fileName: "Sales" }, { documentType: "docx", prompt: "Report: Jan 10" },
+    { documentType: "pptx", prompt: "Sales deck: Jan 10", slideCount: 3, includeImages: true, enableWebSearch: false }];
+  const run = await officeTurn(t, calls, { input: { text: "Please make an example of each Office format", mentions: [file.id] } });
+  assert.equal(run.first.outcome, "completed", run.first.error);
+  const [initial, final] = run.requests;
+  const tool = initial.tools.find(item => item.name === officeTool);
+  assert.deepEqual(tool.parameters.required, ["documentType", "prompt"]);
+  assert.equal(tool.parameters.additionalProperties, false);
+  assert.deepEqual(tool.parameters.properties.documentType.enum, ["xlsx", "docx", "pptx"]);
+  assert.match(initial.messages[0].content, /office_create_document.*cannot access chat history/);
+  assert.match(initial.messages[0].content, /aippt-jssdk-\*.*not the document generation entry point.*skill_read/);
+  assert.equal(run.generations.length, calls.length);
+  for (const [i, { prompt, ...fields }] of calls.entries()) {
+    const request = run.generations[i];
+    assert.deepEqual(request.options, { ...fields, kind: i === 2 ? "pptx" : "document", generationMode: "fast" });
+    assert.equal(request.prompt, prompt);
+    assert.equal(request.outputLanguage, "English");
+    assert.equal(request.folderId, "local");
+    assert.equal(request.draftPayload, undefined);
+  }
+  const steps = run.events.filter(e => e.type === "step.start").map(e => e.payload.stepId);
+  assert.equal(new Set(steps).size, steps.length);
+  assert.ok(run.events.filter(e => e.type === "step.end").every(e => steps.includes(e.payload.stepId)));
+  assert.ok(steps.every(id => !id.includes("undefined") && run.events.some(e => e.type === "step.end" && e.payload.stepId === id)));
+  const ids = ["xlsx", "docx", "pptx"];
+  assert.deepEqual(run.events.filter(e => e.type === "artifact.changed").map(e => e.payload.fileId), ids);
+  assert.deepEqual(run.announcements, ids);
+  assert.deepEqual(final.messages.filter(m => m.role === "tool").map(m => JSON.parse(m.content)), ids.map(documentType => ({
+    status: "created", documentType, fileId: documentType, name: `Output.${documentType}`, path: `/project/Output.${documentType}`,
+    ...(documentType === "pptx" && { imageCreditsExhausted: true }),
+  })));
+  assert.equal(run.events.findLast(e => e.type === "assistant.message").payload.text, "Final model summary");
+});
+
+test("office_create_document allows a copy and forwards explicitly selected skills", async t => {
+  const run = await officeTurn(t, [brief], {
+    input: { text: "保留原件，生成一份新的 Excel 副本", skillNames: ["sales"], attachments: [{ fileId: file.id, name: workbook.name }] },
+    agentCapabilities: { ...createGeneralCapabilities(), selectedInstructions: names => names.map(name => `${name} workflow`) },
+  });
+  assert.equal(run.first.outcome, "completed", run.first.error);
+  assert.ok(run.generations[0].prompt.startsWith(brief.prompt));
+  assert.match(run.generations[0].prompt, /sales workflow/);
+  assert.equal(run.generations[0].options.appendFileId, undefined);
+});
+
+test("office_create_document is hidden and refused when unavailable or read-only", async t => {
+  for (const unavailable of [true, false]) {
+    const run = await officeTurn(t, [brief], { unavailable, input: { text: unavailable ? "Create a file" : "只读" } });
+    assert.ok(!run.requests[0].tools.some(tool => tool.name === officeTool));
+    assert.equal(run.first.outcome, "failed");
+    assert.equal(run.first.error, unavailable ? "Generation is unavailable." : "This request does not permit creating or modifying documents.");
+    assert.equal(run.generations.length, 0);
+  }
+});
+
+test("office_create_document gates explicit review even in full mode for new and existing files", { timeout: 5000 }, async t => {
+  for (const append of [true, false]) {
+    const args = append ? { ...brief, appendFileId: file.id } : { ...brief, fileName: "Copy.xlsx" };
+    const run = await officeTurn(t, [args], { input: { text: "先确认再生成", approvalMode: "full" } });
+    assert.equal(run.first.kind, "edit_review");
+    assert.equal(run.first.question.approvalScope.fileName, append ? workbook.name : args.fileName);
+    assert.deepEqual(run.first.question.options.map(o => o.id), ["approve", "reject"]);
+    assert.equal(run.generations.length, 0);
+    assert.equal((await run.resolve(append ? "reject" : "approve")).outcome, append ? "rejected" : "completed");
+    assert.equal(run.generations.length, append ? 0 : 1);
+  }
+});
+
+test("office_create_document appends with ask/approve-turn or directly under auto/full", { timeout: 5000 }, async t => {
+  const args = { ...brief, appendFileId: workbook.id };
+  for (const approvalMode of ["ask", "auto", "full"]) {
+    const run = await officeTurn(t, [args, args], { input: { text: "Add two worksheets", approvalMode } });
+    if (approvalMode === "ask") {
+      assert.equal(run.first.kind, "edit_review");
+      assert.deepEqual(run.first.question.approvalScope, {
+        toolName: officeTool, fileName: workbook.name, editSummary: { action: "add_worksheet" },
+      });
+      assert.equal(run.generations.length, 0);
+      assert.equal((await run.resolve("approve-turn")).outcome, "completed");
+    } else assert.equal(run.first.outcome, "completed");
+    assert.equal(run.generations.length, 2);
+    assert.equal(run.generations[0].options.appendFileId, workbook.id);
+    const result = JSON.parse(run.requests[1].messages.find(m => m.role === "tool").content);
+    assert.equal(result.status, "updated");
+    assert.equal(result.fileId, workbook.id);
+  }
+});
+
+test("office_create_document rejects invalid arguments and unsafe appends before approval", async t => {
+  const append = { appendFileId: workbook.id };
+  for (const [fields, options] of [
+    [{ prompt: " " }], [{ prompt: "x".repeat(64001) }], [{ documentType: "pdf" }], [{ extra: true }],
+    ...["../bad", "bad.", " bad", "bad\nname", "a".repeat(81), "📄".repeat(70)].map(fileName => [{ fileName }]),
+    [{ slideCount: 2 }], [{ includeImages: false }], [{ enableWebSearch: true }], [{ appendFileId: "" }],
+    [{ documentType: "pptx", slideCount: 31 }], [{ documentType: "pptx", includeImages: "true" }],
+    [{ ...append, documentType: "docx" }], [{ appendFileId: "unknown" }],
+    [append, { input: { text: "保留原件，生成一份新的 Excel 副本" } }],
+    [append, { source: file }], [append, { source: { ...workbook, folderId: "other" } }],
+    [append, { source: { ...workbook, missing: true } }],
+  ]) {
+    const run = await officeTurn(t, [{ ...brief, ...fields }], options);
+    assert.equal(run.first.outcome, "failed");
+    assert.equal(run.generations.length, 0);
+    assert.ok(!run.events.some(e => e.type === "tool.call" || e.type === "gate.requested"));
+  }
+});
+
+test("office_create_document returns engine failure to the model without publishing", async t => {
+  const run = await officeTurn(t, [brief], { fail: true });
+  assert.equal(run.first.outcome, "completed");
+  assert.equal(run.requests[1].messages.find(m => m.role === "tool").content, "Generation failed");
+  assert.ok(!run.events.some(e => e.type === "artifact.changed"));
 });
 
 async function start(t, complete, { userData, findFile = id => id === file.id ? file : undefined, generate } = {}) {
@@ -217,7 +382,7 @@ test("editing after cross-format generation still targets the current turn's exp
   const lookups = [];
   let calls = 0;
   const host = await start(t, async ({ tools }) => {
-    assert.deepEqual(tools.map(tool => tool.name), ["word_readSelection", "word_readContext", "word_replaceSelection", "word_replaceExact"]);
+    assert.deepEqual(tools.map(tool => tool.name), ["word_readSelection", "word_readContext", "word_replaceSelection", "word_replaceExact", "office_create_document"]);
     return ++calls === 1 ? { text: "Proposed replacement", calls: [replacement] } : { text: "Completed" };
   }, {
     async generate({ options }) {

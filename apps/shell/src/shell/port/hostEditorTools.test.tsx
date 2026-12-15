@@ -140,6 +140,76 @@ it("selects a Local document's own conversation instead of the folder's conversa
   expect((await enter(2)).messages.at(-1)).toEqual({ type: "session.subscribe", sessionId: "workspace-artifacts" });
 });
 
+it.each([
+  ["xlsx", "sheet", null],
+  ["docx", "doc", null],
+  ["pptx", "slides", null],
+  ["pptx", "slides", targetFileId],
+  ["xlsx", "sheet", "file-forecast"],
+] as const)("office_create_document streams %s (%s) with active file %s", async (documentType, type, fileId) => {
+  const name = `Report.${documentType}`;
+  const task: AgentTask = {
+    id: "office-turn", conversationId: sessionId, folderId: "folder-launch", title: "Report",
+    status: "working", phase: "", steps: [], messages: [{ id: "u", role: "user", text: "Make a report", createdAt: 1 }],
+    question: null, suggestion: null,
+  };
+  let projection = task;
+  const request = createHostHttp(connection, async input => Response.json(
+    new URL(String(input)).pathname.endsWith("/projection") ? projection : [],
+  ));
+  const showLive = vi.fn();
+  const invalidate = vi.fn();
+  const canvas = createTestCanvasAdapter();
+  const shell = await renderShell({
+    canvas: { ...canvas.adapter, supportsLiveStage: true, invalidate,
+      showLiveStage: showLive, showLiveDocumentStage: showLive, showLiveWorkbookStage: showLive },
+    hostConnection: connection, wrapAgent: agent => withHostSessions(request, agent),
+  });
+  await shell.dispatch({ type: "resume-chat", chat: { folderId: task.folderId, conversationId: sessionId }, fileId });
+  const stream = await enter(1);
+  expect(shell.state().stage).toBe(false);
+  projection = { ...task, documentType, steps: [{ id: "s", label: "Model request", state: "active",
+    calls: [{ name: "office_create_document", callId: "create", target: name, status: "running" }] }] };
+  await receive(stream, journal(1));
+  await waitFor(() => expect(shell.view.container).toHaveTextContent(`Create Office document: ${name}`));
+  expect(shell.view.container).not.toHaveTextContent("office_create_document");
+  expect(shell.state().stage).toBe(fileId === null);
+  const frame = { sessionId, taskId: task.id, attemptId: "fixture-attempt", liveProtocol: 2, seq: 1 };
+  await receive(stream, type === "slides" ? slide("Report", frame) : type === "sheet"
+    ? { ...frame, type: "xlsx.region", region: { kind: "rows", sheet: "Report", index: 0, start: 0, rows: [["Sales"]] } }
+    : { ...frame, type: "docx.doc_block", op: { kind: "block", index: 0, blockId: "a", block: { type: "paragraph", text: "Sales" } } });
+  if (!fileId) {
+    const key = type === "slides" ? "slides" : type === "sheet" ? "regions" : "blocks";
+    await waitFor(() => expect(showLive).toHaveBeenCalledWith(expect.objectContaining({
+      taskId: task.id, [key]: [expect.anything()],
+    })));
+  } else {
+    expect(showLive.mock.calls.every(([stage]) => !stage)).toBe(true);
+    expect(shell.state().activeFileId).toBe(fileId);
+  }
+  const append = fileId === "file-forecast";
+  const artifact = append ? seedFiles().find(file => file.id === fileId)! :
+    { ...seedFiles().find(file => file.type === type)!, id: "generated", name, folderId: task.folderId, artifactTaskId: task.id };
+  const open = vi.fn(async () => artifact);
+  shell.port.files.open = open;
+  shell.port.files.list = async () => append ? seedFiles() : [...seedFiles(), artifact];
+  const path = `/project/${artifact.name}`;
+  await receive(stream, { type: "artifact.changed", fileId: artifact.id, filePath: path, sha256: "1".repeat(64), source: "officecli" });
+  if (append) expect(invalidate).toHaveBeenCalledWith(fileId);
+  projection = { ...projection, status: "done", outcome: "completed", finishedAt: Date.now(),
+    artifact: { name: artifact.name, path, ...(type === "sheet" && { fileId: artifact.id }) } };
+  await receive(stream, { ...journal(2), event: { ...journal(2).event, type: "turn.end",
+    payload: { turnId: task.id, outcome: "completed" } } });
+  await waitFor(() => expect(shell.view.container.querySelector(".dx-agent-result")).toHaveTextContent(artifact.name));
+  if (fileId) {
+    if (!append) await waitFor(() => expect(shell.state().unreadFileIds).toContain(artifact.id));
+    expect(open).not.toHaveBeenCalled();
+    expect(shell.state().activeFileId).toBe(fileId);
+  } else {
+    await waitFor(() => expect(shell.state().activeFileId).toBe(artifact.id));
+  }
+});
+
 it("renders a preview received before the projected task is known", async () => {
   const task: AgentTask = {
     id: "deck-turn", conversationId: sessionId, folderId: "folder-launch", title: "Draft deck",

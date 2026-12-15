@@ -134,9 +134,12 @@ export class AgentLoop {
       for (;;) {
         const { turn, events } = inspect();
         if (projectQueue(events).gates.has(turnId)) return "gate";
-        const step = last(turn, "step.start");
+        // A tool can journal progress steps after the assistant message. Only the
+        // model step owns pending calls, intervention checks and the loop budget.
+        const modelSteps = turn.filter(e => e.type === "step.start" && e.payload.label === "Model request");
+        const step = last(modelSteps, "step.start");
         const reply = last(turn, "assistant.message");
-        const stepEnd = last(turn, "step.end");
+        const stepEnd = turn.find(e => e.type === "step.end" && e.payload.stepId === step?.payload.stepId);
         if (step && reply && reply.seq > step.seq) {
           const calls = reply.payload.calls ?? [];
           const pending = calls.filter(call => !turn.some(e => e.type === "tool.result" && e.payload.callId === call.callId));
@@ -253,7 +256,7 @@ export class AgentLoop {
             return "completed";
           }
         }
-        const count = turn.filter(e => e.type === "step.start").length;
+        const count = modelSteps.length;
         if (step && (!reply || reply.seq < step.seq) && (!stepEnd || stepEnd.seq < step.seq)) {
           record({ type: "step.end", payload: { turnId, stepId: step.payload.stepId } });
         }

@@ -3142,6 +3142,7 @@
   "dx.run.tool.web_fetch": "フェッチウェブページ",
   "dx.run.tool.fs_list": "プロジェクトファイルをリストする",
   "dx.run.tool.fs_read": "ファイルを読む",
+  "dx.run.tool.office_create_document": "Office ドキュメントを作成",
   "dx.run.tool.fs_write": "ファイルを書く",
   "dx.run.tool.fs_search": "ワークスペースの検索",
   "dx.run.tool.skill_list": "リストスキル",

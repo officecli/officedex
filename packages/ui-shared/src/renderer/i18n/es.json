@@ -3142,6 +3142,7 @@
   "dx.run.tool.web_fetch": "Página web de Fetch",
   "dx.run.tool.fs_list": "Lista de archivos de proyecto",
   "dx.run.tool.fs_read": "Leer archivo",
+  "dx.run.tool.office_create_document": "Crear documento de Office",
   "dx.run.tool.fs_write": "Escribir archivo",
   "dx.run.tool.fs_search": "Espacio de trabajo de búsqueda",
   "dx.run.tool.skill_list": "Habilidades de la lista",
