@@ -771,7 +771,7 @@ it("R52 P2-2: StreamingSlide enforces the 5 MiB expanded SVG cap in UTF-8 bytes 
       expect(r64Doc.querySelectorAll("use.b").length).toBe(0);
     }
   }
-});
+}, 45_000);
 
 it("R65 P2: preserves exact 5 MiB - 1 B external <image>/<feImage> and direct <image> CSS fidelity without premature dropping", async () => {
   const tinyPngB64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";

@@ -52,6 +52,26 @@
       ]
     },
     {
+      "component": "presentation",
+      "sha256": "a75f805ea7183a37f2f2e495d933832acb147a22d6086cf21ab883f2c722a9b4",
+      "review": "OfficeDex 1.2.0 macOS arm64, 2026-12-15",
+      "reviewer": "OfficeDex release requester",
+      "basis": "Confirmed ownership or public distribution rights for Presentation Vite-free SSR runtime bundled in OfficeDex.",
+      "evidence": [
+        { "file": "OfficeDex-mac-1.2.0.md", "sha256": "25e4a4ec244f39ea94571931e1bb3d135a7f1a5a9f6c85ec440961fa78bf1b22" }
+      ]
+    },
+    {
+      "component": "presentation",
+      "sha256": "db81c7463092192dbdea8328d23d0824eb40ff2819a5d561b3a6f7f7f74551cd",
+      "review": "OfficeDex 1.2.0 macOS x64, 2026-12-15",
+      "reviewer": "OfficeDex release requester",
+      "basis": "Confirmed ownership or public distribution rights for Presentation Vite-free SSR runtime bundled in OfficeDex.",
+      "evidence": [
+        { "file": "OfficeDex-mac-1.2.0.md", "sha256": "25e4a4ec244f39ea94571931e1bb3d135a7f1a5a9f6c85ec440961fa78bf1b22" }
+      ]
+    },
+    {
       "component": "@shimo/sdk-sheet@5.1.0-beta.1",
       "sha256": "0ec80f82ec18a4f7d7f875b9e4f239120acaa21a0cc1660b2f26dcc7b8a94a0a",
       "review": "OfficeDex 1.1.0 macOS, 2026-12-12",
