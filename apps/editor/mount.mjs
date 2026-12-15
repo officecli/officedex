@@ -122,46 +122,6 @@ export function toolbarOptions(mode, suite, catalog) {
   return { features: { undo: { hidden: true }, redo: { hidden: true } } };
 }
 
-const WRITER_FIT_WIDTH_HYSTERESIS_PX = 4;
-
-/**
- * Decides the next Writer adaptive fit-page-width action for a container resize
- * or zoom update. Narrow / split-pane viewports stay in native fit-page-width,
- * while wide viewports cap at `maxPercent` (default 100%) so text does not
- * scale past 100%. Once `mode` enters `"user-manual"`, auto-zoom yields forever.
- */
-export function decideWriterFitWidthAction({
-  mode,
-  containerWidth,
-  currentPercent,
-  thresholdWidth,
-  maxPercent = 100,
-}) {
-  if (mode === "user-manual" || !Number.isFinite(containerWidth) || containerWidth <= 0) {
-    return { action: "none", nextMode: mode, nextThresholdWidth: thresholdWidth };
-  }
-  if (mode === "init") {
-    return { action: "fit-page-width", nextMode: "fit-width", nextThresholdWidth: thresholdWidth };
-  }
-  if (mode === "fit-width") {
-    if (Number.isFinite(currentPercent) && currentPercent > 0) {
-      const nextThresholdWidth = Math.round((containerWidth * maxPercent) / currentPercent);
-      if (currentPercent > maxPercent) {
-        return { action: "cap-percent", nextMode: "capped-100", nextThresholdWidth };
-      }
-      return { action: "none", nextMode: "fit-width", nextThresholdWidth };
-    }
-    return { action: "none", nextMode: "fit-width", nextThresholdWidth: thresholdWidth };
-  }
-  if (mode === "capped-100") {
-    if (thresholdWidth !== null && containerWidth < thresholdWidth - WRITER_FIT_WIDTH_HYSTERESIS_PX) {
-      return { action: "fit-page-width", nextMode: "fit-width", nextThresholdWidth: thresholdWidth };
-    }
-    return { action: "none", nextMode: "capped-100", nextThresholdWidth: thresholdWidth };
-  }
-  return { action: "none", nextMode: mode, nextThresholdWidth: thresholdWidth };
-}
-
 function nextUiFrame(win) {
   return new Promise(resolve => {
     if (typeof win?.requestAnimationFrame === "function") win.requestAnimationFrame(() => resolve());
@@ -246,18 +206,7 @@ export async function applySingleLineToolbar(container, { signal, timeoutMs = 30
   });
 }
 
-function parseZoomPercent(text) {
-  if (typeof text !== "string") return null;
-  const match = text.match(/(\d+)\s*%/);
-  return match ? Number(match[1]) : null;
-}
-
-function readWriterZoomPercent(container) {
-  const el = container?.querySelector?.('[data-testid="statusbar.zoom.value"]');
-  return parseZoomPercent(el?.textContent);
-}
-
-async function selectWriterZoomMenuItem(container, target, signal) {
+async function selectWriterWholePageZoom(container, signal) {
   const doc = container?.ownerDocument;
   const win = doc?.defaultView;
   if (!doc || signal?.aborted) return false;
@@ -274,15 +223,10 @@ async function selectWriterZoomMenuItem(container, target, signal) {
     }
     if (!panel || signal?.aborted) return false;
     const items = [...panel.querySelectorAll('[data-testid="statusbar.zoom.menu.item"]')];
-    let item;
-    if (target === "fit-page-width") {
-      // WriterZoomDropdown always places fit-page-width second-to-last, right before fit-whole-page.
-      item = items.length >= 2 ? items[items.length - 2] : undefined;
-    } else if (target === "cap-percent") {
-      item = items.find(entry => /^100\s*%$/.test(entry.textContent?.trim() ?? ""));
-    }
-    if (item && !item.disabled && item.getAttribute("aria-disabled") !== "true") {
-      item.click();
+    // WriterZoomDropdown always places fit-whole-page as the final menu item across all locales.
+    const wholePageItem = items.at(-1);
+    if (wholePageItem && !wholePageItem.disabled && wholePageItem.getAttribute("aria-disabled") !== "true") {
+      wholePageItem.click();
       await nextUiFrame(win);
       return true;
     }
@@ -295,155 +239,24 @@ async function selectWriterZoomMenuItem(container, target, signal) {
 }
 
 /**
- * Initializes Writer to fit-page-width capped at 100%, keeping it responsive
- * to container width changes (e.g. toggling sidebars or resizing the window)
- * until the user explicitly adjusts zoom.
+ * Initializes Writer to its native fit-whole-page zoom mode so the viewport
+ * frames exactly one full page (reclaiming the extra single-line ribbon height
+ * without peeking into the next page) while scrolling smoothly to other pages.
  */
-export async function installWriterAdaptiveFitWidthZoom(container, { signal, maxPercent = 100, timeoutMs = 2000 } = {}) {
+export async function applyWriterWholePageZoom(container, { signal, timeoutMs = 2000 } = {}) {
   const doc = container?.ownerDocument;
   const win = doc?.defaultView;
-  if (!doc || signal?.aborted || container.childElementCount === 0) return () => {};
+  if (!doc || signal?.aborted || container.childElementCount === 0) return false;
   const deadline = Date.now() + timeoutMs;
   while (!signal?.aborted && !container.querySelector('[data-testid="statusbar.zoom.value"]') && Date.now() < deadline) {
     await nextUiFrame(win);
   }
-  if (signal?.aborted || !container.querySelector('[data-testid="statusbar.zoom.value"]')) return () => {};
-
-  let disposed = false;
-  let mode = "init";
-  let thresholdWidth = null;
-  let applyingAutoZoom = false;
-  let scheduled = false;
-  let resizeObserver;
-  let zoomObserver;
-
-  const isUserZoomControl = target => Boolean(
-    target?.closest?.('[data-testid^="statusbar.zoom"], [data-role="zoom-dropdown-panel"], [data-item-id*="zoom"]'),
-  );
-  const stopObserving = () => {
-    resizeObserver?.disconnect();
-    resizeObserver = undefined;
-    zoomObserver?.disconnect();
-    zoomObserver = undefined;
-  };
-  const enterUserManual = () => {
-    mode = "user-manual";
-    stopObserving();
-  };
-  const onPointerOrKey = event => {
-    if (disposed || applyingAutoZoom) return;
-    if (event.type === "keydown" && (event.ctrlKey || event.metaKey) &&
-        ["+", "=", "-", "_", "0"].includes(event.key)) {
-      enterUserManual();
-      return;
-    }
-    if (isUserZoomControl(event.target)) enterUserManual();
-  };
-  const onWheel = event => {
-    if (disposed || applyingAutoZoom) return;
-    if (event.ctrlKey || event.metaKey) enterUserManual();
-  };
-
-  const runAction = async action => {
-    applyingAutoZoom = true;
-    try {
-      return await selectWriterZoomMenuItem(container, action, signal);
-    } finally {
-      await nextUiFrame(win);
-      applyingAutoZoom = false;
-    }
-  };
-
-  const reconcile = async () => {
-    if (disposed || signal?.aborted || applyingAutoZoom || mode === "user-manual") return;
-    const containerWidth = container.clientWidth || Math.round(container.getBoundingClientRect().width);
-    const currentPercent = readWriterZoomPercent(container);
-    const decision = decideWriterFitWidthAction({
-      mode,
-      containerWidth,
-      currentPercent,
-      thresholdWidth,
-      maxPercent,
-    });
-    thresholdWidth = decision.nextThresholdWidth;
-    if (decision.action === "none") {
-      mode = decision.nextMode;
-      return;
-    }
-    const ok = await runAction(decision.action);
-    if (disposed || signal?.aborted || mode === "user-manual") return;
-    if (ok) {
-      mode = decision.nextMode;
-      // After switching to fit-page-width, inspect the settled percent so wide
-      // viewports cap immediately at 100% rather than waiting for another resize.
-      if (decision.action === "fit-page-width") {
-        await nextUiFrame(win);
-        await nextUiFrame(win);
-        if (!disposed && !signal?.aborted && mode === "fit-width") {
-          const settledPercent = readWriterZoomPercent(container);
-          const settledWidth = container.clientWidth || Math.round(container.getBoundingClientRect().width);
-          const followUp = decideWriterFitWidthAction({
-            mode,
-            containerWidth: settledWidth,
-            currentPercent: settledPercent,
-            thresholdWidth,
-            maxPercent,
-          });
-          thresholdWidth = followUp.nextThresholdWidth;
-          if (followUp.action === "cap-percent") {
-            const capped = await runAction("cap-percent");
-            if (!disposed && !signal?.aborted && capped && mode !== "user-manual") mode = "capped-100";
-          }
-        }
-      }
-    }
-  };
-
-  const scheduleReconcile = () => {
-    if (disposed || scheduled || mode === "user-manual") return;
-    scheduled = true;
-    void nextUiFrame(win).then(() => {
-      scheduled = false;
-      return reconcile();
-    });
-  };
-
-  doc.addEventListener("pointerdown", onPointerOrKey, true);
-  doc.addEventListener("keydown", onPointerOrKey, true);
-  doc.addEventListener("wheel", onWheel, { capture: true, passive: true });
-
-  const zoomValueEl = container.querySelector('[data-testid="statusbar.zoom.value"]');
-  if (typeof win?.ResizeObserver === "function") {
-    resizeObserver = new win.ResizeObserver(() => scheduleReconcile());
-    resizeObserver.observe(container);
+  if (signal?.aborted || !container.querySelector('[data-testid="statusbar.zoom.value"]')) return false;
+  for (let attempt = 0; attempt < 8 && !signal?.aborted; attempt++) {
+    if (await selectWriterWholePageZoom(container, signal)) return true;
+    await nextUiFrame(win);
   }
-  if (zoomValueEl && typeof win?.MutationObserver === "function") {
-    zoomObserver = new win.MutationObserver(() => {
-      if (disposed || applyingAutoZoom || mode === "user-manual") return;
-      const percent = readWriterZoomPercent(container);
-      if (mode === "capped-100" && percent !== null && percent !== maxPercent) {
-        enterUserManual();
-        return;
-      }
-      if (mode === "fit-width") scheduleReconcile();
-    });
-    zoomObserver.observe(zoomValueEl, { characterData: true, childList: true, subtree: true });
-  }
-
-  // Initial pass: retry briefly if Writer's layout has not enabled fit-page-width yet.
-  for (let attempt = 0; attempt < 8 && !disposed && !signal?.aborted && mode === "init"; attempt++) {
-    await reconcile();
-    if (mode === "init") await nextUiFrame(win);
-  }
-
-  return () => {
-    if (disposed) return;
-    disposed = true;
-    stopObserving();
-    doc.removeEventListener("pointerdown", onPointerOrKey, true);
-    doc.removeEventListener("keydown", onPointerOrKey, true);
-    doc.removeEventListener("wheel", onWheel, true);
-  };
+  return false;
 }
 
 export async function installEditorViewportDefaults(container, suite, { signal } = {}) {
@@ -451,7 +264,7 @@ export async function installEditorViewportDefaults(container, suite, { signal }
     await applySingleLineToolbar(container, { signal });
   }
   if (suite === "document") {
-    return installWriterAdaptiveFitWidthZoom(container, { signal });
+    await applyWriterWholePageZoom(container, { signal });
   }
   return () => {};
 }
