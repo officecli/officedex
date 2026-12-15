@@ -175,6 +175,29 @@ test("N27-01 a review staging file cannot replace the public result during repla
   }
 });
 
+test("office_create_document projects a live format before publication and a clean receipt afterwards", () => {
+  for (const documentType of ["xlsx", "docx", "pptx", "pdf"]) {
+    const name = `Sales.${documentType}`;
+    const args = { documentType, prompt: "private brief", ...(documentType !== "pptx" && { fileName: name }) };
+    const rows = [user, ["turn.start", { turnId: "t1", messageId: "u1" }],
+      ["step.start", { turnId: "t1", stepId: "m1", label: "Model request" }],
+      ["tool.call", { turnId: "t1", callId: "create", name: "office_create_document", args }]];
+    const live = projectUiTask(toLog(...rows));
+    if (documentType === "pdf") {
+      assert.equal(live.documentType, undefined);
+      continue;
+    }
+    assert.equal(live.documentType, documentType);
+    assert.equal(live.steps[0].calls[0].target, args.fileName ?? "PPTX");
+    const receipt = { fileId: "f1", path: `/project/${name}`, name };
+    const task = projectUiTask(toLog(...rows,
+      ["artifact.changed", { turnId: "t1", ...receipt }],
+      ["tool.result", { turnId: "t1", callId: "create", text: JSON.stringify({ status: "created", ...receipt }) }]));
+    assert.deepEqual(task.artifact, { path: receipt.path, name, ...(documentType === "xlsx" && { fileId: "f1" }) });
+    assert.equal(task.steps[0].calls[0].summary, name);
+  }
+});
+
 test("projects tool call targets, summaries, durations, and plan updates onto steps", () => {
   const events = toLog(
     user,

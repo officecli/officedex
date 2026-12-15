@@ -130,11 +130,16 @@ export function createGenerationProgressTracker({
   sessionId,
   turnId,
   baseStepId,
+  ownsBaseStep = false,
   language = { chat: "en", activity: "Creating the file…" },
   publish,
   isTurnStoppedOrPaused,
 }) {
   const copy = generationProgressCopy(language);
+  // Tool calls run inside a model step. Give their wrapper its own lifetime.
+  if (ownsBaseStep) store.append(sessionId, {
+    type: "step.start", payload: { turnId, stepId: baseStepId, label: language.activity },
+  });
   let baseStepClosed = false;
   let stageSeq = 0;
   let activeStage = null;
@@ -509,6 +514,7 @@ export function createGenerationProgressTracker({
           },
         });
       }
+      if (ownsBaseStep) closeBaseStep();
     },
   };
 }

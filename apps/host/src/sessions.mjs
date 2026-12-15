@@ -15,6 +15,7 @@ import { isScriptReview } from "./agent-scripts.mjs";
 import { createAttachmentEdits } from "./attachment-edits.mjs";
 import { createDocumentReviews } from "./document-reviews.mjs";
 import { createEditorAgent, editorTurnOutcome } from "./editor-agent.mjs";
+import { validGenerationFileName } from "./generation-options.mjs";
 import { changeParagraph, createWordEditors, draftTask, wordPayload } from "./word-draft.mjs";
 import { documentId } from "./library.mjs";
 import { checkConversationId } from "./session-id.mjs";
@@ -130,8 +131,7 @@ function generationInput(value, sessionType) {
       (baseFileId !== undefined && kind !== "image") ||
       (generationMode !== undefined && (!["pptx", "document"].includes(kind) || !["fast", "plan"].includes(generationMode))) ||
       (templateId !== undefined && (kind !== "pptx" || typeof templateId !== "string" || !/^tpl-[a-z0-9][a-z0-9-]{0,122}$/.test(templateId))) ||
-      (fileName !== undefined && (!text(fileName) || fileName !== fileName.trim() || [...fileName].length > 80 || Buffer.byteLength(fileName) > 255 ||
-        fileName.endsWith(".") || /[/\\:*?"<>|\x00-\x1f\x7f]/.test(fileName))) ||
+      (fileName !== undefined && !validGenerationFileName(fileName)) ||
       (slideCount !== undefined && (kind !== "pptx" || !Number.isSafeInteger(slideCount) || slideCount < 1 || slideCount > 30)) ||
       (includeImages !== undefined && (kind !== "pptx" || typeof includeImages !== "boolean")) ||
       (enableWebSearch !== undefined && (kind !== "pptx" || typeof enableWebSearch !== "boolean")) ||

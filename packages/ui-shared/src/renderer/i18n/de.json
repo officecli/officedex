@@ -3142,6 +3142,7 @@
   "dx.run.tool.web_fetch": "Webseite abrufen",
   "dx.run.tool.fs_list": "Projektdateien auflisten",
   "dx.run.tool.fs_read": "Lesedatei",
+  "dx.run.tool.office_create_document": "Office-Dokument erstellen",
   "dx.run.tool.fs_write": "Schreibdatei",
   "dx.run.tool.fs_search": "Arbeitsbereich suchen",
   "dx.run.tool.skill_list": "Listenfähigkeiten",

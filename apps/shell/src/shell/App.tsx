@@ -161,7 +161,9 @@ function Workspace({ hostConnection }: { hostConnection?: () => Promise<HostConn
       (task.wordStage ||
         task.wordDraft?.paragraphs.length ||
         task.documentType === "docx" ||
-        task.documentType === "xlsx"),
+        task.documentType === "xlsx" ||
+        (task.documentType === "pptx" && task.steps.some(step =>
+          step.calls?.some(call => call.name === "office_create_document")))),
     );
     if (!hostSessionId || task?.conversationId !== hostSessionId || !autoStage ||
         task.artifact || task.finishedAt !== undefined || state.page !== "editor" || state.activeFileId || previewed.current === task.id) return;
