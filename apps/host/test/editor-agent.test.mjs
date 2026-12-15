@@ -113,6 +113,56 @@ async function start(t, complete, { userData, findFile = id => id === file.id ? 
   return { close, open, request, fetchRoute, userData };
 }
 
+for (const scenario of ["recover", "mixed", "streak", "cancel"]) {
+  test(`grouped slide inspection failures: ${scenario}`, { timeout: 5000 }, async t => {
+    const deck = { ...file, name: "Slides.pptx", type: "slides" };
+    const calls = ["missing", "retry", "last"].map(shapeId => ({
+      callId: shapeId, name: "presentation_inspect", args: { slideId: "slide-1", shapeId, textOnly: true },
+    }));
+    if (scenario === "mixed") calls.push({ callId: "write", name: "presentation_undo", args: {} });
+    const requests = [];
+    const host = await start(t, async request => {
+      requests.push(request);
+      return requests.length === 1 ? { text: "", calls } : { text: "The title is present." };
+    }, { findFile: () => deck });
+    const { id } = await host.request("", { title: "Slides", folderId: "local", documentType: "pptx" });
+    const editor = await host.open(id);
+    await host.request(`/${id}/turns`, { messageId: "question", approvalMode: "auto",
+      text: scenario === "mixed" ? "Inspect, then undo" : "Is this deck missing specific changes?",
+      reference: { fileId: deck.id, label: "Slide 1", text: "" } });
+    for (const [index, call] of calls.slice(0, 3).entries()) {
+      const request = await editor.waitFor(msg => msg.tool === "presentation.inspect" && msg.args.shapeId === call.callId);
+      assert.notEqual(request.callId, call.callId);
+      if (scenario === "cancel") {
+        const { payload } = await editor.event("turn.start");
+        await host.request(`/${id}/turns/${payload.turnId}/cancel`, {});
+        break;
+      }
+      const result = index === 0 ? { inspectionError: "shape_not_found", detail: "private" }
+        : scenario === "streak" ? { inspectionError: "private" } : { slides: [{ title: "Title" }] };
+      editor.send({ type: "client_tool.result", callId: request.callId, ...(index === 1
+        ? { ok: false, error: { code: "editor-tool-failed", message: "private" } } : { ok: true, result }) });
+    }
+    const end = (await editor.event("turn.end")).payload;
+    assert.ok(!editor.messages.some(msg => msg.tool === "presentation.undo"));
+    if (scenario === "recover") {
+      assert.equal(end.outcome, "completed", end.error);
+      const results = requests[1].messages.filter(m => m.role === "tool").map(m => m.content);
+      assert.match(results[0], /Shape not found/);
+      assert.match(results[1], /Editor read failed/);
+      assert.match(results[2], /Title/);
+      assert.doesNotMatch(results.join(" "), /private/);
+    } else if (scenario === "cancel") {
+      assert.equal(end.outcome, "stopped");
+      assert.equal(editor.messages.filter(msg => msg.tool === "presentation.inspect").length, 1);
+    } else {
+      assert.equal(end.outcome, "failed");
+      assert.match(end.error, scenario === "mixed" ? /A tool in this batch failed/ : /3 consecutive times/);
+      assert.doesNotMatch(end.error, /private/);
+    }
+  });
+}
+
 test("a worksheet write binds the approved range to the inspected editor state", { timeout: 5000 }, async t => {
   const sheet = { ...file, name: "Sales.xlsx", type: "sheet" };
   const args = { sheet_name: "Sales", start_row: 8, start_column: 6, values: [[20]] };

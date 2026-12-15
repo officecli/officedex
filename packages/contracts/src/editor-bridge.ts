@@ -73,19 +73,24 @@ type EmptyArgs = Record<string, never>;
 type CellAddress = { row: number; column: number };
 type CellRange = CellAddress & { rowCount: number; columnCount: number };
 type TextBox = { slide: number; text: string };
-type PresentationInspectArgs = { slideOffset?: number; slideId?: string; shapeOffset?: number; shapeId?: string };
+type PresentationInspectArgs = {
+  slideOffset?: number; slideId?: string; shapeOffset?: number; shapeId?: string;
+  textOnly?: boolean; textOffset?: number;
+};
 export type PresentationPlanOperation =
   | ({ op: "addTextBox" } & TextBox)
   | { op: "replaceShapeText"; slideId: string; shapeId: string; expectedText: string; text: string };
 export interface PresentationInspection {
   slideCount: number;
   truncated: boolean;
+  nextSlideOffset?: number;
+  selectionTruncated?: boolean;
   slides: Array<{
-    id: string; index: number; shapeCount: number;
+    id: string; index: number; shapeCount: number; nextShapeOffset?: number;
     shapes: Array<{
-      id: string; name: string; type: string;
-      left: number; top: number; width: number; height: number;
-      text: string; textEditable: boolean; textTruncated: boolean;
+      id: string; parentId?: string; name?: string; type?: string;
+      left?: number; top?: number; width?: number; height?: number;
+      text: string; textEditable: boolean; textTruncated: boolean; nextTextOffset?: number;
     }>;
   }>;
   selectedSlideIds: string[];
@@ -238,7 +243,9 @@ const editorToolChecks: Record<keyof EditorToolArgs, Check> = {
       length + op.text.length + (op.op === "replaceShapeText" ? op.expectedText.length : 0), 0) <= 80_000,
   "presentation.inspect": value => fields(value, {}, {
     slideOffset: integer(0, 9_999), slideId: stableId, shapeOffset: integer(0, 9_999), shapeId: stableId,
+    textOnly: bool, textOffset: integer(0, Number.MAX_SAFE_INTEGER),
   }) &&
+    (!Object.hasOwn(value, "textOffset") || Object.hasOwn(value, "shapeId")) &&
     (!(Object.hasOwn(value, "shapeId") || Object.hasOwn(value, "shapeOffset")) || Object.hasOwn(value, "slideId")) &&
     (!Object.hasOwn(value, "shapeId") || !Object.hasOwn(value, "shapeOffset")) &&
     (!Object.hasOwn(value, "slideOffset") || !Object.hasOwn(value, "slideId")),

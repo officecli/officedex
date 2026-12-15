@@ -88,6 +88,9 @@ describe("editor client tool contract", () => {
       ["presentation.runScript", { operations: [{ op: "addTextBox", slide: 0, text: "x", program: "x" }] }],
       ["presentation.runScript", { operations: [{ op: "replaceShapeText", slideId: "1", shapeId: "2", text: "x" }] }],
       ["presentation.inspect", { shapeId: "shape-1" }],
+      ["presentation.inspect", { textOnly: "true" }],
+      ["presentation.inspect", { slideId: "slide-1", textOffset: 2 }],
+      ["presentation.inspect", { slideId: "slide-1", shapeId: "shape-1", textOffset: -1 }],
       ["presentation.inspect", { slideId: "slide-1", slideOffset: 4 }],
       ["sheet.setData", { row: 0, column: 0, data: [[{ value: 1 }], []] }],
       ["sheet.setData", { row: 0, column: 16_383, data: [[{}, {}]] }],
@@ -107,6 +110,8 @@ describe("editor client tool contract", () => {
   });
 
   it("accepts stable IDs, exact before text, and empty replacement for PowerPoint", () => {
+    const query = { slideId: "slide-2", shapeId: "4", textOnly: true, textOffset: 400 };
+    expect(parseEditorClientTool("presentation.inspect", query)?.args).toEqual(query);
     const args = { operations: [{ op: "replaceShapeText", slideId: "slide-2", shapeId: "4",
       expectedText: "  Original title  ", text: "" }] };
     expect(parseEditorClientTool("presentation.runScript", args)).toEqual({ tool: "presentation.runScript", args });
