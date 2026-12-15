@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, type DragEvent, type KeyboardEvent } from "react";
-import { Cloud, CloudCheck, ExternalLink, Maximize, Minimize, Share } from "lucide-react";
+import { Cloud, CloudCheck, Eye, Maximize, Minimize, Share } from "lucide-react";
 
 import { useT } from "@officedex/ui-shared/i18n";
 import moreIcon from "../assets/titlebar/more.svg";
@@ -304,7 +304,7 @@ export function DocumentTabs({ workingFileIds }: { workingFileIds: ReadonlySet<s
               data-tooltip={activeFile.failure || activeFile.dirty ? `${t("dx.document.popOut")} · ${t(activeFile.failure ? fileFailureMessageKey(activeFile.failure) : "dx.status.unsavedChanges")}` : undefined}
               disabled={activeFile.dirty || Boolean(activeFile.failure)}
               onClick={() => void canvas.popOut!(activeFile.id).catch(() => notice(t("dx.document.popOutError")))}
-            ><ExternalLink size={16} /></button> : null}
+            ><Eye size={16} aria-hidden="true" /></button> : null}
             <button
               type="button"
               className="dx-source-title-button"
