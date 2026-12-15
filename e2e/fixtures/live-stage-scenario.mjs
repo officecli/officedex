@@ -36,7 +36,7 @@ export async function playLiveStageScenario(scenario, { signal, sleep, emit, out
         break;
       case "output":
         if (outputSent) throw new Error("Duplicate scenario output");
-        emit("task.output", output());
+        emit("task.output", { ...output(), ...(payload?.warnings && { warnings: payload.warnings }) });
         outputSent = true;
         break;
       case "completed":

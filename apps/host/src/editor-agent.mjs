@@ -758,7 +758,7 @@ export function createEditorAgent({ store, sessionId, complete, publish, wordEdi
           turnId: context.turnId, fileId: artifact.id, path: artifact.path, name: artifact.name,
         } });
         announce();
-        return { text: language.created(artifact.name) };
+        return { text: language.created(artifact.name, generated.imageCreditsExhausted) };
       }
       if (input?.generation && !drafting) return publishDraft();
       if (!complete) throw new Error("Chat is unavailable.");
