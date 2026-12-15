@@ -47,8 +47,6 @@ process.once("message", async boot => {
     if (desktopUpdates) resources.push(desktopUpdates);
     const updates = createUpdates(boot.userData, { currentVersion: boot.currentVersion, desktop: desktopUpdates });
     resources.push(updates);
-    // The feed reads its own profile settings. Start it while the library opens and migrates.
-    if (desktopUpdates) void updates.prime();
     const grants = createFileGrants(process);
     resources.push(grants);
     const library = createLibrary(boot.userData, grants);

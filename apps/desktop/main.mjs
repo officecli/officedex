@@ -1,5 +1,5 @@
 import { app, autoUpdater, BrowserWindow, dialog, Menu, Notification, safeStorage, screen, session, ipcMain, MessageChannelMain, shell as electronShell } from "electron";
-import { loadWindowState, saveWindowState } from "./window-state.mjs";
+import { loadWindowState, saveWindowState, themeBackground } from "./window-state.mjs";
 import { mkdirSync } from "node:fs";
 import { copyFile, mkdtemp, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { createHash, randomUUID } from "node:crypto";
@@ -330,26 +330,46 @@ async function start() {
     console.error("Resource failed", new URL(request.url).pathname, error.message);
     return new Response(null, { status: error.code === "media-range-unsatisfiable" ? 416 : 500 });
   }));
+  const stateFile = path.join(dataDir, "v2", "window-state.json");
+  const { bounds, maximize, theme: savedTheme } = loadWindowState(stateFile, screen.getPrimaryDisplay().workArea,
+    screen.getAllDisplays().map(display => display.workArea));
+  let windowTheme = savedTheme;
   const chrome = process.platform === "darwin"
     ? { titleBarStyle: "hiddenInset", trafficLightPosition: { x: 14, y: 14 } }
     : process.platform === "win32"
-      ? { titleBarStyle: "hidden", titleBarOverlay: { color: "#eef0f3", symbolColor: "#1f2328", height: 40 } }
+      ? {
+          titleBarStyle: "hidden",
+          titleBarOverlay: windowTheme === "dark"
+            ? { color: "#24272c", symbolColor: "#e6edf3", height: 40 }
+            : { color: "#eef0f3", symbolColor: "#1f2328", height: 40 },
+        }
       : {};
-  const stateFile = path.join(dataDir, "v2", "window-state.json");
-  const { bounds, maximize } = loadWindowState(stateFile, screen.getPrimaryDisplay().workArea,
-    screen.getAllDisplays().map(display => display.workArea));
   win = new BrowserWindow({
     ...bounds,
     ...chrome,
+    show: false,
+    backgroundColor: themeBackground(windowTheme),
     webPreferences: { sandbox: true, contextIsolation: true, preload: path.join(here, "preload.cjs") },
   });
-  if (maximize) win.maximize();
+  let windowShown = false;
+  const revealWindow = () => {
+    if (windowShown || win.isDestroyed()) return;
+    windowShown = true;
+    clearTimeout(showFallback);
+    if (maximize) win.maximize();
+    win.show();
+  };
+  const showFallback = setTimeout(revealWindow, 1_500);
+  showFallback.unref();
+  win.once("ready-to-show", revealWindow);
+  win.once("closed", () => clearTimeout(showFallback));
   win.on("close", () => {
-    try { saveWindowState(stateFile, win); }
+    try { saveWindowState(stateFile, win, { theme: windowTheme }); }
     catch (error) { console.warn("Window state save failed", error.message); }
   });
   focusWindow = () => {
     if (win.isDestroyed()) return;
+    if (!windowShown) revealWindow();
     if (win.isMinimized()) win.restore();
     win.show();
     win.focus();
@@ -411,11 +431,22 @@ async function start() {
     else if (action === "toggleMaximize") win.isMaximized() ? win.unmaximize() : win.maximize();
   });
   ipcMain.on("desktop:theme", (event, theme) => {
-    if (!trusted(event) || process.platform !== "win32" || typeof win.setTitleBarOverlay !== "function") return;
-    if (theme === "dark") {
-      win.setTitleBarOverlay({ color: "#24272c", symbolColor: "#e6edf3", height: 40 });
-    } else if (theme === "light") {
-      win.setTitleBarOverlay({ color: "#eef0f3", symbolColor: "#1f2328", height: 40 });
+    if (!trusted(event) || (theme !== "dark" && theme !== "light")) return;
+    const changed = theme !== windowTheme;
+    windowTheme = theme;
+    if (!win.isDestroyed()) {
+      if (changed) {
+        win.setBackgroundColor(themeBackground(theme));
+        try { saveWindowState(stateFile, win, { theme: windowTheme }); }
+        catch (error) { console.warn("Window state save failed", error.message); }
+      }
+      if (process.platform === "win32" && typeof win.setTitleBarOverlay === "function") {
+        if (theme === "dark") {
+          win.setTitleBarOverlay({ color: "#24272c", symbolColor: "#e6edf3", height: 40 });
+        } else {
+          win.setTitleBarOverlay({ color: "#eef0f3", symbolColor: "#1f2328", height: 40 });
+        }
+      }
     }
   });
   ipcMain.on("desktop:print-active", event => {

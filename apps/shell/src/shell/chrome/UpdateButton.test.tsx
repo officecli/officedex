@@ -60,7 +60,7 @@ function renderButton() {
 }
 
 describe("UpdateButton", () => {
-  it("holds the workspace during startup and displays a cached mandatory release", async () => {
+  it("renders the workspace immediately during startup and switches to a cached mandatory release once read", async () => {
     const base = createUpdateService({ onAppUpdateEvent: () => () => {} } as unknown as DesktopAPI);
     let finish!: (snapshot: Awaited<ReturnType<typeof base.status>>) => void;
     const status = vi.fn(() => new Promise<Awaited<ReturnType<typeof base.status>>>(done => { finish = done; }));
@@ -68,11 +68,54 @@ describe("UpdateButton", () => {
     const Workspace = child;
     render(<UpdateGate updates={{ ...base, status }}><Workspace /></UpdateGate>);
     expect(status).toHaveBeenCalled();
-    expect(child).not.toHaveBeenCalled();
+    expect(screen.getByText("Workspace")).toBeTruthy();
     await act(async () => finish({ ...STATUS, mandatory: true, available: true,
       phase: "idle", release: { ...RELEASE, mandatory: true } }));
     expect(screen.getByText(/10\.0\.0/, { exact: false })).toBeTruthy();
-    expect(child).not.toHaveBeenCalled();
+    expect(screen.queryByText("Workspace")).toBeNull();
+  });
+
+  it("stays silent on offline startup and rechecks when the network comes back online", async () => {
+    const base = createUpdateService({ onAppUpdateEvent: () => () => {} } as unknown as DesktopAPI);
+    const status = vi.fn(async () => ({
+      ...STATUS,
+      latestVersion: null,
+      updateAvailable: false,
+      available: false,
+      phase: "idle" as const,
+      release: null,
+    }));
+    const check = vi.fn()
+      .mockResolvedValueOnce({
+        ...STATUS,
+        latestVersion: null,
+        updateAvailable: false,
+        available: false,
+        lastError: "Unable to refresh verified update status",
+        phase: "failed" as const,
+        release: null,
+      })
+      .mockResolvedValueOnce({
+        ...STATUS,
+        mandatory: true,
+        available: true,
+        lastCheckedAt: new Date().toISOString(),
+        lastError: null,
+        phase: "idle" as const,
+        release: { ...RELEASE, mandatory: true },
+      });
+    render(<UpdateGate updates={{ ...base, status, check }}><main>Workspace</main></UpdateGate>);
+    await waitFor(() => expect(status).toHaveBeenCalledTimes(1));
+    expect(screen.getByText("Workspace")).toBeTruthy();
+
+    await act(async () => { window.dispatchEvent(new Event("online")); });
+    await waitFor(() => expect(check).toHaveBeenCalledTimes(1));
+    expect(screen.getByText("Workspace")).toBeTruthy();
+
+    await act(async () => { window.dispatchEvent(new Event("online")); });
+    await waitFor(() => expect(check).toHaveBeenCalledTimes(2));
+    expect(screen.getByRole("alertdialog")).toHaveTextContent("10.0.0");
+    expect(screen.queryByText("Workspace")).toBeNull();
   });
   it("is absent until an optional update is reported", () => {
     const { view, emit } = renderButton();

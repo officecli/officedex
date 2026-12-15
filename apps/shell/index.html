@@ -5,6 +5,18 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>OfficeDex</title>
     <link rel="icon" type="image/png" href="./officedex-logo.png" />
+    <style>
+      html, body { margin: 0; background: #f5f6f8; }
+      html[data-boot-theme="dark"], html[data-boot-theme="dark"] body { background: #191e23; }
+    </style>
+    <script>
+      try {
+        var persisted = JSON.parse(localStorage.getItem("officedex.shell.v2") || "null");
+        if (persisted && persisted.theme === "dark") {
+          document.documentElement.setAttribute("data-boot-theme", "dark");
+        }
+      } catch {}
+    </script>
     <!--
       No webfont link on purpose. The shell's type stack is the platform UI font
       (PingFang SC / Segoe UI); see src/shell/tokens.css.

@@ -43,21 +43,27 @@ test("uses the same feed URLs and baked public key as 1.x", () => {
   assert.equal(releaseUpdateKey, readBakedPublicKey());
 });
 
-test("accepts the exact Go/Node interop fixture and coalesces concurrent status and check", async t => {
+test("accepts the exact Go/Node interop fixture and coalesces concurrent checks without blocking status", async t => {
   const root = await setup(t);
   const fixture = name => readFile(new URL(`../../../test/fixtures/v2/legacy-update/${name}`, import.meta.url));
   const snapshot = { manifest: await fixture("manifest.json"), signature: await fixture("manifest.json.sig") };
   const publicKey = (await fixture("public-key.txt")).toString().trim();
   const calls = [];
   const service = createUpdates(root, { ...defaults, currentVersion: "0.0.1", publicKey, fetch: feed(snapshot, calls) });
-  const [first, second] = await Promise.all([service.route(status), service.route(check)]);
+  const initial = await service.route(status);
+  assert.equal(initial.status, 200);
+  assert.equal(initial.body.updateAvailable, false);
+  assert.equal(initial.body.mandatory, false);
+  assert.equal(initial.body.release, null);
+  assert.deepEqual(calls, []);
+  const [first, second] = await Promise.all([service.route(check), service.route(check)]);
   assert.equal(first.status, 200);
   assert.deepEqual(first, second);
   assert.equal(first.body.release.version, JSON.parse(snapshot.manifest).version);
   assert.deepEqual(calls, [updateManifestUrls.stable, updateManifestUrls.stable + ".sig"]);
 });
 
-test("startup prefetch shares signed policy with the first status request", async t => {
+test("status reads local cache immediately without waiting on background prime", async t => {
   const calls = [];
   const started = Promise.withResolvers();
   const verify = Promise.withResolvers();
@@ -67,19 +73,26 @@ test("startup prefetch shares signed policy with the first status request", asyn
   } });
   const priming = service.prime();
   await started.promise;
-  const statusRequest = service.route(status);
+  const before = await service.route(status);
+  assert.equal(before.status, 200);
+  assert.equal(before.body.mandatory, false);
+  assert.equal(before.body.release, null);
   verify.resolve(signed({ mandatory: true }));
-  assert.equal((await statusRequest).body.mandatory, true);
   await priming;
+  assert.equal((await service.route(status)).body.mandatory, true);
   assert.equal(calls.length, 2);
 });
 
-test("a failed startup prefetch keeps the gate closed until a signed check succeeds", async t => {
+test("a failed startup check does not block status and recovers when a signed check succeeds", async t => {
   let snapshot = { ...signed(), signature: "invalid" };
   const calls = [];
   const service = createUpdates(await setup(t), { ...defaults, fetch: (url, options) => feed(snapshot, calls)(url, options) });
-  await service.prime();
-  assert.deepEqual(await service.route(status), { status: 503 });
+  const failed = await service.route(check);
+  assert.equal(failed.status, 200);
+  assert.equal(failed.body.mandatory, false);
+  assert.equal(failed.body.release, null);
+  assert.match(failed.body.lastError, /Unable to refresh/);
+  assert.equal((await service.route(status)).status, 200);
   assert.equal(calls.length, 2);
   snapshot = signed({ mandatory: true });
   assert.equal((await service.route(check)).body.mandatory, true);
@@ -107,7 +120,7 @@ test("uses the persisted channel and preserves a verified mandatory release acro
   await writeFile(join(root, "settings.json"), JSON.stringify({ updateChannel: "beta" }));
   const calls = [];
   const service = createUpdates(root, { ...defaults, fetch: feed(signed({ minSupportedVersion: "2.0.1" }), calls) });
-  const first = await service.route(status);
+  const first = await service.route(check);
   assert.equal(first.status, 200);
   assert.equal(first.body.mandatory, true);
   assert.equal(first.body.updateChannel, "beta");
@@ -128,7 +141,7 @@ test("keeps mandatory policy when the public feed regresses or fails verificatio
   const root = await setup(t);
   let snapshot = signed({ mandatory: true });
   const service = createUpdates(root, { ...defaults, fetch: (...args) => feed(snapshot)(...args) });
-  assert.equal((await service.route(status)).body.mandatory, true);
+  assert.equal((await service.route(check)).body.mandatory, true);
   snapshot = signed({ version: "2.0.0", mandatory: false });
   const stale = await service.route(check);
   assert.equal(stale.body.mandatory, true);
@@ -139,7 +152,7 @@ test("keeps mandatory policy when the public feed regresses or fails verificatio
   assert.equal(invalid.body.latestVersion, "2.1.0");
 });
 
-test("fails closed with missing, corrupt, or unverified policy for a packaged version", async t => {
+test("ignores corrupt cached policy on status while failing closed for unknown versions", async t => {
   const root = await setup(t);
   const directory = join(root, "v2", "updates");
   await mkdir(directory, { recursive: true });
@@ -149,7 +162,13 @@ test("fails closed with missing, corrupt, or unverified policy for a packaged ve
     signature: Buffer.from(signed().signature).toString("base64"),
   }));
   const service = createUpdates(root, { ...defaults, fetch: feed({ ...signed(), signature: "invalid" }) });
-  assert.deepEqual(await service.route(status), { status: 503 });
+  const corruptStatus = await service.route(status);
+  assert.equal(corruptStatus.status, 200);
+  assert.equal(corruptStatus.body.release, null);
+  const corruptCheck = await service.route(check);
+  assert.equal(corruptCheck.status, 200);
+  assert.equal(corruptCheck.body.release, null);
+  assert.match(corruptCheck.body.lastError, /Unable to refresh/);
   const unversioned = createUpdates(root, { fetch: () => assert.fail("Unknown version must fail closed") });
   assert.deepEqual(await unversioned.route(status), { status: 503 });
 });
@@ -157,7 +176,7 @@ test("fails closed with missing, corrupt, or unverified policy for a packaged ve
 test("retains the 1.x version comparison and the network-free dev sentinel", async t => {
   const root = await setup(t);
   const service = createUpdates(root, { ...defaults, currentVersion: "v2.1.0-beta.1", fetch: feed(signed({ mandatory: true })) });
-  const { body } = await service.route(status);
+  const { body } = await service.route(check);
   assert.equal(body.latestVersion, "2.1.0");
   assert.equal(body.updateAvailable, false);
   assert.equal(body.mandatory, false);
@@ -268,7 +287,7 @@ test("a signed mandatory policy cannot authorize a malformed platform installer"
       "darwin-amd64": { url: "http://release.example/app.zip", size: 1, sha256: "a".repeat(64) },
     } })),
   });
-  const result = await service.route(status);
+  const result = await service.route(check);
   assert.equal(result.body.mandatory, true);
   assert.match(result.body.lastError, /No verified installer/);
   assert.equal((await service.route({ method: "POST", pathname: "/v1/update/download" })).status, 409);
@@ -289,7 +308,7 @@ test("an HTTPS manifest override keeps detached verification and supplies the sa
       return new Response(url.includes(".sig?") ? snapshot.signature : snapshot.manifest);
     },
   });
-  assert.equal((await service.route(status)).body.manifestUrl, manifestOverride);
+  assert.equal((await service.route(check)).body.manifestUrl, manifestOverride);
   assert.equal(desktopGrant.manifestUrl, manifestOverride);
   assert.deepEqual(requests, [manifestOverride, "https://updates.example/staging/release.json.sig?mirror=1"]);
   const insecure = createUpdates(root, { ...defaults, manifestOverride: "http://updates.example/release.json",
