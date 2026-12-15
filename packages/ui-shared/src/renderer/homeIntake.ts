@@ -267,6 +267,9 @@ export function requestsNewFile(prompt: string): boolean {
   if (/(?:写|做|制作|完成|整理|总结|汇总|输出|出|起草|撰写|编写)\s*(?:一下|一[份个张套篇页]|个|份|张|套|篇)?[^。！？；\n]{0,80}(?:word(?:\s*文档)?|docx?\b|excel(?:\s*(?:表|表格|文件|工作簿))?|xlsx?\b|pptx?\b|powerpoint\b|演示文稿|幻灯片|工作簿|数据表)/i.test(positive)) {
     return true;
   }
+  if (/(?:制作|做)\s*一?[份个张套][^。！？；\n]{0,80}(?:表格|文档)/i.test(positive)) {
+    return true;
+  }
   return /\b(?:summarize|compile|draft|prepare|outline|build|put together)\b[^.\n]{0,80}\b(?:into|as|in)\s+(?:a|an)\s+(?:word|docx?|excel|xlsx?|spreadsheet|workbook|powerpoint|pptx?|slides?|deck|presentation|document)\b/i.test(positive);
 }
 

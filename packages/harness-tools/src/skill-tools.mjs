@@ -17,11 +17,11 @@ export const skillToolDefinitions = [
   },
   {
     name: "skill_read",
-    description: "Load the full SKILL.md instructions for a named skill before executing that workflow.",
+    description: "Load the full SKILL.md instructions for a named skill before executing that workflow. Pass only a top-level skill name from skill_list (never a nested file path such as <skill>/references/... or <skill>/scripts/...).",
     parameters: {
       type: "object",
       properties: {
-        name: { type: "string", description: "Skill name returned by skill_list or the available skills index." },
+        name: { type: "string", description: "Top-level skill name returned by skill_list (no slashes or subpaths)." },
       },
       required: ["name"],
       additionalProperties: false,
@@ -138,10 +138,25 @@ export function createSkillTools({ skillRoots = [] } = {}) {
         parallelSafe: true,
         async execute({ args }) {
           const name = typeof args?.name === "string" ? args.name.trim() : "";
+          const map = await catalog();
           if (!SKILL_NAME_RE.test(name)) {
+            const slash = name.indexOf("/");
+            if (slash > 0 && !name.includes("\\") && !name.includes("..")) {
+              const base = name.slice(0, slash);
+              const sub = name.slice(slash + 1);
+              if (SKILL_NAME_RE.test(base) && sub && map.has(base)) {
+                return {
+                  text: JSON.stringify({
+                    error: "subpath_not_supported",
+                    skill: base,
+                    requested: name,
+                    message: `skill_read only loads the top-level SKILL.md for "${base}". Nested files under "${base}/..." are not exposed through skill_read; do not retry subpaths with skill_read.`,
+                  }),
+                };
+              }
+            }
             return { failed: true, text: "Invalid skill name. Call skill_list to inspect available skills." };
           }
-          const map = await catalog();
           const skill = map.get(name);
           if (!skill) {
             return { failed: true, text: `Skill "${name}" not found. Call skill_list to inspect available skills.` };

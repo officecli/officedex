@@ -260,6 +260,15 @@ description: Audit Excel financial models for formula errors.
 
   const traversal = await skills.tools.get("skill_read").execute({ args: { name: "../etc/passwd" } });
   assert.equal(traversal.failed, true);
+
+  const nestedTraversal = await skills.tools.get("skill_read").execute({ args: { name: "financial-audit/../etc/passwd" } });
+  assert.equal(nestedTraversal.failed, true);
+
+  const subpath = await skills.tools.get("skill_read").execute({ args: { name: "financial-audit/references/guide.md" } });
+  assert.equal(subpath.failed, undefined);
+  const subpathPayload = JSON.parse(subpath.text);
+  assert.equal(subpathPayload.error, "subpath_not_supported");
+  assert.equal(subpathPayload.skill, "financial-audit");
 });
 
 test("memory tools persist user and project scopes and summarize with customInstructions", async t => {

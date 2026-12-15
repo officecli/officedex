@@ -239,6 +239,8 @@ describe("requestsNewFile and requestsDeliverableWithoutOpenFile", () => {
   it("recognizes natural deliverable requests across Word, Excel, and PowerPoint", () => {
     expect(requestsNewFile("2 总结一下俄乌战争最新进展的 word 文档，2页左右。")).toBe(true);
     expect(requestsNewFile("整理一份 Q4 销售数据 excel 表格")).toBe(true);
+    expect(requestsNewFile("可以制作一个销售业绩示例的表格 demo 吗？")).toBe(true);
+    expect(requestsNewFile("帮我做一份季度复盘文档")).toBe(true);
     expect(requestsNewFile("做个 Dota2 最新版本更新 PPT")).toBe(true);
     expect(requestsNewFile("Summarize Q3 metrics into a Word document")).toBe(true);
     expect(requestsDeliverableWithoutOpenFile("俄乌战争最新进展 word 文档，2页")).toBe(true);
@@ -247,6 +249,9 @@ describe("requestsNewFile and requestsDeliverableWithoutOpenFile", () => {
 
   it("does not misroute help questions, existing-file edits, or negated requests", () => {
     expect(requestsNewFile("word 文档怎么加页眉？")).toBe(false);
+    expect(requestsNewFile("怎么制作一个表格？")).toBe(false);
+    expect(requestsNewFile("在这个表格里做一个汇总")).toBe(false);
+    expect(requestsNewFile("不要制作一个表格，直接文字回复")).toBe(false);
     expect(requestsDeliverableWithoutOpenFile("word 文档怎么加页眉？")).toBe(false);
     expect(requestsNewFile("Excel 的 VLOOKUP 是什么意思？")).toBe(false);
     expect(requestsDeliverableWithoutOpenFile("Excel 的 VLOOKUP 是什么意思？")).toBe(false);
