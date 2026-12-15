@@ -16,6 +16,7 @@ export async function writePresentationRuntime(put) {
     import { ready } from "./chunk-SHARED.js";
     export const lintSvg = svg => ({ ok: ready && svg.includes("<rect"), ir: { nodes: [{}] } });
   `);
+  await put("tools/lib/mop-converter-client.mjs", "export {};");
   await put("tools/lib/svg-slide-host.mjs", `
     import * as compiler from "../../dist-ssr/svg-slide.js";
     export function createSvgSlideHost() {
