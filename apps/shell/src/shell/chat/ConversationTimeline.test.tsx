@@ -320,4 +320,38 @@ describe("ConversationTimeline integration", () => {
       expect(shell.view.container.querySelectorAll('[data-act="timeline-tick"]')).toHaveLength(2);
     });
   });
+
+  it("syncs floating composer inset and keeps timeline viewport strictly above the composer", async () => {
+    const staged = multiTurnTask();
+    const shell = await mountConversation(staged);
+
+    await waitFor(() => {
+      expect(shell.view.container.querySelector(".dx-chat-timeline")).not.toBeNull();
+    });
+
+    const pane = shell.view.container.querySelector<HTMLElement>("#dx-conversation")!;
+    const scroller = shell.view.container.querySelector<HTMLElement>(".dx-chat-scroll")!;
+    const composerWrap = shell.view.container.querySelector<HTMLElement>(".dx-chat-composer-wrap")!;
+    const timeline = shell.view.container.querySelector<HTMLElement>(".dx-chat-timeline")!;
+
+    expect(scroller.getAttribute("data-has-composer")).toBe("true");
+    // Timeline renders after the floating composer wrap so ticks stay crisp above the fade mask.
+    expect(composerWrap.compareDocumentPosition(timeline) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    Object.defineProperty(scroller, "clientHeight", { configurable: true, value: 520 });
+    Object.defineProperty(composerWrap, "offsetHeight", { configurable: true, value: 140 });
+    window.dispatchEvent(new Event("resize"));
+
+    await waitFor(() => {
+      expect(pane.style.getPropertyValue("--dx-chat-composer-inset")).toBe("140px");
+      expect(timeline.style.height).toBe("380px");
+    });
+
+    // Switching to Assets removes the composer inset and attribute.
+    fireEvent.click(shell.view.container.querySelector<HTMLButtonElement>('[data-act="toggle-assets"]')!);
+    await waitFor(() => {
+      expect(scroller.getAttribute("data-has-composer")).toBeNull();
+      expect(pane.style.getPropertyValue("--dx-chat-composer-inset")).toBe("");
+    });
+  });
 });

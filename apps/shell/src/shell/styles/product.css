@@ -2185,6 +2185,67 @@
   }
 }
 
+/* Codex-style seamless floating chat composer with 56px bottom fade (#dx-conversation) */
+#dx-conversation {
+  background: var(--dx-surface);
+}
+
+#dx-conversation > .dx-chat-scroll[data-has-composer="true"] {
+  padding-bottom: calc(var(--dx-chat-composer-inset, 148px) + var(--dx-chat-fade-height));
+  scroll-padding-bottom: calc(var(--dx-chat-composer-inset, 148px) + var(--dx-chat-fade-height));
+}
+
+#dx-conversation > .dx-chat-composer-wrap {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 0 16px 16px;
+  pointer-events: none;
+}
+
+#dx-conversation > .dx-chat-composer-wrap::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  top: calc(-1 * var(--dx-chat-fade-height));
+  pointer-events: none;
+  background: linear-gradient(
+    to bottom,
+    transparent 0%,
+    var(--dx-chat-fade-35) calc(var(--dx-chat-fade-height) * 0.38),
+    var(--dx-chat-fade-82) calc(var(--dx-chat-fade-height) * 0.78),
+    var(--dx-chat-fade-98) var(--dx-chat-fade-height),
+    var(--dx-surface) calc(var(--dx-chat-fade-height) + 18px),
+    var(--dx-surface) 100%
+  );
+}
+
+#dx-conversation > .dx-chat-composer-wrap > * {
+  pointer-events: auto;
+}
+
+#dx-conversation > .dx-chat-composer-wrap > .dx-approval-dock {
+  position: relative;
+}
+
+#dx-conversation > .dx-chat-composer-wrap > .dx-agent-jump {
+  bottom: calc(100% + 10px);
+}
+
+#dx-conversation .dx-composer {
+  border-color: var(--dx-chat-composer-line);
+  box-shadow: 0 4px 20px var(--dx-chat-composer-shadow-far),
+    0 1px 3px var(--dx-chat-composer-shadow-near);
+}
+
+#dx-conversation .dx-composer:focus-within {
+  box-shadow: 0 0 0 4px var(--dx-focus-halo),
+    0 4px 20px var(--dx-chat-composer-shadow-far);
+}
+
 /* ==========================================================================
  * Wave 1 — Windows Titlebar Overlay Clearance, Compact Global Controls,
  * Save Status Indicator, and Clickable Local Sort Headers

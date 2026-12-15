@@ -171,6 +171,15 @@
   --dx-composer-padding: 8px;
   --dx-composer-icon: 20px;
 
+  /* Floating chat composer fade & elevation (#dx-conversation) */
+  --dx-chat-fade-height: 56px;
+  --dx-chat-fade-35: #ffffff59;
+  --dx-chat-fade-82: #ffffffd1;
+  --dx-chat-fade-98: #fffffffa;
+  --dx-chat-composer-line: #17212b1c;
+  --dx-chat-composer-shadow-far: #17212b0f;
+  --dx-chat-composer-shadow-near: #17212b0a;
+
   /* ---- OD-UI-1.2 · layers ---------------------------------------------- */
   /*
    * The prototype's stack, rung by rung: content → sticky tools → Dex and
@@ -580,6 +589,14 @@
   --dx-card-preview: var(--dx-dark-chrome);
   --dx-card-hover-line: var(--dx-control);
   --dx-canvas-veil: #191e23ed;
+
+  /* Floating chat composer fade & elevation (#dx-conversation) */
+  --dx-chat-fade-35: #20252a59;
+  --dx-chat-fade-82: #20252ad1;
+  --dx-chat-fade-98: #20252afa;
+  --dx-chat-composer-line: #e5e9ed29;
+  --dx-chat-composer-shadow-far: #0000005c;
+  --dx-chat-composer-shadow-near: #00000040;
 
   /* Pre-r10 & shared shell surfaces that otherwise stay light under dark text. */
   --shell-canvas: var(--dx-canvas);

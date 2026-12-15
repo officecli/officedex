@@ -136,7 +136,13 @@ export function ConversationPane({ updateBanner }: { updateBanner?: React.ReactN
       if (!id) continue;
       anchors.push({ id, top: anchorTopOf(element, node) });
     }
-    const index = findActiveTurnIndex(element.scrollTop, element.clientHeight, element.scrollHeight, anchors);
+    const visibleHeight = Math.max(0, element.clientHeight - (composer.current?.offsetHeight ?? 0));
+    const index = findActiveTurnIndex(
+      element.scrollTop,
+      visibleHeight || element.clientHeight,
+      element.scrollHeight,
+      anchors,
+    );
     if (index >= 0) setActiveTurnId(anchors[index].id);
   }, [showTimeline]);
 
@@ -183,20 +189,53 @@ export function ConversationPane({ updateBanner }: { updateBanner?: React.ReactN
     [],
   );
 
+  // Keep the scroll bottom inset synchronized with the floating composer's live
+  // height (multi-line draft, attachments, queued prompt, ApprovalDock).
+  useLayoutEffect(() => {
+    const paneEl = pane.current;
+    const composerEl = state.panel === "chat" ? composer.current : null;
+    if (!paneEl) return;
+    if (!composerEl) {
+      paneEl.style.removeProperty("--dx-chat-composer-inset");
+      return;
+    }
+    let lastHeight = 0;
+    const syncInset = () => {
+      const next = Math.round(composerEl.offsetHeight);
+      if (next <= 0 || next === lastHeight) return;
+      const grew = lastHeight > 0 && next > lastHeight;
+      lastHeight = next;
+      paneEl.style.setProperty("--dx-chat-composer-inset", `${next}px`);
+      if (grew && following.current && scroller.current) {
+        scroller.current.scrollTop = scroller.current.scrollHeight;
+      }
+    };
+    syncInset();
+    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(syncInset) : null;
+    observer?.observe(composerEl);
+    window.addEventListener("resize", syncInset);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", syncInset);
+    };
+  }, [state.panel, key]);
+
   // Measure the scroll viewport inside `#dx-conversation` so the timeline rail
-  // stays strictly between the header and the dynamic-height composer.
+  // stays strictly between the header and the dynamic-height floating composer.
   useLayoutEffect(() => {
     const element = scroller.current;
     if (!element || !showTimeline) return;
     const measure = () => {
       const top = element.offsetTop || 40;
-      const height = element.clientHeight;
+      const composerHeight = composer.current?.offsetHeight ?? 0;
+      const height = Math.max(0, element.clientHeight - composerHeight);
       if (height <= 0) return;
       setViewport((current) => (current.top === top && current.height === height ? current : { top, height }));
     };
     measure();
     const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
     observer?.observe(element);
+    if (composer.current) observer?.observe(composer.current);
     if (pane.current) observer?.observe(pane.current);
     window.addEventListener("resize", measure);
     return () => {
@@ -302,6 +341,7 @@ export function ConversationPane({ updateBanner }: { updateBanner?: React.ReactN
       {updateBanner}
       <div
         className={showTimeline ? "dx-chat-scroll dx-has-timeline" : "dx-chat-scroll"}
+        data-has-composer={state.panel === "chat" ? "true" : undefined}
         ref={scroller}
         onScroll={onScroll}
         // The reader moved: a position still waiting to be restored is theirs to drop.
@@ -319,19 +359,6 @@ export function ConversationPane({ updateBanner }: { updateBanner?: React.ReactN
           <div className="dx-message">{t("dx.chat.greeting")}</div>
         )}
       </div>
-
-      {showTimeline ? (
-        <ConversationTimeline
-          turns={timelineTurns}
-          activeTurnId={activeTurnId}
-          bookmarkedIds={bookmarkedIds}
-          viewportTop={viewport.top}
-          viewportHeight={viewport.height}
-          reduceMotion={reduceMotion}
-          onJump={handleTimelineJump}
-          onToggleBookmark={handleToggleBookmark}
-        />
-      ) : null}
 
       {state.panel === "chat" ? (
       <div className="dx-chat-composer-wrap" ref={composer}>
@@ -375,6 +402,19 @@ export function ConversationPane({ updateBanner }: { updateBanner?: React.ReactN
           onStop={() => agent.stop(task?.id)}
         />
       </div>
+      ) : null}
+
+      {showTimeline ? (
+        <ConversationTimeline
+          turns={timelineTurns}
+          activeTurnId={activeTurnId}
+          bookmarkedIds={bookmarkedIds}
+          viewportTop={viewport.top}
+          viewportHeight={viewport.height}
+          reduceMotion={reduceMotion}
+          onJump={handleTimelineJump}
+          onToggleBookmark={handleToggleBookmark}
+        />
       ) : null}
     </section>
   );
