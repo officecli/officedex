@@ -1,4 +1,12 @@
 {
+  "shell.liveStage.placeholderText": "執筆中…",
+  "shell.liveStage.sections": "文書のセクション",
+  "shell.liveStage.sectionPill": "セクション {index} に移動：{section}",
+  "shell.liveStage.sheets": "ワークシート",
+  "shell.liveStage.sectionProgress": "{done}/{total} セクションを執筆中（{section}）· 完了後に編集できます",
+  "shell.liveStage.docProgress": "文書を執筆中 · {section} · 完了後に編集できます",
+  "shell.liveStage.sheetProgress": "「{sheet}」に書き込み中（{rows} 行）· 完了後に編集できます",
+  "shell.liveStage.bookProgress": "{done}/{total} シートに書き込み中（{sheet} · {rows} 行）· 完了後に編集できます",
   "dx.assets.backToChat": "会話に戻る",
   "dx.focus.maximizePane": "ドキュメント領域を最大化",
   "dx.focus.restorePane": "ドキュメント領域を元に戻す",

@@ -1,4 +1,12 @@
 {
+  "shell.liveStage.placeholderText": "Redactando…",
+  "shell.liveStage.sections": "Secciones del documento",
+  "shell.liveStage.sectionPill": "Ir a la sección {index}: {section}",
+  "shell.liveStage.sheets": "Hojas de cálculo",
+  "shell.liveStage.sectionProgress": "Redactando {done}/{total} secciones ({section}) · editable al finalizar",
+  "shell.liveStage.docProgress": "Redactando el documento · {section} · editable al finalizar",
+  "shell.liveStage.sheetProgress": "Escribiendo «{sheet}» ({rows} filas) · editable al finalizar",
+  "shell.liveStage.bookProgress": "Escribiendo {done}/{total} hojas ({sheet} · {rows} filas) · editable al finalizar",
   "dx.assets.backToChat": "Volver a la conversación",
   "dx.focus.maximizePane": "Maximizar el panel del documento",
   "dx.focus.restorePane": "Restaurar el panel del documento",

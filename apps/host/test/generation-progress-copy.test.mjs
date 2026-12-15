@@ -3,6 +3,12 @@ import test from "node:test";
 import { generationProgressCopy } from "../src/generation-progress-copy.mjs";
 
 const examples = [
+  ["Planning the DOCX structure", "规划文档结构"],
+  ["DOCX structure planned: 3 sections", "已规划 3 节"],
+  ["Writing the DOCX sections", "正在撰写各节"],
+  ["Wrote DOCX section 1/3: Intro", "已完成第 1/3 节：Intro"],
+  ["Planning the XLSX structure", "规划工作簿结构"],
+  ["Writing 3 XLSX sheets in parallel", "正在并行写入 3 张工作表"],
   ["Grounded the deck in 42 web facts from 7 sources", "已从 7 个来源收集 42 条事实"],
   ["Outlined 12 slides", "已规划 12 页大纲"],
   ["Restored approved outline (12 slides)", "已规划 12 页大纲"],

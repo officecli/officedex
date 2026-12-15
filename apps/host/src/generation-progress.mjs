@@ -482,7 +482,9 @@ export function createGenerationProgressTracker({
         stage.finalDetail = detail;
         stage.failed = status === "failed";
       }
-      const nextStatus = detail || ((event.heartbeat || stageKey === "svg_design_draw") && stage.statusText) || stage.label;
+      const keepDetail = event.heartbeat || stageKey === "svg_design_draw" ||
+        (stageKey === "generate_llm" && !event.content && !event.activeContent);
+      const nextStatus = detail || (keepDetail && stage.statusText) || stage.label;
       const statusChanged = !pureDelta && nextStatus !== stage.statusText;
       if (statusChanged) stage.statusText = nextStatus;
       if (statusChanged || outlineChanged || event.heartbeat) {

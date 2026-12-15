@@ -494,7 +494,8 @@ export function parseDocStreamBlock(raw: unknown, assembled = false): DocStreamB
     const subtitle = typeof raw.subtitle === "string" ? raw.subtitle.slice(0, 600) : undefined;
     const themePreset = typeof raw.themePreset === "string" ? raw.themePreset.slice(0, 64) : undefined;
     const outline = Array.isArray(raw.outline)
-      ? raw.outline.filter((s): s is string => typeof s === "string" && s.trim().length > 0).map(s => s.slice(0, 200)).slice(0, 40)
+      ? raw.outline.filter((s): s is string => typeof s === "string" && s.trim().length > 0)
+        .slice(0, 40).map(s => s.trim().slice(0, 240).replace(/[\uD800-\uDBFF]$/, ""))
       : undefined;
     return {
       kind: "meta",

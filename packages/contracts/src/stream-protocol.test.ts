@@ -17,6 +17,12 @@ const envelope: LiveFrameEnvelope = {
 };
 
 describe("live stream v2 contract", () => {
+  it("bounds closed section headings without accepting invalid outline entries", () => {
+    const title = "章".repeat(241);
+    const meta = parseDocStreamBlock({ kind: "meta", outline: [null, " ", 3, ...Array(42).fill(title)] });
+    expect(meta).toMatchObject({ outline: Array(40).fill(title.slice(0, 240)) });
+    expect(parseDocStreamBlock({ kind: "meta", outline: {} })).not.toHaveProperty("outline");
+  });
   it("uses the production workbook frame name", () => {
     const frame: WorkbookPreviewFrame = {
       ...envelope, type: "xlsx.region", sessionId: "session-1",
