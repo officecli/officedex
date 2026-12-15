@@ -71,6 +71,7 @@ function applyParagraphStyle(paragraph, style = {}) {
   if (!paragraph) return;
   // Scratch Writer has native lists but no named ListParagraph style.
   if (style.styleName && style.styleName !== "ListParagraph") paragraph.styleBuiltIn = style.styleName;
+  optionalStyle(paragraph, "alignment", "Left");
   if (paragraph.font) {
     if (style.bold !== undefined) paragraph.font.bold = style.bold;
     if (style.italic !== undefined) paragraph.font.italic = style.italic;
@@ -91,13 +92,32 @@ function applyCode(font) {
   optionalStyle(font, "highlightColor", "#F1F5F9");
 }
 
-function decorateCallout(p, style) {
-  if (!style) return;
-  try {
-    optionalStyle(p.shading, "backgroundPatternColor", style.fill);
-    const left = p.getBorder?.("Left");
-    if (left) Object.assign(left, { color: style.barColor, type: "Single", width: 2.25 });
-  } catch { /* Older Kit builds only support paragraph indentation. */ }
+async function insertCallout(body, block, style, flush) {
+  const runs = parseInlineRuns(block.title || block.text);
+  const table = body.insertTable(1, 1, "End", [[runs[0].text]], block.title ? 2 : 1);
+  await flush();
+  const cell = table.getCell(0, 0);
+  for (const edge of ["Top", "Bottom", "Right", "InsideHorizontal", "InsideVertical", "Left"]) {
+    const border = table.getBorder(edge);
+    if (edge === "Left" && style?.barColor) {
+      Object.assign(border, { type: "Single", color: style.barColor, width: 2.25 });
+    } else border.type = "None";
+  }
+  await flush();
+  optionalStyle(cell, "shadingColor", style?.fill);
+  for (const edge of ["Left", "Right", "Top", "Bottom"]) {
+    cell.setCellPadding(edge, edge === "Left" || edge === "Right" ? 10 : 4);
+  }
+  await flush();
+  // A new cell already owns its first paragraph. Keep all indentation on the cell.
+  const compact = { leftIndentPt: 0, spaceBeforePt: 0, spaceAfterPt: 0 };
+  const text = { bold: false, ...style?.text, ...compact };
+  const first = cell.body.paragraphs.getFirst();
+  formatParagraph(first, runs, block.title ? { ...style?.title, ...compact, bold: true, spaceAfterPt: 2 } : text);
+  if (block.title) {
+    await flush();
+    insertFormattedParagraph(cell.body, block.text, "End", text);
+  }
 }
 
 async function decorateTable(table, style, rows, flush) {
@@ -126,14 +146,11 @@ async function decorateTable(table, style, rows, flush) {
 
 function insertFormattedParagraph(body, rawText, location, baseStyle = {}) {
   const runs = parseInlineRuns(rawText);
-  const plainOnly = runs.length === 1 && !runs[0].bold && !runs[0].italic && !runs[0].code;
-  if (plainOnly) {
-    const p = body.insertParagraph(runs[0].text, location);
-    applyParagraphStyle(p, baseStyle);
-    return p;
-  }
+  return formatParagraph(body.insertParagraph(runs[0].text, location), runs, baseStyle);
+}
+
+function formatParagraph(p, runs, baseStyle) {
   const first = runs[0];
-  const p = body.insertParagraph(first.text, location);
   applyParagraphStyle(p, {
     ...baseStyle,
     ...(first.bold ? { bold: true } : {}),
@@ -211,7 +228,7 @@ export function createWordLiveStage() {
     const body = context.document.body;
     if (!body.paragraphs || !body.tables) return undefined;
     const { paragraphs, tables } = body;
-    paragraphs.load("items");
+    paragraphs.load(leadingParagraphs === undefined ? "items/text" : "items");
     tables.load("items");
     await syncWrite(context, signal);
     return { paragraphs: paragraphs.items, tables: tables.items };
@@ -229,7 +246,7 @@ export function createWordLiveStage() {
       });
   }
 
-  async function writeAtAnchor(word, prior, index, render, signal) {
+  async function writeAtAnchor(word, prior, index, render, signal, isList = false) {
     let written;
     await word.run(async context => {
       const body = context.document.body;
@@ -248,32 +265,66 @@ export function createWordLiveStage() {
         const old = replaced.anchor;
         const paragraphIndices = [
           ...Array.from({ length: old.textCount }, (_, i) => replaced.paragraph + i),
-          ...Array.from({ length: Math.max(0, old.span - old.textCount - old.tableCells) },
-            (_, i) => replaced.paragraph + old.textCount + old.tableCells + i),
+          ...(old.span > old.contentSpan ? [replaced.paragraph + old.contentSpan] : []),
         ];
         for (const at of paragraphIndices.reverse()) layout.paragraphs[at].delete();
         if (old.tableCount) layout.tables[replaced.table].delete();
       }
       let textCount = 0;
       let tableCount = 0;
-      let tableCells = 0;
+      let cellParagraphs = 0;
+      let trailing;
+      const nonList = [];
+      // Table.insertParagraph("Before") targets its first cell in Kit.
+      let after = next && !next.anchor.textCount ? layout.paragraphs[(replaced ?? next).paragraph - 1] : undefined;
       const sink = {
         insertParagraph(text) {
           textCount++;
-          return before ? before.insertParagraph(text, "Before") : body.insertParagraph(text, "End");
+          const p = after ? after.insertParagraph(text, "After")
+            : before ? before.insertParagraph(text, "Before") : body.insertParagraph(text, "End");
+          if (after) after = p;
+          if (!isList) nonList.push(p);
+          return p;
         },
-        insertTable(rows, columns, _location, values) {
+        insertTable(rows, columns, _location, values, paragraphCount = rows * columns) {
           tableCount++;
-          tableCells += rows * columns;
-          return before ? before.getRange("Whole").insertTable(rows, columns, "Before", values)
-            : body.insertTable(rows, columns, "End", values);
+          cellParagraphs += paragraphCount;
+          if (!before) return body.insertTable(rows, columns, "End", values);
+          // Separate adjacent tables or Kit treats the next one as nested.
+          trailing = after ? after.insertParagraph("", "After") : before.insertParagraph("", "Before");
+          return trailing.getRange("Whole").insertTable(rows, columns, "Before", values);
         },
       };
       await render(sink, context);
+      // Kit synthesizes a trailing paragraph only when inserting a table at End.
+      if (tableCount && !before) trailing = body.paragraphs?.getLast?.();
+      if (trailing) nonList.push(trailing);
+      for (const p of nonList) p.load?.("isListItem");
       await syncWrite(context, signal);
-      const span = textCount + tableCells;
+      // Detaching a non-list paragraph fails asynchronously at context.sync().
+      const inherited = nonList.filter(p => p.isListItem);
+      for (const p of inherited) {
+        try { p.detachFromList?.(); } catch { /* Older Kit versions lack native lists. */ }
+      }
+      // Collapse the blank template's spacer after writing the title so the
+      // title cannot inherit its line height. Keep the paragraph for anchors.
+      const spacer = index === -1 && layout?.paragraphs.length === 1 && layout.paragraphs[0].text === ""
+        ? layout.paragraphs[0] : undefined;
+      if (spacer) {
+        spacer.spaceBefore = 0;
+        spacer.spaceAfter = 0;
+        optionalStyle(spacer, "lineSpacing", 1);
+      }
+      if (trailing) {
+        trailing.spaceBefore = 0;
+        trailing.spaceAfter = 0;
+        optionalStyle(trailing, "lineSpacing", 12);
+      }
+      if (inherited.length || spacer || trailing) await syncWrite(context, signal);
+      const contentSpan = textCount + cellParagraphs;
+      const span = contentSpan + Number(Boolean(trailing));
       tail = Math.max(tail, index);
-      written = { index, span, textCount, tableCount, tableCells };
+      written = { index, span, contentSpan, textCount, tableCount };
     });
     return written;
   }
@@ -395,11 +446,8 @@ export function createWordLiveStage() {
             break;
           }
           case "callout": {
-            const style = styles?.callout[op.block.tone] ?? styles?.callout.info;
-            if (op.block.title) {
-              decorateCallout(insertFormattedParagraph(body, op.block.title, "End", style?.title), style);
-            }
-            decorateCallout(insertFormattedParagraph(body, op.block.text, "End", style?.text), style);
+            const style = styles?.callout?.[op.block.tone] ?? styles?.callout?.info;
+            await insertCallout(body, op.block, style, () => syncWrite(context, signal));
             break;
           }
           case "table": {
@@ -417,7 +465,7 @@ export function createWordLiveStage() {
             break;
           }
         }
-      }, signal);
+      }, signal, op.block.type === "bullets");
       if (appliedBlocks.delete(placeholder)) placeholders--;
       appliedBlocks.set(op.blockId, { ...anchor, fingerprint, type: op.block.type, plain, partial: op.partial === true });
       if (camera?.focus !== false) focusIndex = op.index;
@@ -445,7 +493,7 @@ export function createWordLiveStage() {
     if (focusIndex === undefined) return undefined;
     let index = metaAnchor?.span ?? 0;
     for (const anchor of appliedBlocks.values()) {
-      if (!anchor.placeholder && anchor.index < focusIndex) index += anchor.span;
+      if (!anchor.placeholder && anchor.index < focusIndex) index += anchor.contentSpan;
     }
     return index;
   }

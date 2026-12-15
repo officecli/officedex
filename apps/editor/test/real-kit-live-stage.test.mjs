@@ -50,6 +50,84 @@ test("real Kit Writer applies live-stage content that can be read back", { timeo
   });
 });
 
+test("real Kit Writer ends bullets before callouts, captions and table tails", { timeout: 60_000 }, async t => {
+  await runIfAvailable(t, async open => {
+    const doc = await open("docx");
+    const apply = (index, block) => doc.apply({ kind: "block", blockId: `b${index}`, index, block });
+    await doc.apply({ kind: "meta", title: "Launch", subtitle: "Checklist", styleTokens: {
+      list: {}, table: { borderColor: "#CCDDEE", header: { fill: "#EEEEEE", text: { color: "#112233" } } },
+      callout: { info: { barColor: "#345678", fill: "#EAF2FA", title: {}, text: { leftIndentPt: 16 } } },
+    } });
+    const inspect = () => doc.inspect(() => window.fixtureWriter.editor.api.writer.Word.run(async context => {
+      const { paragraphs, tables } = context.document.body;
+      paragraphs.load("items/text,items/isListItem,items/alignment,items/leftIndent");
+      tables.load("items");
+      await context.sync();
+      return { tables: tables.items.length, rows: paragraphs.items.map(p => ({
+        text: p.text, list: p.isListItem, alignment: p.alignment, indent: p.leftIndent,
+      })) };
+    }));
+    const list = { type: "bullets", items: ["First", "Second"] };
+    await apply(0, list);
+    const card = { type: "callout", tone: "info", title: "Decision", text: "Keep **this** date." };
+    assert.equal((await apply(2, card)).tables, 0);
+    const table = { type: "table", title: "Owners", columns: ["Name"], rows: [["Sam"]] };
+    assert.equal((await apply(3, table)).tables, 1);
+    const { rows, tables } = await inspect();
+    assert.deepEqual(rows.filter(p => p.list).map(p => p.text), list.items);
+    assert.equal(tables, 2);
+    const box = await doc.inspect(() => window.fixtureWriter.editor.api.writer.Word.run(async context => {
+      const cell = context.document.body.tables.getFirst().getCell(0, 0);
+      cell.load("shadingColor");
+      cell.body.load("text");
+      await context.sync();
+      return { fill: cell.shadingColor, text: cell.body.text };
+    }));
+    assert.equal(box.fill.toUpperCase(), "#EAF2FA");
+    assert.match(box.text, /^Decision\s+Keep this date\.\s*$/);
+    for (const text of ["Launch", "Checklist", "Decision", "Keep this date.", "Owners"]) {
+      const p = rows.find(p => p.text === text);
+      assert.equal(p?.list, false, text);
+      assert.equal(p.alignment, "Left", text);
+    }
+    assert.equal(rows.find(p => p.text === "Decision").indent, rows.find(p => p.text === "Keep this date.").indent);
+    await apply(4, { type: "paragraph", text: "After" });
+    await apply(1, { type: "paragraph", text: "Before" });
+    assert.equal((await inspect()).rows.find(p => p.text === "Before")?.list, false);
+    await apply(2, { ...card, title: undefined, text: "Revised" });
+    await apply(3, { ...table, rows: [["Pat"]] });
+    const updated = await inspect();
+    assert.equal(updated.tables, 2);
+    assert.deepEqual(updated.rows.map(p => p.text).filter(Boolean),
+      ["Launch", "Checklist", "First", "Second", "Before", "Revised", "Owners", "Name", "Pat", "After"]);
+    for (const p of updated.rows.slice(updated.rows.findIndex(p => p.text === "Second") + 1)) {
+      assert.equal(p.list, false, p.text);
+      assert.doesNotMatch(p.text, /^\s*•/);
+    }
+    await doc.close();
+    assert.deepEqual(doc.errors(), []);
+  });
+});
+
+test("real Kit separates adjacent cards and a table before the next outline anchor", { timeout: 60_000 }, async t => {
+  await runIfAvailable(t, async open => {
+    const doc = await open("docx");
+    const apply = (index, block) => doc.apply({ kind: "block", blockId: `b${index}`, index, block });
+    await doc.apply({ kind: "meta", title: "Report", outline: ["Overview", "Details"], placeholderText: "Drafting…" });
+    await apply(0, { type: "heading", text: "Overview" });
+    for (const [i, tone] of ["info", "accent", "warning"].entries()) {
+      await apply(i + 1, { type: "callout", title: tone, tone, text: "Action required" });
+    }
+    const receipt = await apply(4, { type: "table", columns: ["Owner", "Status"], rows: [["Toni", "Ready"]] });
+    assert.equal(receipt.tables, 1);
+    await apply(1000, { type: "heading", text: "Details" });
+    assert.match(await doc.read(), /Overview\s+info\s+Action required\s+accent\s+Action required\s+warning\s+Action required[\s\S]*Toni[\s\S]*Ready\s+Details/);
+    assert.doesNotMatch(await doc.read(), /Drafting/);
+    await doc.close();
+    assert.deepEqual(doc.errors(), []);
+  });
+});
+
 test("real Kit Sheet applies live-stage content that can be read back", { timeout: 60_000 }, async t => {
   await runIfAvailable(t, async open => {
     const sheet = await open("xlsx");
