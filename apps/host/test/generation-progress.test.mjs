@@ -180,6 +180,27 @@ test("aggregates concurrent SVG design progress and journals each visible phase 
   assert.ok(events.some(e => e.type === "step.end" && e.payload.label?.includes("演示文稿导出完成")));
 });
 
+test("keeps SVG presentation compile failure inside the compile phase without spawning a fallback assemble step", () => {
+  const { store, events } = createMemoryStore("s-ppt-fail", "t-ppt-fail");
+  const tracker = createGenerationProgressTracker({
+    store, sessionId: "s-ppt-fail", turnId: "t-ppt-fail", baseStepId: "t-ppt-fail:1",
+    language: { chat: "zh", activity: "正在生成文件…" },
+    publish() {},
+  });
+  tracker.onProgress({ step: "generate", status: "running" });
+  tracker.onProgress({ step: "generate_llm", status: "running", content: "Slide 1/2 passed lint (1/2 done)", slideState: { slide: 1, state: "ready" } });
+  tracker.onProgress({ step: "assemble", status: "running", content: "Compiling SVG pages through the presentation Host" });
+  tracker.onProgress({ step: "assemble", status: "failed", content: "svg-design: SVG Host: exit status 1: ERR_MODULE_NOT_FOUND" });
+  tracker.finish({ failed: true });
+
+  const startedLabels = events.filter(e => e.type === "step.start").slice(1).map(e => e.payload.label);
+  assert.deepEqual(startedLabels, ["绘制演示页面", "编译并导出演示文稿"]);
+  const endedSteps = events.filter(e => e.type === "step.end" && e.payload.stepId !== "t-ppt-fail:1");
+  assert.equal(endedSteps.length, 2);
+  assert.equal(endedSteps[1].payload.label, "失败 · 编译并导出演示文稿");
+  assert.equal(endedSteps[1].payload.failed, true);
+});
+
 const activity = { en: "Creating", zh: "正在生成", ja: "作成しています", de: "wird erstellt", es: "Creando", fr: "Création" };
 for (const [kind, documentType] of [["pptx", "pptx"], ["document", "xlsx"], ["document", "docx"], ["image", "img"]]) {
   test(`${documentType}: the editor agent forwards localized progress and engine deltas through a real session`, { timeout: 5000 }, async t => {
