@@ -2,6 +2,7 @@ import { createContext, useContext, type ReactNode } from "react";
 
 import type { UpdatePort } from "@officedex/contracts/services";
 import { LocaleProvider, useT } from "@officedex/ui-shared/i18n";
+import { Button } from "@officedex/ui-shared/ui";
 import { ForceUpdateOverlay } from "../../renderer/components/ForceUpdateOverlay";
 import { useAppUpdate, type UseAppUpdateValue } from "../../renderer/useAppUpdate";
 
@@ -58,11 +59,18 @@ export function optionalUpdateVersion(update: UseAppUpdateValue | null): string 
 function MandatoryUpdate({ updates, children }: { updates: UpdatePort; children: ReactNode }) {
   const update = useAppUpdate(updates);
   const t = useT();
-  if (!update.statusRead || (update.status.mandatory && !update.release)) {
-    if (update.error || update.status.mandatory) return <div role="alert">
-      {update.error ?? t("update.force.checking")} <button type="button" onClick={() => void update.check()}>{t("update.force.retry")}</button>
-    </div>;
-    return <div role="status">{t("update.force.checking")}</div>;
+  if (update.status.mandatory && !update.release) {
+    return (
+      <div className="force-update-overlay" role="alert">
+        <div className="force-update-card">
+          <h1 className="force-update-title">{t("update.force.title")}</h1>
+          <p className="force-update-status">{update.error ?? t("update.force.statusError")}</p>
+          <Button type="primary" size="large" className="force-update-action" onClick={() => void update.check()}>
+            {t("update.force.retry")}
+          </Button>
+        </div>
+      </div>
+    );
   }
   if (!update.status.mandatory || !update.release) {
     return <AppUpdateContext.Provider value={update}>{children}</AppUpdateContext.Provider>;

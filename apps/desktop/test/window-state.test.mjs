@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { loadWindowState, saveWindowState } from "../window-state.mjs";
+import { loadWindowState, saveWindowState, themeBackground } from "../window-state.mjs";
 
 const primary = { x: 0, y: 25, width: 1512, height: 949 };
 const defaults = { width: 1360, height: 860, minWidth: 720, minHeight: 540 };
@@ -27,11 +27,13 @@ test("restore normal bounds and maximization, recover from a missing display or 
   const second = { ...primary, x: -1512 };
   const normal = { x: -1500, y: 54, width: 900, height: 620 };
   const load = displays => loadWindowState(file, primary, displays);
-  saveWindowState(file, { getNormalBounds: () => normal, isMaximized: () => true });
-  assert.deepEqual(load([primary, second]), { bounds: { ...defaults, ...normal }, maximize: true });
-  assert.deepEqual(load([primary]), { bounds: defaults, maximize: false });
-  writeFileSync(file, JSON.stringify({ x: -20, y: 10, width: 900, height: 650 }));
-  assert.deepEqual(load([primary, second]).bounds, { ...defaults, x: 0, y: 25, width: 900, height: 650 });
+  saveWindowState(file, { getNormalBounds: () => normal, isMaximized: () => true }, { theme: "dark" });
+  assert.deepEqual(load([primary, second]), { bounds: { ...defaults, ...normal }, maximize: true, theme: "dark" });
+  assert.deepEqual(load([primary]), { bounds: defaults, maximize: false, theme: "dark" });
+  assert.equal(themeBackground("dark"), "#191e23");
+  assert.equal(themeBackground("light"), "#f5f6f8");
+  writeFileSync(file, JSON.stringify({ x: -20, y: 10, width: 900, height: 650, theme: "sepia" }));
+  assert.deepEqual(load([primary, second]), { bounds: { ...defaults, x: 0, y: 25, width: 900, height: 650 }, maximize: false, theme: "light" });
   writeFileSync(file, "{");
-  assert.deepEqual(load([primary]), { bounds: defaults, maximize: false });
+  assert.deepEqual(load([primary]), { bounds: defaults, maximize: false, theme: "light" });
 });

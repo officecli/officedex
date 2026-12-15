@@ -56,6 +56,8 @@ export function useAppUpdate(api: UpdatePort): UseAppUpdateValue {
   const [error, setError] = useState<string | null>(null);
   const [dismissed, setDismissed] = useState(false);
   const lastCheckedAtRef = useRef<number>(0);
+  const hasSuccessfulCheckRef = useRef(false);
+  const lastCheckFailedRef = useRef(false);
   const autoInstallTriggeredRef = useRef(false);
   const requestEpoch = useRef(0);
   const observedEventRef = useRef(false);
@@ -69,6 +71,14 @@ export function useAppUpdate(api: UpdatePort): UseAppUpdateValue {
       setProgress({ bytesDone: 0, bytesTotal: 0 });
       setDismissed(false);
       autoInstallTriggeredRef.current = false;
+      hasSuccessfulCheckRef.current = false;
+      lastCheckFailedRef.current = false;
+    }
+    if (next.lastCheckedAt && !next.lastError) {
+      hasSuccessfulCheckRef.current = true;
+      lastCheckFailedRef.current = false;
+    } else if (next.lastError) {
+      lastCheckFailedRef.current = true;
     }
     channelRef.current = next.updateChannel;
     setStatusRead(true);
@@ -84,7 +94,8 @@ export function useAppUpdate(api: UpdatePort): UseAppUpdateValue {
       lastCheckedAtRef.current = Date.now();
       acceptStatus(result);
       setRelease(result.release ?? null);
-      setError(null);
+      const checkError = result.lastError ?? null;
+      setError(checkError);
       if (result.mandatory) {
         setDismissed(false);
       }
@@ -92,10 +103,14 @@ export function useAppUpdate(api: UpdatePort): UseAppUpdateValue {
         if (current === "downloading" || current === "downloaded" || current === "installing") {
           return current;
         }
+        if (checkError && !result.available) {
+          return "error";
+        }
         return result.available ? "available" : "idle";
       });
     } catch (err) {
       if (epoch !== requestEpoch.current) return;
+      lastCheckFailedRef.current = true;
       const message = err instanceof Error ? err.message : String(err);
       setError(message);
       setPhase("error");
@@ -249,6 +264,18 @@ export function useAppUpdate(api: UpdatePort): UseAppUpdateValue {
     }
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
+  }, [check]);
+
+  // Recheck immediately when network connectivity returns after an offline start or failed check.
+  useEffect(() => {
+    function onOnline() {
+      const elapsed = Date.now() - lastCheckedAtRef.current;
+      if (!hasSuccessfulCheckRef.current || lastCheckFailedRef.current || elapsed > FOCUS_RECHECK_THRESHOLD_MS) {
+        void check();
+      }
+    }
+    window.addEventListener("online", onOnline);
+    return () => window.removeEventListener("online", onOnline);
   }, [check]);
 
   const value = useMemo<UseAppUpdateValue>(

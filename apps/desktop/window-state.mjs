@@ -3,9 +3,14 @@ import path from "node:path";
 
 const clamp = (value, min, max) => Math.max(min, Math.min(value, max));
 
+export function themeBackground(theme) {
+  return theme === "dark" ? "#191e23" : "#f5f6f8";
+}
+
 export function loadWindowState(file, primary, displays) {
   let saved;
   try { saved = JSON.parse(readFileSync(file, "utf8")); } catch { /* First launch or damaged preferences. */ }
+  const theme = saved?.theme === "dark" ? "dark" : "light";
   let display;
   if (saved && [saved.x, saved.y, saved.width, saved.height].every(Number.isFinite) &&
       saved.width > 0 && saved.height > 0) {
@@ -35,11 +40,16 @@ export function loadWindowState(file, primary, displays) {
     bounds.x = clamp(Math.round(saved.x), area.x, area.x + area.width - bounds.width);
     bounds.y = clamp(Math.round(saved.y), area.y, area.y + area.height - bounds.height);
   }
-  return { bounds, maximize: Boolean(display && saved.isMaximized === true) };
+  return { bounds, maximize: Boolean(display && saved.isMaximized === true), theme };
 }
 
-export function saveWindowState(file, win) {
+export function saveWindowState(file, win, options = {}) {
   mkdirSync(path.dirname(file), { recursive: true });
-  writeFileSync(`${file}.tmp`, JSON.stringify({ ...win.getNormalBounds(), isMaximized: win.isMaximized() }));
+  const theme = options.theme === "dark" ? "dark" : options.theme === "light" ? "light" : undefined;
+  writeFileSync(`${file}.tmp`, JSON.stringify({
+    ...win.getNormalBounds(),
+    isMaximized: win.isMaximized(),
+    ...(theme ? { theme } : {}),
+  }));
   renameSync(`${file}.tmp`, file);
 }

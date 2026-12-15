@@ -268,17 +268,13 @@ export function createUpdates(userData, { currentVersion, channel: bakedChannel 
       // 1.x development builds use the "dev" sentinel and never poll release channels.
       if (currentVersion === "dev") {
         if (action === "check") current.checkedAt = new Date().toISOString();
-      } else if (action === "status" && priming) {
-        // The first status read consumes the same verification attempt, including failures.
-        const pending = priming;
-        await pending;
-        if (priming === pending) priming = undefined;
-      } else if (!installing && (action === "check" || !current.release)) {
-        await refresh(current);
-      } else if (!readsStatus && checking) {
-        await checking;
+      } else if (action === "check") {
+        if (!installing) await refresh(current);
+      } else if (!readsStatus) {
+        if (checking) await checking;
+        else if (!installing && !current.release) await refresh(current);
       }
-      if (currentVersion !== "dev" && !current.release) return { status: 503 };
+      if (currentVersion !== "dev" && !readsStatus && !current.release) return { status: 503 };
       const release = current.release;
       const available = Boolean(release && compareVersions(release.version, currentVersion) > 0);
       const mandatory = available && (release.mandatory || Boolean(release.minSupportedVersion &&
