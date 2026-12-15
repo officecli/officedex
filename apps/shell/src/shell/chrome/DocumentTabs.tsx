@@ -15,6 +15,7 @@ import { useShell } from "../state/ShellContext";
 import { hasChat, showsFocusLauncher, showsTabStrip, tabIsChat } from "../state/shellReducer";
 import { closeTabShortcutLabel, isCloseTabShortcut } from "./closeTabShortcut";
 import { STAGE_TAB_ID, type LiveStageTab } from "./liveStageTab";
+import { RestartUpdatePill } from "./RestartUpdatePill";
 import { statusKeyOf, useFileActions } from "./useFileActions";
 import { notice } from "../kit/layers";
 
@@ -43,9 +44,11 @@ const NO_REVIEW: ReadonlySet<string> = new Set();
 export function DocumentTabs({
   workingFileIds,
   stageTab,
+  showUpdatePill = true,
 }: {
   workingFileIds: ReadonlySet<string>;
   stageTab?: LiveStageTab | null;
+  showUpdatePill?: boolean;
 }) {
   const t = useT();
   const port = usePort();
@@ -126,7 +129,13 @@ export function DocumentTabs({
     return () => cancelAnimationFrame(frame);
   }, [activeTabId, state.openFileIds.length]);
 
-  if (!showsTabStrip(state)) return <div className="dx-home-top" />;
+  if (!showsTabStrip(state)) {
+    return (
+      <div className="dx-home-top" data-ui-scope="officedex">
+        {showUpdatePill && <RestartUpdatePill />}
+      </div>
+    );
+  }
 
   const activeStatus = activeFile ? fileActions.statusOf(activeFile, workingFileIds, NO_REVIEW) : "saved";
   const statusLabel = activeFile ? t(statusKeyOf(activeStatus, activeFile)) : "";
@@ -381,6 +390,7 @@ export function DocumentTabs({
       ) : paneButton && (
         <div className="dx-source-header-actions">{paneButton}</div>
       )}
+      {showUpdatePill && <RestartUpdatePill />}
     </div>
   );
 }

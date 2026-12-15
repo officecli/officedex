@@ -59,6 +59,7 @@ export function useAppUpdate(api: UpdatePort): UseAppUpdateValue {
   const hasSuccessfulCheckRef = useRef(false);
   const lastCheckFailedRef = useRef(false);
   const autoInstallTriggeredRef = useRef(false);
+  const autoDownloadKeyRef = useRef<string | null>(null);
   const requestEpoch = useRef(0);
   const observedEventRef = useRef(false);
   const channelRef = useRef<string | undefined>(undefined);
@@ -71,6 +72,7 @@ export function useAppUpdate(api: UpdatePort): UseAppUpdateValue {
       setProgress({ bytesDone: 0, bytesTotal: 0 });
       setDismissed(false);
       autoInstallTriggeredRef.current = false;
+      autoDownloadKeyRef.current = null;
       hasSuccessfulCheckRef.current = false;
       lastCheckFailedRef.current = false;
     }
@@ -100,6 +102,8 @@ export function useAppUpdate(api: UpdatePort): UseAppUpdateValue {
         setDismissed(false);
       }
       setPhase((current) => {
+        if (result.downloadedPath) return "downloaded";
+        if (result.downloading) return "downloading";
         if (current === "downloading" || current === "downloaded" || current === "installing") {
           return current;
         }
@@ -231,6 +235,37 @@ export function useAppUpdate(api: UpdatePort): UseAppUpdateValue {
     return () => { live = false; };
   }, [api, acceptStatus]);
 
+  // Silently download optional updates in the background so the workspace stays
+  // quiet until the verified package is ready for a one-click restart.
+  useEffect(() => {
+    if (status.mandatory) return;
+    if (!status.updateAvailable || !release?.version) return;
+    if (status.downloading || status.downloadedPath || status.lastError) return;
+    if (
+      phase === "downloading" ||
+      phase === "downloaded" ||
+      phase === "installing" ||
+      phase === "error" ||
+      phase === "checking"
+    ) {
+      return;
+    }
+    const key = `${status.updateChannel ?? "stable"}:${release.version}`;
+    if (autoDownloadKeyRef.current === key) return;
+    autoDownloadKeyRef.current = key;
+    void download();
+  }, [
+    status.mandatory,
+    status.updateAvailable,
+    status.downloading,
+    status.downloadedPath,
+    status.lastError,
+    status.updateChannel,
+    release?.version,
+    phase,
+    download,
+  ]);
+
   // Auto-install on force-update + downloaded.
   useEffect(() => {
     if (phase !== "downloaded") return;
@@ -269,6 +304,7 @@ export function useAppUpdate(api: UpdatePort): UseAppUpdateValue {
   // Recheck immediately when network connectivity returns after an offline start or failed check.
   useEffect(() => {
     function onOnline() {
+      autoDownloadKeyRef.current = null;
       const elapsed = Date.now() - lastCheckedAtRef.current;
       if (!hasSuccessfulCheckRef.current || lastCheckFailedRef.current || elapsed > FOCUS_RECHECK_THRESHOLD_MS) {
         void check();
