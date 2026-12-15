@@ -121,6 +121,7 @@ const probe = `
   const load = file => import(pathToFileURL(resolve(root, file)).href);
   for (const file of files) await load("dist-ssr/" + file);
   await load(host);
+  await load("tools/lib/mop-converter-client.mjs");
   const { createSvgSlideHost } = await load(svgHost);
   const slide = await createSvgSlideHost(root);
   try {

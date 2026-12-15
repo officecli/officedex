@@ -62,9 +62,13 @@ async function fixture(t, platform = "darwin", arch = "arm64") {
   await put("presentation", "runtime.json", { name: "officedex-presentation-runtime", platform, arch });
   await writePresentationRuntime((name, data) => put("presentation", name, data));
   for (const name of ["bos/dist/mop-wasm/pkg/mop_wasm_bg.wasm",
-    "packages/mop-wasm/mop_wasm_bg.wasm", "tools/fixtures/blank-presentation/content.json", "tools/execute-svg.mjs",
+    "packages/mop-wasm/mop_wasm_bg.wasm", "packages/mop-wasm/mop_wasm.js",
+    "tools/fixtures/blank-presentation/content.json", "tools/execute-svg.mjs",
     "tools/svg-lint.mjs", "tools/lib/svg-slide-runtime.mjs", "tools/lib/jssdk-vibe-ops.mjs",
-    "tools/lib/mop-converter-client.mjs", "tools/batch-convert-pptx-to-mop.mjs",
+    "tools/lib/mop-resource-uris.mjs",
+    "tools/lib/mop-picture-color-change.mjs", "tools/lib/mop-group-blip-fill.mjs",
+    "tools/lib/mop-chart-picture-options.mjs", "tools/lib/smartart-import-fallback.mjs",
+    "tools/batch-convert-pptx-to-mop.mjs",
     "dist-ssr/engine.js.map",
     "dist/assets/legacy.js", "tools/execute-jssdk.mjs", "tools/._junk"]) {
     await put("presentation", name);
