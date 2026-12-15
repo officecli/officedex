@@ -425,8 +425,10 @@ export function createGenerationProgressTracker({
       if (finished || !event || typeof event !== "object") return;
       const presentation = copy.presentationPhase(event);
       if (presentation?.total > 0) presentationTotal = presentation.total;
-      const extendsPresentation = event.step === "generate_llm" &&
-        (activeStage?.key === "svg_design_brief" || activeStage?.key === "svg_design_draw");
+      const extendsPresentation =
+        (event.step === "generate_llm" &&
+          (activeStage?.key === "svg_design_brief" || activeStage?.key === "svg_design_draw")) ||
+        (event.step === "assemble" && activeStage?.key === "svg_design_assemble");
       const stageKey = presentation?.key || (extendsPresentation ? activeStage.key : cleanText(event.step, 80)) ||
         activeStage?.key || "generate";
       const status = typeof event.status === "string" ? event.status.trim().toLowerCase() : "";
