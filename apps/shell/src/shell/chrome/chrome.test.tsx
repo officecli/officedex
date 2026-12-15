@@ -477,6 +477,33 @@ describe("the document tabs", () => {
     // The tab itself carries the same news, for a file that is not on screen.
     expect(tab(view, "sheet")?.querySelector(".dx-dirty-mark")).not.toBeNull();
   });
+
+  it("shows an active titled tab while a live stage is generating and replaces it when the file opens", async () => {
+    const view = await shell();
+    await view.dispatch({ type: "open-local-file", fileId: "brief" });
+    await openLaunchChat(view);
+    await view.dispatch({ type: "enter-stage" });
+
+    const stageTab = view.find<HTMLElement>('.dx-file-tab[data-stage-tab="true"]');
+    expect(stageTab).not.toBeNull();
+    expect(stageTab?.className).toContain("dx-active");
+    expect(stageTab?.querySelector(".dx-tab-title")?.getAttribute("aria-selected")).toBe("true");
+    expect(stageTab?.querySelector(".dx-ellipsis")?.textContent?.trim()).not.toBe("");
+    expect(tab(view, "brief")?.className).not.toContain("dx-active");
+
+    // ArrowLeft from the live stage tab moves focus back to the previous open tab.
+    fireEvent.keyDown(stageTab!.querySelector<HTMLElement>(".dx-tab-title")!, { key: "ArrowLeft" });
+    expect(view.state().activeFileId).toBe("brief");
+    expect(view.find('.dx-file-tab[data-stage-tab="true"]')).toBeNull();
+
+    // Returning to the stage and then opening the final file leaves only the real file tab.
+    await openLaunchChat(view);
+    await view.dispatch({ type: "enter-stage" });
+    expect(view.find('.dx-file-tab[data-stage-tab="true"]')).not.toBeNull();
+    await view.dispatch({ type: "open-file", fileId: "slides" });
+    expect(view.find('.dx-file-tab[data-stage-tab="true"]')).toBeNull();
+    expect(tab(view, "slides")?.className).toContain("dx-active");
+  });
 });
 
 describe("the divider between the columns", () => {

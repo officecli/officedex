@@ -16,6 +16,7 @@ import { ConversationPane } from "./chat/ConversationPane";
 import { DexLauncher, useUnseenOutput } from "./chat/DexLauncher";
 import { runStateOf, isRunning } from "./chat/runState";
 import { DocumentTabs } from "./chrome/DocumentTabs";
+import { resolveLiveStageTab } from "./chrome/liveStageTab";
 import { UpdateBanner } from "./chrome/UpdateBanner";
 import { useShellAppUpdate } from "./chrome/UpdateGate";
 import { GlobalControls } from "./chrome/GlobalControls";
@@ -105,7 +106,7 @@ function Workspace({ hostConnection }: { hostConnection?: () => Promise<HostConn
   const installingUpdate = useShellAppUpdate()?.phase === "installing";
   const t = useT();
   const port = usePort();
-  const { state, dispatch, activeFile, loaded, scope, projects, failedPreviewImport } = useShell();
+  const { state, dispatch, activeFile, currentChat, loaded, scope, projects, failedPreviewImport } = useShell();
   const canvas = useCanvas();
   const agent = useAgent();
   const reduceMotion = useReduceMotion();
@@ -295,6 +296,37 @@ function Workspace({ hostConnection }: { hostConnection?: () => Promise<HostConn
     };
   }, [activeFile, agent, dismissedStage, doc?.attemptId, docStageBlocks, docStageKey, hostSessionId, onEditor, running, state.demo, t, taskFailureText, taskRunState]);
 
+  const liveStageTab = useMemo(() => {
+    if (!onEditor || !state.stage || activeFile || state.demo) return null;
+    const currentConversationId = state.chat?.conversationId ?? null;
+    const liveTask =
+      agent.task && (!currentConversationId || !agent.task.conversationId || agent.task.conversationId === currentConversationId)
+        ? agent.task
+        : null;
+    return resolveLiveStageTab({
+      task: liveTask,
+      chatName: currentChat?.name,
+      pendingChatName: state.pendingChatName,
+      hasPresentationStage: Boolean(stageTaskId),
+      workbookRegions: hostWorkbookStage?.regions,
+      documentBlocks: hostDocumentStage?.blocks,
+      t,
+    });
+  }, [
+    activeFile,
+    agent.task,
+    currentChat?.name,
+    hostDocumentStage?.blocks,
+    hostWorkbookStage?.regions,
+    onEditor,
+    stageTaskId,
+    state.chat?.conversationId,
+    state.demo,
+    state.pendingChatName,
+    state.stage,
+    t,
+  ]);
+
   // A conversation resumed with no file it can show (1.0.12 §四).
   const chatEmpty = onEditor && state.chat !== null && state.activeFileId === null && !state.stage && !state.demo;
   const closed = workspaceClosed(state);
@@ -350,7 +382,7 @@ function Workspace({ hostConnection }: { hostConnection?: () => Promise<HostConn
             dispatch({ type: "close-focus-peek" });
           }
         }}>
-          <DocumentTabs workingFileIds={touched.working} />
+          <DocumentTabs workingFileIds={touched.working} stageTab={liveStageTab} />
           {!closed && <UpdateBanner />}
 
           {state.page === "home" ? <Home onQuickStart={createOfType} /> : null}

@@ -14,6 +14,7 @@ import type { FileMeta } from "../../shared/uiPort";
 import { useShell } from "../state/ShellContext";
 import { hasChat, showsFocusLauncher, showsTabStrip, tabIsChat } from "../state/shellReducer";
 import { closeTabShortcutLabel, isCloseTabShortcut } from "./closeTabShortcut";
+import { STAGE_TAB_ID, type LiveStageTab } from "./liveStageTab";
 import { statusKeyOf, useFileActions } from "./useFileActions";
 import { notice } from "../kit/layers";
 
@@ -39,10 +40,16 @@ const NO_REVIEW: ReadonlySet<string> = new Set();
  * slot shows Dex instead of the file type, without the name or the width
  * moving. `unread` is the blue dot, cleared by opening the file.
  */
-export function DocumentTabs({ workingFileIds }: { workingFileIds: ReadonlySet<string> }) {
+export function DocumentTabs({
+  workingFileIds,
+  stageTab,
+}: {
+  workingFileIds: ReadonlySet<string>;
+  stageTab?: LiveStageTab | null;
+}) {
   const t = useT();
   const port = usePort();
-  const { state, dispatch, files, chats, activeFile, folders } = useShell();
+  const { state, dispatch, files, chats, currentChat, activeFile, folders } = useShell();
   const fileActions = useFileActions();
   const canvas = useCanvas();
   const dragged = useRef<string | null>(null);
@@ -63,8 +70,15 @@ export function DocumentTabs({ workingFileIds }: { workingFileIds: ReadonlySet<s
   );
 
   const selectedId = state.page === "editor" ? state.activeFileId : null;
+  const activeStageTab = state.page === "editor" && state.stage && !selectedId && !state.demo ? (stageTab ?? null) : null;
+  const activeTabId = selectedId ?? (activeStageTab ? STAGE_TAB_ID : null);
   // A tablist has exactly one tab stop; with nothing selected it is the first tab.
-  const tabStopId = open.some((file) => file.id === selectedId) ? selectedId : (open[0]?.id ?? null);
+  const tabStopId =
+    activeTabId === STAGE_TAB_ID
+      ? STAGE_TAB_ID
+      : open.some((file) => file.id === selectedId)
+        ? selectedId
+        : (open[0]?.id ?? null);
   const closeShortcut = useMemo(() => closeTabShortcutLabel(), []);
 
   /*
@@ -99,10 +113,10 @@ export function DocumentTabs({ workingFileIds }: { workingFileIds: ReadonlySet<s
    * shows — sat out of sight. Only the strip scrolls; nothing around it moves.
    */
   useEffect(() => {
-    if (!selectedId) return;
+    if (!activeTabId) return;
     const frame = requestAnimationFrame(() => {
       const list = tablist.current;
-      const tab = list?.querySelector<HTMLElement>(`[data-tab="${CSS.escape(selectedId)}"]`);
+      const tab = list?.querySelector<HTMLElement>(`[data-tab="${CSS.escape(activeTabId)}"]`);
       if (!list || !tab) return;
       const bounds = list.getBoundingClientRect();
       const box = tab.getBoundingClientRect();
@@ -110,7 +124,7 @@ export function DocumentTabs({ workingFileIds }: { workingFileIds: ReadonlySet<s
       else if (box.right > bounds.right) list.scrollLeft += box.right - bounds.right;
     });
     return () => cancelAnimationFrame(frame);
-  }, [selectedId, state.openFileIds.length]);
+  }, [activeTabId, state.openFileIds.length]);
 
   if (!showsTabStrip(state)) return <div className="dx-home-top" />;
 
@@ -137,13 +151,22 @@ export function DocumentTabs({ workingFileIds }: { workingFileIds: ReadonlySet<s
 
   const onTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
     if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+    const totalTabs = open.length + (activeStageTab ? 1 : 0);
+    if (totalTabs === 0) return;
     event.preventDefault();
     const next =
       event.key === "Home"
         ? 0
         : event.key === "End"
-          ? open.length - 1
-          : (index + (event.key === "ArrowRight" ? 1 : -1) + open.length) % open.length;
+          ? totalTabs - 1
+          : (index + (event.key === "ArrowRight" ? 1 : -1) + totalTabs) % totalTabs;
+    if (activeStageTab && next === open.length) {
+      dispatch({ type: "enter-stage" });
+      requestAnimationFrame(() =>
+        document.querySelector<HTMLElement>(`.dx-tab-title[data-id="${CSS.escape(STAGE_TAB_ID)}"]`)?.focus(),
+      );
+      return;
+    }
     const file = open[next];
     if (!file) return;
     dispatch({ type: "activate-file", fileId: file.id });
@@ -166,6 +189,11 @@ export function DocumentTabs({ workingFileIds }: { workingFileIds: ReadonlySet<s
     const chat = chats.find((entry) => entry.id === context.conversationId);
     return t("dx.tab.contextChat", { name: chat?.name ?? t("dx.chat.untitled") });
   };
+
+  const stageContextLabel = state.chat
+    ? t("dx.tab.contextChat", { name: currentChat?.name ?? state.pendingChatName ?? t("dx.chat.untitled") })
+    : t("dx.tab.contextLocal");
+  const stageFolder = state.chat ? folders.find((entry) => entry.id === state.chat!.folderId) : undefined;
 
   return (
     <div className="dx-tabs-strip" data-ui-scope="officedex">
@@ -239,6 +267,34 @@ export function DocumentTabs({ workingFileIds }: { workingFileIds: ReadonlySet<s
             </div>
           );
         })}
+        {activeStageTab ? (
+          <div
+            className="dx-file-tab dx-active"
+            data-tab={STAGE_TAB_ID}
+            data-stage-tab="true"
+            data-context={state.chat ? "chat" : "local"}
+          >
+            <button
+              type="button"
+              className="dx-tab-title"
+              role="tab"
+              tabIndex={STAGE_TAB_ID === tabStopId ? 0 : -1}
+              aria-selected={true}
+              data-act="open-stage-tab"
+              data-id={STAGE_TAB_ID}
+              title={`${activeStageTab.title} — ${stageContextLabel}${stageFolder ? ` — ${stageFolder.path || stageFolder.name}` : ""}`}
+              onClick={() => dispatch({ type: "enter-stage" })}
+              onKeyDown={(event) => onTabKeyDown(event, open.length)}
+            >
+              {activeStageTab.ext ? (
+                <FileIcon ext={activeStageTab.ext} size={16} />
+              ) : (
+                <DexFace state="write" variant="tiny" />
+              )}
+              <span className="dx-ellipsis">{activeStageTab.title}</span>
+            </button>
+          </div>
+        ) : null}
       </div>
 
       {activeFile ? (
