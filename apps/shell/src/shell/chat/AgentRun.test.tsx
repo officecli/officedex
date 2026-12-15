@@ -333,6 +333,16 @@ describe("reviewed tools in the conversation", () => {
     expect(/^\.dx-agent-process,\s*\.dx-agent-timeline\s*\{([^}]*)\}/m.exec(css)?.[1]).toContain("min-width: 0");
   });
 
+  it("prevents horizontal scrollbars on the chat scroller and running progress timeline", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { resolve } = await import("node:path");
+    const css = readFileSync(resolve(process.cwd(), "src/shell/styles/product.css"), "utf8");
+    expect(/^\.dx-chat-scroll\s*\{([^}]*)\}/m.exec(css)?.[1]).toContain("overflow-x: hidden");
+    expect(/^\.dx-agent-timeline\[aria-busy="true"\]\s*\{([^}]*)\}/m.exec(css)?.[1]).toContain("overflow-x: hidden");
+    expect(/^\.dx-agent-timeline \.dx-agent-process > summary\s*\{([^}]*)\}/m.exec(css)?.[1]).toContain("margin-right: 0");
+    expect(/^\.dx-agent-thought-live\s*\{([^}]*)\}/m.exec(css)?.[1]).toContain("overflow-x: hidden");
+  });
+
   it("keeps mixed lookups in call order with concise counts and quiet successes", async () => {
     const url = `https://www.example.org/news/${"a".repeat(128)}#notes`;
     const run = await stage("complete", task => ({

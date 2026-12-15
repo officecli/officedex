@@ -2543,10 +2543,24 @@
 #shell [data-ui-scope=officedex] button:disabled:is([aria-label], [data-tooltip], [aria-keyshortcuts]) {
   pointer-events: auto;
 }
+.dx-chat-scroll {
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
 .dx-agent-timeline[aria-busy="true"] {
   max-height: min(52vh, 460px);
+  overflow-x: hidden;
   overflow-y: auto;
   scrollbar-width: thin;
+}
+
+.dx-agent-timeline .dx-agent-process > summary {
+  margin-right: 0;
+}
+
+.dx-agent-thought-live {
+  overflow-x: hidden;
 }
 
 .dx-agent-timeline .dx-agent-thought-live {
