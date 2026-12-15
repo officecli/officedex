@@ -1869,26 +1869,27 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
       const item = state.sheetPriority.shift()!;
       return { item, pending: countPending() };
     }
-    if (state.activeSheetBucket !== undefined) {
-      const activeBucket = state.sheetBuckets.get(state.activeSheetBucket);
-      if (activeBucket && activeBucket.length > 0) {
-        const item = activeBucket.shift()!;
-        if (activeBucket.length === 0) state.sheetBuckets.delete(state.activeSheetBucket);
-        return { item, pending: countPending() };
+    const idx = state.activeSheetBucket !== undefined && state.sheetBuckets.has(state.activeSheetBucket)
+      ? state.activeSheetBucket : Math.min(...state.sheetBuckets.keys());
+    const bucket = state.sheetBuckets.get(idx);
+    if (!bucket?.length) return null;
+    state.activeSheetBucket = idx;
+    const first = bucket.shift()!;
+    const region = first.region;
+    let item = first;
+    if (region.kind === "rows" && !region.isTotalsRow) {
+      const rows = region.rows.slice();
+      while (bucket.length) {
+        const next = bucket[0]!.region;
+        if (next.kind !== "rows" || next.index !== idx || next.isTotalsRow || next.sheet !== region.sheet ||
+            next.start !== region.start + rows.length || rows.length + next.rows.length > 64) break;
+        rows.push(...next.rows);
+        bucket.shift();
       }
-      state.activeSheetBucket = undefined;
+      item = { ...first, region: { ...region, rows } };
     }
-    const indices = [...state.sheetBuckets.keys()].sort((a, b) => a - b);
-    for (const idx of indices) {
-      const bucket = state.sheetBuckets.get(idx);
-      if (bucket && bucket.length > 0) {
-        state.activeSheetBucket = idx;
-        const item = bucket.shift()!;
-        if (bucket.length === 0) state.sheetBuckets.delete(idx);
-        return { item, pending: countPending() };
-      }
-    }
-    return null;
+    if (!bucket.length) state.sheetBuckets.delete(idx);
+    return { item, pending: countPending() };
   }
 
   function enqueueDocBlocks(
@@ -2100,9 +2101,8 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
                       throw Object.assign(new Error(`${code}: ${envelope.error.message}`), { code });
                     }
                   }
-                  if (next.pending > 0 && !isMotionReduced(stage)) {
-                    const pauseMs = Math.max(45, Math.round(200 / Math.max(1, next.pending / 2)));
-                    await new Promise<void>(resolve => setTimeout(resolve, pauseMs));
+                  if (next.pending === 1 && next.item.region.kind === "rows" && !isMotionReduced(stage)) {
+                    await new Promise<void>(resolve => setTimeout(resolve, 80));
                   }
                 } else {
                   const pending = state.docQueue[0];
