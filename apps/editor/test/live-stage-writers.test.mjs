@@ -137,6 +137,31 @@ test("sheet-live-stage applies workbook_meta, rich header with KPI summary, form
   assert.equal(stage.getStats().rows, 2);
 });
 
+test("sheet widens monotonically and shifts only local relative data references", async () => {
+  const api = makeFakeSheetApi();
+  const stage = createSheetLiveStage();
+  const key = { sheet: "Sales", index: 0 };
+  await stage.applyRegion(api, { kind: "workbook_meta", sheetNames: ["Sales"], styleTokens: {
+    header: { border: { bottom: { style: "medium", color: "#123456" } } },
+    layout: { titleRows: 1, subtitleRows: 1, kpiRows: 1, gapAfterTable: 2 },
+    columnWidth: { charToPx: 7, defaultChars: 12, minPx: 70, maxPx: 238 },
+  } });
+  const result = await stage.applyRegion(api, { ...key, kind: "header", title: "Sales", subtitle: "FY",
+    summary: [{ label: "Count", value: "1" }], rows: [["A", "B"]] });
+  assert.equal(result.headerRow, 4);
+  const sheet = api.sheets[0];
+  assert.deepEqual(sheet.writes.at(-1).matrix[0][0].borderBottom, ["#123456", 2]);
+  await stage.applyRegion(api, { ...key, kind: "rows", start: 1,
+    rows: [["中国区域营业收入明细", '=SUM(B2:B5)+$B$2+Other!B2+"B3"']] });
+  assert.equal(sheet.writes.at(-1).matrix[0][1].value, '=SUM(B6:B9)+$B$2+Other!B2+"B3"');
+  assert.equal(sheet.widths.length, 3);
+  assert.ok(sheet.widths[2].width > sheet.widths[0].width);
+  await stage.applyRegion(api, { ...key, kind: "rows", start: 2, rows: [["x", "2"]] });
+  assert.equal(sheet.widths.length, 3);
+  await stage.applyRegion(api, { ...key, kind: "result", rows: [["Net", "=SUM(B2:B3)"]] });
+  assert.equal(sheet.writes.at(-1).matrix[0][1].value, "=SUM(B6:B7)");
+});
+
 test("sheet writes to the target without changing the current sheet or selected cell when camera is paused", async () => {
   const api = makeFakeSheetApi();
   const stage = createSheetLiveStage();

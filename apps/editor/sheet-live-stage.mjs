@@ -29,13 +29,20 @@ function parseA1Range(a1) {
   return { row: r1, column: c1, rowCount: r2 - r1 + 1, columnCount: c2 - c1 + 1 };
 }
 
-function semanticCell(raw, type, formats) {
+function rebaseLocalRows(formula, shift) {
+  if (!shift) return formula;
+  // Consume quoted strings and qualified ranges whole, including the right endpoint.
+  return formula.replace(/"(?:[^"]|"")*"|(?:'(?:[^']|'')+'|[\w.]+)!\$?[A-Z]{1,3}\$?\d+(?::\$?[A-Z]{1,3}\$?\d+)?|(?<![\w.!$])(\$?[A-Z]{1,3})([1-9]\d{0,6})(?![\w.(])/gi,
+    (match, col, row) => col && Number(row) + shift <= 1048576 ? `${col}${Number(row) + shift}` : match);
+}
+
+function semanticCell(raw, type, formats, shift = 0) {
   if (raw === undefined || raw === null) return { value: null };
   const text = String(raw);
   const trimmed = text.trim();
   if (!trimmed) return { value: null };
   if (trimmed.startsWith("=")) {
-    return { value: trimmed, ...(formats?.[type] && { format: formats[type] }) };
+    return { value: rebaseLocalRows(trimmed, shift), ...(formats?.[type] && { format: formats[type] }) };
   }
   if (type === "text") {
     return { value: text, formatCategory: "text" };
@@ -72,8 +79,31 @@ function cellStyle(token, font) {
     ...(fill && { background: fill }),
     ...(numberFormat && { format: numberFormat }),
     ...Object.fromEntries(Object.entries(border ?? {}).map(([side, value]) =>
-      [`border${side[0].toUpperCase()}${side.slice(1)}`, value])),
+      [`border${side[0].toUpperCase()}${side.slice(1)}`, [value.color, ({ thin: 1, medium: 2, double: 6 })[value.style] ?? 1]])),
   };
+}
+
+async function widenColumns(sheet, state, rows, width, header = false) {
+  if (!width) return;
+  state.colWidthsPx ??= [];
+  const changes = [];
+  for (let column = 0; column < state.colCount; column++) {
+    let chars = header ? state.columns[column]?.width || width.defaultChars : 0;
+    for (const row of rows) {
+      const value = String(row[column] ?? "").trim();
+      if (!value || value.startsWith("=")) continue;
+      let length = 2;
+      for (const ch of value) length += ch.codePointAt(0) > 255 ? 2 : 1;
+      chars = Math.max(chars, length);
+    }
+    const px = Math.round(Math.max(width.minPx, Math.min(width.maxPx, chars * width.charToPx)));
+    if (px > (state.colWidthsPx[column] ?? 0) + 6) changes.push({ column, width: px });
+  }
+  if (!changes.length) return;
+  try {
+    await sheet.setColumnsWidth(changes);
+    for (const change of changes) state.colWidthsPx[change.column] = change.width;
+  } catch { /* Widths are optional on older Kit builds. */ }
 }
 
 function formatAlignForColumn(colMeta, inferredAlign) {
@@ -216,7 +246,13 @@ export function createSheetLiveStage() {
       publishStats();
       return { ok: true, kind: "reset", ...getStats() };
     }
-    if (region.kind === "sheet_done") return { ok: true, kind: "sheet_done", ...getStats() };
+    if (region.kind === "sheet_done") {
+      const active = workbook.getActiveWorksheet?.();
+      if (follow && active && active.id === sheetIdByIndex.get(region.index)) {
+        await followSheet(workbook, active, 0, signal);
+      }
+      return { ok: true, kind: "sheet_done", ...getStats() };
+    }
 
     if (region.kind === "workbook_meta") {
       if (region.styleTokens) styles = region.styleTokens;
@@ -291,9 +327,10 @@ export function createSheetLiveStage() {
       }
 
       if (hasSummary) {
+        const shift = cursorRow + region.summary.length * (styles?.layout.kpiRows ?? 1) + Number(Boolean(styles));
         const rows = region.summary.map(item => [
           { value: item.label, ...cellStyle(styles?.kpiLabel, styles?.defaultFont) },
-          { ...semanticCell(item.value, undefined, styles?.numberFormats), ...cellStyle(styles?.kpiValue, styles?.defaultFont) },
+          { ...semanticCell(item.value, undefined, styles?.numberFormats, shift), ...cellStyle(styles?.kpiValue, styles?.defaultFont) },
         ]);
         await sheet.getRange({ type: "cells", row: cursorRow, column: 0, rowCount: rows.length, columnCount: 2 }).setData(rows);
         signal?.throwIfAborted();
@@ -319,20 +356,7 @@ export function createSheetLiveStage() {
       await sheet.getRange({ type: "cells", row: cursorRow, column: 0, rowCount: 1, columnCount: colCount }).setData([headerRowData]);
       signal?.throwIfAborted();
 
-      // Apply sensible column widths based on metadata or header length.
-      const widths = Array.from({ length: colCount }, (_, c) => {
-        const metaWidth = colMeta[c]?.width;
-        const labelLen = String(headerCells[c] ?? colMeta[c]?.label ?? "").length;
-        const width = styles?.columnWidth;
-        const px = width ? Math.round(Math.max(width.minPx, Math.min(width.maxPx,
-          (metaWidth || Math.max(width.defaultChars, labelLen + 3)) * width.charToPx))) : undefined;
-        return { column: c, width: px };
-      }).filter(column => column.width !== undefined);
-      try {
-        if (widths.length) await sheet.setColumnsWidth(widths);
-      } catch {
-        // Non-fatal if Kit skips column width update.
-      }
+      await widenColumns(sheet, state, [headerRowData.map(cell => cell.value)], styles?.columnWidth, true);
       signal?.throwIfAborted();
 
       const freeze = region.freezeRow ?? ((styles?.freezeHeader ?? true) ? cursorRow + 1 : 0);
@@ -368,7 +392,7 @@ export function createSheetLiveStage() {
         const isZebra = !isTotals && ((semanticOffset + rIdx) % 2 === 1);
         return Array.from({ length: colCount }, (_, cIdx) => {
           const meta = state.columns[cIdx];
-          const value = semanticCell(cells[cIdx] ?? "", meta?.format, styles?.numberFormats);
+          const value = semanticCell(cells[cIdx] ?? "", meta?.format, styles?.numberFormats, isTotals ? 0 : state.headerRow);
           return {
             ...(isTotals && { bold: true }),
             ...cellStyle(isTotals ? styles?.totals : styles?.body, styles?.defaultFont),
@@ -388,6 +412,8 @@ export function createSheetLiveStage() {
       }).setData(matrix);
       signal?.throwIfAborted();
 
+      await widenColumns(sheet, state, region.rows, styles?.columnWidth);
+      signal?.throwIfAborted();
       state.maxRow = Math.max(state.maxRow, targetRow + matrix.length - 1);
       totalRowsWritten += matrix.length;
 
@@ -398,13 +424,17 @@ export function createSheetLiveStage() {
     }
 
     if (region.kind === "result") {
-      const targetRow = Math.max(state.maxRow + (styles?.layout.gapAfterTable ?? 2), state.dataStartRow + 1);
+      // Formula notifications for existing cells are not additional report metrics.
+      if (region.rows.every(([label]) => /^[A-Z]{1,3}[1-9]\d*$/.test(label))) {
+        return { ok: true, kind: "result", sheet: sheet.name, ...getStats() };
+      }
+      const targetRow = state.maxRow + 1 + (styles?.layout.gapAfterTable ?? 2);
       const colCount = Math.max(2, state.colCount);
       await ensureGridCapacity(sheet, targetRow + region.rows.length + 4, colCount + 2, signal);
       const matrix = region.rows.map(([label, val]) => {
         return [
           { value: label ?? "", ...cellStyle(styles?.resultLabel, styles?.defaultFont) },
-          { ...semanticCell(val ?? "", undefined, styles?.numberFormats), ...cellStyle(styles?.resultValue, styles?.defaultFont) },
+          { ...semanticCell(val ?? "", undefined, styles?.numberFormats, state.headerRow), ...cellStyle(styles?.resultValue, styles?.defaultFont) },
         ];
       });
       await sheet.getRange({

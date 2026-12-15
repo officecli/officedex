@@ -38,6 +38,22 @@ function host(images?: ImagePort) {
     close: () => { canvas.unmount(); container.remove(); } };
 }
 
+it("merges contiguous pending sheet batches into one native write", async () => {
+  const { canvas, editor, emit, close } = host();
+  try {
+    editor.openLiveStage.mockResolvedValue({ fileId: "live", sessionId: "live", suite: "sheet" });
+    canvas.showLiveWorkbookStage!({ taskId: "batch", statusText: "", regions: [1, 3, 5].map(start => ({
+      sequence: start, region: { kind: "rows", sheet: "A", index: 0, start, rows: [[String(start)], [String(start + 1)]] },
+    })) });
+    await waitFor(() => expect(editor.openLiveStage).toHaveBeenCalled());
+    emit({ type: "state", sessionId: "live", dirty: false });
+    await waitFor(() => expect(editor.command).toHaveBeenCalledWith("live", expect.objectContaining({
+      method: "stage.applySheetRegion", region: expect.objectContaining({ start: 1, rows: ["1","2","3","4","5","6"].map(v => [v]) }),
+    })));
+    expect(editor.command).toHaveBeenCalledTimes(1);
+  } finally { close(); }
+});
+
 function recording(id: string): KitViewSession {
   return { fileId: id, sessionId: id, suite: "presentation" };
 }
