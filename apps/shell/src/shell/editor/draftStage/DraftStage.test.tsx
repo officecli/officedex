@@ -6,6 +6,27 @@ import { initialLiveStageCamera } from "../liveStageCamera";
 import { draftModelFromTask } from "./draftModel";
 import { DraftStage } from "./DraftStage";
 
+it("shows themed document outlines and safe inline emphasis before native paint", () => {
+  const model = draftModelFromTask({ documentType: "docx" }, { blocks: [
+    { kind: "meta", title: "Plan", outline: ["First", "Next"] },
+    { kind: "block", blockId: "s0-b1", index: 1, partial: true, block: { type: "paragraph", text: "**bold** `code`" } },
+  ] })!;
+  const { container } = render(<DraftStage model={model} concealed={false} camera={initialLiveStageCamera()} onInspectSheet={() => {}} />);
+  expect(container.querySelector("strong")?.textContent).toBe("bold");
+  expect(container.textContent).not.toContain("**");
+  expect(container.querySelector("code")?.textContent).toBe("code");
+  expect(container.querySelector("[data-pending-section]")?.textContent).toContain("Next");
+});
+
+it("shows worksheet coordinates", () => {
+  const model = draftModelFromTask({ documentType: "xlsx" }, { regions: [
+    { kind: "header", index: 0, sheet: "A", start: 0, rows: [["Name", "Cost", "Count"]] },
+  ] })!;
+  const { container } = render(<DraftStage model={model} concealed={false} camera={initialLiveStageCamera()} onInspectSheet={() => {}} />);
+  expect(container.querySelector("thead tr")?.textContent).toBe("ABC");
+  expect(container.querySelector('th[scope="row"]')?.textContent).toBe("1");
+});
+
 describe("DraftStage slides presentation", () => {
   const buildModel = () => draftModelFromTask({
     documentType: "pptx",
