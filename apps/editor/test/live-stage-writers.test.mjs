@@ -111,6 +111,47 @@ test("handoff omits the scratch leading paragraph but keeps the generated title"
   assert.equal(stage.getHandoffParagraphIndex(), 5);
 });
 
+test("Word callout uses one shaded cell and excludes scratch table tails from handoff", async () => {
+  const borders = {};
+  const padding = {};
+  const paragraph = () => ({ font: {}, alignment: "Centered" });
+  const title = paragraph();
+  const text = paragraph();
+  const cell = { shadingColor: "", setCellPadding(edge, size) { padding[edge] = size; },
+    body: { paragraphs: { getFirst: () => title }, insertParagraph: () => text } };
+  const scratch = { text: "", lineSpacing: 12 };
+  const body = { paragraphs: { load() {}, items: [scratch], getLast: paragraph }, tables: { load() {}, items: [] },
+    insertParagraph: paragraph,
+    insertTable(rows, columns, location, values) {
+      assert.deepEqual([rows, columns, location, values], [1, 1, "End", [["Decision"]]]);
+      return { getCell: () => cell, getBorder: edge => borders[edge] ??= {} };
+    } };
+  const api = { Word: { run: fn => fn({ document: { body }, async sync() {} }) } };
+  const stage = createWordLiveStage();
+  await stage.applyBlock(api, { kind: "meta", title: "Report", styleTokens: {
+    callout: { info: { barColor: "#123456", fill: "#F1F7FD", title: {}, text: { leftIndentPt: 16 } } },
+  } });
+  assert.equal(scratch.lineSpacing, 1);
+  await stage.applyBlock(api, { kind: "block", blockId: "card", index: 0,
+    block: { type: "callout", title: "Decision", text: "Keep the date." } });
+  assert.equal(stage.getStats().tables, 0);
+  assert.equal(cell.shadingColor, "#F1F7FD");
+  assert.deepEqual(borders.Left, { type: "Single", color: "#123456", width: 2.25 });
+  for (const edge of ["Top", "Bottom", "Right", "InsideHorizontal", "InsideVertical"]) {
+    assert.equal(borders[edge].type, "None");
+  }
+  assert.ok(padding.Left > 0);
+  assert.equal(title.font.bold, true);
+  assert.equal(text.font.bold, false);
+  assert.equal(title.leftIndent, text.leftIndent);
+  assert.equal(title.alignment, "Left");
+  assert.equal(text.alignment, "Left");
+  await stage.applyBlock(api, { kind: "block", blockId: "next", index: 1000,
+    block: { type: "paragraph", text: "Next section" } });
+  assert.equal(stage.getSectionParagraphIndex(), 5);
+  assert.equal(stage.getHandoffParagraphIndex(), 3);
+});
+
 test("read-only document scroll clamps deltas and reports bottom proximity", async () => {
   const { scrollDocumentViewport } = await import("../word-live-stage.mjs");
   const viewport = { scrollTop: 3500, scrollHeight: 4000, clientHeight: 500 };
