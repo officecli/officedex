@@ -63,6 +63,7 @@ import "./styles/workspace-structure.css";
 import "./styles/ppt-skills.css";
 import "./styles/outer-typography.css";
 import "./styles/sidebar-resize.css";
+import { draftModelFromTask, sectionProgress } from "./editor/draftStage/draftModel";
 import "./styles/product.css";
 import "./styles/typography.css";
 import "./chrome/sidebar.css";
@@ -254,14 +255,18 @@ function Workspace({ hostConnection }: { hostConnection?: () => Promise<HostConn
         (!running && taskRunState !== "failed" && taskRunState !== "complete")) {
       return undefined;
     }
-    const lastRegion = book.all.at(-1)?.region;
-    const sheetName = lastRegion && "sheet" in lastRegion ? lastRegion.sheet : undefined;
-    const statusBase = t("shell.canvas.live.sheet");
+    const draft = draftModelFromTask({ documentType: "xlsx" }, { regions: book.all.map(item => item.region) });
+    const sheets = draft?.suite === "sheet" ? draft.sheets : [];
+    const sheet = sheets.find(item => item.state === "writing")?.name ?? sheets[0]?.name;
+    const rows = sheets.reduce((sum, item) => sum + item.rows.length, 0);
+    const done = sheets.filter(item => item.state === "done").length;
     return {
       taskId: book.taskId,
       attemptId: book.attemptId,
       regions: book.all,
-      statusText: sheetName ? `${statusBase} · ${sheetName}` : statusBase,
+      statusText: !sheet ? t("shell.canvas.live.sheet") : sheets.length === 1
+        ? t("shell.liveStage.sheetProgress", { sheet, rows })
+        : t("shell.liveStage.bookProgress", { done, total: sheets.length, sheet, rows }),
       ...(taskFailureText ? { failureText: taskFailureText } : {}),
       onRetry: () => void agent.retry(book.taskId),
       onClose: () => dismissStage(bookStageKey),
@@ -287,12 +292,15 @@ function Workspace({ hostConnection }: { hostConnection?: () => Promise<HostConn
     const section = lastBlock?.op.kind === "block"
       ? (lastBlock.op.section || (lastBlock.op.block.type === "heading" ? lastBlock.op.block.text : undefined))
       : undefined;
-    const statusBase = t("shell.canvas.live.doc");
+    const draft = draftModelFromTask({ documentType: "docx" }, { blocks: docStageBlocks.map(item => item.op) });
+    const outline = draft?.suite === "doc" ? draft.outline ?? [] : [];
+    const { done, focus } = sectionProgress(draft?.suite === "doc" ? draft.blocks : [], outline);
     return {
       taskId: agent.task.id,
       ...(doc?.attemptId ? { attemptId: doc.attemptId } : {}),
       blocks: docStageBlocks,
-      statusText: section ? `${statusBase} · ${section}` : statusBase,
+      statusText: outline.length >= 2 ? t("shell.liveStage.sectionProgress", { done, total: outline.length, section: outline[focus]! })
+        : section ? t("shell.liveStage.docProgress", { section }) : t("shell.canvas.live.doc"),
       ...(taskFailureText ? { failureText: taskFailureText } : {}),
       onRetry: () => void agent.retry(agent.task!.id),
       onClose: () => dismissStage(docStageKey),

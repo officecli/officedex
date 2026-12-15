@@ -15,7 +15,7 @@ import { fixtureGenerationTask } from "./slidesGenerating/generationTaskFixtures
 import { generatingStagePreview } from "./slidesGenerating/slidesGeneratingPreview";
 import { liveStageTraceFor } from "./liveStageTrace";
 import { initialLiveStage, liveStageLifecycle, type LiveStageEvent, type LiveStageLifecycle } from "./liveStageLifecycle";
-import { draftModelFromTask, type DraftModel, type SlideAdvisory } from "./draftStage/draftModel";
+import { draftModelFromTask, sectionProgress, type DraftModel, type SlideAdvisory } from "./draftStage/draftModel";
 import { DraftStage } from "./draftStage/DraftStage";
 import { initialLiveStageCamera, liveStageCamera, nextWritingSheet, type LiveStageCamera, type LiveStageCameraEvent } from "./liveStageCamera";
 import { PresentationStage } from "../../canvas/PresentationStage";
@@ -1432,14 +1432,18 @@ export function EditorCanvasHost({
   const cacheEvicted = currentIssues.some(issue => issue.kind === "cache");
   const omissionCount = (frameLoss && [hostStageKey, workbookStageKey, documentStageKey].includes(frameLoss.key)
     ? frameLoss.losses.length : 0) + currentIssues.filter(issue => issue.kind !== "cache").length;
-  const canInspect = Boolean(draftActive && renderDraft && !stageTask?.outcome);
+  const canInspect = Boolean(draftActive && renderDraft && !stageTask?.outcome && !nativeFailure);
+  const nativeVisible = concealDraft && anyNativeLiveStage;
+  const sections = draft?.suite === "doc" ? draft.outline ?? [] : [];
+  const progress = sectionProgress(draft?.suite === "doc" ? draft.blocks : [], sections);
   const cameraRef = useRef<HTMLDivElement>(null);
   const slideBar = useRef<HTMLDivElement>(null);
   const dockPresentation = canInspect && nativePresentation;
+  const dockCamera = canInspect && nativeVisible;
   useLayoutEffect(() => {
     const host = hostRef.current;
     const controls = cameraRef.current;
-    if (!dockPresentation || !host || !controls) return;
+    if (!dockCamera || !host || !controls) return;
     // The adapter owns the status text. Reserve the controls' full box, including
     // both gutters, without coupling the first row to the optional warning below.
     const measure = () => {
@@ -1453,7 +1457,7 @@ export function EditorCanvasHost({
       observer?.disconnect();
       host.style.removeProperty("--shell-live-deck-note-end-pad");
     };
-  }, [dockPresentation]);
+  }, [dockCamera]);
   const currentSlideIndex = kitDisplay?.stageKey === hostStageKey ? kitDisplay?.selectedSlideIndex : null;
   useEffect(() => {
     slideBar.current?.querySelector('[aria-current="true"]')?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
@@ -1467,7 +1471,32 @@ export function EditorCanvasHost({
     : completedSlides ? t("shell.liveStage.announceSlides", { count: completedSlides })
     : completedBlocks ? t("shell.liveStage.announceBlocks", { count: completedBlocks }) : sheetAnnouncement;
   const inspect = () => {
-    if (canInspect && !(useNativeLiveStage && concealDraft) && camera.mode === "following") sendCamera({ kind: "inspect" });
+    if (canInspect && !nativeVisible && camera.mode === "following") sendCamera({ kind: "inspect" });
+  };
+  const wheel = useRef({ delta: 0, frame: 0, revision: 0 });
+  useEffect(() => () => {
+    const pending = wheel.current;
+    if (pending.frame) cancelAnimationFrame(pending.frame);
+    pending.frame = pending.delta = 0;
+    pending.revision++;
+  }, [documentStageKey, dockCamera]);
+  const inspectWheel = (delta: number) => {
+    if (!nativeVisible) return inspect();
+    if (!canInspect || !useNativeDocumentLiveStage || !delta) return;
+    if (delta < -2 && camera.mode === "following") sendCamera({ kind: "inspect" });
+    const pending = wheel.current;
+    pending.delta += delta;
+    pending.revision++;
+    if (pending.frame) return;
+    pending.frame = requestAnimationFrame(() => {
+      const { delta, revision } = pending;
+      pending.frame = pending.delta = 0;
+      void mountedAdapter.current?.scrollLiveDocumentStage?.(delta).then(result => {
+        if (pending.revision === revision && delta > 0 && result?.atBottom && camera.mode === "paused") {
+          sendCamera({ kind: "resume", at: performance.now() });
+        }
+      }).catch(() => {});
+    });
   };
 
   return (
@@ -1479,7 +1508,9 @@ export function EditorCanvasHost({
       role="document"
       tabIndex={-1}
       aria-label={file ? file.name : t("shell.canvas.documentAria")}
-      onWheelCapture={inspect}
+      onWheelCapture={event => {
+        if (!(event.target as HTMLElement).closest(".dx-live-stage-camera")) inspectWheel(event.deltaY);
+      }}
       onPointerDownCapture={event => {
         if (!(event.target as HTMLElement).closest(".dx-live-stage-camera")) inspect();
       }}
@@ -1521,7 +1552,8 @@ export function EditorCanvasHost({
         {canceled ? t("shell.liveStage.canceled") : omissionCount > 0
           ? t("shell.liveStage.pendingInFinal", { count: omissionCount }) : t("shell.liveStage.cacheEvicted")}
       </p>}
-      {canInspect && <div ref={cameraRef} className="dx-live-stage-camera" data-stage-suite={nativePresentation ? "presentation" : undefined}>
+      {canInspect && <div ref={cameraRef} className="dx-live-stage-camera"
+        data-stage-suite={dockCamera ? nativePresentation ? "presentation" : useNativeWorkbookLiveStage ? "sheet" : "document" : undefined}>
         {nativePresentation && draft?.suite === "slides" && draft.totalSlides > 0 &&
           <div ref={slideBar} className="dx-live-stage-slide-bar" data-live-stage-slide-bar="true"
             role="group" aria-label={t("shell.liveStage.slideProgressAria")}>
@@ -1539,13 +1571,25 @@ export function EditorCanvasHost({
                 onClick={() => sendCamera({ kind: "inspect", slide: slide.index })}>{number}</button>;
             })}
           </div>}
-        {concealDraft && draft?.suite === "sheet" && draft.sheets.length > 1 &&
-          <div className="dx-draft-tabs">
+        {dockCamera && draft?.suite === "sheet" && draft.sheets.length > 1 &&
+          <div className="dx-live-stage-slide-bar" role="group" aria-label={t("shell.liveStage.sheets")}>
             {draft.sheets.map((sheet, index) => (
-              <button key={sheet.name} className="dx-btn dx-draft-tab" type="button" data-act="live-sheet-focus"
-                aria-pressed={(camera.inspectingSheet ?? camera.sheet ?? 0) === index}
-                onClick={() => sendCamera({ kind: "inspect", sheet: index })}>{sheet.name}</button>
+              <button key={sheet.name} className="dx-btn dx-live-stage-slide-pill" type="button" data-act="live-sheet-focus"
+                title={sheet.name} data-sheet-state={sheet.state}
+                aria-pressed={(camera.inspectingSheet ?? camera.sheet ?? draft.activeSheet) === index}
+                aria-current={(camera.inspectingSheet ?? camera.sheet ?? draft.activeSheet) === index}
+                onClick={() => sendCamera({ kind: "inspect", sheet: index })}>{sheet.name}
+                {sheet.state !== "planned" && <span aria-hidden="true">{sheet.state === "done" ? "✓" : ""}</span>}
+              </button>
             ))}
+          </div>}
+        {dockCamera && sections.length >= 2 &&
+          <div className="dx-live-stage-slide-bar" data-live-stage-section-bar="true" role="group" aria-label={t("shell.liveStage.sections")}>
+            {sections.map((section, index) => <button key={index} type="button" className="dx-btn dx-live-stage-slide-pill"
+              data-act="live-section-focus" data-section-state={progress.states[index]} title={section}
+              aria-current={(camera.inspectingSection ?? progress.focus) === index}
+              aria-label={t("shell.liveStage.sectionPill", { index: index + 1, section })}
+              onClick={() => sendCamera({ kind: "inspect", section: index })}>{index + 1}</button>)}
           </div>}
         {camera.mode === "paused" && <button type="button" className="dx-btn" data-act="live-stage-follow"
           onClick={() => sendCamera({ kind: "resume", at: performance.now() })}>{t("shell.liveStage.backToLive")}</button>}

@@ -4300,6 +4300,43 @@ describe("EditorCanvasHost live stage slide warnings", () => {
     expect(camera.querySelector('[data-act="live-stage-follow"]')).not.toBeNull();
   });
 
+  it.each(["doc", "sheet"])("keeps the native %s lock passive and docks inspection", async suite => {
+    const scroll = vi.fn(async (delta: number) => ({ scrollTop: 0, atBottom: delta > 0 }));
+    const showDoc = vi.fn<NonNullable<CanvasAdapter["showLiveDocumentStage"]>>();
+    const showBook = vi.fn<NonNullable<CanvasAdapter["showLiveWorkbookStage"]>>();
+    const adapter: CanvasAdapter = { supportsLiveStage: true, mount: vi.fn(), show: vi.fn(), hide: vi.fn(), unmount: vi.fn(),
+      showLiveDocumentStage: showDoc, showLiveWorkbookStage: showBook, scrollLiveDocumentStage: scroll };
+    const { container } = render(<LocaleProvider initialLocale="en">
+      <EditorCanvasHost file={null} visible stage adapter={adapter}
+        hostDocumentStage={suite === "doc" ? { taskId: suite, statusText: "Writing", blocks: [
+          { sequence: 1, op: { kind: "meta", title: "Report", outline: ["First", "Second"] } },
+        ] } : undefined}
+        hostWorkbookStage={suite === "sheet" ? { taskId: suite, statusText: "Writing", regions: [
+          { sequence: 1, region: { kind: "workbook_meta", title: "Book", sheetNames: ["One", "Two"] } },
+        ] } : undefined} />
+    </LocaleProvider>);
+    act(() => (showDoc.mock.lastCall?.[0] ?? showBook.mock.lastCall?.[0])?.onFirstFrame?.());
+    const host = container.querySelector<HTMLElement>("[data-canvas-host]")!;
+    const resume = () => host.querySelector('[data-act="live-stage-follow"]');
+    fireEvent.pointerDown(host);
+    expect(resume()).toBeNull();
+    expect(host.querySelector(".dx-live-stage-camera")?.getAttribute("data-stage-suite")).toBe(suite === "doc" ? "document" : "sheet");
+    fireEvent.wheel(host, { deltaY: -100 });
+    if (suite === "sheet") {
+      expect(resume()).toBeNull();
+      fireEvent.click(host.querySelectorAll('[data-act="live-sheet-focus"]')[1]!);
+      expect(showBook.mock.lastCall?.[0]?.camera?.inspectingSheet).toBe(1);
+    } else {
+      await waitFor(() => expect(scroll).toHaveBeenCalledWith(-100));
+      expect(resume()).not.toBeNull();
+      fireEvent.wheel(host, { deltaY: 100 });
+      await waitFor(() => expect(resume()).toBeNull());
+      fireEvent.click(host.querySelector('[data-act="live-section-focus"]')!);
+      expect(showDoc.mock.lastCall?.[0]?.camera?.inspectingSection).toBe(0);
+    }
+    expect(resume()).not.toBeNull();
+  });
+
   it("keeps a failed Writer stage's actions uncovered until the native stage goes away", () => {
     const task: NonNullable<EditorCanvasHostProps["stageTask"]> = {
       id: "failed-doc", title: "Report", folderId: "folder-1", documentType: "docx",
@@ -4317,6 +4354,7 @@ describe("EditorCanvasHost live stage slide warnings", () => {
     const { container, rerender } = render(view(true));
     const draft = () => container.querySelector('[data-live-stage-draft="doc"]');
     expect(draft()?.getAttribute("data-draft-concealed")).toBe("true");
+    expect(container.querySelector(".dx-live-stage-camera")).toBeNull();
     rerender(view(false));
     expect(draft()?.getAttribute("data-draft-concealed")).toBeNull();
   });

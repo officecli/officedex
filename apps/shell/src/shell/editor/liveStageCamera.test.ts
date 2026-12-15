@@ -2,6 +2,11 @@ import { describe, expect, it } from "vitest";
 import { initialLiveStageCamera, liveStageCamera, nextWritingSheet } from "./liveStageCamera";
 
 describe("liveStageCamera", () => {
+  it("remembers a section during inspection only", () => {
+    const paused = liveStageCamera(initialLiveStageCamera(), { kind: "inspect", section: 0 });
+    expect(paused.inspectingSection).toBe(0);
+    expect(liveStageCamera(paused, { kind: "resume", at: 20 }).inspectingSection).toBeUndefined();
+  });
   it("records explicit slide inspection and drops it on resume", () => {
     const initial = initialLiveStageCamera();
     expect(liveStageCamera(initial, { kind: "inspect", slide: 7, programmatic: true })).toBe(initial);

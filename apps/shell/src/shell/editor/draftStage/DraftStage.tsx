@@ -1,6 +1,6 @@
 import { useCallback, useLayoutEffect, useMemo, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { useT } from "@officedex/ui-shared/i18n";
-import type { DocBlockPayload } from "@officedex/contracts/stream-protocol";
+import type { DocBlockPayload, DocxStyleTokens } from "@officedex/contracts/stream-protocol";
 import { PresentationStage } from "../../../canvas/PresentationStage";
 import type { DraftModel, ResolvedDraftTheme, SlideAdvisory, SlideDraft } from "./draftModel";
 import type { LiveStageCamera } from "../liveStageCamera";
@@ -479,10 +479,27 @@ function SlideDraft({ model }: { model: Extract<DraftModel, { suite: "slides" }>
   );
 }
 
-function Grid({ columns, rows }: { columns: readonly string[]; rows: readonly (readonly string[])[] }) {
+function inline(text: string) {
+  return text.split(/(\*\*[^*\n]{1,400}?\*\*|`[^`\n]{1,200}`|\*[^*\n]{1,400}?\*)/g).map((part, i) =>
+    i % 2 === 0 ? part : part.startsWith("**") ? <strong key={i}>{part.slice(2, -2)}</strong>
+      : part.startsWith("`") ? <code key={i}>{part.slice(1, -1)}</code> : <em key={i}>{part.slice(1, -1)}</em>);
+}
+
+function columnLetter(n: number): string {
+  return (n >= 26 ? columnLetter(Math.floor(n / 26) - 1) : "") + String.fromCharCode(65 + n % 26);
+}
+
+function Grid({ columns, rows, sheet, writing }: { columns: readonly string[]; rows: readonly (readonly string[])[]; sheet?: boolean; writing?: boolean }) {
   return <table className="dx-draft-grid">
-    {columns.length > 0 && <thead><tr>{columns.map((column, index) => <th key={index} scope="col">{column}</th>)}</tr></thead>}
-    <tbody>{rows.map((row, index) => <tr key={index}>{row.map((cell, column) => <td key={column}>{cell}</td>)}</tr>)}</tbody>
+    {columns.length > 0 && <thead>
+      {sheet && <tr data-coordinates="true"><th />{columns.map((_, i) => <th key={i}>{columnLetter(i)}</th>)}</tr>}
+      <tr>{sheet && <th scope="row">1</th>}{columns.map((column, index) => <th key={index} scope="col">{sheet ? column : inline(column)}</th>)}</tr>
+    </thead>}
+    <tbody>{rows.map((row, index) => <tr key={index}>{sheet && <th scope="row">{index + 2}</th>}
+      {row.map((cell, column) => <td key={column} data-numeric={sheet && /^[€¥$£+-]?\s*[\d,.]+%?$/.test(cell) || undefined}>{sheet ? cell : inline(cell)}</td>)}</tr>)}
+      {writing && rows.length < 3 && [0, 1].map(i => <tr aria-hidden="true" key={`s${i}`}><th scope="row">{rows.length + 2 + i}</th>
+        {columns.map((_, j) => <td key={j}><span className="dx-draft-stream-line" /></td>)}</tr>)}
+    </tbody>
   </table>;
 }
 
@@ -492,10 +509,15 @@ function SheetDraft({ model, camera, onInspectSheet }: {
   onInspectSheet: (sheet: number) => void;
 }) {
   const sheet = model.sheets[camera.inspectingSheet ?? camera.sheet ?? model.activeSheet];
+  const tokens = model.styleTokens;
   return <>
-    <div className="dx-draft-sheet-area">
-      {model.title && <h2>{model.title}</h2>}
-      {sheet && <Grid columns={sheet.columns} rows={sheet.rows} />}
+    <div className="dx-draft-sheet-area" style={{ "--dx-grid-fill": tokens?.header.fill, "--dx-grid-ink": tokens?.header.color,
+      "--dx-grid-rule": tokens?.header.border?.bottom?.color, "--dx-grid-zebra": tokens?.zebraFill,
+      "--dx-grid-border": tokens?.body.border?.top?.color, color: tokens?.body.color } as CSSProperties}>
+      {model.title && <h2 style={{ color: tokens?.title.color }}>{model.title}</h2>}
+      {sheet?.summary?.map(({ label, value }, i) => <p key={i}>{label} <strong>{value}</strong></p>)}
+      {sheet && <Grid sheet writing={sheet.state === "writing"} columns={sheet.columns} rows={sheet.rows} />}
+      {sheet?.results?.map(([label, value], i) => <p key={i}>{label} <strong>{value}</strong></p>)}
     </div>
     <div className="dx-draft-tabs">
       {model.sheets.map((item, index) => (
@@ -509,16 +531,42 @@ function SheetDraft({ model, camera, onInspectSheet }: {
   </>;
 }
 
-function DocumentBlock({ block }: { block: DocBlockPayload }) {
+function DocumentBlock({ block, tokens, active }: { block: DocBlockPayload; tokens?: DocxStyleTokens; active?: boolean }) {
   if (block.type === "heading") {
     const Heading = block.level === 1 ? "h2" : block.level === 2 ? "h3" : "h4";
-    return <Heading>{block.text}</Heading>;
+    return <Heading style={{ color: tokens?.heading[block.level ?? 1].color }}>{inline(block.text)}</Heading>;
   }
-  if (block.type === "paragraph") return <p>{block.text}{block.source && <small>{block.source}</small>}</p>;
-  if (block.type === "callout") return <aside className="dx-draft-callout">{block.title && <strong>{block.title}</strong>}<p>{block.text}</p></aside>;
-  if (block.type === "table") return <div>{block.title && <strong>{block.title}</strong>}<Grid columns={block.columns} rows={block.rows} /></div>;
+  if (block.type === "paragraph") return <p data-typing={active || undefined}>{inline(block.text)}{block.source && <small>{block.source}</small>}</p>;
+  if (block.type === "callout") {
+    const tone = tokens?.callout[block.tone ?? "info"];
+    return <aside className="dx-draft-callout" style={{ borderInlineStartColor: tone?.barColor, backgroundColor: tone?.fill }}>
+      {block.title && <strong style={{ color: tone?.title.color }}>{inline(block.title)}</strong>}<p>{inline(block.text)}</p></aside>;
+  }
+  if (block.type === "table") return <div>{block.title && <strong>{inline(block.title)}</strong>}<Grid columns={block.columns} rows={block.rows} /></div>;
   const List = block.ordered ? "ol" : "ul";
-  return <List>{block.items.map((item, index) => <li key={index}>{item}</li>)}</List>;
+  return <List>{block.items.map((item, index) => <li key={index}>{inline(item)}</li>)}</List>;
+}
+
+function DocDraft({ model }: { model: Extract<DraftModel, { suite: "doc" }> }) {
+  const tokens = model.styleTokens;
+  const active = model.blocks.find(op => op.partial);
+  const groups = new Map<number, typeof model.blocks>();
+  model.outline?.forEach((_, index) => groups.set(index, []));
+  for (const op of model.blocks) {
+    const index = Math.floor(op.index / 1000);
+    if (!groups.has(index)) groups.set(index, []);
+    groups.get(index)!.push(op);
+  }
+  return <article className="dx-draft-doc" style={{ color: tokens?.paragraph.color, lineHeight: tokens?.paragraph.lineSpacing,
+    "--dx-grid-fill": tokens?.table.header.fill, "--dx-grid-ink": tokens?.table.header.text.color,
+    "--dx-grid-zebra": tokens?.table.zebraFill, "--dx-grid-border": tokens?.table.borderColor } as CSSProperties}>
+    {model.title && <h1 style={{ color: tokens?.title.color }}>{inline(model.title)}</h1>}
+    {model.subtitle && <p style={{ color: tokens?.subtitle.color }}>{inline(model.subtitle)}</p>}
+    {[...groups].map(([index, blocks]) => blocks.length ? blocks.map(op =>
+      <DocumentBlock key={op.blockId} block={op.block} tokens={tokens} active={op === active} />) :
+      <div key={index} data-pending-section={index}><h2>{inline(model.outline![index]!)}</h2>
+        <span className="dx-draft-stream-line" /><span className="dx-draft-stream-line" /></div>)}
+  </article>;
 }
 
 export function DraftStage({ model, concealed, coveringReset, camera, quiet, onInspectSheet }: {
@@ -533,11 +581,7 @@ export function DraftStage({ model, concealed, coveringReset, camera, quiet, onI
     {model.suite === "slides" ? <SlideDraft model={model} /> :
       model.suite === "sheet" ? <SheetDraft model={model} camera={camera} onInspectSheet={onInspectSheet} /> :
       <div className="dx-draft-doc-area">
-        <article className="dx-draft-doc">
-          {model.title && <h1>{model.title}</h1>}
-          {model.subtitle && <p>{model.subtitle}</p>}
-          {model.blocks.map(op => <DocumentBlock key={op.blockId} block={op.block} />)}
-        </article>
+        <DocDraft model={model} />
       </div>}
   </section>;
 }

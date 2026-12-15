@@ -1,4 +1,4 @@
-import { maxPresentationPreviewSlides, type DocStreamBlock, type SheetRegionV2 } from "@officedex/contracts/stream-protocol";
+import { maxPresentationPreviewSlides, type DocStreamBlock, type SheetRegionV2, type DocxStyleTokens, type XlsxStyleTokens } from "@officedex/contracts/stream-protocol";
 import { contrastRatio, resolveDraftTheme, type ResolvedDraftTheme } from "../../../canvas/draftTheme";
 import type { HostSlide } from "../../../services/hostEditorTools";
 import type { AgentOutlineMetric, AgentOutlineSection, AgentTask } from "../../../shared/uiPort";
@@ -26,7 +26,8 @@ export type SlideDraft = {
 };
 
 export type SlideAdvisory = { update: HostSlide; draft?: Extract<HostSlide, { svg: string }> };
-type SheetDraft = { name: string; columns: string[]; rows: string[][]; state: "planned" | "writing" | "done" };
+type SheetDraft = { name: string; columns: string[]; rows: string[][]; state: "planned" | "writing" | "done";
+  summary?: { label: string; value: string }[]; results?: string[][] };
 type Block = Extract<DocStreamBlock, { kind: "block" }>;
 export type DraftModel =
   | {
@@ -39,8 +40,19 @@ export type DraftModel =
       slides: SlideDraft[];
       currentIndex: number;
     }
-  | { suite: "sheet"; title?: string; sheets: SheetDraft[]; activeSheet: number }
-  | { suite: "doc"; title?: string; subtitle?: string; blocks: Block[] };
+  | { suite: "sheet"; title?: string; sheets: SheetDraft[]; activeSheet: number; styleTokens?: XlsxStyleTokens }
+  | { suite: "doc"; title?: string; subtitle?: string; blocks: Block[]; outline?: string[]; styleTokens?: DocxStyleTokens };
+
+export function sectionProgress(blocks: readonly Block[], outline: readonly string[]) {
+  const states: ("queued" | "writing" | "done")[] = outline.map(() => "queued");
+  for (const op of blocks) {
+    const i = Math.floor(op.index / 1000);
+    if (i < states.length) states[i] = op.partial || op.index % 1000 === 0 ? "writing" : "done";
+  }
+  const current = states.findIndex(state => state !== "done");
+  return { states, done: states.filter(state => state === "done").length,
+    focus: current < 0 ? Math.max(0, states.length - 1) : current };
+}
 
 type DraftInput = Pick<AgentTask, "documentType" | "outline" | "outlineTheme"> & {
   title?: string;
@@ -153,8 +165,9 @@ export function draftModelFromTask(task: DraftInput, stage: StageInput): DraftMo
   }
   if (task.documentType === "xlsx") {
     let title: string | undefined;
+    let styleTokens: XlsxStyleTokens | undefined;
     const sheets = new Map<string, Omit<SheetDraft, "rows"> & { slots: Map<number, string[]> }>();
-    const ensure = (name: string, state: SheetDraft["state"] = "planned") => {
+    const ensure = (name: string, state: SheetDraft["state"] = "planned"): Omit<SheetDraft, "rows"> & { slots: Map<number, string[]> } => {
       const existing = sheets.get(name);
       if (existing) return existing;
       const sheet = { name, columns: [], slots: new Map<number, string[]>(), state };
@@ -167,16 +180,20 @@ export function draftModelFromTask(task: DraftInput, stage: StageInput): DraftMo
     for (const region of stage.regions ?? []) {
       if (region.kind === "reset") {
         title = undefined;
+        styleTokens = undefined;
         sheets.clear();
       } else if (region.kind === "workbook_meta") {
         title = region.title;
+        styleTokens = region.styleTokens ?? styleTokens;
         for (const name of region.sheetNames) ensure(name);
       } else {
         const sheet = ensure(region.sheet);
         if (region.kind === "sheet_done") sheet.state = "done";
         if (sheet.state !== "done") sheet.state = "writing";
         if (region.kind === "header") sheet.columns = region.columns?.map(column => column.label) ?? region.rows.at(-1) ?? [];
-        if (region.kind === "rows" || region.kind === "result") {
+        if (region.kind === "header" && region.summary) sheet.summary = region.summary;
+        if (region.kind === "result" && !region.rows.every(([key]) => /^[A-Z]{1,3}\d+$/.test(key ?? ""))) sheet.results = region.rows;
+        if (region.kind === "rows") {
           region.rows.forEach((row, index) => sheet.slots.set(region.start + index, row));
         }
       }
@@ -185,7 +202,7 @@ export function draftModelFromTask(task: DraftInput, stage: StageInput): DraftMo
     const ordered = [...sheets.values()].map(({ slots, ...sheet }) => ({
       ...sheet, rows: [...slots].sort(([a], [b]) => a - b).map(([, row]) => row),
     }));
-    return { suite: "sheet", ...(title && { title }), sheets: ordered,
+    return { suite: "sheet", ...(title && { title }), sheets: ordered, ...(styleTokens && { styleTokens }),
       activeSheet: Math.max(0, ordered.findIndex(sheet => sheet.state === "writing")) };
   }
   if (task.documentType === "docx") {
@@ -201,8 +218,9 @@ export function draftModelFromTask(task: DraftInput, stage: StageInput): DraftMo
         blocks.set(block.blockId, block);
       }
     }
-    if (!meta?.title && !meta?.subtitle && blocks.size === 0) return null;
+    if (!meta?.title && !meta?.subtitle && !meta?.outline?.length && blocks.size === 0) return null;
     return { suite: "doc", ...(meta?.title && { title: meta.title }),
+      ...(meta?.outline && { outline: meta.outline }), ...(meta?.styleTokens && { styleTokens: meta.styleTokens }),
       ...(meta?.subtitle && { subtitle: meta.subtitle }), blocks: [...blocks.values()].sort((a, b) => a.index - b.index) };
   }
   return null;

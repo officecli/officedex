@@ -186,22 +186,7 @@
 .shell-live-stage-lock {
   position: absolute;
   inset: 0;
-  cursor: not-allowed;
-}
-
-.shell-live-deck[data-stage-kind="slides"] {
-  --shell-accent: var(--dx-blue);
-  --shell-tint: var(--dx-canvas);
-}
-
-.shell-live-deck[data-stage-kind="doc"] {
-  --shell-accent: var(--shell-doc-accent);
-  --shell-tint: color-mix(in srgb, var(--shell-doc-accent) 10%, var(--dx-surface, var(--shell-paper)));
-}
-
-.shell-live-deck[data-stage-kind="sheet"] {
-  --shell-accent: var(--shell-sheet-accent);
-  --shell-tint: color-mix(in srgb, var(--shell-sheet-accent) 10%, var(--dx-surface, var(--shell-paper)));
+  cursor: default;
 }
 
 .shell-live-deck-note,
@@ -212,11 +197,17 @@
   gap: 8px;
   margin: 0;
   padding: 7px 14px;
-  border-bottom: 1px solid var(--shell-line);
-  background: var(--shell-tint);
-  color: var(--shell-ink-title);
-  font-size: var(--shell-text-sm);
+  box-sizing: border-box;
+  block-size: 31px;
+  border-bottom: 1px solid var(--dx-line);
+  background: var(--dx-canvas);
+  color: var(--dx-text);
+  font-size: var(--dx-fs-12);
   line-height: 16px;
+}
+
+.shell-live-stage-note:not(.shell-live-stage-note--error) {
+  padding-inline-end: var(--shell-live-deck-note-end-pad, 14px);
 }
 
 /* Kit writes textContent directly. A block can ellipsize that text; a flex
@@ -247,8 +238,9 @@
   flex: none;
   width: 11px;
   height: 11px;
-  border: 2px solid color-mix(in srgb, var(--shell-accent) 28%, transparent);
-  border-top-color: var(--shell-accent);
+  box-sizing: border-box;
+  border: 2px solid color-mix(in srgb, var(--dx-blue) 28%, transparent);
+  border-top-color: var(--dx-blue);
   border-radius: 50%;
   animation: shell-spin 800ms linear infinite;
 }
@@ -256,19 +248,19 @@
 .dx-reduced .shell-live-deck-note::before,
 .dx-reduced .shell-live-stage-note::before {
   animation: none;
-  border-color: var(--shell-accent);
-  background: var(--shell-accent);
+  border-color: var(--dx-blue);
+  background: var(--dx-blue);
 }
 
 .shell-live-stage-note--error {
-  background: color-mix(in srgb, var(--dx-danger, var(--shell-accent)) 12%, var(--dx-surface, var(--shell-paper)));
-  border-bottom-color: color-mix(in srgb, var(--dx-danger, var(--shell-accent)) 35%, var(--shell-line));
+  background: color-mix(in srgb, var(--dx-error) 10%, var(--dx-surface));
+  border-bottom-color: color-mix(in srgb, var(--dx-error) 32%, var(--dx-line));
 }
 
 .shell-live-stage-note--error::before {
   animation: none;
-  border-color: var(--dx-danger, var(--shell-accent));
-  background: var(--dx-danger, var(--shell-accent));
+  border-color: var(--dx-error);
+  background: var(--dx-error);
 }
 
 .shell-live-stage-note-text {
@@ -290,8 +282,8 @@
   .shell-live-deck-note::before,
   .shell-live-stage-note::before {
     animation: none;
-    border-color: var(--shell-accent);
-    background: var(--shell-accent);
+    border-color: var(--dx-blue);
+    background: var(--dx-blue);
   }
 }
 
