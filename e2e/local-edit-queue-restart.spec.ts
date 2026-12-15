@@ -6,7 +6,6 @@ import type { AgentTask } from "../packages/contracts/src/uiPort";
 import { expect, launchDesktop, requestDesktopHost, test } from "./support/v2-desktop";
 import { openNativeFile } from "./support/v2-generation";
 import { applyReview, editingModel, fixture, journal, officeXml, realEditor, sendEditorPrompt } from "./support/v2-editing";
-import { chooseWorkspaceValue } from "./support/workspace-choice";
 
 test("a Local Word edit queue survives a desktop restart and waits for explicit send", async ({ userData }, info) => {
   test.setTimeout(90_000);
@@ -47,11 +46,14 @@ test("a Local Word edit queue survives a desktop restart and waits for explicit 
 
     await sendEditorPrompt(page, parked, { approvalMode: "Ask for approval" });
     const gate = () => page.locator('[data-approval="editApproval"]:visible').filter({ hasText: `Apply this edit to ${file.name}?` });
-    await chooseWorkspaceValue(page.locator('.dx-dex-panel [data-act="running-input-intent"]'), "queue");
-    // Enter means "decline with a reason" once approval is shown; enqueue
-    // while the first turn is still running, then let its approval park it.
-    await sendEditorPrompt(page, queuedFirst);
-    await sendEditorPrompt(page, queuedSecond);
+    // Queue both follow-ups before the approval prompt takes over the input.
+    const composer = page.locator('.dx-dex-panel textarea[data-draft="dex"]');
+    await expect(page.locator('.dx-dex-panel [data-act="task-stop"]')).toBeVisible();
+    for (const prompt of [queuedFirst, queuedSecond]) {
+      await composer.fill(prompt);
+      await composer.press("ControlOrMeta+Enter");
+      await expect(composer).toHaveValue("");
+    }
     await expect(queue(page).getByRole("listitem")).toHaveText([queuedFirst, queuedSecond]);
     releaseReview.resolve();
     await expect(gate()).toBeVisible({ timeout: 15_000 });

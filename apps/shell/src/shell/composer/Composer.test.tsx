@@ -1,13 +1,19 @@
-import { act, cleanup, fireEvent, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { toast } from "@officedex/ui-shared/ui";
 import { NotImplementedError } from "../../shared/notImplemented";
-import type { SendInput } from "../../shared/uiPort";
+import { withHostSessions } from "../../services/hostSessions";
+import type { AgentTask, SendInput } from "../../shared/uiPort";
+import { CanvasProvider } from "../canvas/CanvasContext";
+import { SelectionProvider } from "../canvas/SelectionContext";
 import { resetLayers } from "../kit/layers";
-import { SEED_ACTIVE_FILE_ID, SEED_FOLDER_ID } from "../port/fake/seed";
+import { PortProvider } from "../port/PortContext";
+import { createFakePort } from "../port/fake/createFakePort";
+import { SEED_ACTIVE_FILE_ID, SEED_FOLDER_ID, seedSettings } from "../port/fake/seed";
+import { ShellProvider } from "../state/ShellContext";
 import { renderShell, type RenderShellOptions } from "../test/renderShell";
-import { resetComposerDrafts } from "./Composer";
+import { Composer, resetComposerDrafts, type ComposerProps, type ComposerSubmission } from "./Composer";
 import { settingsStoreFor } from "./settingsStore";
 
 afterEach(() => {
@@ -247,12 +253,7 @@ describe("Home's composer", () => {
     expect(shell.view.getByLabelText("Send message")).toBeDisabled();
   });
 
-  /**
-   * What the old permission-chip test protected: the toolbar carries what the
-   * design gives it and nothing more. Scope, permission and the output-type
-   * menu are gone from every placement; output type moved into Task context.
-   */
-  it("offers context, model selection and send while dictation is disabled", async () => {
+  it("offers context, model selection and send without host permissions or dictation", async () => {
     const shell = await renderShell({ fastAgent: true });
     const composer = shell.view.container.querySelector<HTMLElement>(".dx-home-composer .dx-composer")!;
 
@@ -264,6 +265,109 @@ describe("Home's composer", () => {
     expect(within(composer).queryByTitle(/^Scope: /)).toBeNull();
     expect(within(composer).queryByTitle(/^Permission: /)).toBeNull();
     expect(within(composer).queryByTitle("Generate image")).toBeNull();
+  });
+});
+
+async function hostComposer(props: Partial<ComposerProps>, runningInputDefault?: SendInput["inputIntent"], enterToSend = true) {
+  const port = createFakePort({ settings: { ...seedSettings(), runningInputDefault, enterToSend } });
+  port.agent = withHostSessions(vi.fn(), port.agent);
+  const onSend = vi.fn((_submission: ComposerSubmission) => true);
+  const task: AgentTask = {
+    id: "turn", folderId: SEED_FOLDER_ID, title: "Draft", status: "working", phase: "",
+    messages: [], steps: [], question: null, suggestion: null, acceptsSteering: true, activeApprovalMode: "full",
+  };
+  const view = render(
+    <PortProvider port={port}>
+      <CanvasProvider adapter={null}>
+        <SelectionProvider>
+          <ShellProvider>
+            <Composer placement="task" busy task={task} queueControls={{ change: vi.fn(), remove: vi.fn() }}
+              onSend={onSend} onStop={vi.fn()} {...props} />
+          </ShellProvider>
+        </SelectionProvider>
+      </CanvasProvider>
+    </PortProvider>,
+  );
+  const input = await view.findByRole("textbox");
+  const enter = (keys = {}) => act(async () => {
+    fireEvent.keyDown(input, { key: "Enter", ...keys });
+  });
+  return { view, input, enter, onSend };
+}
+
+describe("host composer toolbar", () => {
+  it.each(["home", "task", "floating"] as const)("groups icon-only context and permissions on %s", async placement => {
+    const { view } = await hostComposer({ placement, busy: false });
+    const start = view.container.querySelector(".dx-composer-tools-start")!;
+    const context = view.getByRole("button", { name: "Add task context" });
+    const approval = view.getByRole("button", { name: "Approve for me" });
+    expect([...start.children]).toEqual([context, approval]);
+    expect(context).toHaveAttribute("title", "Add task context");
+    expect(context.textContent).toBe("");
+    expect(context.querySelector("svg")).not.toBeNull();
+    expect(approval).toHaveAttribute("data-approval-mode", "auto");
+    expect(approval).toBeEnabled();
+    expect(view.container.querySelector(".dx-composer-tools-end > [data-act=model-picker]")).not.toBeNull();
+  });
+
+  it.each(["steer", "queue"] as const)("uses %s by default and the other intent only for modified Enter", async intent => {
+    const { view, input, enter, onSend } = await hostComposer({}, intent);
+    expect(view.container.querySelector('[data-act="running-input-intent"]')).toBeNull();
+    const approval = view.container.querySelector('[data-act="approval-picker"]');
+    if (intent === "steer") {
+      expect(approval).toBeDisabled();
+      expect(approval).toHaveAttribute("title", "Current task permissions");
+      expect(approval).toHaveAccessibleName("Full access");
+      expect(approval).toHaveAttribute("data-approval-mode", "full");
+    } else {
+      expect(approval).toBeEnabled();
+      expect(approval).toHaveAttribute("data-approval-mode", "auto");
+    }
+    const other = intent === "steer" ? "queue" : "steer";
+    for (const keys of [{}, { metaKey: true }, { ctrlKey: true }]) {
+      await type(input, "Follow up");
+      await enter(keys);
+    }
+    await type(input, "Follow up");
+    await press(view.container.querySelector<HTMLElement>('[data-act="send"]')!);
+    expect(onSend.mock.calls.map(([submission]) => submission.inputIntent)).toEqual([intent, other, other, intent]);
+    for (const [submission] of onSend.mock.calls) {
+      expect(submission.steerTurnId).toBe(submission.inputIntent === "steer" ? "turn" : undefined);
+    }
+  });
+
+  it("reuses the request ID for a retry but not for the opposite intent", async () => {
+    const { input, enter, onSend } = await hostComposer({});
+    onSend.mockReturnValue(false);
+    await type(input, "Same text");
+    await enter();
+    await enter();
+    await enter({ metaKey: true });
+    const [first, retry, alternate] = onSend.mock.calls.map(([submission]) => submission);
+    expect(first).toMatchObject({ inputIntent: "steer", messageId: expect.any(String) });
+    expect(retry.messageId).toBe(first.messageId);
+    expect(alternate.inputIntent).toBe("queue");
+    expect(alternate.messageId).not.toBe(first.messageId);
+  });
+
+  it("only queues in image mode even if the task accepts steering", async () => {
+    const { view, input, enter, onSend } = await hostComposer({ imageOnly: true }, "steer");
+    expect(view.container.querySelector(".shell-cx-toolbar")).not.toBeNull();
+    expect(view.container.querySelector('[data-act="running-input-intent"]')).toBeNull();
+    for (const keys of [{}, { metaKey: true }, { ctrlKey: true }]) {
+      await type(input, "Another image");
+      await enter(keys);
+    }
+    expect(onSend.mock.calls.map(([submission]) => submission.inputIntent)).toEqual(["queue", "queue", "queue"]);
+  });
+
+  it("uses modified Enter for the default when Enter inserts a line", async () => {
+    const { input, enter, onSend } = await hostComposer({}, "queue", false);
+    await type(input, "Later");
+    await enter();
+    expect(onSend).not.toHaveBeenCalled();
+    await enter({ ctrlKey: true });
+    expect(onSend).toHaveBeenCalledWith(expect.objectContaining({ inputIntent: "queue" }));
   });
 });
 
@@ -476,7 +580,7 @@ describe("model choice", () => {
     expect(modelButton(shell)).toHaveAttribute("title", "GPT-5.6 Sol");
   });
 
-  it("disambiguates the default OfficeDex model label and labels the context button", async () => {
+  it("disambiguates the default OfficeDex model label", async () => {
     const shell = await conversation(SEED_FOLDER_ID, {
       models: [{ id: "official", name: "OfficeDex", provider: "OfficeDex" }],
       settings: {
@@ -488,7 +592,6 @@ describe("model choice", () => {
       },
     });
     expect(modelButton(shell)).toHaveTextContent("Auto · OfficeDex");
-    expect(shell.view.getByRole("button", { name: "Add task context" })).toHaveTextContent("Context");
   });
 
   it("lists the models and sends the one that was picked", async () => {

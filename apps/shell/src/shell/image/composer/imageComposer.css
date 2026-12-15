@@ -321,42 +321,40 @@
   align-items: flex-end;
 }
 
-/*
- * composer.css wraps the toolbar under 340px so the text composer's scope chip
- * and model name each get a line. The image strip is sized to share one line
- * with send, and a send button alone on a third row is what looked broken.
- */
 .shell-cx--task.is-image .shell-cx-toolbar,
 .shell-cx--floating.is-image .shell-cx-toolbar {
-  flex-wrap: nowrap;
   align-items: center;
   gap: 6px;
   margin-top: 2px;
 }
 
-.shell-cx--task.is-image .shell-cx-right,
-.shell-cx--floating.is-image .shell-cx-right {
-  flex: none;
-}
-
-.shell-cx.is-image .shell-cx-left {
-  flex: 1 1 auto;
+/* Home keeps its model and size pickers in the strip, even at panel widths. */
+.shell-cx--home .shell-ig-tool--model,
+.shell-cx--home .shell-ig-tool--settings {
+  flex-shrink: 1;
   min-width: 0;
 }
 
-.shell-cx--task.is-image .shell-cx-toolbar:has(.dx-compose-intent),
-.shell-cx--floating.is-image .shell-cx-toolbar:has(.dx-compose-intent) {
-  flex-wrap: wrap;
-  row-gap: 4px;
+.shell-cx--home .shell-ig-tool > svg {
+  flex: none;
 }
 
-.shell-cx.is-image .shell-cx-left:has(.dx-compose-intent) {
-  flex-wrap: wrap;
-  row-gap: 4px;
+@container (width < 540px) {
+  .shell-cx--home .shell-ig-mode > span,
+  .shell-cx--home .shell-ig-tools .shell-ig-chevron,
+  .shell-cx--home .shell-ig-divider {
+    display: none;
+  }
 }
 
-.shell-cx.is-image .shell-cx-toolbar:has(.dx-compose-intent) .shell-cx-right {
-  margin-left: auto;
+@container (width < 410px) {
+  .shell-cx--home .shell-ig-tools {
+    gap: 1px;
+  }
+
+  .shell-cx--home .shell-ig-tools .shell-ig-tool-name {
+    display: none;
+  }
 }
 
 /* -------------------------------------------------------------- header */

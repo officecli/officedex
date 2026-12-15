@@ -1,4 +1,3 @@
-import { WorkspaceSelect } from "../kit/WorkspaceSelect";
 import { ArrowUp, Hand, ShieldAlert, ShieldCheck, Square } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
 
@@ -288,9 +287,8 @@ export interface ComposerProps {
  *
  * Home, the project conversation and the Dex panel over a document are the
  * same component at three widths. Top to bottom: what the message refers to
- * (when anything), the text, then one row of tools — a single "add" on the
- * left; Model and the round send on the right. Nothing in that row
- * changes size or place between empty, typing, sending and running: an empty
+ * (when anything), the text, then one row of tools: context and permissions
+ * on the left, model and send controls on the right. An empty
  * input beside a running task turns Send into Stop in the same 32px circle.
  *
  * Container 24px radius with 8px padding; the text sits 4px further in. The
@@ -336,7 +334,6 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
     { value: "auto", icon: ShieldCheck, label: t("dx.composer.approvalAuto"), detail: t("dx.composer.approvalAutoDesc") },
     { value: "full", icon: ShieldAlert, label: t("dx.composer.approvalFull"), detail: t("dx.composer.approvalFullDesc") },
   ] as const;
-  const approval = approvalOptions.find(option => option.value === approvalMode)!;
   const memoryKey = recoveryKey ?? `${placement}:${draftKey}`;
   const [storageFailed, setStorageFailed] = useState(false);
 
@@ -542,7 +539,6 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
   const reference = placement === "home" ? null : selectionForFile(selection, state.activeFileId);
   const body = promptWithoutTemplate(text, template);
   const canSend = Boolean(skillNames.length || (template ? body.length : text.trim().length));
-  const [chosenIntent, setChosenIntent] = useState<"steer" | "queue">();
   const lastUserInput = useRef("");
   const requestIdentity = useRef<{ key: string; id: string } | undefined>(undefined);
   const sending = useRef(false);
@@ -552,27 +548,13 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
   const running = placement !== "home" && !answeringApproval && Boolean(busy || task?.status === "paused" || task?.question);
   const canSteer = Boolean(task?.acceptsSteering && mode !== "image" && output === "auto" &&
     !skillNames.length && !template && !reference && !attachments.length && !mentions.length);
-  const intent = running ? canSteer ? chosenIntent ?? settings.value.runningInputDefault ?? "steer" : "queue" : undefined;
+  const intent = running ? (canSteer ? settings.value.runningInputDefault ?? "steer" : "queue") : undefined;
   const steeringApproval = intent === "steer"
     ? approvalOptions.find(option => option.value === task?.activeApprovalMode)
     : undefined;
+  const approval = steeringApproval ?? approvalOptions.find(option => option.value === approvalMode)!;
+  const approvalLabel = intent === "steer" && !steeringApproval ? t("shell.cx.steerPermission") : approval.label;
   const queue = task && queueControls ? <ComposerQueue key={task.conversationId ?? task.id} task={task} controls={queueControls} running={running} /> : null;
-  const intentControl = running && queueControls ? (
-    <label className="dx-compose-intent">
-      <WorkspaceSelect
-        data-act="running-input-intent"
-        aria-label={t("shell.cx.runningDefault")}
-        value={intent ?? "queue"}
-        disabled={!canSteer || submitting}
-        title={t(canSteer ? "shell.cx.runningDefault" : "shell.cx.queueOnly")}
-        onValueChange={value => setChosenIntent(value === "queue" ? "queue" : "steer")}
-      >
-        <option value="steer" disabled={!canSteer}>{t("shell.cx.steer")}</option>
-        <option value="queue">{t(canSteer ? "shell.cx.queue" : "shell.cx.queueOnly")}</option>
-      </WorkspaceSelect>
-      <Icon name="ChevronDown" size={12} />
-    </label>
-  ) : null;
   /**
    * The send button doubles as Stop — but never on Home.
    *
@@ -935,33 +917,36 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
       return;
     }
     if (event.key !== "Enter" || event.shiftKey) return;
-    if (!settings.value.enterToSend && !event.metaKey && !event.ctrlKey) return;
+    const modified = event.metaKey || event.ctrlKey;
+    if (!settings.value.enterToSend && !modified) return;
     event.preventDefault();
     // A template with nothing to make from it: say what is missing.
     if (template && !body && !skillNames.length && !stopping) {
       notice(t("dx.composer.templateNeedsTask"));
       return;
     }
-    if (!stopping) void submit();
+    if (stopping) return;
+    const alternate = running && settings.value.enterToSend && modified && canSteer;
+    void submit(alternate ? (intent === "steer" ? "queue" : "steer") : intent);
   }
 
-  async function submit() {
+  async function submit(inputIntent: SendInput["inputIntent"] = intent) {
     if (stopping) {
       await stop();
       return;
     }
     if (!canSend || draft.missing?.length || sending.current || composingRef.current) return;
     if (!recoveryKey && !hostEditorSessions(port.agent)) {
-      await sendDraft();
+      await sendDraft(inputIntent);
       return;
     }
     sending.current = true;
     setSubmitting(true);
-    try { await sendDraft(); }
+    try { await sendDraft(inputIntent); }
     finally { sending.current = false; setSubmitting(false); }
   }
 
-  async function sendDraft() {
+  async function sendDraft(inputIntent: SendInput["inputIntent"]) {
     if (!answeringApproval && mode === "image" && hostEditorSessions(port.agent) &&
         (image.references.length || mentions.length || attachments.length || reference ||
           (placement !== "home" && editTarget && !canUseImageBase(files.find(file => file.id === editTarget.fileId)?.name)))) {
@@ -997,8 +982,8 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
 
     const submission: ComposerSubmission = {
       ...(hostEditorSessions(port.agent) && mode !== "image" && { approvalMode }),
-      ...(queueControls && intent && { inputIntent: intent }),
-      ...(queueControls && intent === "steer" && task && { steerTurnId: task.id }),
+      ...(queueControls && inputIntent && { inputIntent }),
+      ...(queueControls && inputIntent === "steer" && task && { steerTurnId: task.id }),
       text: answeringApproval ? text.trim() : body,
       ...(skillNames.length && !answeringApproval ? { skillNames } : {}),
       folderId: scope?.id ?? "",
@@ -1405,7 +1390,6 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
               disabled={busy && placement !== "home"}
               compact={compactImage}
             />
-            {intentControl}
           </div>
           <div className="shell-cx-right">{canStop && canSend && onStop ? (
             <button type="button" className="dx-ib dx-stop-inline" data-act="task-stop"
@@ -1613,30 +1597,28 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
               onClick={(event) => chooseContext(event.currentTarget)}
             >
               <Icon name="Plus" />
-              <span>{t("dx.composer.contextShort")}</span>
             </button>
-            {intentControl}
-          </div>
-          <div className="dx-composer-tools-end">
             {hostEditorSessions(port.agent) && (
               <button
                 type="button"
                 className="dx-model-button dx-approval-button"
                 data-act="approval-picker"
+                data-approval-mode={approval.value}
                 aria-haspopup="menu"
                 disabled={intent === "steer"}
                 title={intent === "steer" ? t("shell.cx.steerPermission") : approval.detail}
-                aria-label={intent === "steer" ? steeringApproval?.label ?? t("shell.cx.steerPermission") : approval.label}
+                aria-label={approvalLabel}
                 onClick={event => openMenu(event.currentTarget, approvalOptions.map(option => ({
                   label: option.label, description: option.detail, leading: <option.icon size={16} />,
                   checked: approvalMode === option.value, onSelect: () => setApprovalMode(option.value),
                 })), { side: "above", heading: t("dx.composer.approvalHeading"), className: "dx-approval-menu" })}
               >
-                {intent === "steer" ? (
-                  <><ShieldCheck size={15} /><span className="dx-ellipsis">{steeringApproval?.label ?? t("shell.cx.steerPermission")}</span></>
-                ) : <><approval.icon size={15} /><span className="dx-ellipsis">{approval.label}</span></>}
+                <approval.icon size={15} />
+                <span className="dx-ellipsis">{approvalLabel}</span>
               </button>
             )}
+          </div>
+          <div className="dx-composer-tools-end">
             <button
               type="button"
               className="dx-model-button"
