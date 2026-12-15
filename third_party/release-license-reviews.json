@@ -52,23 +52,53 @@
       ]
     },
     {
-      "component": "presentation",
-      "sha256": "a75f805ea7183a37f2f2e495d933832acb147a22d6086cf21ab883f2c722a9b4",
+      "component": "offline-kit",
+      "sha256": "6bcf9ea94b03f46783835f23f37d141cfe17d80921f09e5866970e0c3504e4a4",
       "review": "OfficeDex 1.2.0 macOS arm64, 2026-12-15",
       "reviewer": "OfficeDex release requester",
-      "basis": "Confirmed ownership or public distribution rights for Presentation Vite-free SSR runtime bundled in OfficeDex.",
+      "basis": "Confirmed ownership or public distribution rights for Commercial OfficeSDK 0.3.0-rc.45 embedded in OfficeDex.",
       "evidence": [
-        { "file": "OfficeDex-mac-1.2.0.md", "sha256": "25e4a4ec244f39ea94571931e1bb3d135a7f1a5a9f6c85ec440961fa78bf1b22" }
+        { "file": "OfficeDex-mac-1.2.0.md", "sha256": "3e956ab0367d034bb6d1dfa41c4166bce9e29696610a69edefb0f1a3334dbc5e" }
+      ]
+    },
+    {
+      "component": "offline-kit",
+      "sha256": "f0bdfa37448abbe56b0fe178a1b930d5c3ee0af7ac3e72302a920732324db0b3",
+      "review": "OfficeDex 1.2.0 macOS x64, 2026-12-15",
+      "reviewer": "OfficeDex release requester",
+      "basis": "Confirmed ownership or public distribution rights for Commercial OfficeSDK 0.3.0-rc.45 embedded in OfficeDex.",
+      "evidence": [
+        { "file": "OfficeDex-mac-1.2.0.md", "sha256": "3e956ab0367d034bb6d1dfa41c4166bce9e29696610a69edefb0f1a3334dbc5e" }
+      ]
+    },
+    {
+      "component": "offline-editor",
+      "sha256": "5857dd6841f38fdf28bdd71b8504a48fe41a494390c96d2f51042a8e470cb1bb",
+      "review": "OfficeDex 1.2.0 macOS, 2026-12-15",
+      "reviewer": "OfficeDex release requester",
+      "basis": "Confirmed ownership or public distribution rights for Offline Editor 0.3.0-rc.45 bundled in OfficeDex.",
+      "evidence": [
+        { "file": "OfficeDex-mac-1.2.0.md", "sha256": "3e956ab0367d034bb6d1dfa41c4166bce9e29696610a69edefb0f1a3334dbc5e" }
       ]
     },
     {
       "component": "presentation",
-      "sha256": "db81c7463092192dbdea8328d23d0824eb40ff2819a5d561b3a6f7f7f74551cd",
+      "sha256": "bd0335033dac38695fa8d7318ad752476225242ab720d4e1c5662b8df82a08d3",
+      "review": "OfficeDex 1.2.0 macOS arm64, 2026-12-15",
+      "reviewer": "OfficeDex release requester",
+      "basis": "Confirmed ownership or public distribution rights for Presentation Vite-free SSR runtime bundled in OfficeDex.",
+      "evidence": [
+        { "file": "OfficeDex-mac-1.2.0.md", "sha256": "3e956ab0367d034bb6d1dfa41c4166bce9e29696610a69edefb0f1a3334dbc5e" }
+      ]
+    },
+    {
+      "component": "presentation",
+      "sha256": "76d931ba264ac1e2fb8cafaa1d14f7549c29659be9b015a8bec0f322a6b70226",
       "review": "OfficeDex 1.2.0 macOS x64, 2026-12-15",
       "reviewer": "OfficeDex release requester",
       "basis": "Confirmed ownership or public distribution rights for Presentation Vite-free SSR runtime bundled in OfficeDex.",
       "evidence": [
-        { "file": "OfficeDex-mac-1.2.0.md", "sha256": "25e4a4ec244f39ea94571931e1bb3d135a7f1a5a9f6c85ec440961fa78bf1b22" }
+        { "file": "OfficeDex-mac-1.2.0.md", "sha256": "3e956ab0367d034bb6d1dfa41c4166bce9e29696610a69edefb0f1a3334dbc5e" }
       ]
     },
     {
