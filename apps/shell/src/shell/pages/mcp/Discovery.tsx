@@ -9,9 +9,6 @@ const presets = [
   ["Slack", "work", "https://mcp.slack.com/mcp"],
   ["Linear", "work", "https://mcp.linear.app/mcp"],
   ["GitHub", "dev", "https://api.githubcopilot.com/mcp/"],
-  ["SQLite", "data", "uvx", "mcp-server-sqlite", "--db-path", "database.db"],
-  ["PostgreSQL", "data", "npx", "-y", "@modelcontextprotocol/server-postgres", "postgresql://localhost/database"],
-  ["Chrome DevTools", "dev", "npx", "-y", "chrome-devtools-mcp"],
 ];
 
 export function SearchField({ value, onChange, label }: {
@@ -46,16 +43,16 @@ export function Directory({ configure }: { configure: (config: McpConfig) => voi
     <header className="dx-page-header">
       <div><h1>{t("mcp.directory")}</h1></div>
     </header>
-    <Filters options={["all", "work", "dev", "data"]} value={filter} change={setFilter} search={search} query={setSearch} />
+    <Filters options={["all", "work", "dev"]} value={filter} change={setFilter} search={search} query={setSearch} />
     <div>{!items.length && <p>{t("mcp.noResults")}</p>}
-      {items.map(([name, category, endpoint, ...args]) =>
+      {items.map(([name, category, endpoint]) =>
         <div key={name} className="dx-mcp-row dx-mcp-line">
           <div className="dx-mcp-grow"><strong>{name}</strong><p>{t(`mcp.${category}`)} · {endpoint}</p></div>
           <button type="button" className="dx-btn" data-act="mcp-preset" onClick={() => {
-            const base = { id: blank().id, name, approvalPolicy: "follow" as const, enabled: false };
-            configure(endpoint.startsWith("https:") ?
-              { ...base, transport: "http", url: endpoint, authMode: name === "GitHub" ? "headers" : "oauth", headerKeys: [] } :
-              { ...base, transport: "stdio", command: endpoint, args, envKeys: [], envPassthrough: [] });
+            configure({
+              id: blank().id, name, approvalPolicy: "follow", enabled: false,
+              transport: "http", url: endpoint, authMode: name === "GitHub" ? "headers" : "oauth", headerKeys: [],
+            });
           }}>{t("mcp.configure")}</button>
         </div>)}
     </div>
