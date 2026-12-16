@@ -111,12 +111,28 @@ const generationStages = new Set(["plan", "content", "render", "export", "transp
 function generationFailure(payload) {
   const code = payload?.code;
   const stage = generationStages.has(payload?.stage) ? ` during ${payload.stage}` : "";
-  const fallback = `OfficeCLI generation failed${stage}.`;
+  const exhausted = code === "execution_failed" && typeof payload.message === "string" &&
+    /(?:hosted|anonymous) credits? (?:are )?exhausted|out of hosted credits|insufficient hosted credits|hosted_credit_exhausted/i.test(payload.message);
+  const fallback = `OfficeCLI generation failed${stage}.` + (exhausted ? " Hosted credits exhausted." : "");
   const message = authorizationError(code, fallback).message;
-  const status = generationFailureCodes.has(code) && code.startsWith("license_") &&
+  const status = generationFailureCodes.has(code) &&
     Number.isInteger(payload.http_status) && payload.http_status >= 100 && payload.http_status <= 599
     ? `, HTTP ${payload.http_status}` : "";
   return new Error(generationFailureCodes.has(code) ? `${message} (${code}${status})` : message);
+}
+
+function spawnOfficecli(binary, args, options) {
+  if (WINDOWS && /\.(?:mjs|cjs|js)$/i.test(binary)) {
+    // In a desktop Host execPath can be Electron rather than standalone Node.
+    const env = process.versions.electron ? { ...options.env, ELECTRON_RUN_AS_NODE: "1" } : options.env;
+    return spawn(process.execPath, [binary, ...args], { ...options, env });
+  }
+  return spawn(binary, args, options);
+}
+
+function startFailure(error) {
+  const code = /^E[A-Z0-9_]{1,30}$/.test(error?.code) ? ` (${error.code})` : "";
+  return new Error(`Could not start OfficeCLI${code}. Check the installed binary.`);
 }
 
 function templateFailure(payload, stage) {
@@ -659,12 +675,12 @@ async function openBridge(
   let awaitingInput = false;
   let child;
   try {
-    child = spawn(binary, ["agent-bridge"], {
+    child = spawnOfficecli(binary, ["agent-bridge"], {
       env, cwd, detached: !WINDOWS, windowsHide: true, stdio: ["pipe", "pipe", "pipe"],
     });
   } catch (error) {
     await taskRootAnchor?.close().catch(() => {});
-    throw error;
+    throw startFailure(error);
   }
   const closed = new Promise(resolve => child.once("close", resolve));
   let groupStopped = false;
@@ -1183,9 +1199,12 @@ async function openBridge(
       previewStdoutBytes = Math.min(MAX_STDOUT, previewStdoutBytes + length);
     },
   });
-  child.on("error", () => finish(new Error("Could not start OfficeCLI. Check the installed binary.")));
+  child.on("error", error => finish(startFailure(error)));
   child.on("exit", () => { if (!WINDOWS) stopGroup(); });
-  child.on("close", () => finish(new Error("OfficeCLI exited before completing the operation.")));
+  child.on("close", (code, signal) => {
+    const reason = Number.isInteger(code) ? `exit ${code}` : signal ?? "unknown";
+    finish(new Error(`OfficeCLI exited before completing the operation (${reason}).`));
+  });
   child.stdin.on("error", () => finish(new Error("Could not write to the OfficeCLI bridge.")));
   child.stdout.on("error", () => finish(new Error("Could not read from the OfficeCLI bridge.")));
   child.stderr.on("error", () => finish(new Error("Could not read the OfficeCLI diagnostic stream.")));

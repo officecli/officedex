@@ -1,9 +1,8 @@
 import { readFile } from "node:fs/promises";
-import { parseEnv } from "node:util";
 import { strFromU8, unzipSync } from "fflate";
 import type { AgentTask } from "../packages/contracts/src/uiPort";
 import { expect, test } from "./support/v2-desktop";
-import { configureLiveGeneration, editorReady, stagePresentationAssets, submitOffice, type HostFile } from "./support/v2-generation";
+import { configureLiveGeneration, editorReady, readTestProfile, stagePresentationAssets, submitOffice, type HostFile } from "./support/v2-generation";
 
 // The configured provider is live. The profile and Electron user data are private.
 test.use({ trace: "off", video: "off", screenshot: "off" });
@@ -38,7 +37,7 @@ test("steers a live fast PPT specialist from eight to five saved slides", async 
   await configureLiveGeneration(hostRequest);
   const proxy = process.env.OFFICEDEX_PPTX_LIVE_PROXY;
   if (proxy) await hostRequest("PATCH", "/v1/settings", { proxy: { enabled: true, url: proxy } });
-  const profile = parseEnv(await readFile(profilePath!, "utf8"));
+  const profile = await readTestProfile(profilePath!);
   const sensitive = Object.entries(profile).filter(([key, value]) => /key|token|secret|password|url/i.test(key) && value);
   const safeError = (task: AgentTask) => sensitive.reduce((text, [, value]) => text.replaceAll(value, "[redacted]"),
     task.error ?? "The Host returned no error detail.").slice(0, 350);

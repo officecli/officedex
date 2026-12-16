@@ -1,4 +1,5 @@
 import { createServer } from "node:http";
+import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { unzipSync, strFromU8 } from "fflate";
@@ -22,11 +23,17 @@ test("desktop approval picker sends the selected mode with the turn", async ({ p
   await expect(choices).toHaveCount(3);
   await choices.filter({ hasText: "Full access" }).click();
   await expect(page.getByRole("button", { name: "Full access", exact: true })).toBeVisible();
-  const request = page.waitForRequest(req => req.method() === "POST" && /\/turns$/.test(req.url()));
-  const composer = page.locator("[data-draft]:visible").first();
-  await composer.fill("Create a Word document about office hours.");
-  await composer.press("Enter");
-  expect((await request).postDataJSON().approvalMode).toBe("full");
+  const home = page.locator(".dx-home-composer");
+  const composer = home.locator("[data-draft]");
+  const prompt = "Create a Word document about office hours.";
+  await composer.fill(prompt);
+  await expect(composer).toHaveText(prompt);
+  await expect(home.locator("[data-act=send]")).toBeEnabled();
+  const [request] = await Promise.all([
+    page.waitForRequest(req => req.method() === "POST" && /\/turns$/.test(req.url())),
+    composer.press("Enter"),
+  ]);
+  expect(request.postDataJSON().approvalMode).toBe("full");
   await expect(page.locator("#dx-conversation").getByRole("button", { name: "Full access", exact: true })).toBeVisible();
 });
 
@@ -185,9 +192,12 @@ test("the desktop composer changes direction on the active turn", async ({ page,
   }
 });
 
-const lookupWithUsageNotice = test.extend({ dismissUsageNotice: false });
+const lookup = process.platform === "win32" ? test.extend({ desktopEnv: {
+  OFFICEDEX_DEV_HOST_ENTRY: fileURLToPath(new URL("./fixtures/windows-project-host.mjs", import.meta.url)),
+} }) : test;
+const lookupWithUsageNotice = lookup.extend({ dismissUsageNotice: false });
 
-for (const choice of ["allow", "reject", "typed"]) (choice === "allow" ? lookupWithUsageNotice : test)(`desktop lookup approval: ${choice}`, async ({ page, hostRequest }) => {
+for (const choice of ["allow", "reject", "typed"]) (choice === "allow" ? lookupWithUsageNotice : lookup)(`desktop lookup approval: ${choice}`, async ({ page, hostRequest }) => {
   const allowed = choice === "allow";
   const typed = choice === "typed";
   let requests = 0;

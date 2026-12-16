@@ -2640,7 +2640,9 @@
  * ========================================================================== */
 
 :root[data-window-chrome="win-overlay"] {
-  --dx-win-overlay-inset: calc(100vw - env(titlebar-area-width, calc(100vw - 138px)));
+  /* Electron can report the native titlebar width before the CSS viewport
+     catches up. Never shrink the three caption slots during that mismatch. */
+  --dx-win-overlay-inset: max(138px, 100vw - env(titlebar-area-width, 100vw));
 }
 
 :root[data-window-chrome="win-overlay"] #dx-workspace-toggle {

@@ -49,6 +49,7 @@ test("project creation keeps the draft and locks every dismiss path until the Ho
   await field.press("Enter");
   try {
     await expect(modal).toHaveAttribute("aria-busy", "true", { timeout: 5000 });
+    await expect.poll(() => attempts, { timeout: 5000 }).toBe(1);
     await expect(modal.locator("[data-act=modal-close]:disabled")).toHaveCount(2);
     await field.press("Enter");
     await page.keyboard.press("Escape");

@@ -46,7 +46,7 @@ test("configured Stdio and HTTP tools require separate desktop approvals", async
     await new Promise<void>(resolve => http.listen(0, "127.0.0.1", resolve));
     const endpoint = `http://127.0.0.1:${(http.address() as { port: number }).port}`;
     app = await _electron.launch({ executablePath: process.env.OFFICEDEX_ELECTRON_BINARY,
-      args: ["--use-mock-keychain", fileURLToPath(new URL("../apps/desktop/main.mjs", import.meta.url))],
+      args: [...desktopLanguageArgs(), "--use-mock-keychain", fileURLToPath(new URL("../apps/desktop/main.mjs", import.meta.url))],
       env: { PATH: process.env.PATH!, LANG: "en_US.UTF-8", MCP_PASS: "passed", MCP_HIDDEN: "hidden",
         OFFICEDEX_KIT_BINARY: process.env.OFFICEDEX_KIT_BINARY!, OFFICEDEX_EDITOR_DIST: process.env.OFFICEDEX_EDITOR_DIST!,
         OFFICEDEX_DEV_USER_DATA_DIR: path.join(root, "data"), OFFICEDEX_DEV_OFFICECLI_HOME: path.join(root, "cli") } });
@@ -64,8 +64,7 @@ test("configured Stdio and HTTP tools require separate desktop approvals", async
     await request("PUT", "/v1/mcp/servers/stdio", { name: "Stdio", enabled: true, transport: "stdio",
       command: process.execPath, args: [fileURLToPath(new URL("./fixtures/mcp-reports.mjs", import.meta.url)), log],
       approvalPolicy: "ask", envUpdates: { MCP_VALUE: envValue }, envPassthrough: ["MCP_PASS"], cwd: root });
-    const notice = page.getByRole("button", { name: "Got it" });
-    if (await notice.isVisible()) await notice.click();
+    await acceptUsageNotice(page);
     await page.locator('#dx-sidebar [data-act="mcps"]').click();
     const servers = page.getByRole("region", { name: "MCPs" });
     await servers.getByRole("button", { name: "Add", exact: true }).click();
@@ -98,8 +97,7 @@ test("configured Stdio and HTTP tools require separate desktop approvals", async
         { timeout: 15_000 }).toBe("mcp_approval");
       expect(calls).toEqual([]);
       await page.reload();
-      const notice = page.getByRole("button", { name: "Got it" });
-      if (await notice.isVisible()) await notice.click();
+      await acceptUsageNotice(page);
       const chat = page.locator(`[data-act="open-chat"][data-id="${id}"]`);
       const toggle = page.locator('[data-project="folder:default"] [data-act="toggle-project"]').first();
       await expect(chat.or(toggle).first()).toBeVisible({ timeout: 10_000 });
@@ -155,3 +153,4 @@ test("configured Stdio and HTTP tools require separate desktop approvals", async
     }
   }
 });
+import { acceptUsageNotice, desktopLanguageArgs } from "./support/desktop-locale";

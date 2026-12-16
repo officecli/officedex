@@ -10,7 +10,8 @@ import { fileURLToPath } from "node:url";
 import type { SessionEvent } from "../packages/contracts/src/session-events";
 import type { AgentTask } from "../packages/contracts/src/uiPort";
 
-const hostEntry = fileURLToPath(new URL("../apps/host/main.mjs", import.meta.url));
+const hostEntry = fileURLToPath(new URL(process.platform === "win32"
+  ? "./fixtures/windows-project-host.mjs" : "../apps/host/main.mjs", import.meta.url));
 const fixtureToken = "local-model-fixture";
 const poll = { timeout: 10_000, intervals: [20, 50, 100, 200] };
 const oldFact = "The migration codename is Juniper Ledger.";
@@ -192,11 +193,12 @@ test("P2-12 recovers a compacted session and its spilled result after a Host cra
     await expect.poll(() => stream.events[0]?.type, poll).toBe("session.created");
     await send(original, "spill-input", `${oldFact} Read source.txt.`);
     await completed(original, "spill-input");
-    const readResult = () => stream.events.find(event => event.type === "tool.result");
+    const readResult = () => stream.events.find(event => event.type === "tool.result" && event.payload.callId === "fixture_read");
     await expect.poll(() => readResult()?.type, poll).toBe("tool.result");
     const spilled = readResult()!;
     expect(spilled.type).toBe("tool.result");
     const { text: summary, spill, callId } = spilled.payload;
+    expect(spilled.payload.failed).not.toBe(true);
     const expectedSpill = JSON.stringify({ content: fileContent, bytes: Buffer.byteLength(fileContent) });
     expect(Buffer.byteLength(expectedSpill)).toBeGreaterThan(32 * 1024);
     expect(spill).toBe(`spill/${callId}.txt`);

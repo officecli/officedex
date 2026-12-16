@@ -132,8 +132,10 @@ test("live-stage workbook does not pull the camera off a manually selected sheet
     ...sheets.map((sheet, index) => ({ kind: "sheet_region" as const, payload: {
       kind: "header", sheet, index, start: 0, rows: [["Label"]],
     } })),
-    ...rows,
+    rows[0],
     { kind: "checkpoint", payload: { name: "choose-tab" } },
+    ...rows.slice(1),
+    { kind: "checkpoint", payload: { name: "all-sheets" } },
     { ...rows[1], delayMs: 2100, payload: { ...rows[1].payload, start: 2 } },
     { ...rows[2], payload: { ...rows[2].payload, start: 2 } },
     { kind: "checkpoint", payload: { name: "while-paused" } },
@@ -154,13 +156,18 @@ test("live-stage workbook does not pull the camera off a manually selected sheet
     const frame = page.getByTestId("shell-live-sheet").locator("iframe").contentFrame();
     const stats = async () => JSON.parse(await frame.locator("html").getAttribute("data-live-stage-sheet-stats") || "{}");
     let switchesAfterClick = -1;
+    // Don't start the two-second auto-follow clock for unseen sheets until
+    // the real editor is ready and the user has paused the camera.
     await scenario.atCheckpoint("choose-tab", async () => {
-      await expect.poll(stats).toMatchObject({ rows: 4, activeSheet: "Alpha" });
+      await expect.poll(stats).toMatchObject({ rows: 1, activeSheet: "Alpha" });
       expect((await stats()).sheetSwitches).toBeLessThanOrEqual(sheets.length - 1);
       await page.getByRole("button", { name: "Delta", exact: true }).and(page.locator('[data-act="live-sheet-focus"]')).click();
       await expect(page.locator('[data-act="live-stage-follow"]')).toBeVisible();
       await expect.poll(stats).toMatchObject({ activeSheet: "Delta" });
       switchesAfterClick = (await stats()).sheetSwitches;
+    });
+    await scenario.atCheckpoint("all-sheets", async () => {
+      await expect.poll(stats).toMatchObject({ rows: 4, activeSheet: "Delta", sheetSwitches: switchesAfterClick });
     });
     await scenario.atCheckpoint("while-paused", async () => {
       await expect.poll(stats).toMatchObject({ rows: 6, activeSheet: "Delta", sheetSwitches: switchesAfterClick });

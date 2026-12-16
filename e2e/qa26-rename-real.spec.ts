@@ -6,10 +6,11 @@ import { editorTool, officeXml, realEditor } from "./support/v2-editing";
 
 async function rename(page: Page, id: string, name: string) {
   await page.locator(`.dx-source-header-actions [data-act="file-menu"][data-id="${id}"]`).click({ timeout: 8_000 });
-  await page.getByRole("menuitem", { name: "Rename", exact: true }).click({ timeout: 8_000 });
+  const renameAction = /^(Rename|重命名)$/;
+  await page.getByRole("menuitem", { name: renameAction }).click({ timeout: 8_000 });
   const dialog = page.getByRole("dialog");
   await dialog.locator("input[name=name]").fill(name);
-  await dialog.getByRole("button", { name: "Rename", exact: true }).click();
+  await dialog.getByRole("button", { name: renameAction }).click();
   await expect(dialog).toBeHidden();
 }
 
@@ -58,7 +59,7 @@ for (const ext of ["docx", "pptx", "xlsx"] as const) {
       return saved(renamed, false);
     }, { message: "Save after rename must persist the edit to the renamed file", timeout: 10_000 })
       .toBe(ext === "xlsx" ? "17" : true);
-    await expect(page.getByText(`Saved · after.${ext}`, { exact: true })).toBeVisible({ timeout: 8_000 });
+    await expect(page.getByText(new RegExp(`^(Saved|已保存) · after\\.${ext}$`))).toBeVisible({ timeout: 8_000 });
 
     await edit(true, renamedEditor);
     const held = `${renamed}.qa26-held`;

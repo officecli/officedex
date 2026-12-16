@@ -41,7 +41,13 @@ export function createSessionDisk(
         try {
           return action({
             read: () => fs.readFileSync(fd),
-            truncate: length => fs.ftruncateSync(fd, length),
+            truncate(length) {
+              // Windows append handles lack FILE_WRITE_DATA. Repair under the
+              // same session lock, keeping normal writes append-only.
+              const repair = fs.openSync(log, "r+", 0o600);
+              try { fs.ftruncateSync(repair, length); }
+              finally { fs.closeSync(repair); }
+            },
             append(bytes) {
               for (let offset = 0; offset < bytes.length;) {
                 const count = fs.writeSync(fd, bytes, offset, bytes.length - offset);

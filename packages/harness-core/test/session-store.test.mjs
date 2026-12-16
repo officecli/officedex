@@ -56,6 +56,29 @@ test("repairing an incomplete UTF-8 tail preserves every committed byte", t => {
   assert.equal(fs.readFileSync(log).at(-1), 10);
 });
 
+test("append repairs a torn journal without truncating through the append handle", t => {
+  const { root, log } = setup(t);
+  const original = fs.readFileSync(log);
+  fs.appendFileSync(log, '{"type":');
+  const modes = new Map();
+  const disk = createSessionDisk(root, {
+    ...fs,
+    openSync(file, flags, mode) {
+      const fd = fs.openSync(file, flags, mode);
+      modes.set(fd, flags);
+      return fd;
+    },
+    ftruncateSync(fd, length) {
+      assert.equal(modes.get(fd), "r+");
+      fs.ftruncateSync(fd, length);
+    },
+  }, DatabaseSync);
+  const store = new SessionStore(disk);
+  const next = store.append("case", message, 1);
+  assert.deepEqual(fs.readFileSync(log).subarray(0, original.length), original);
+  assert.deepEqual(store.read("case")[1], next);
+});
+
 test("a corrupt committed line, version mismatch or sequence gap fails without rewriting", t => {
   const { log, store } = setup(t);
   const base = fs.readFileSync(log);

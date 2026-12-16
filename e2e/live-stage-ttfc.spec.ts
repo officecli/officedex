@@ -135,6 +135,8 @@ test("live-stage ttfc docx: late title and repeated blocks keep their anchors", 
     };
   });
   const first = Promise.withResolvers<void>();
+  const listening = Promise.withResolvers<void>();
+  const rest = Promise.withResolvers<void>();
   const revisions = Promise.withResolvers<void>();
   const finish = Promise.withResolvers<void>();
   const paragraph = (index: number, text = `Paragraph ${index + 1} was written as part of the review.`,
@@ -159,7 +161,13 @@ test("live-stage ttfc docx: late title and repeated blocks keep their anchors", 
       return;
     }
     const step = index++;
-    if (step === 0) await first.promise;
+    response.writeHead(200, { "Content-Type": "text/event-stream" });
+    if (step === 0) {
+      response.flushHeaders();
+      listening.resolve();
+      await first.promise;
+    }
+    if (step === 1) await rest.promise;
     if (step === 3) await revisions.promise;
     if (step >= batches.length) await finish.promise;
     if (response.destroyed) return;
@@ -168,7 +176,6 @@ test("live-stage ttfc docx: late title and repeated blocks keep their anchors", 
       index: call, id: `word-${step}-${call}`, type: "function",
       function: { name: "write_draft_paragraph", arguments: JSON.stringify(args) },
     })) } : { content: "Ready" };
-    response.writeHead(200, { "Content-Type": "text/event-stream" });
     if (step === 0) sentAt = Date.now();
     response.end(`data: ${JSON.stringify({ choices: [{ index: 0, delta, finish_reason: batch ? "tool_calls" : "stop" }] })}\n\ndata: [DONE]\n\n`);
   });
@@ -179,12 +186,15 @@ test("live-stage ttfc docx: late title and repeated blocks keep their anchors", 
       type: "openai", protocol: "chat", model: "stage-fixture", apiKey: "fixture", baseUrl: `http://127.0.0.1:${port}/v1`,
     });
     await hostRequest("PUT", "/v1/models/selection", { id: "custom" });
+    await page.reload();
+    await expect(page.locator(".dx-home-composer [data-act=model-picker]")).toHaveAccessibleName(/stage-fixture/);
     const session = await submitOffice(page, "docx", "Create a Word document about the project review.", { explicit: true });
     const draft = page.locator('[data-live-stage-draft="doc"]');
     const native = page.getByTestId("shell-live-doc");
     const stats = native.locator("iframe").contentFrame().locator("html");
     await expect(native).toHaveCSS("opacity", "0");
     await expect.poll(async () => (await readLiveStageTrace(page)).at(-1)?.marks.map(mark => mark.name)).toContain("prewarm.ready");
+    await listening.promise;
     first.resolve();
     await expect(draft).toContainText("Paragraph 1 was written");
     await expect(native).toHaveCSS("opacity", "1");
@@ -194,6 +204,7 @@ test("live-stage ttfc docx: late title and repeated blocks keep their anchors", 
     expect(mark("first_real_content") - sentAt).toBeLessThanOrEqual(500);
     expect(mark("first_native_frame") - sentAt).toBeLessThanOrEqual(300);
     expect(mark("skeleton.hidden") - mark("first_real_content")).toBeLessThanOrEqual(50);
+    rest.resolve();
     await expect(stats).toHaveAttribute("data-live-stage-doc-stats", /"blocks":20/);
     await expect(draft.locator("h1")).toHaveText("Twenty-block report");
     revisions.resolve();
@@ -216,6 +227,7 @@ test("live-stage ttfc docx: late title and repeated blocks keep their anchors", 
     await attachLiveStageTrace(page, info);
   } finally {
     first.resolve();
+    rest.resolve();
     revisions.resolve();
     finish.resolve();
     server.closeAllConnections();

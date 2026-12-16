@@ -1,7 +1,8 @@
 import { errors, expect, type Page, type Request, type TestInfo } from "@playwright/test";
-import { lstat, mkdir, readFile, stat, symlink, writeFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { lstat, mkdir, open, readFile, realpath, stat, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { parseEnv } from "node:util";
+import { parseEnv, promisify } from "node:util";
 import { strFromU8, unzipSync } from "fflate";
 import type { ElectronApplication } from "playwright";
 import type { AgentTask, FileMeta } from "../../packages/contracts/src/uiPort";
@@ -74,10 +75,41 @@ export async function configureLiveGeneration(hostRequest: HostRequest, imageUse
   await hostRequest("PUT", "/v1/models/selection", { id: "custom" });
 }
 
-async function readTestProfile(filename: string) {
-  const info = path.isAbsolute(filename) ? await lstat(filename).catch(() => null) : null;
-  if (!info?.isFile() || (info.mode & 0o077)) throw new Error("The BYOK test profile must be a private regular file.");
-  return parseEnv(await readFile(filename, "utf8"));
+async function privateWindowsFile(filename: string) {
+  const system = process.env.SystemRoot;
+  if (!system || !/^[a-z]:\\[^:]+$/i.test(filename) || path.relative(filename, await realpath(filename))) return false;
+  // Use SIDs, not localized account names. Do not pass the test environment or profile contents to PowerShell.
+  const check = `
+    $ErrorActionPreference = 'Stop'
+    $sid = [Security.Principal.SecurityIdentifier]
+    $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    $acl = Get-Acl -LiteralPath $env:PROFILE_FILE
+    if ($acl.GetOwner($sid).Value -ne $me) { exit 1 }
+    $allowed = @($me, 'S-1-5-18', 'S-1-5-32-544')
+    $rules = $acl.GetAccessRules($true, $true, $sid)
+    if (!$rules.Count) { exit 1 }
+    foreach ($rule in $rules) {
+      if ($rule.AccessControlType -eq 'Allow' -and $rule.IdentityReference.Value -notin $allowed) { exit 1 }
+    }`;
+  return promisify(execFile)(path.join(system, "System32/WindowsPowerShell/v1.0/powershell.exe"),
+    ["-NoProfile", "-NonInteractive", "-Command", check],
+    { env: { SystemRoot: system, PROFILE_FILE: filename }, windowsHide: true, timeout: 10_000 })
+    .then(() => true, () => false);
+}
+
+export async function readTestProfile(filename: string) {
+  const invalid = new Error("The BYOK test profile must be a private regular file.");
+  const info = path.isAbsolute(filename) ? await lstat(filename, { bigint: true }).catch(() => null) : null;
+  if (!info?.isFile() || info.isSymbolicLink() || info.nlink !== 1n) throw invalid;
+  if (process.platform === "win32" ? !await privateWindowsFile(filename) : (info.mode & 0o077n) !== 0n) throw invalid;
+  const file = await open(filename, "r");
+  try {
+    const current = await file.stat({ bigint: true });
+    if (current.dev !== info.dev || current.ino !== info.ino || current.ctimeNs !== info.ctimeNs) throw invalid;
+    return parseEnv(await file.readFile("utf8"));
+  } finally {
+    await file.close();
+  }
 }
 
 export function captureTurn(page: Page, generation?: Output, mode?: "plan") {
