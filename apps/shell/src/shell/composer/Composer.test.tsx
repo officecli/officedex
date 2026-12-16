@@ -7,7 +7,7 @@ import { withHostSessions } from "../../services/hostSessions";
 import type { AgentTask, SendInput } from "../../shared/uiPort";
 import { CanvasProvider } from "../canvas/CanvasContext";
 import { SelectionProvider } from "../canvas/SelectionContext";
-import { resetLayers } from "../kit/layers";
+import { Layers, resetLayers } from "../kit/layers";
 import { PortProvider } from "../port/PortContext";
 import { createFakePort } from "../port/fake/createFakePort";
 import { SEED_ACTIVE_FILE_ID, SEED_FOLDER_ID, seedFiles, seedSettings } from "../port/fake/seed";
@@ -659,6 +659,60 @@ describe("Task context", () => {
     expect(sent[0]).toMatchObject({ activeFileId: null, mentions: [], attachments: [] });
     expect(sent[0].reference).toBeUndefined();
     expect((await open(shell)).getByRole("checkbox", { name: /Current/ })).toBeChecked();
+  });
+
+  it("marks submissions with contextApplied when Task context is used and resets after send or removal", async () => {
+    const port = createFakePort({ settings: seedSettings() });
+    const onSend = vi.fn((_submission: ComposerSubmission) => true);
+    const view = render(
+      <PortProvider port={port}>
+        <CanvasProvider adapter={null}>
+          <SelectionProvider>
+            <ShellProvider>
+              <Composer placement="home" onSend={onSend} onStop={vi.fn()} />
+              <Layers />
+            </ShellProvider>
+          </SelectionProvider>
+        </CanvasProvider>
+      </PortProvider>,
+    );
+    const input = await view.findByLabelText("Describe your task");
+
+    // Plain message without opening Task context does not set contextApplied.
+    await type(input, "Just a question");
+    await press(view.getByTitle("Send message"));
+    expect(onSend).toHaveBeenCalledTimes(1);
+    expect(onSend.mock.calls[0][0].contextApplied).toBeUndefined();
+
+    // Selecting a library file in Task context marks the submission as contextApplied.
+    await press(view.getByRole("button", { name: "Add task context" }));
+    const dialog = within(view.getByRole("dialog", { name: "Task context" }));
+    const firstFile = dialog.getAllByRole("checkbox")[0] as HTMLInputElement;
+    await press(firstFile);
+    fireEvent.pointerDown(input);
+    await type(input, "Build slides from this reference");
+    await press(view.getByTitle("Send message"));
+    expect(onSend).toHaveBeenCalledTimes(2);
+    expect(onSend.mock.calls[1][0].contextApplied).toBe(true);
+    expect(onSend.mock.calls[1][0].mentions.map((m) => m.id)).toEqual([firstFile.value]);
+
+    // After send, contextApplied resets so the next plain message does not carry it.
+    await type(input, "Follow-up");
+    await press(view.getByTitle("Send message"));
+    expect(onSend).toHaveBeenCalledTimes(3);
+    expect(onSend.mock.calls[2][0].contextApplied).toBeUndefined();
+
+    // Removing the only selected Home context chip clears contextApplied before send.
+    await press(view.getByRole("button", { name: "Add task context" }));
+    const reopened = within(view.getByRole("dialog", { name: "Task context" }));
+    await press(reopened.getAllByRole("checkbox")[0]);
+    fireEvent.pointerDown(input);
+    const removeChip = view.container.querySelector<HTMLButtonElement>(".dx-reference-chip button[aria-label^='Remove ']")!;
+    await press(removeChip);
+    await type(input, "Never mind the file");
+    await press(view.getByTitle("Send message"));
+    expect(onSend).toHaveBeenCalledTimes(4);
+    expect(onSend.mock.calls[3][0].contextApplied).toBeUndefined();
   });
 });
 

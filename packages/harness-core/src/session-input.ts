@@ -24,6 +24,7 @@ export function submitSessionInput(store: SessionStore, sessionId: string, input
       original.intent === input.intent && original.approvalMode === input.approvalMode &&
       JSON.stringify(original.skillNames ?? []) === JSON.stringify(input.skillNames ?? []) &&
       JSON.stringify(original.mentions ?? []) === JSON.stringify(input.mentions ?? []) &&
+      JSON.stringify(original.contextFiles) === JSON.stringify(input.contextFiles) &&
       JSON.stringify((original.attachments ?? []).map(a => [a.fileId, a.name, a.mimeType])) ===
         JSON.stringify((input.attachments ?? []).map(a => [a.fileId, a.name, a.mimeType])) &&
       original.reference?.fileId === input.reference?.fileId && original.reference?.label === input.reference?.label &&
@@ -62,7 +63,8 @@ export function submitSessionInput(store: SessionStore, sessionId: string, input
     return { kind: "accepted" as const, seq: resolved.seq };
   }
   const { messageId, text, mentions, attachments, reference, approvalMode, intent, skillNames } = input;
-  const recorded = store.append(sessionId, { type: "user.message", payload: { messageId, text, mentions, attachments, reference, approvalMode, intent, skillNames } }, events.length);
+  const recorded = store.append(sessionId, { type: "user.message", payload: { messageId, text, mentions, attachments, reference, approvalMode, intent, skillNames,
+    ...(input.contextFiles && { contextFiles: input.contextFiles }) } }, events.length);
   return { kind: "accepted" as const, seq: recorded.seq };
 }
 

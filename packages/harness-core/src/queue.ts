@@ -68,7 +68,7 @@ export function projectQueue(events: readonly SessionEvent[]) {
 
 export function canSteerQueued(message: UserMessage, active: UserMessage | undefined) {
   return Boolean(active && active.approvalMode === message.approvalMode &&
-    !message.attachments?.length && !message.reference &&
+    !message.attachments?.length && !message.reference && !message.contextFiles &&
     (message.mentions ?? []).every(id => active.mentions?.includes(id)));
 }
 

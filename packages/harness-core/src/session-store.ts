@@ -134,7 +134,10 @@ function validDetails(input: SessionInput, seq: number): boolean {
       return Number.isSafeInteger(input.payload.throughSeq) && input.payload.throughSeq > 0 && input.payload.throughSeq < seq;
     case "user.message": {
       const { mentions, attachments, reference, intent, approvalMode } = input.payload;
+      const { contextFiles } = input.payload;
       return (intent === undefined || intent === "queue") &&
+        (contextFiles === undefined || (Array.isArray(contextFiles) && contextFiles.every(item =>
+          object(item) && typeof item.id === "string" && typeof item.folderId === "string"))) &&
         (approvalMode === undefined || ["ask", "auto", "full"].includes(approvalMode)) &&
         (mentions === undefined || (Array.isArray(mentions) && mentions.every(id => typeof id === "string"))) &&
         (attachments === undefined || (Array.isArray(attachments) && attachments.every(a =>

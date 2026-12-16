@@ -139,6 +139,7 @@ export function useAgentTask() {
   const lastLocalSubmission = useRef<ComposerSubmission | null>(null);
   const documentRequests = useRef(new Map<string, {
     messageId: string; text: string; skillNames?: ComposerSubmission["skillNames"];
+    contextFiles?: { id: string; folderId: string }[];
     generation: { kind: "document"; documentType: "docx" | "xlsx"; appendFileId?: string; generationMode?: "fast" | "plan" };
   }>());
   const localAttempt = useRef(1);
@@ -332,7 +333,6 @@ export function useAgentTask() {
         return attempt(() => hostEditor.answer(task, { optionId: "reject", text: submission.text, messageId: submission.messageId },
           () => isVisibleHostTask(task, shellState.activeFileId)));
       }
-      const explicitTargets = hasExplicitFileTargets(submission);
       const queueTarget = submission.inputIntent === "queue" && task && hostEditor?.owns(task) ? task : undefined;
       const queuedSessionId = queueTarget && conversationKey(queueTarget);
       const startScopeVersion = scopeVersion.current;
@@ -341,6 +341,41 @@ export function useAgentTask() {
         return visibleScope.current === targetScope ||
           (targetScope !== scopeKey && visibleScope.current === scopeKey && scopeVersion.current === startScopeVersion);
       };
+      // Only the current document belongs in the editor's target set. Keep
+      // read-only sources separate, including on the dedicated generation path.
+      const contextFiles: { id: string; folderId: string }[] = [];
+      if (hostEditor && submission.contextApplied) {
+        const folderId = submission.folderId || scopeFolderId;
+        const sources = new Map<string, string>();
+        for (const mention of submission.mentions) {
+          if (mention.kind !== "file" || mention.id === submission.activeFileId) continue;
+          const source = files.find(file => file.id === mention.id);
+          if (!source) return attempt(async () => { throw new Error("Reattach the missing reference file."); });
+          sources.set(source.id, source.folderId);
+        }
+        // Preserve the existing standalone attachment editing workflow on Home.
+        const standalone = !shellState.activeFileId && !submission.documentType && !sources.size &&
+          submission.attachments.length === 1;
+        const attachments: ComposerSubmission["attachments"] = [];
+        for (const item of submission.attachments) {
+          if (standalone || isWorkbookImageName(item.name)) {
+            attachments.push(item);
+            continue;
+          }
+          const imported = await attempt(async () => {
+            const source = files.find(file => file.id === item.id) ??
+              (item.path && await hostEditor.importAttachment(item.path, folderId));
+            if (!source) throw new Error("Attach the file again from disk.");
+            if (source.id !== submission.activeFileId) sources.set(source.id, source.folderId);
+          });
+          if (!imported) return false;
+        }
+        for (const [id, folderId] of sources) contextFiles.push({ id, folderId });
+        submission = { ...submission, attachments, mentions: submission.mentions.filter(item =>
+          item.kind !== "file" || item.id === submission.activeFileId) };
+      }
+      const context = submission.contextApplied ? { contextFiles } : {};
+      const explicitTargets = hasExplicitFileTargets(submission);
       const target = !explicitTargets && submission.activeFileId
         ? (files.find((file) => file.id === submission.activeFileId) ?? null)
         : null;
@@ -352,7 +387,7 @@ export function useAgentTask() {
         (!target && !explicitTargets && requestsDeliverableWithoutOpenFile(taskText)) ||
         route.kind === "unsupported_format";
       const outputType = appendFile ? "xlsx" : submission.documentType ?? (route.kind === "generate" ? route.documentType : undefined);
-      const media = hostEditor && route.kind !== "unsupported_format" && mediaOutput(submission);
+      const media = hostEditor && !contextFiles.length && route.kind !== "unsupported_format" && mediaOutput(submission);
       if (hostEditor && media) {
         const folderId = submission.folderId || scopeFolderId;
         return attempt(async () => {
@@ -439,11 +474,11 @@ export function useAgentTask() {
             : { kind: "document", documentType: outputType, ...mode, ...(appendFile && { appendFileId: appendFile.id }) };
           const messageId = submission.messageId || crypto.randomUUID();
           if (generation.kind === "document") {
-            documentRequests.current.set(id, { messageId, text: submission.text, skillNames: submission.skillNames, generation });
+            documentRequests.current.set(id, { messageId, text: submission.text, skillNames: submission.skillNames, generation, ...context });
           }
           await hostEditor.generate(id, submission.text, generation, () => queueTarget
               ? isVisibleHostTask(queueTarget, shellState.activeFileId)
-              : visibleScope.current === `conversation:${folderId}:${id}`, { ...submission, messageId });
+              : visibleScope.current === `conversation:${folderId}:${id}`, { ...submission, messageId, ...context });
         });
       }
       const hostFile = hostEditor && canvas?.executeClientTool
@@ -519,7 +554,7 @@ export function useAgentTask() {
           }
           const { question } = task;
           if (!submission.inputIntent && question?.allowFreeform) await hostEditor.answer(task, { text: submission.text }, isVisible);
-          else await hostEditor.send(id, hostFile.id, turn, isVisible);
+          else await hostEditor.send(id, hostFile.id, { ...turn, ...context }, isVisible);
         });
       }
 
@@ -551,7 +586,7 @@ export function useAgentTask() {
           }
           const isVisible = () => isVisibleHostTask(task, queueTarget ? shellState.activeFileId : document?.id ?? null);
           if (!submission.inputIntent && task.question?.allowFreeform) await hostEditor.answer(task, { text: submission.text }, isVisible);
-          else await hostEditor.send(id, document?.id, { ...submission, attachments }, isVisible);
+          else await hostEditor.send(id, document?.id, { ...submission, attachments, ...context }, isVisible);
         });
       }
 
