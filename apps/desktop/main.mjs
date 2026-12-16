@@ -42,7 +42,7 @@ import {
   parseLiveStageResetCommand,
   parseLiveStageSheetApplyCommand,
 } from "../../packages/contracts/src/editor-bridge.ts";
-import { commandTimeout, editorCommand, libraryPath, libraryRecord, recordId } from "./workspace-editor.mjs";
+import { commandTimeout, createHostActionGuard, editorCommand, libraryPath, libraryRecord, recordId } from "./workspace-editor.mjs";
 
 const startupTiming = process.env.OFFICEDEX_MEASURE_STARTUP === "1";
 const startupClock = () => performance.timeOrigin + performance.now();
@@ -513,11 +513,15 @@ async function start() {
     tracked.finally(() => pendingDocumentOpens.delete(tracked));
     return task;
   }
+  const ensureHostActionReady = createHostActionGuard({
+    trusted,
+    legacyTabs,
+    hostStartup,
+    isHostReady: () => Boolean(connection) && !hostExited,
+  });
   function workspaceAction(name, action, { allowWithoutHost = false } = {}) {
-    ipcMain.handle("editor:" + name, (event, ...args) => {
-      if (!trusted(event) || legacyTabs || (!allowWithoutHost && (!connection || hostExited))) {
-        throw new Error("Workspace unavailable");
-      }
+    ipcMain.handle("editor:" + name, async (event, ...args) => {
+      await ensureHostActionReady(event, "Workspace unavailable", { allowWithoutHost });
       return action(...args);
     });
   }
@@ -1083,7 +1087,7 @@ async function start() {
     return reload();
   });
   ipcMain.handle("desktop:take-open-files", async e => {
-    if (!trusted(e) || legacyTabs || !connection || !nativeFiles || hostExited) throw new Error("Native open unavailable");
+    await ensureHostActionReady(e, "Native open unavailable", { requireReady: () => Boolean(nativeFiles) });
     const granted = new Set();
     let unavailable = false;
     const batch = pending.splice(0);

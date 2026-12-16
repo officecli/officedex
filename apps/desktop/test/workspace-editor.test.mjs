@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import test from "node:test";
-import { editorCommand } from "../workspace-editor.mjs";
+import { createHostActionGuard, editorCommand } from "../workspace-editor.mjs";
 
 test("concurrent commands on a document consume only their own receipts", async () => {
   const port = new EventEmitter();
@@ -87,4 +87,83 @@ test("disk writes can acknowledge after the ordinary command deadline", async t 
   assert.deepEqual(await workbookSave, { saved: true });
   assert.deepEqual(await Promise.all([save, copy]), [{ complete: true }, { complete: true }]);
   assert.equal(port.listenerCount("message"), 0);
+});
+
+test("host action guard waits for host startup before running workspace IPC actions", async () => {
+  let resolveStartup;
+  let connection;
+  let hostExited = false;
+  let isTrusted = true;
+  const hostStartup = new Promise(resolve => { resolveStartup = resolve; });
+  const guard = createHostActionGuard({
+    trusted: () => isTrusted,
+    legacyTabs: false,
+    hostStartup,
+    isHostReady: () => Boolean(connection) && !hostExited,
+  });
+
+  let completed = false;
+  const pending = guard({}, "Workspace unavailable").then(() => { completed = true; });
+  await Promise.resolve();
+  assert.equal(completed, false);
+
+  // Actions opting out of host readiness do not block on hostStartup.
+  await guard({}, "Workspace unavailable", { allowWithoutHost: true });
+  assert.equal(completed, false);
+
+  connection = { origin: "http://127.0.0.1:4321" };
+  resolveStartup();
+  await pending;
+  assert.equal(completed, true);
+
+  // After host exits or additional readiness checks fail, calls are rejected.
+  await assert.rejects(
+    guard({}, "Native open unavailable", { requireReady: () => false }),
+    /Native open unavailable/,
+  );
+  hostExited = true;
+  await assert.rejects(guard({}, "Workspace unavailable"), /Workspace unavailable/);
+});
+
+test("host action guard rejects untrusted senders, legacy tabs, and failed or invalidated startup", async () => {
+  let resolveStartup;
+  let connection;
+  let isTrusted = true;
+  const hostStartup = new Promise(resolve => { resolveStartup = resolve; });
+  const guard = createHostActionGuard({
+    trusted: () => isTrusted,
+    legacyTabs: false,
+    hostStartup,
+    isHostReady: () => Boolean(connection),
+  });
+
+  // Trust lost while awaiting hostStartup must still be rejected.
+  const waiting = guard({}, "Workspace unavailable");
+  connection = { origin: "http://127.0.0.1:4321" };
+  isTrusted = false;
+  resolveStartup();
+  await assert.rejects(waiting, /Workspace unavailable/);
+
+  // Rejected hostStartup surfaces the guard error message cleanly.
+  const failedStartup = Promise.reject(new Error("boom"));
+  failedStartup.catch(() => {});
+  const failedGuard = createHostActionGuard({
+    trusted: () => true,
+    legacyTabs: false,
+    hostStartup: failedStartup,
+    isHostReady: () => true,
+  });
+  await assert.rejects(failedGuard({}, "Workspace unavailable"), /Workspace unavailable/);
+
+  // Legacy tab mode rejects immediately even with allowWithoutHost.
+  const legacyGuard = createHostActionGuard({
+    trusted: () => true,
+    legacyTabs: true,
+    hostStartup: Promise.resolve(),
+    isHostReady: () => true,
+  });
+  await assert.rejects(
+    legacyGuard({}, "Workspace unavailable", { allowWithoutHost: true }),
+    /Workspace unavailable/,
+  );
 });
