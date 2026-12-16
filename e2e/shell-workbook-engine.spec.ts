@@ -201,7 +201,7 @@ test("OfficeCLI streams the first worksheet row to Electron while the provider i
     append = true;
     fail = true;
     gate = new Promise<void>(resolve => { release = resolve; });
-    const composer = page.locator("#dx-conversation textarea[data-draft]");
+    const composer = page.locator("#dx-conversation [data-draft]");
     await composer.fill("给这个工作簿新增一张月度汇总工作表，包含图表。");
     await composer.press("Enter");
     await expect.poll(async () => (await projection()).id).not.toBe(artifact.task.id);

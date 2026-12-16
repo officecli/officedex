@@ -185,13 +185,11 @@ it("lists ready and auth-required MCP servers in the composer / menu", async () 
   fireEvent.change(box, { target: { value: "/", selectionStart: 1, selectionEnd: 1 } });
   const option = await screen.findByRole("option", { name: /Notion/ });
   fireEvent.click(option);
-  expect(document.querySelector(`[data-mcp="${existing.id}"]`)).toHaveTextContent("Notion");
+  const token = document.querySelector(`[data-mcp="${existing.id}"]`);
+  expect(token).toHaveTextContent("Notion");
+  expect(token).toHaveAttribute("data-token-kind", "mcp");
+  expect(token?.querySelector("button")).toBeNull();
   fireEvent.keyDown(box, { key: "Backspace" });
-  expect(document.querySelector(`[data-mcp="${existing.id}"]`)).toBeNull();
-  fireEvent.change(box, { target: { value: "/", selectionStart: 1, selectionEnd: 1 } });
-  fireEvent.click(await screen.findByRole("option", { name: /Notion/ }));
-  expect(document.querySelector(`[data-mcp="${existing.id}"]`)).toHaveTextContent("Notion");
-  fireEvent.click(screen.getByRole("button", { name: "Remove Notion" }));
   expect(document.querySelector(`[data-mcp="${existing.id}"]`)).toBeNull();
 });
 

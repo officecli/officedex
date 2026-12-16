@@ -66,7 +66,7 @@ test("the first request names the chat and subsequent turns keep its name", asyn
     // The renderer has already loaded its default before this direct Host write.
     await page.reload();
     await expect(page.locator(".dx-home-composer [data-act=model-picker]")).toHaveText("fixture", { timeout: 5000 });
-    const composer = page.locator("textarea[data-draft]:visible").first();
+    const composer = page.locator("[data-draft]:visible").first();
     await composer.fill(prompt);
     await composer.press("Enter");
     const pane = page.locator("#dx-conversation");

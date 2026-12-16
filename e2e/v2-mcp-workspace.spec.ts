@@ -179,13 +179,24 @@ test("MCP workspace, OAuth, Drive export and approved upload", async ({}, info) 
       await expect.poll(async () => (await events()).find(e => e.type === "turn.end")?.payload.outcome).toBe("completed");
     }
     await page.locator("#dx-sidebar [data-act=new-conversation]").click();
-    const homeInput = page.locator(".dx-home-composer textarea[data-draft]");
-    await homeInput.fill("/Google");
+    const homeInput = page.locator(".dx-home-composer [data-draft]");
+    await homeInput.click();
+    await homeInput.pressSequentially("Use /Google");
     const slashOption = page.locator('[data-act="mcp-slash-select"][data-id="builtin-google-drive"]');
     await expect(slashOption).toBeVisible();
     await slashOption.click();
-    await expect(page.locator('.dx-home-composer [data-mcp="builtin-google-drive"]')).toContainText("Google Drive");
+    const mcpPill = page.locator('.dx-home-composer .dx-inline-token[data-mcp="builtin-google-drive"]');
+    await expect(mcpPill).toContainText("Google Drive");
+    await expect(mcpPill.locator("button")).toHaveCount(0);
+    await expect(mcpPill.locator("svg")).toHaveCount(1);
+    await homeInput.pressSequentially(" to find Q3 budget");
     await page.locator(".dx-home-composer").screenshot({ path: info.outputPath("composer-mcp.png") });
+    // Single Backspace when caret is right after the inline pill removes it atomically.
+    await homeInput.fill("/Google");
+    await page.locator('[data-act="mcp-slash-select"][data-id="builtin-google-drive"]').click();
+    await expect(mcpPill).toBeVisible();
+    await homeInput.press("Backspace");
+    await expect(mcpPill).toHaveCount(0);
     await turn(false, ["builtin-google-drive"]);
     expect(preloadedPrompt).toContain("gdrive_export_to_workspace");
     expect(preloadedPrompt).toContain("targetFormat");
@@ -193,6 +204,20 @@ test("MCP workspace, OAuth, Drive export and approved upload", async ({}, info) 
     const file = files.find(item => item.name === "Budget.docx")!;
     expect(await readFile(file.path)).toEqual(document);
     localFileId = file.id;
+    await page.reload();
+    await page.locator("#dx-sidebar [data-act=new-conversation]").click();
+    await homeInput.click();
+    await homeInput.pressSequentially("Use /Google");
+    await page.locator('[data-act="mcp-slash-select"][data-id="builtin-google-drive"]').click();
+    await homeInput.pressSequentially(" to compare @Budget");
+    await page.getByRole("listbox", { name: "Files to add to this message" }).getByText("Budget.docx").click();
+    const filePill = page.locator(`.dx-home-composer .dx-inline-token[data-mention="${file.id}"]`);
+    await expect(mcpPill).toBeVisible();
+    await expect(filePill).toContainText("Budget.docx");
+    await expect(filePill.locator("button")).toHaveCount(0);
+    await expect(filePill.locator("svg")).toHaveCount(1);
+    await homeInput.pressSequentially(" and summarize");
+    await page.locator(".dx-home-composer").screenshot({ path: info.outputPath("composer-inline-mixed.png") });
     await turn(true);
     expect(uploaded).toBe(true);
     await request("POST", `${route}/auth/logout`);

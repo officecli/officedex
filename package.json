@@ -12,7 +12,9 @@
     "url": "https://github.com/officecli/officedex/issues"
   },
   "type": "module",
-  "workspaces": ["packages/harness-tools"],
+  "workspaces": [
+    "packages/harness-tools"
+  ],
   "officecliVersion": "0.2.121",
   "officecliSourceRevision": "56b157e7a2549e3f4290cc2b14c3d358a8b7e468",
   "officecliV2Version": "0.2.123-officedex.1.2.0",
@@ -60,13 +62,19 @@
     "@tanstack/react-query": "^5.66.9",
     "@xyflow/react": "^12.11.1",
     "clsx": "^2.1.1",
+    "fflate": "^0.8.3",
     "lucide-react": "^0.546.0",
     "pdfjs-dist": "^3.11.174",
+    "prosemirror-commands": "^1.7.2",
+    "prosemirror-history": "^1.5.3",
+    "prosemirror-keymap": "^1.2.3",
+    "prosemirror-model": "^1.25.13",
+    "prosemirror-state": "^1.4.4",
+    "prosemirror-view": "^1.44.4",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
-    "xlsx": "^0.18.5",
-    "fflate": "^0.8.3",
-    "saxes": "^6.0.0"
+    "saxes": "^6.0.0",
+    "xlsx": "^0.18.5"
   },
   "devDependencies": {
     "@playwright/test": "^1.60.0",

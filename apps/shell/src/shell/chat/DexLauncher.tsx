@@ -91,7 +91,7 @@ function FocusPeek({ draftKey, reduceMotion, context }: { draftKey: string; redu
   const composer = useRef<HTMLDivElement>(null);
   const log = useRef<HTMLDivElement>(null);
   const following = useRef(true);
-  const focusComposer = () => composer.current?.querySelector<HTMLTextAreaElement>("textarea[data-draft]")?.focus({ preventScroll: true });
+  const focusComposer = () => composer.current?.querySelector<HTMLElement>("[data-draft]")?.focus({ preventScroll: true });
   useLayoutEffect(focusComposer, []);
   useLayoutEffect(() => {
     if (log.current && following.current) log.current.scrollTop = log.current.scrollHeight;

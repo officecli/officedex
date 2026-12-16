@@ -478,6 +478,6 @@ test.describe("W1-A overlay engine", () => {
     await page.getByRole("menuitem", { name: "New Chat" }).click();
     await expect(page.locator("dialog#dx-modal")).toHaveCount(0);
     await expect(page.locator(".dx-home-context-bar [data-act=home-project-picker]")).toBeVisible();
-    await expect(page.locator(".dx-home-composer textarea[data-draft]")).toBeFocused();
+    await expect(page.locator(".dx-home-composer [data-draft]")).toBeFocused();
   });
 });

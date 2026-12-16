@@ -23,7 +23,7 @@ test("desktop approval picker sends the selected mode with the turn", async ({ p
   await choices.filter({ hasText: "Full access" }).click();
   await expect(page.getByRole("button", { name: "Full access", exact: true })).toBeVisible();
   const request = page.waitForRequest(req => req.method() === "POST" && /\/turns$/.test(req.url()));
-  const composer = page.locator("textarea[data-draft]:visible").first();
+  const composer = page.locator("[data-draft]:visible").first();
   await composer.fill("Create a Word document about office hours.");
   await composer.press("Enter");
   expect((await request).postDataJSON().approvalMode).toBe("full");
@@ -85,7 +85,7 @@ for (const keep of [true, false]) test(`a reviewed Word draft ${keep ? "keeps" :
     const { port } = server.address() as { port: number };
     await hostRequest("PUT", "/v1/models", { type: "openai", protocol: "chat", model: "fixture",
       baseUrl: `http://127.0.0.1:${port}/v1`, apiKey: randomUUID() });
-    const composer = page.locator("textarea[data-draft]:visible").first();
+    const composer = page.locator("[data-draft]:visible").first();
     await composer.fill("Create a Word document about these patch notes. Supplied announcement: Tournament event began. Ranked matchmaking changed.");
     await composer.press("Enter");
     await expect.poll(() => calls).toBe(1);
@@ -100,7 +100,7 @@ for (const keep of [true, false]) test(`a reviewed Word draft ${keep ? "keeps" :
     await first.getByRole("textbox").fill(edited);
     await first.getByRole("button", { name: "Save", exact: true }).click();
     await expect(first.getByText(edited)).toBeVisible();
-    const chat = page.locator("#dx-conversation textarea[data-draft]");
+    const chat = page.locator("#dx-conversation [data-draft]");
     await chat.fill(revision);
     await chat.press("Enter");
     await expect(draft.getByText("Ranked matchmaking changed.")).toBeVisible();
@@ -170,7 +170,7 @@ test("the desktop composer changes direction on the active turn", async ({ page,
     await expect.poll(() => requests.length).toBe(1);
     await page.reload();
     await page.locator(`[data-act="open-chat"][data-id="${id}"]`).click();
-    const textarea = page.locator("#dx-conversation textarea[data-draft]");
+    const textarea = page.locator("#dx-conversation [data-draft]");
     await textarea.fill(correction);
     await textarea.press("Enter");
     await expect(page.locator(".dx-agent-status-live")).toContainText(`Working on your updated request: ${correction}`);
@@ -271,7 +271,7 @@ for (const choice of ["allow", "reject", "typed"]) (choice === "allow" ? lookupW
     }
     await approval.getByRole("button", { name: "Hide details", exact: true }).click();
     if (typed) {
-      const composer = page.locator("#dx-conversation textarea[data-draft]");
+      const composer = page.locator("#dx-conversation [data-draft]");
       await composer.fill(reason);
       await composer.press("Enter");
     } else {
@@ -309,7 +309,7 @@ for (const choice of ["allow", "reject", "typed"]) (choice === "allow" ? lookupW
       await expect(page.locator(".dx-agent-summary")).toContainText("Network access declined. Paste the source text");
       await expect(page.locator('[data-tool-result="script"]')).toHaveCount(0);
       expect(requests).toBe(1);
-      const composer = page.locator("#dx-conversation textarea[data-draft]");
+      const composer = page.locator("#dx-conversation [data-draft]");
       await composer.fill(supplied);
       await composer.press("Enter");
       await expect.poll(async () => (await hostRequest<{ name: string }[]>("GET", "/v1/files")).some(f => f.name.endsWith(".docx")),

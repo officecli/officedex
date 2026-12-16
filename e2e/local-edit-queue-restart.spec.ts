@@ -47,12 +47,12 @@ test("a Local Word edit queue survives a desktop restart and waits for explicit 
     await sendEditorPrompt(page, parked, { approvalMode: "Ask for approval" });
     const gate = () => page.locator('[data-approval="editApproval"]:visible').filter({ hasText: `Apply this edit to ${file.name}?` });
     // Queue both follow-ups before the approval prompt takes over the input.
-    const composer = page.locator('.dx-dex-panel textarea[data-draft="dex"]');
+    const composer = page.locator('.dx-dex-panel [data-draft="dex"]');
     await expect(page.locator('.dx-dex-panel [data-act="task-stop"]')).toBeVisible();
     for (const prompt of [queuedFirst, queuedSecond]) {
       await composer.fill(prompt);
       await composer.press("ControlOrMeta+Enter");
-      await expect(composer).toHaveValue("");
+      await expect(composer).toHaveText("");
     }
     await expect(queue(page).getByRole("listitem")).toHaveText([queuedFirst, queuedSecond]);
     releaseReview.resolve();

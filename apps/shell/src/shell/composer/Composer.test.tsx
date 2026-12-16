@@ -403,9 +403,8 @@ describe("Enter sends", () => {
     });
 
     expect(sent).toEqual([]);
-    // The keystroke was not swallowed either: the words are still there to
-    // carry on typing after.
-    expect(input.value).toBe("First line");
+    // ProseMirror inserts a real paragraph break on Shift + Enter without sending.
+    expect(input.value).toBe("First line\n");
   });
 
   it("leaves Enter alone when the preference is off, and sends on Cmd + Enter", async () => {
@@ -422,7 +421,7 @@ describe("Enter sends", () => {
       fireEvent.keyDown(input, { key: "Enter" });
     });
     expect(sent).toEqual([]);
-    expect(input.value).toBe("Half a thought");
+    expect(input.value).toBe("Half a thought\n");
 
     await act(async () => {
       fireEvent.keyDown(input, { key: "Enter", metaKey: true });
@@ -440,7 +439,7 @@ describe("Enter sends", () => {
       fireEvent.keyDown(homeInput(shell), { key: "Enter", shiftKey: true });
     });
     expect(sent).toEqual([]);
-    expect(homeInput(shell).value).toBe("Write the launch memo");
+    expect(homeInput(shell).value).toBe("Write the launch memo\n");
 
     await act(async () => {
       fireEvent.keyDown(homeInput(shell), { key: "Enter" });
@@ -456,7 +455,7 @@ describe("Enter sends", () => {
 describe("mentions", () => {
   const list = (shell: Shell) => shell.view.getByRole("listbox", { name: "Files to add to this message" });
 
-  it("opens on @ and inserts a file reference", async () => {
+  it("opens on @ and inserts an inline atomic file reference", async () => {
     const shell = await conversation();
     const input = chatInput(shell);
 
@@ -465,7 +464,9 @@ describe("mentions", () => {
     await press(within(list(shell)).getByText("MO sales forecast.xlsx"));
 
     expect(input.value).toContain("@MO sales forecast.xlsx");
-    expect(shell.view.getByLabelText("Remove MO sales forecast.xlsx")).toBeInTheDocument();
+    const token = input.querySelector('.dx-inline-token[data-token-kind="mention"]');
+    expect(token).toHaveTextContent("MO sales forecast.xlsx");
+    expect(token?.querySelector("button")).toBeNull();
   });
 
   it("filters as you type, and says when nothing matches", async () => {
@@ -498,18 +499,21 @@ describe("mentions", () => {
     expect(input.value).toBe("Compare @");
   });
 
-  it("removing a chip also removes its token from the text", async () => {
+  it("deletes an inline file reference atomically with Backspace", async () => {
     const shell = await conversation();
     const input = chatInput(shell);
 
     await type(input, "Use @");
     await press(within(list(shell)).getByText("MO sales forecast.xlsx"));
     expect(input.value).toContain("@MO sales forecast.xlsx");
+    expect(input.querySelector('.dx-inline-token[data-token-kind="mention"]')).not.toBeNull();
 
-    await press(shell.view.getByLabelText("Remove MO sales forecast.xlsx"));
+    await act(async () => {
+      fireEvent.keyDown(input, { key: "Backspace" });
+    });
 
     expect(input.value).not.toContain("@MO sales forecast.xlsx");
-    expect(shell.view.queryByLabelText("Remove MO sales forecast.xlsx")).toBeNull();
+    expect(input.querySelector('.dx-inline-token[data-token-kind="mention"]')).toBeNull();
   });
 
   it("sends the mentions alongside the text", async () => {
@@ -924,7 +928,7 @@ describe("drafts", () => {
     await leaveAndReturn(shell);
 
     expect(chatInput(shell).value).toContain("@MO sales forecast.xlsx");
-    expect(shell.view.getByLabelText("Remove MO sales forecast.xlsx")).toBeInTheDocument();
+    expect(chatInput(shell).querySelector('.dx-inline-token[data-token-kind="mention"]')).toHaveTextContent("MO sales forecast.xlsx");
     expect(shell.view.getByLabelText("Remove budget.csv")).toBeInTheDocument();
   });
 
@@ -1003,7 +1007,7 @@ describe("drafts", () => {
     // …and Home must still have it when it comes back.
     await shell.dispatch({ type: "go", page: "home" });
     expect(homeInput(shell).value).toContain("@MO sales forecast.xlsx");
-    expect(shell.view.getByLabelText("Remove MO sales forecast.xlsx")).toBeInTheDocument();
+    expect(homeInput(shell).querySelector('.dx-inline-token[data-token-kind="mention"]')).toHaveTextContent("MO sales forecast.xlsx");
     expect(shell.view.getByLabelText("Remove budget.csv")).toBeInTheDocument();
   });
 

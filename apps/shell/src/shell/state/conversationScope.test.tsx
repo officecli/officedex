@@ -54,7 +54,7 @@ async function shell(options: Partial<RenderShellOptions> = {}) {
     },
     /** Types into a composer and sends. */
     async send(root: Element, text: string) {
-      const input = root.querySelector<HTMLTextAreaElement>("textarea[data-draft]")!;
+      const input = root.querySelector<HTMLElement & { value: string }>("[data-draft]")!;
       fireEvent.change(input, { target: { value: text } });
       await act(async () => {
         fireEvent.click(root.querySelector("[data-act=send]")!);
@@ -80,13 +80,13 @@ describe("a Local document owns its conversation", () => {
     expect(view.state().chat).toBeNull();
     fireEvent.click(launcher());
     expect(launcher().getAttribute("aria-expanded")).toBe("true");
-    expect(document.activeElement).toBe(view.find("#dx-focus-panel textarea"));
+    expect(document.activeElement).toBe(view.find("#dx-focus-panel [data-draft]"));
     fireEvent.keyDown(document.activeElement!, { key: "Escape" });
     expect(document.activeElement).toBe(launcher());
     expect(view.find("#dx-focus-panel")).toBeNull();
     fireEvent.click(launcher());
     fireEvent.click(view.find('[data-act="expand-focus"]')!);
-    expect(view.find("#dx-conversation textarea")).not.toBeNull();
+    expect(view.find("#dx-conversation [data-draft]")).not.toBeNull();
     expect((await view.port.agent.list()).map(row => row.id)).toEqual(initialRows.map(row => row.id));
     fireEvent.click(view.find('[data-act="toggle-focus"]')!);
     fireEvent.click(launcher());
@@ -194,7 +194,7 @@ describe("a project's New chat starts on Home", () => {
 
   const row = (view: Shell, id: string) =>
     view.find(`#dx-sidebar [data-act=open-chat][data-id="${id}"]`)?.closest(".dx-chat-tree") ?? null;
-  const homeInput = (view: Shell) => view.find<HTMLTextAreaElement>(".dx-home-composer textarea[data-draft]")!;
+  const homeInput = (view: Shell) => view.find<HTMLElement & { value: string }>(".dx-home-composer [data-draft]")!;
   const picker = (view: Shell) => view.find(".dx-home-context-bar [data-act=home-project-picker]")!;
 
   it("has an id and a row at once, and lives on Home until it is sent", async () => {

@@ -96,7 +96,7 @@ async function expectSameNode(page: Page, selector: string, mark: string) {
 
 /** Types into a composer and returns what happened when Enter was pressed. */
 async function tryEnter(page: Page, draft: string, modifier: "" | "Meta" = "") {
-  const input = page.locator(`textarea[data-draft=${draft}]`);
+  const input = page.locator(`[data-draft=${draft}]`);
   await expect(input).toHaveCount(1);
   await input.fill("Draft the launch checklist");
   await input.press(modifier ? `${modifier}+Enter` : "Enter");
@@ -110,7 +110,7 @@ async function tryEnter(page: Page, draft: string, modifier: "" | "Meta" = "") {
       text: node?.value ?? null,
       page: document.getElementById("shell")!.getAttribute("data-page"),
     };
-  }, `textarea[data-draft=${draft}]`);
+  }, `[data-draft=${draft}]`);
 }
 
 test.describe("W2-G one settings store", () => {

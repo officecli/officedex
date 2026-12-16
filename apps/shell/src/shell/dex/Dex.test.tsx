@@ -242,7 +242,7 @@ describe("the panel's composer", () => {
     await view.dispatch({ type: "open-local-file", fileId: "brief" });
     fireEvent.click(view.bubble()!);
 
-    const draft = () => view.find<HTMLTextAreaElement>(".dx-dex-panel textarea[data-draft]")!;
+    const draft = () => view.find<HTMLElement & { value: string }>(".dx-dex-panel [data-draft]")!;
     fireEvent.change(draft(), { target: { value: "Shorten the second paragraph" } });
     expect(draft().value).toBe("Shorten the second paragraph");
 

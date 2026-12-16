@@ -17,7 +17,7 @@ test("adjusts a live five-slide deck and sends the queued deck only after it com
   const session = await submitOffice(page, "pptx",
     "Create a PowerPoint presentation with exactly five slides and no images. Use Harbor Inventory as the first slide title. Cover inventory intake, counts, reconciliation, and handoff on slides two to five.");
   const projection = () => hostRequest<AgentTask>("GET", `/v1/sessions/${session}/projection`);
-  const composer = page.locator('#dx-conversation textarea[data-draft="chat"]');
+  const composer = page.locator('#dx-conversation [data-draft="chat"]');
   const send = page.locator('#dx-conversation [data-act="send"]');
   await expect(page.locator('#dx-conversation [data-act="task-stop"]')).toBeVisible();
   await composer.fill("Change the title on slide one to Bay Inventory Compass. Keep exactly five slides and no images.");
@@ -27,7 +27,7 @@ test("adjusts a live five-slide deck and sends the queued deck only after it com
     new URL(response.url()).pathname === `/v1/sessions/${session}/turns/${first.id}/intervene`);
   await composer.press("Enter");
   expect((await steering).status()).toBe(202);
-  await expect(composer).toHaveValue("");
+  await expect(composer).toHaveText("");
 
   const queued = page.waitForResponse(response => response.request().method() === "POST" &&
     new URL(response.url()).pathname === `/v1/sessions/${session}/turns`);

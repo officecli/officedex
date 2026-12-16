@@ -355,7 +355,7 @@ export function ConversationPane({ showUpdatePill = false }: { showUpdatePill?: 
           <ImageTranscript agent={agent} highlightedTurnId={highlightedTurnId} />
         ) : turns.length ? (
           turns.map(turn => <AgentTurn key={turn.id} turn={turn} agent={agent} highlighted={highlightedTurnId === turn.id}
-            onPasteSource={() => composer.current?.querySelector<HTMLTextAreaElement>("textarea[data-draft]")?.focus()} />)
+            onPasteSource={() => composer.current?.querySelector<HTMLElement>("[data-draft]")?.focus()} />)
         ) : (
           <div className="dx-message">{t("dx.chat.greeting")}</div>
         )}

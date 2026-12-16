@@ -28,7 +28,7 @@ test("three empty lookups restore as one source step and accept a pasted follow-
   await composer.fill("Official excerpt: ");
   await source.click();
   await expect(composer).toBeFocused();
-  await expect(composer).toHaveValue("Official excerpt: ");
+  await expect(composer).toHaveText("Official excerpt: ");
   const message = "Official excerpt: update improves worksheet export.";
   await composer.fill(message);
   await composer.press("Enter");

@@ -1,4 +1,4 @@
-import { ArrowUp, Hand, Plug, ShieldAlert, ShieldCheck, Square } from "lucide-react";
+import { ArrowUp, Hand, ShieldAlert, ShieldCheck, Square } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
 
 import { toast } from "@officedex/ui-shared/ui";
@@ -22,12 +22,11 @@ import { useDiskDrop } from "../home/useDiskDrop";
 import { notBuiltYet } from "../port/reportPortFailure";
 import { MentionMenu, isImeKeyEvent, type MentionOption } from "./MentionMenu";
 import { SlashTemplateMenu } from "./SlashTemplateMenu";
+import { RichComposerInput, type RichComposerChange, type RichComposerHandle } from "./RichComposerInput";
+import type { TokenRangeTrigger } from "./richComposerSchema";
 import {
-  insertTemplateToken,
   promptWithoutTemplate,
-  slashQueryAt,
   templateReferenceOf,
-  templateTokenIndex,
   type TemplateReference,
 } from "./templateReference";
 import { openTaskContext, outputLabel } from "./TaskContextDialog";
@@ -74,7 +73,16 @@ const DOCUMENT_TYPES: Record<FileType, NonNullable<SendInput["documentType"]>> =
 interface Draft {
   missing?: string[];
   text: string;
+  /** ProseMirror document JSON for Agent mode (preserves inline atomic nodes). */
+  docJson?: Record<string, unknown>;
+  /** Submission text derived from ProseMirror doc (template stripped; skill/mcp/mention kept inline). */
+  submissionText?: string;
+  /** Non-template body presence derived from ProseMirror doc. */
+  hasTaskBody?: boolean;
+  /** Mentions attached via Task context dialog (top chips) or image mode. */
   mentions: Mention[];
+  /** Mentions inserted inline as ProseMirror `@file` / `@folder` atomic nodes. */
+  inlineMentions?: Mention[];
   attachments: Attachment[];
   /** Undefined follows the open document; null explicitly excludes it. */
   contextTarget?: string | null;
@@ -94,6 +102,20 @@ interface Draft {
   template?: TemplateReference | null;
   skillNames?: string[];
   mcpServers?: Array<{ id: string; name: string }>;
+}
+
+function mergeMentions(inline: Mention[] | undefined, context: Mention[]): Mention[] {
+  if (!inline?.length) return context;
+  if (!context.length) return inline;
+  const seen = new Set<string>();
+  const merged: Mention[] = [];
+  for (const item of [...inline, ...context]) {
+    const key = `${item.kind}:${item.id}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    merged.push(item);
+  }
+  return merged;
 }
 
 const EMPTY_DRAFT: Draft = { text: "", mentions: [], attachments: [], output: "auto", mode: "agent", image: EMPTY_IMAGE_DRAFT, template: null };
@@ -399,6 +421,7 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
   const staleImage = draft.mode === "image" && documentOnScreen && (draft.modeFileId ?? null) !== activeFile?.id;
   const mode: Draft["mode"] = forcedImage ? "image" : staleImage ? "agent" : draft.mode;
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
+  const [mentionRange, setMentionRange] = useState<{ from: number; to: number } | null>(null);
   /*
    * `/` and the PPT templates it offers: Home and a conversation, not Dex over
    * a Local document (1.0.12 §五 keeps that entry as it is).
@@ -406,11 +429,12 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
   const templatesHere = placement !== "floating";
   const { snapshot: templateSnapshot } = useTemplateLibrary(port);
   const ready = readyTemplates(templateSnapshot);
-  const [slash, setSlash] = useState<{ start: number; query: string } | null>(null);
+  const [slash, setSlash] = useState<TokenRangeTrigger | null>(null);
   const template = draft.template ?? null;
   const skillNames = mode === "agent" ? draft.skillNames ?? [] : [];
   const selectedMcps = mode === "agent" ? draft.mcpServers ?? [] : [];
   const selectedMcpIds = selectedMcps.map(item => item.id);
+  const allMentions = mergeMentions(mode === "agent" ? draft.inlineMentions : undefined, mentions);
   const [skills, setSkills] = useState<Array<{ name: string; description: string }>>([]);
   const [mcpSnapshots, setMcpSnapshots] = useState<McpSnapshot[]>([]);
   const slashOpen = slash !== null;
@@ -430,44 +454,6 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
     });
     return () => { active = false; };
   }, [slashOpen, port.mcp]);
-
-  const mirrorRef = useRef<HTMLDivElement>(null);
-  const tokenAt = template ? templateTokenIndex(text, template) : -1;
-  const mirrorParts =
-    template && tokenAt >= 0
-      ? {
-          before: text.slice(0, tokenAt),
-          token: text.slice(tokenAt, tokenAt + template.name.length + 1),
-          after: text.slice(tokenAt + template.name.length + 1),
-        }
-      : null;
-  const syncMirrorScroll = () => {
-    if (mirrorRef.current && inputRef.current) mirrorRef.current.scrollTop = inputRef.current.scrollTop;
-  };
-  // The mirror wraps where the textarea wraps only if it is set in the same type
-  // and box; read from the textarea so a theme or density change follows.
-  useLayoutEffect(() => {
-    const mirror = mirrorRef.current;
-    const input = inputRef.current;
-    if (!mirror || !input || !mirrorParts) return;
-    const css = getComputedStyle(input);
-    for (const property of [
-      "fontFamily",
-      "fontSize",
-      "fontWeight",
-      "lineHeight",
-      "letterSpacing",
-      "paddingTop",
-      "paddingRight",
-      "paddingBottom",
-      "paddingLeft",
-      "textIndent",
-      "wordSpacing",
-    ] as const) {
-      mirror.style[property] = css[property];
-    }
-    mirror.scrollTop = input.scrollTop;
-  });
   /** True while a speech recogniser is running — see `dictate`. */
   const [listening, setListening] = useState(false);
 
@@ -483,7 +469,7 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
   function patchDraft(patch: (current: Draft) => Partial<Draft>) {
     const next = { ...latestDraft.current, ...patch(latestDraft.current) };
     latestDraft.current = next;
-    const empty = !next.text && next.mentions.length === 0 && next.attachments.length === 0 && next.contextTarget === undefined &&
+    const empty = !next.text && next.mentions.length === 0 && !next.inlineMentions?.length && next.attachments.length === 0 && next.contextTarget === undefined &&
       next.output === "auto" && next.mode === "agent" && !next.template && !next.skillNames?.length && !next.mcpServers?.length;
     if (empty && !recoveryKey) drafts.delete(memoryKey);
     else drafts.set(memoryKey, next);
@@ -541,15 +527,27 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
   useComposerFillRequests((next) => {
     if (placement !== "task") return;
     const hasText = latestDraft.current.text.length > 0;
-    if (!hasText) setText(next);
+    if (!hasText) {
+      if (mode === "image") setText(next);
+      else richInputRef.current?.setPlainText(next, true);
+    }
     queueMicrotask(() => {
-      const input = inputRef.current;
-      input?.focus();
-      if (!hasText) input?.setSelectionRange(next.length, next.length);
+      if (mode === "image") {
+        const input = inputRef.current;
+        input?.focus();
+        if (!hasText) input?.setSelectionRange(next.length, next.length);
+      } else {
+        richInputRef.current?.focus();
+      }
     });
   });
 
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const richInputRef = useRef<RichComposerHandle>(null);
+  const focusComposerInput = (options?: FocusOptions) => {
+    if (mode === "image") inputRef.current?.focus(options);
+    else richInputRef.current?.focus(options);
+  };
   const composingRef = useRef(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const finishPicker = useRef<(() => void) | null>(null);
@@ -561,9 +559,14 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
   const openFile = files.find((file) => file.id === targetFileId) ?? null;
   const includeCurrent = targetFileId !== null && (draft.contextTarget === undefined || draft.contextTarget === targetFileId);
   const reference = includeCurrent ? selectionForFile(selection, targetFileId) : null;
-  /** What the message asks for, without the `/Name` token: a template alone is not a task. */
-  const body = promptWithoutTemplate(text, template);
-  const canSend = Boolean(skillNames.length || selectedMcpIds.length || (template ? body.length : text.trim().length));
+  /** What the message asks for, without the template token: a template alone is not a task. */
+  const body = mode !== "image" && draft.docJson ? (draft.submissionText ?? "") : promptWithoutTemplate(text, template);
+  const hasTaskBody = mode !== "image" && draft.docJson ? Boolean(draft.hasTaskBody) : Boolean(body.length);
+  const canSend = Boolean(
+    skillNames.length ||
+    selectedMcpIds.length ||
+    (template ? hasTaskBody : mode !== "image" && draft.docJson ? (hasTaskBody || Boolean(draft.inlineMentions?.length)) : text.trim().length),
+  );
   const lastUserInput = useRef("");
   const requestIdentity = useRef<{ key: string; id: string } | undefined>(undefined);
   const sending = useRef(false);
@@ -572,7 +575,7 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
     Boolean(task.question && canDeclineWithText(task.question));
   const running = placement !== "home" && !answeringApproval && Boolean(busy || task?.status === "paused" || task?.question);
   const canSteer = Boolean(task?.acceptsSteering && mode !== "image" && output === "auto" &&
-    !skillNames.length && !selectedMcpIds.length && !template && !reference && !attachments.length && !mentions.length);
+    !skillNames.length && !selectedMcpIds.length && !template && !reference && !attachments.length && !allMentions.length);
   const intent = running ? (canSteer ? settings.value.runningInputDefault ?? "steer" : "queue") : undefined;
   const steeringApproval = intent === "steer"
     ? approvalOptions.find(option => option.value === task?.activeApprovalMode)
@@ -631,7 +634,11 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
     if (!wasBusy.current && busy && restoredByStop && lastSentImageKey === recoveryKey) {
       const restored = restoredByStop;
       restoredByStop = null;
-      patchDraft((current) => (sameMessage(current, restored) ? { text: "", mentions: [], attachments: [] } : {}));
+      patchDraft((current) => {
+        if (!sameMessage(current, restored)) return {};
+        if (current.mode !== "image") queueMicrotask(() => richInputRef.current?.clear());
+        return { text: "", docJson: undefined, submissionText: undefined, hasTaskBody: undefined, mentions: [], inlineMentions: undefined, attachments: [] };
+      });
     }
     wasBusy.current = busy;
   }, [busy]);
@@ -646,17 +653,26 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
     lastSent = null;
     // Only into an empty input: anything typed while the stop was in flight is
     // newer than the message coming back, and is not the user's to lose.
+    let didRestore = false;
     patchDraft((current) => {
-      if (current.text.trim() || current.mentions.length > 0 || current.attachments.length > 0) return {};
+      if (current.text.trim() || current.mentions.length > 0 || current.inlineMentions?.length || current.attachments.length > 0) return {};
       restoredByStop = sent;
+      didRestore = true;
       return { ...sent, modeFileId: documentOnScreen ? (activeFile?.id ?? null) : null };
     });
-    queueMicrotask(() => {
-      const input = inputRef.current;
-      input?.focus();
-      const end = input?.value.length ?? 0;
-      input?.setSelectionRange(end, end);
-    });
+    if (didRestore) {
+      queueMicrotask(() => {
+        if (sent.mode === "image") {
+          const input = inputRef.current;
+          input?.focus();
+          const end = input?.value.length ?? 0;
+          input?.setSelectionRange(end, end);
+        } else {
+          richInputRef.current?.setDoc(sent.docJson, sent.text, true);
+          richInputRef.current?.focus();
+        }
+      });
+    }
   }
 
   /**
@@ -715,22 +731,28 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
   useEffect(() => {
     if (!onRegisterFill) return;
     onRegisterFill((next, output) => {
-      setText(next);
-      // A quick prompt states its own type; a plain fill leaves the choice
-      // alone rather than resetting one the user made by hand.
-      // A stated document type is a way out of image mode too: "Write a
-      // document" pressed after "Create an image" means a document, and left
-      // in image mode it would be sent to the image model as a picture brief.
-      if (output === "image") setMode("image");
-      else if (output) {
-        setMode("agent");
-        setOutput(output);
+      if (output === "image") {
+        setMode("image");
+        setText(next);
+      } else {
+        if (output) {
+          setMode("agent");
+          setOutput(output);
+        }
+        patchDraft(() => ({ text: next, docJson: undefined, submissionText: next, hasTaskBody: Boolean(next.trim()) }));
+        richInputRef.current?.setPlainText(next, true);
       }
       setMentionQuery(null);
+      setMentionRange(null);
+      setSlash(null);
       queueMicrotask(() => {
-        const input = inputRef.current;
-        input?.focus();
-        input?.setSelectionRange(next.length, next.length);
+        if (output === "image" || mode === "image") {
+          const input = inputRef.current;
+          input?.focus();
+          input?.setSelectionRange(next.length, next.length);
+        } else {
+          richInputRef.current?.focus();
+        }
       });
     });
     // `setText` is redefined each render but only ever calls the state setter,
@@ -832,78 +854,84 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
 
   function handleInput(value: string, caret: number) {
     setText(value);
-    // Typing into the `/Name` token un-references the template; the words stay.
-    if (template && templateTokenIndex(value, template) < 0) setTemplate(null);
     const before = value.slice(0, caret);
     const match = /(?:^|\s)@([^@\n]{0,100})$/.exec(before);
     setMentionQuery(match ? match[1] : null);
-    const typed = (templatesHere || port.listSkills || port.mcp) && mode !== "image" && !answeringApproval && !match ? slashQueryAt(value, caret) : null;
-    // The caret just past the existing token is not a new `/`.
-    setSlash(typed && !(template && typed.start === templateTokenIndex(value, template)) ? typed : null);
+    setMentionRange(null);
+  }
+
+  function handleRichChange(change: RichComposerChange) {
+    const { snapshot, docJson, mention, slash: nextSlash } = change;
+    patchDraft(() => ({
+      text: snapshot.plainText,
+      docJson,
+      submissionText: snapshot.submissionText,
+      hasTaskBody: snapshot.hasTaskBody,
+      template: snapshot.template,
+      skillNames: snapshot.skillNames.length ? snapshot.skillNames : undefined,
+      mcpServers: snapshot.mcpServers.length ? snapshot.mcpServers : undefined,
+      inlineMentions: snapshot.mentions.length ? snapshot.mentions : undefined,
+    }));
+    setMentionQuery(mention ? mention.query : null);
+    setMentionRange(mention ? { from: mention.from, to: mention.to } : null);
+    const allowSlash = (templatesHere || port.listSkills || port.mcp) && mode !== "image" && !answeringApproval && !mention;
+    setSlash(allowSlash ? nextSlash : null);
   }
 
   function pickSkill(name: string) {
-    if (!slash) return;
-    const start = slash.start;
-    const end = start + 1 + slash.query.length;
-    patchDraft(current => ({
-      text: current.text.slice(0, start) + current.text.slice(end),
-      skillNames: [...new Set([...(current.skillNames ?? []), name])],
-    }));
+    richInputRef.current?.insertToken(
+      { kind: "skill", id: name, label: name },
+      slash ? { from: slash.from, to: slash.to } : undefined,
+    );
     setSlash(null);
-    queueMicrotask(() => {
-      inputRef.current?.focus();
-      inputRef.current?.setSelectionRange(start, start);
-    });
   }
 
   function pickMcp(server: McpSnapshot) {
-    if (!slash) return;
-    const start = slash.start;
-    const end = start + 1 + slash.query.length;
-    patchDraft(current => {
-      const existing = current.mcpServers ?? [];
-      const next = existing.some(item => item.id === server.config.id)
-        ? existing
-        : [...existing, { id: server.config.id, name: server.config.name }];
-      return {
-        text: current.text.slice(0, start) + current.text.slice(end),
-        mcpServers: next,
-      };
-    });
+    richInputRef.current?.insertToken(
+      { kind: "mcp", id: server.config.id, label: server.config.name },
+      slash ? { from: slash.from, to: slash.to } : undefined,
+    );
     setSlash(null);
-    queueMicrotask(() => {
-      inputRef.current?.focus();
-      inputRef.current?.setSelectionRange(start, start);
-    });
   }
 
   function openMcpSetup() {
     if (slash) {
-      const start = slash.start;
-      const end = start + 1 + slash.query.length;
-      patchDraft(current => ({ text: current.text.slice(0, start) + current.text.slice(end) }));
+      richInputRef.current?.removeRange(slash.from, slash.to);
     }
     setSlash(null);
     dispatch({ type: "go", page: "mcps" });
   }
 
-  /** Puts `/Name` where the `/` was typed — or at the caret, from Skills' Use. */
-  function pickTemplate(picked: PptxTemplateAssetSummary, range?: { start: number; end: number }) {
+  /** Puts an inline PPT template token at the `/` range — or at the caret, from Skills' Use. */
+  function pickTemplate(picked: PptxTemplateAssetSummary, appendAtEnd = false) {
     if (picked.status !== "ready") return;
-    const input = inputRef.current;
-    const latest = latestDraft.current;
-    const caret = input?.selectionStart ?? latest.text.length;
-    const start = range?.start ?? slash?.start ?? caret;
-    const end = range?.end ?? (slash ? caret : (input?.selectionEnd ?? caret));
     const reference = templateReferenceOf(picked);
-    const next = insertTemplateToken(latest.text, start, end, reference, latest.template ?? null);
-    patchDraft(() => ({ text: next.text, template: reference, mode: "agent" }));
+    if (mode === "image") {
+      patchDraft(() => ({ mode: "agent", template: reference }));
+      setSlash(null);
+      queueMicrotask(() => {
+        richInputRef.current?.insertToken({
+          kind: "template",
+          id: reference.id,
+          label: reference.name,
+          version: reference.version,
+          localAssetDir: reference.localAssetDir,
+        });
+      });
+      return;
+    }
+    const replaceRange = appendAtEnd ? undefined : (slash ? { from: slash.from, to: slash.to } : undefined);
+    richInputRef.current?.insertToken(
+      {
+        kind: "template",
+        id: reference.id,
+        label: reference.name,
+        version: reference.version,
+        localAssetDir: reference.localAssetDir,
+      },
+      replaceRange,
+    );
     setSlash(null);
-    queueMicrotask(() => {
-      input?.focus();
-      input?.setSelectionRange(next.caret, next.caret);
-    });
   }
 
   // Skills → Use: the template comes here, to the composer the user came from.
@@ -911,7 +939,7 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
     if (!templatesHere) return;
     const take = () => {
       const requested = takeTemplateUse();
-      if (requested) pickTemplate(requested, { start: latestDraft.current.text.length, end: latestDraft.current.text.length });
+      if (requested) pickTemplate(requested, true);
     };
     take();
     return onTemplateUse(take);
@@ -922,11 +950,24 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
   function pickMention(option: MentionOption) {
     if (option.kind === "upload-files" || option.kind === "upload-folder") {
       setMentionQuery(null);
+      setMentionRange(null);
       (option.kind === "upload-folder" ? folderInputRef : fileInputRef).current?.click();
       return;
     }
     const mention = option.mention;
     if (!mention) return;
+
+    if (mode !== "image") {
+      const file = mention.kind === "file" ? files.find((entry) => entry.id === mention.id) : undefined;
+      const ext = file ? extensionOf(file) : mention.kind === "folder" ? "folder" : "file";
+      richInputRef.current?.insertToken(
+        { kind: "mention", id: mention.id, label: mention.label, mentionKind: mention.kind, ext },
+        mentionRange ?? undefined,
+      );
+      setMentionQuery(null);
+      setMentionRange(null);
+      return;
+    }
 
     const input = inputRef.current;
     const caret = input?.selectionStart ?? text.length;
@@ -942,6 +983,7 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
         : [...current, mention],
     );
     setMentionQuery(null);
+    setMentionRange(null);
     queueMicrotask(() => {
       input?.focus();
       const position = head.length + token.length;
@@ -952,7 +994,11 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
   function removeMention(mention: Mention) {
     if (mention.kind === "file" && mention.id === openFile?.id) patchDraft(() => ({ contextTarget: null }));
     setMentions((current) => current.filter((entry) => entry !== mention));
-    setText((current) => current.split(`@${mention.label}`).join("").replace(/ {2,}/g, " "));
+    if (mode === "image") {
+      setText((current) => current.split(`@${mention.label}`).join("").replace(/ {2,}/g, " "));
+    } else {
+      richInputRef.current?.removeTokensBy((token) => token.kind === "mention" && token.id === mention.id);
+    }
   }
 
   // The Enter that confirms an IME candidate must stay inside the IME. WebKit
@@ -966,22 +1012,47 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
     composingRef.current = false;
   }
 
+  function draftMetrics(current: Draft) {
+    const curMode: Draft["mode"] = forcedImage ? "image" : (current.mode === "image" && documentOnScreen && (current.modeFileId ?? null) !== activeFile?.id) ? "agent" : current.mode;
+    const curTemplate = current.template ?? null;
+    const curSkillNames = curMode === "agent" ? current.skillNames ?? [] : [];
+    const curMcpIds = curMode === "agent" ? (current.mcpServers ?? []).map(item => item.id) : [];
+    const curAllMentions = mergeMentions(curMode === "agent" ? current.inlineMentions : undefined, current.mentions);
+    const curBody = curMode !== "image" && current.docJson ? (current.submissionText ?? "") : promptWithoutTemplate(current.text, curTemplate);
+    const curHasTaskBody = curMode !== "image" && current.docJson ? Boolean(current.hasTaskBody) : Boolean(curBody.length);
+    const curCanSend = Boolean(
+      curSkillNames.length ||
+      curMcpIds.length ||
+      (curTemplate ? curHasTaskBody : curMode !== "image" && current.docJson ? (curHasTaskBody || Boolean(current.inlineMentions?.length)) : current.text.trim().length),
+    );
+    return { curMode, curTemplate, curSkillNames, curMcpIds, curAllMentions, curBody, curHasTaskBody, curCanSend };
+  }
+
+  function handleRichSubmitKey(modified: boolean) {
+    const m = draftMetrics(latestDraft.current);
+    const curStopping = placement !== "home" && canStop && Boolean(onStop) && !m.curCanSend;
+    if (m.curTemplate && !m.curHasTaskBody && !m.curSkillNames.length && !m.curMcpIds.length && !curStopping) {
+      notice(t("dx.composer.templateNeedsTask"));
+      return;
+    }
+    if (curStopping) return;
+    const curCanSteer = Boolean(task?.acceptsSteering && m.curMode !== "image" && latestDraft.current.output === "auto" &&
+      !m.curSkillNames.length && !m.curMcpIds.length && !m.curTemplate && !reference && !latestDraft.current.attachments.length && !m.curAllMentions.length);
+    const curIntent = running ? (curCanSteer ? settings.value.runningInputDefault ?? "steer" : "queue") : undefined;
+    const alternate = running && settings.value.enterToSend && modified && curCanSteer;
+    void submit(alternate ? (curIntent === "steer" ? "queue" : "steer") : curIntent);
+  }
+
+  function handleRecallHistory() {
+    const previous = lastUserInput.current || task?.messages.slice().reverse().find(message =>
+      message.role === "user" && !task.queued?.some(queued => queued.id === message.id))?.text;
+    if (previous) {
+      richInputRef.current?.setPlainText(previous, true);
+    }
+  }
+
   function onInputKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (isImeKeyEvent(event.nativeEvent) || composingRef.current) return;
-    if (event.key === "Backspace" && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey &&
-      mentionQuery === null && slash === null &&
-      event.currentTarget.selectionStart === 0 && event.currentTarget.selectionEnd === 0) {
-      if (selectedMcps.length > 0) {
-        event.preventDefault();
-        patchDraft(current => ({ mcpServers: current.mcpServers?.slice(0, -1) }));
-        return;
-      }
-      if (skillNames.length > 0) {
-        event.preventDefault();
-        patchDraft(current => ({ skillNames: current.skillNames?.slice(0, -1) }));
-        return;
-      }
-    }
     if (event.key === "ArrowUp" && !text && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey &&
       mentionQuery === null && slash === null) {
       const previous = lastUserInput.current || task?.messages.slice().reverse().find(message =>
@@ -997,22 +1068,20 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
     const modified = event.metaKey || event.ctrlKey;
     if (!settings.value.enterToSend && !modified) return;
     event.preventDefault();
-    // A template with nothing to make from it: say what is missing.
-    if (template && !body && !skillNames.length && !stopping) {
-      notice(t("dx.composer.templateNeedsTask"));
-      return;
-    }
     if (stopping) return;
     const alternate = running && settings.value.enterToSend && modified && canSteer;
     void submit(alternate ? (intent === "steer" ? "queue" : "steer") : intent);
   }
 
   async function submit(inputIntent: SendInput["inputIntent"] = intent) {
-    if (stopping) {
+    const currentDraft = latestDraft.current;
+    const m = draftMetrics(currentDraft);
+    const curStopping = placement !== "home" && canStop && Boolean(onStop) && !m.curCanSend;
+    if (curStopping) {
       await stop();
       return;
     }
-    if (!canSend || unavailable || switching || draft.missing?.length || sending.current || composingRef.current) return;
+    if (!m.curCanSend || unavailable || switching || currentDraft.missing?.length || sending.current || composingRef.current) return;
     if (!recoveryKey && !hostEditorSessions(port.agent)) {
       await sendDraft(inputIntent);
       return;
@@ -1024,29 +1093,29 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
   }
 
   async function sendDraft(inputIntent: SendInput["inputIntent"]) {
-    if (!answeringApproval && mode === "image" && hostEditorSessions(port.agent) &&
-        (image.references.length || mentions.length || attachments.length || reference ||
+    const currentDraft = latestDraft.current;
+    const { curMode, curTemplate, curSkillNames, curMcpIds, curAllMentions, curBody } = draftMetrics(currentDraft);
+    const curText = currentDraft.text;
+    const curAttachments = currentDraft.attachments;
+    const curOutput = currentDraft.output;
+    const curImage = currentDraft.image;
+    const curIncludeCurrent = targetFileId !== null && (currentDraft.contextTarget === undefined || currentDraft.contextTarget === targetFileId);
+    const curEditingFileId = curIncludeCurrent && curOutput === "auto" ? targetFileId : null;
+
+    if (!answeringApproval && curMode === "image" && hostEditorSessions(port.agent) &&
+        (curImage.references.length || curAllMentions.length || curAttachments.length || reference ||
           (placement !== "home" && editTarget && !canUseImageBase(files.find(file => file.id === editTarget.fileId)?.name)))) {
       notice(hostMediaTextOnly);
       return;
     }
     // The template is fixed as it is now; one removed or re-learning since it
     // was chosen is not silently swapped for something else.
-    const chosen = template ? ready.find((entry) => entry.id === template.id) : null;
-    if (!answeringApproval && template && !chosen) {
+    const chosen = curTemplate ? ready.find((entry) => entry.id === curTemplate.id) : null;
+    if (!answeringApproval && curTemplate && !chosen) {
       notice(t("dx.composer.templateGone"));
       return;
     }
 
-    /*
-     * The quote's words are fetched again here, for the message going out:
-     * the chip may already show them, but they were read for the selection as
-     * it stood then, and the editor's push that would have updated them
-     * carries no text. The read tracks nothing in Writer, so the edit scope an
-     * in-flight agent edit holds is untouched. A failure is swallowed on
-     * purpose — a reference that could not be read must not swallow the
-     * message with it.
-     */
     let quoted = reference;
     if (reference && canvas?.resolveSelection) {
       try {
@@ -1059,29 +1128,29 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
 
     const submission: ComposerSubmission = {
       ...(providers && modelId && { modelId }),
-      ...(hostEditorSessions(port.agent) && mode !== "image" && { approvalMode }),
+      ...(hostEditorSessions(port.agent) && curMode !== "image" && { approvalMode }),
       ...(queueControls && inputIntent && { inputIntent }),
       ...(queueControls && inputIntent === "steer" && task && { steerTurnId: task.id }),
-      text: answeringApproval ? text.trim() : body,
-      ...(skillNames.length && !answeringApproval ? { skillNames } : {}),
-      ...(selectedMcpIds.length && !answeringApproval ? { mcpServerIds: selectedMcpIds } : {}),
+      text: answeringApproval ? curText.trim() : curBody,
+      ...(curSkillNames.length && !answeringApproval ? { skillNames: curSkillNames } : {}),
+      ...(curMcpIds.length && !answeringApproval ? { mcpServerIds: curMcpIds } : {}),
       folderId: scope?.id ?? "",
-      mentions,
-      attachments,
-      activeFileId: !answeringApproval && mode === "image" ? null : editingFileId,
-      ...(draft.contextTarget !== undefined && mode !== "image" &&
-        (openFile !== null || mentions.some((mention) => mention.kind === "file") || attachments.length > 0 || output !== "auto") &&
+      mentions: curAllMentions,
+      attachments: curAttachments,
+      activeFileId: !answeringApproval && curMode === "image" ? null : curEditingFileId,
+      ...(currentDraft.contextTarget !== undefined && curMode !== "image" &&
+        (openFile !== null || curAllMentions.some((mention) => mention.kind === "file") || curAttachments.length > 0 || curOutput !== "auto") &&
         { contextApplied: true }),
-      ...(output === "auto" ? {} : { documentType: DOCUMENT_TYPES[output] }),
-      ...(mode === "image" ? {
+      ...(curOutput === "auto" ? {} : { documentType: DOCUMENT_TYPES[curOutput] }),
+      ...(curMode === "image" ? {
         documentType: "img" as const,
-        imageGeneration: toImageGenerationInput(image, text.trim(), placement === "home" ? null : editTarget?.fileId ?? null),
+        imageGeneration: toImageGenerationInput(curImage, curText.trim(), placement === "home" ? null : editTarget?.fileId ?? null),
       } : {}),
       ...(quoted
         ? { reference: { fileId: quoted.fileId, label: quoted.label, text: quoted.text } }
         : {}),
       // A new deck in the template's style (§五): the snapshot as it is now.
-      ...(template && chosen
+      ...(curTemplate && chosen
         ? {
             documentType: "pptx" as const,
             generationMode: "fast" as const,
@@ -1114,7 +1183,7 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
     }
     // Kept whole, before any of it is cleared, so Stop can put it back.
     lastUserInput.current = submission.text;
-    if (!submission.inputIntent) lastSent = draft;
+    if (!submission.inputIntent) lastSent = currentDraft;
     lastSentImageKey = recoveryKey;
     restoredByStop = null;
     setText("");
@@ -1131,8 +1200,18 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
     setDeclinedTarget(null);
     if (placement === "home") setMode("agent");
     setMentionQuery(null);
+    setMentionRange(null);
     setTemplate(null);
-    patchDraft(() => ({ skillNames: undefined, mcpServers: undefined, contextTarget: undefined }));
+    patchDraft(() => ({
+      docJson: undefined,
+      submissionText: undefined,
+      hasTaskBody: undefined,
+      inlineMentions: undefined,
+      skillNames: undefined,
+      mcpServers: undefined,
+      contextTarget: undefined,
+    }));
+    richInputRef.current?.clear();
     setSlash(null);
     // The quote went with the message; leaving it up would make the next one
     // look like it is about the same passage.
@@ -1193,7 +1272,9 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
     recognition.maxAlternatives = 1;
     recognition.onresult = (event) => {
       const transcript = event.results[0]?.[0]?.transcript?.trim();
-      if (transcript) setText((current) => `${current}${current ? " " : ""}${transcript}`);
+      if (!transcript) return;
+      if (mode === "image") setText((current) => `${current}${current ? " " : ""}${transcript}`);
+      else richInputRef.current?.insertTextAtCaret(transcript, true);
     };
     /*
      * `onend` fires however the session finished — a result, an error, the
@@ -1225,16 +1306,26 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
       referenceRequests.subscribe((fileId) => {
         const file = files.find((entry) => entry.id === fileId);
         if (!file) return;
-        setMentions((current) =>
-          current.some((entry) => entry.kind === "file" && entry.id === file.id)
-            ? current
-            : [...current, { kind: "file", id: file.id, label: file.name }],
-        );
-        inputRef.current?.focus();
+        if (mode === "image") {
+          setMentions((current) =>
+            current.some((entry) => entry.kind === "file" && entry.id === file.id)
+              ? current
+              : [...current, { kind: "file", id: file.id, label: file.name }],
+          );
+          inputRef.current?.focus();
+        } else {
+          richInputRef.current?.ensureToken({
+            kind: "mention",
+            id: file.id,
+            label: file.name,
+            mentionKind: "file",
+            ext: extensionOf(file),
+          });
+        }
       }),
     // `setMentions` only calls the state setter.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [files],
+    [files, mode],
   );
 
   /** The "add" button: which files this message may use, and what it should make. */
@@ -1254,7 +1345,7 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
       provider: selectedModel?.provider ?? "",
       pathOf: port.files.pathOf ? (id) => port.files.pathOf!(id) : undefined,
       onChooseFromDisk: pickNativeAttachments,
-      focusComposer: () => inputRef.current?.focus({ preventScroll: true }),
+      focusComposer: () => focusComposerInput({ preventScroll: true }),
       onChange: (next) => {
         const ids = openFile && next.includeCurrent ? [...next.fileIds, openFile.id] : next.fileIds;
         const hasHomeContext = next.fileIds.length > 0 || next.attachments.length > 0 || next.output !== "auto";
@@ -1560,7 +1651,7 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
           data-act="remove-selection-reference"
           onClick={() => {
             clearSelection();
-            inputRef.current?.focus({ preventScroll: true });
+            focusComposerInput({ preventScroll: true });
           }}
         >
           <Icon name="X" />
@@ -1570,21 +1661,22 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
     </div>
   ) : null;
 
-  const input = (
-    <textarea
+  const richInput = (
+    <RichComposerInput
+      ref={richInputRef}
       id={inputId}
-      ref={inputRef}
-      rows={2}
-      value={text}
-      data-draft={kind}
-      aria-label={t(kind === "home" ? "dx.composer.ariaHome" : kind === "dex" ? "dx.composer.ariaDex" : "dx.composer.ariaChat")}
+      draftKind={kind}
+      ariaLabel={t(kind === "home" ? "dx.composer.ariaHome" : kind === "dex" ? "dx.composer.ariaDex" : "dx.composer.ariaChat")}
       // 1.0.12 UI-10: Home describes the task; a conversation and Dex both read "与Dex协作".
       placeholder={t(kind === "home" ? "dx.composer.placeholder" : "dx.composer.placeholderDex")}
-      onChange={(event) => handleInput(event.target.value, event.target.selectionStart ?? 0)}
-      onCompositionStart={onCompositionStart}
-      onCompositionEnd={onCompositionEnd}
-      onKeyDown={onInputKeyDown}
-      onScroll={syncMirrorScroll}
+      initialDocJson={draft.docJson}
+      initialText={text}
+      enterToSend={settings.value.enterToSend}
+      menuOpen={mentionQuery !== null || slash !== null}
+      onChange={handleRichChange}
+      onSubmitKey={handleRichSubmitKey}
+      onRecallHistory={handleRecallHistory}
+      onComposingChange={(composing) => { composingRef.current = composing; }}
     />
   );
 
@@ -1597,25 +1689,6 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
         {placement !== "home" && imageAside ? <ImageAsideNotice aside={imageAside} /> : null}
 
         {kind === "dex" ? null : quote}
-        {skillNames.map(name => (
-          <span key={name} className="dx-reference-chip" data-skill={name}>
-            <span className="dx-reference-label dx-ellipsis" title={name}>/{name}</span>
-            <button type="button" className="dx-ib" aria-label={t("shell.cx.chip.remove", { name })}
-              onClick={() => patchDraft(current => ({ skillNames: current.skillNames?.filter(item => item !== name) }))}>
-              <Icon name="X" />
-            </button>
-          </span>
-        ))}
-        {selectedMcps.map(server => (
-          <span key={server.id} className="dx-reference-chip" data-mcp={server.id}>
-            <Plug className="dx-icon" size={14} aria-hidden="true" />
-            <span className="dx-reference-label dx-ellipsis" title={server.name}>{server.name}</span>
-            <button type="button" className="dx-ib" aria-label={t("shell.cx.chip.remove", { name: server.name })}
-              onClick={() => patchDraft(current => ({ mcpServers: current.mcpServers?.filter(item => item.id !== server.id) }))}>
-              <Icon name="X" />
-            </button>
-          </span>
-        ))}
 
         {mentions.map((mention) => {
           const file = mention.kind === "file" ? files.find((entry) => entry.id === mention.id) : undefined;
@@ -1677,28 +1750,7 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
           </span>
         ) : null}
 
-        {/*
-          The `/Name` token is text in the textarea; a mirror behind it draws
-          the token's highlight in the same place (1.0.12 §五: inline, not a
-          row of its own). Only where templates are offered.
-        */}
-        {templatesHere ? (
-          <div className="dx-skill-input-wrap">
-            <div className="dx-skill-inline-mirror" aria-hidden="true" ref={mirrorRef}>
-              {mirrorParts ? (
-                <>
-                  {mirrorParts.before}
-                  <mark>{mirrorParts.token}</mark>
-                  {mirrorParts.after}
-                  {"\n"}
-                </>
-              ) : null}
-            </div>
-            {input}
-          </div>
-        ) : (
-          input
-        )}
+        {richInput}
 
         <div className="dx-composer-tools">
           <div className="dx-composer-tools-start">

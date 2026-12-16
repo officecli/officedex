@@ -466,7 +466,7 @@ export function Dex({ host, editorKind }: { host: RefObject<HTMLElement | null>;
             }}>
             {task ? (
               turns.map(turn => <AgentTurn key={turn.id} turn={turn} agent={agent}
-                onPasteSource={() => composer.current?.querySelector<HTMLTextAreaElement>("textarea[data-draft]")?.focus()} />)
+                onPasteSource={() => composer.current?.querySelector<HTMLElement>("[data-draft]")?.focus()} />)
             ) : (
               <div className="dx-dex-empty">
                 {t("dx.dex.empty")}

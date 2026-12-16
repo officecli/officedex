@@ -60,6 +60,30 @@ if (typeof globalThis.ResizeObserver === "undefined") {
   });
 }
 
+// jsdom omits Range layout geometry and scrollIntoView that ProseMirror's EditorView reads.
+if (typeof Range !== "undefined") {
+  const zeroRect = () => ({
+    x: 0,
+    y: 0,
+    top: 0,
+    left: 0,
+    bottom: 0,
+    right: 0,
+    width: 0,
+    height: 0,
+    toJSON: () => ({}),
+  });
+  if (typeof Range.prototype.getClientRects !== "function") {
+    Range.prototype.getClientRects = () => ({ length: 0, item: () => null, [Symbol.iterator]: function* () {} }) as unknown as DOMRectList;
+  }
+  if (typeof Range.prototype.getBoundingClientRect !== "function") {
+    Range.prototype.getBoundingClientRect = () => zeroRect() as DOMRect;
+  }
+}
+if (typeof Element !== "undefined" && typeof Element.prototype.scrollIntoView !== "function") {
+  Element.prototype.scrollIntoView = () => {};
+}
+
 Object.defineProperty(window, "getComputedStyle", {
   configurable: true,
   writable: true,
