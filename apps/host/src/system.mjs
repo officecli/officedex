@@ -56,6 +56,7 @@ export function createHostSystem(channel) {
 
   return {
     close,
+    openExternal,
     async route({ method, pathname, body }) {
       if (pathname !== "/v1/system/open-external") return;
       if (method !== "POST") return { status: 405 };
