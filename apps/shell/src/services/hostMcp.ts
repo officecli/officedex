@@ -1,4 +1,4 @@
-import type { McpPort, McpList, McpSnapshot, McpTool } from "../shared/uiPort";
+import type { McpPort, McpList, McpSnapshot, McpTool, ObsidianVaultCandidate } from "../shared/uiPort";
 import { hostResult, type HostRequest } from "./hostHttp";
 
 const collection = "/v1/mcp/servers";
@@ -16,6 +16,7 @@ export function createHostMcp(request: HostRequest): McpPort {
     authenticate: id => hostResult(request<{ status: "started"; authorizeUrl: string }>("POST", `${serverRoute(id)}/auth/start`)),
     logout: id => hostResult(request<McpSnapshot>("POST", `${serverRoute(id)}/auth/logout`)),
     importJson: json => hostResult(request<Awaited<ReturnType<McpPort["importJson"]>>>("POST", "/v1/mcp/import", { json })),
+    obsidianVaults: async () => (await hostResult(request<{ candidates: ObsidianVaultCandidate[] }>("GET", "/v1/mcp/obsidian/vaults"))).candidates,
     async save(config) { await request("PUT", serverRoute(config.id), config); },
     async remove(id) {
       await request("DELETE", serverRoute(id));

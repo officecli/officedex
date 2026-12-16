@@ -81,14 +81,14 @@ describe("RichComposerInput (ProseMirror inline atomic nodes)", () => {
 
     act(() => {
       ref.current!.insertTextAtCaret("Query ");
-      ref.current!.insertToken({ kind: "mcp", id: "builtin-google-drive", label: "Google Drive" });
+      ref.current!.insertToken({ kind: "mcp", id: "builtin-obsidian", label: "Obsidian" });
     });
-    expect(editor.querySelector('[data-mcp="builtin-google-drive"]')).not.toBeNull();
+    expect(editor.querySelector('[data-mcp="builtin-obsidian"]')).not.toBeNull();
 
     act(() => {
       fireEvent.keyDown(editor, { key: "Backspace" });
     });
-    expect(editor.querySelector('[data-mcp="builtin-google-drive"]')).toBeNull();
+    expect(editor.querySelector('[data-mcp="builtin-obsidian"]')).toBeNull();
     expect(changes.at(-1)!.snapshot.mcpServers).toEqual([]);
     expect(changes.at(-1)!.snapshot.plainText).toBe("Query ");
   });

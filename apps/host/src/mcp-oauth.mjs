@@ -5,7 +5,6 @@ import { McpAuthRequiredError } from "../../../packages/harness-tools/src/mcp-cl
 
 const random = () => randomBytes(32).toString("base64url");
 export const tokenKey = id => `mcp:oauth:${id}`;
-export const secretKey = id => `mcp:oauth-client-secret:${id}`;
 const invalid = message => Object.assign(new Error(message), { status: 400 });
 
 function secure(value) {
@@ -17,7 +16,7 @@ function secure(value) {
   return url;
 }
 
-export function createMcpOAuth({ vault, openExternal, env = process.env, fetchImpl = fetch, onSuccess, onFailure }) {
+export function createMcpOAuth({ vault, openExternal, fetchImpl = fetch, onSuccess, onFailure }) {
   const pending = new Map();
   const refreshing = new Map();
   const versions = new Map();
@@ -35,13 +34,6 @@ export function createMcpOAuth({ vault, openExternal, env = process.env, fetchIm
   }
 
   async function discover(config, redirect, challenge) {
-    if (config.transport === "builtin") {
-      const clientId = config.customOAuthClientId || env.OFFICEDEX_GDRIVE_CLIENT_ID;
-      if (!clientId) throw invalid("Set a Google OAuth Client ID and Client Secret in Google Drive settings.");
-      return { clientId, auth: env.OFFICEDEX_GDRIVE_OAUTH_AUTH_URL || "https://accounts.google.com/o/oauth2/v2/auth",
-        token: env.OFFICEDEX_GDRIVE_OAUTH_TOKEN_URL || "https://oauth2.googleapis.com/token",
-        scope: "https://www.googleapis.com/auth/drive", access_type: "offline", prompt: "consent" };
-    }
     const resource = secure(config.url);
     const metadata = `${resource.origin}/.well-known/oauth-protected-resource`;
     const hinted = /resource_metadata="([^"]+)"/i.exec(challenge)?.[1];
@@ -64,10 +56,6 @@ export function createMcpOAuth({ vault, openExternal, env = process.env, fetchIm
   async function exchange(config, client, grant, version) {
     const params = new URLSearchParams({ client_id: client.clientId, ...grant });
     if (client.resource) params.set("resource", client.resource);
-    if (config.transport === "builtin") {
-      const secret = config.customOAuthClientId ? await vault.get(secretKey(config.id)) : env.OFFICEDEX_GDRIVE_CLIENT_SECRET;
-      if (secret) params.set("client_secret", secret);
-    }
     const data = await request(client.token, params);
     if (closed || versions.get(config.id) !== version || !data.access_token) throw new McpAuthRequiredError();
     const record = { client, access: data.access_token, refresh: data.refresh_token || grant.refresh_token,

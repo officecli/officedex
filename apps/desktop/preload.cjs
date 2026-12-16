@@ -21,6 +21,7 @@ if (process.isMainFrame && location.origin === origin) {
     writeImageEditDraft: (key, raw) => ipcRenderer.sendSync("desktop:image-edit-draft", "write", key, raw),
     takeOpenFiles: () => ipcRenderer.invoke("desktop:take-open-files"),
     pickAssets: kind => ipcRenderer.invoke("editor:pickAssets", kind),
+    pickDirectory: () => ipcRenderer.invoke("editor:pickDirectory"),
     pickTemplateSource: () => ipcRenderer.invoke("editor:pickTemplateSource"),
     grantTemplateSource: selectionId => ipcRenderer.invoke("editor:grantTemplateSource", selectionId),
     readImageReference: path => ipcRenderer.invoke("editor:readImageReference", path),

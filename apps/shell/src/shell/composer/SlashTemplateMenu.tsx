@@ -271,7 +271,7 @@ export function SlashTemplateMenu({
               ? mcp.config.url
               : mcp.config.transport === "stdio"
                 ? [mcp.config.command, ...mcp.config.args].join(" ")
-                : t("mcp.builtin");
+                : (mcp.config.vaults.map((v) => v.name).join(", ") || t("mcp.builtin"));
           const meta = isReady ? `${mcp.toolCount} ${t("mcp.tools")}` : t(`mcp.${mcp.status}`);
           return (
             <button
@@ -288,7 +288,7 @@ export function SlashTemplateMenu({
               onMouseDown={(event) => event.preventDefault()}
               onClick={() => selectEntry(entry)}
             >
-              <Plug className="dx-slash-icon" size={15} aria-hidden="true" />
+              <Plug className="dx-slash-icon" size={15} strokeWidth={1.5} aria-hidden="true" />
               <strong className="dx-slash-name">{renderHighlighted(mcp.config.name, needle)}</strong>
               <span className="dx-slash-desc" title={desc}>{desc}</span>
               {checked ? <Icon name="Check" size={14} /> : <span className="dx-slash-meta">{meta}</span>}

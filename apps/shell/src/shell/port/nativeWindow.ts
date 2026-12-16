@@ -29,6 +29,7 @@ export interface DesktopPreload {
   takeOpenFiles?(): Promise<string[]>;
   notify?(input: { title: string; body: string }): Promise<void>;
   pickAssets(kind: "attachments" | "references"): Promise<string[] | null>;
+  pickDirectory?(): Promise<string | null>;
   pickTemplateSource(): Promise<{ selectionId: string; fileName: string } | null>;
   grantTemplateSource(selectionId: string): Promise<{ path: string; sourceGrant: string }>;
   readImageReference(path: string): Promise<NativeImage>;

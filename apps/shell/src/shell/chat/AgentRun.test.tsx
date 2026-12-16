@@ -496,11 +496,11 @@ describe("reviewed tools in the conversation", () => {
           state: "done",
           calls: [
             {
-              callId: "c-drive",
+              callId: "c-obsidian",
               name: "mcp_call_tool",
-              serverId: "builtin-google-drive",
-              toolName: "gdrive_export_to_workspace",
-              target: "Budget.docx",
+              serverId: "builtin-obsidian",
+              toolName: "obsidian_read_note",
+              target: "Projects/Roadmap.md",
               status: "done",
               durationMs: 1200,
             },
@@ -518,13 +518,13 @@ describe("reviewed tools in the conversation", () => {
       ],
       toolResults: [
         {
-          callId: "c-drive",
+          callId: "c-obsidian",
           kind: "mcp",
           name: "mcp_call_tool",
-          serverId: "builtin-google-drive",
-          toolName: "gdrive_export_to_workspace",
-          arguments: { fileId: "doc-1", fileName: "Budget.docx", targetFormat: "docx" },
-          text: JSON.stringify([{ type: "text", text: "Exported Budget.docx" }]),
+          serverId: "builtin-obsidian",
+          toolName: "obsidian_read_note",
+          arguments: { path: "Projects/Roadmap.md" },
+          text: JSON.stringify([{ type: "text", text: "# Q3 Roadmap" }]),
         },
         {
           callId: "c-notion",
@@ -537,14 +537,14 @@ describe("reviewed tools in the conversation", () => {
         },
       ],
     }));
-    const [drive, notion] = run.card().querySelectorAll<HTMLDetailsElement>('[data-tool-result="mcp"]');
-    expect(drive.querySelector("summary")).toHaveTextContent("Google Drive · export_to_workspace: Budget.docx");
-    expect(drive.querySelector("summary")?.textContent).not.toContain("call_tool");
-    expect(drive).toHaveTextContent("Arguments");
-    expect(drive).toHaveTextContent("Result");
-    expect([...drive.querySelectorAll("pre")].map(el => el.textContent)).toEqual([
-      JSON.stringify({ fileId: "doc-1", fileName: "Budget.docx", targetFormat: "docx" }, null, 2),
-      "Exported Budget.docx",
+    const [obsidian, notion] = run.card().querySelectorAll<HTMLDetailsElement>('[data-tool-result="mcp"]');
+    expect(obsidian.querySelector("summary")).toHaveTextContent("Obsidian · read_note: Projects/Roadmap.md");
+    expect(obsidian.querySelector("summary")?.textContent).not.toContain("call_tool");
+    expect(obsidian).toHaveTextContent("Arguments");
+    expect(obsidian).toHaveTextContent("Result");
+    expect([...obsidian.querySelectorAll("pre")].map(el => el.textContent)).toEqual([
+      JSON.stringify({ path: "Projects/Roadmap.md" }, null, 2),
+      "# Q3 Roadmap",
     ]);
     expect(notion.querySelector("summary")).toHaveTextContent("Notion · search: Q3 roadmap");
     expect(notion.querySelector("summary")?.textContent).not.toContain("call_tool");

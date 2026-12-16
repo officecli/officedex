@@ -20,7 +20,13 @@ afterEach(() => {
   cleanup();
 });
 
-function host(initial: McpServerConfig[] = []) {
+function host(
+  initial: McpServerConfig[] = [],
+  options: {
+    obsidianCandidates?: { name: string; path: string; open?: boolean }[];
+    statusOf?: (config: McpServerConfig) => { status: string; needsAuth?: boolean; needsSetup?: boolean };
+  } = {},
+) {
   const servers = new Map(initial.map((server) => [server.id, server]));
   const requests: { method: string; pathname: string; body?: unknown }[] = [];
   const faults = new Set<string>();
@@ -32,10 +38,28 @@ function host(initial: McpServerConfig[] = []) {
     expect(new Headers(init?.headers).get("authorization")).toBe(`Bearer ${token}`);
     requests.push({ method, pathname: url.pathname, ...(body !== undefined && { body }) });
     if (faults.delete(method)) return new Response("test failure", { status: 503 });
+    if (url.pathname === "/v1/mcp/obsidian/vaults" && method === "GET") {
+      return Response.json({ candidates: options.obsidianCandidates ?? [] });
+    }
     if (url.pathname === collection && method === "GET") return Response.json({
-      servers: [...servers.values()].map(config => ({ config, status: config.enabled ? "ready" : "disabled", toolCount: 0 })),
+      servers: [...servers.values()].map(config => {
+        const custom = options.statusOf?.(config);
+        const defaultStatus = !config.enabled ? "disabled"
+          : config.transport === "builtin" && config.vaults.length === 0 ? "needs_setup"
+          : "ready";
+        return {
+          config,
+          status: custom?.status ?? defaultStatus,
+          ...(custom?.needsAuth !== undefined && { needsAuth: custom.needsAuth }),
+          ...(custom?.needsSetup !== undefined && { needsSetup: custom.needsSetup }),
+          toolCount: 0,
+        };
+      }),
       summary: { lazyIndexTokens: 10, fullSchemaTokens: 80, savedTokens: 70 },
     });
+    if (url.pathname.endsWith("/auth") && method === "POST") {
+      return new Response("oauth failed", { status: 400 });
+    }
     const id = decodeURIComponent(url.pathname.slice(collection.length + 1));
     expect(url.pathname).toBe(`${collection}/${encodeURIComponent(id)}`);
     if (method === "PUT") {
@@ -67,8 +91,9 @@ async function add() {
 it("opens the built-in inspector, directory presets and JSON preview", async () => {
   await renderShell({});
   fireEvent.click(screen.getByRole("button", { name: "MCPs" }));
-  fireEvent.click(await screen.findByText("Google Drive"));
+  fireEvent.click(await screen.findByText("Obsidian"));
   expect(await screen.findByText("Discovered tools")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Select vault" })).toBeVisible();
   fireEvent.click(screen.getByText("Back"));
   fireEvent.click(screen.getByText("Browse directory"));
   fireEvent.click(screen.getAllByText("Configure")[0]);
@@ -78,6 +103,38 @@ it("opens the built-in inspector, directory presets and JSON preview", async () 
   fireEvent.click(await screen.findByText("Import mcpServers JSON"));
   fireEvent.change(screen.getByRole("textbox"), { target: { value: '{"mcpServers":{"fixture":{"command":"node"}}}' } });
   expect(screen.getByText("fixture")).toBeVisible();
+});
+
+it("configures Obsidian vaults from detected candidates and manual paths", async () => {
+  const obsidian: McpServerConfig = {
+    id: "builtin-obsidian", name: "Obsidian", enabled: true, transport: "builtin",
+    builtinKind: "obsidian", approvalPolicy: "follow", vaults: [],
+  };
+  const { mcp, servers } = host([obsidian], {
+    obsidianCandidates: [{ name: "Notes", path: "/vaults/Notes", open: true }],
+  });
+  const section = await openSettings(mcp);
+  fireEvent.click(await section.findByRole("button", { name: "Select vault" }));
+  const formEl = await screen.findByRole("form");
+  const form = within(formEl);
+  expect(await form.findByText("/vaults/Notes")).toBeVisible();
+  const confirmBtn = formEl.querySelector<HTMLButtonElement>('[data-act="mcp-confirm-vault"]')!;
+  fireEvent.click(confirmBtn);
+  expect(confirmBtn).toBeDisabled();
+  expect(confirmBtn).toHaveTextContent("Added");
+  fireEvent.change(form.getByRole("textbox", { name: "Add vault" }), { target: { value: "/vaults/Work" } });
+  fireEvent.click(formEl.querySelector<HTMLButtonElement>('[data-act="mcp-add-vault-path"]')!);
+  fireEvent.click(form.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(screen.queryByRole("form")).not.toBeInTheDocument());
+  expect(servers.get("builtin-obsidian")).toMatchObject({
+    id: "builtin-obsidian",
+    transport: "builtin",
+    builtinKind: "obsidian",
+    vaults: [
+      { name: "Notes", path: "/vaults/Notes" },
+      { name: "Work", path: "/vaults/Work" },
+    ],
+  });
 });
 
 it("manages Stdio and HTTP servers from the top level", async () => {
@@ -168,14 +225,20 @@ it("offers a list retry and keeps a failed switch at its persisted value", async
 });
 
 it("offers an Edit config shortcut when OAuth authentication fails", async () => {
-  await renderShell({});
-  fireEvent.click(screen.getByRole("button", { name: "MCPs" }));
-  const authBtn = await screen.findByRole("button", { name: "Authenticate" });
+  const remoteOAuth: McpServerConfig = {
+    id: "mcp-notion", name: "Notion", enabled: true, transport: "http",
+    url: "https://mcp.notion.com/mcp", authMode: "oauth", headerKeys: [], approvalPolicy: "follow",
+  };
+  const { mcp } = host([remoteOAuth], {
+    statusOf: () => ({ status: "auth_required", needsAuth: true }),
+  });
+  const section = await openSettings(mcp);
+  const authBtn = await section.findByRole("button", { name: "Authenticate" });
   fireEvent.click(authBtn);
-  const banner = await screen.findByRole("alert");
-  expect(banner).toHaveTextContent("OAuth Client ID");
+  const banner = await section.findByRole("alert");
+  expect(banner).toHaveTextContent("OAuth");
   fireEvent.click(within(banner).getByRole("button", { name: "Edit config" }));
-  expect(await screen.findByLabelText("Client ID")).toBeVisible();
+  expect(await screen.findByLabelText("Server URL")).toHaveValue("https://mcp.notion.com/mcp");
 });
 
 it("lists ready and auth-required MCP servers in the composer / menu", async () => {
@@ -198,11 +261,11 @@ it("lists ready and auth-required MCP servers in the composer / menu", async () 
   expect(document.querySelector(`[data-mcp="${existing.id}"]`)).toBeNull();
 });
 
-it("navigates to MCPs page when selecting an auth-required MCP from the / menu", async () => {
+it("navigates to MCPs page when selecting an unconfigured MCP from the / menu", async () => {
   await renderShell({});
   const box = screen.getByRole("textbox");
-  fireEvent.change(box, { target: { value: "/Google", selectionStart: 7, selectionEnd: 7 } });
-  const option = await screen.findByRole("option", { name: /Google Drive/ });
+  fireEvent.change(box, { target: { value: "/Obs", selectionStart: 4, selectionEnd: 4 } });
+  const option = await screen.findByRole("option", { name: /Obsidian/ });
   expect(option).toHaveAttribute("data-mcp-inactive", "true");
   fireEvent.click(option);
   expect(await screen.findByRole("region", { name: "MCPs" })).toBeVisible();

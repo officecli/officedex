@@ -1,17 +1,19 @@
 import { createHash, randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
-import { createGoogleDriveMcp } from "../../../packages/harness-tools/src/mcp-gdrive.mjs";
-import { createMcpOAuth, secretKey, tokenKey } from "./mcp-oauth.mjs";
+import { createObsidianMcp, discoverObsidianVaults } from "../../../packages/harness-tools/src/mcp-obsidian.mjs";
+import { createMcpOAuth, tokenKey } from "./mcp-oauth.mjs";
 import {
   closeSync, constants, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readSync,
   realpathSync, renameSync, unlinkSync, writeFileSync,
 } from "node:fs";
-import { isAbsolute, join } from "node:path";
+import { basename, isAbsolute, join } from "node:path";
 
 const collection = "/v1/mcp/servers";
+const obsidianVaultsRoute = "/v1/mcp/obsidian/vaults";
 const maxServers = 33;
-const driveId = "builtin-google-drive";
-const drive = { id: driveId, name: "Google Drive", transport: "builtin", enabled: true, builtIn: true, builtinKind: "google-drive" };
+const obsidianId = "builtin-obsidian";
+const legacyDriveId = "builtin-google-drive";
+const obsidian = { id: obsidianId, name: "Obsidian", transport: "builtin", enabled: true, builtIn: true, builtinKind: "obsidian", vaults: Object.freeze([]) };
 const maxConfigBytes = 8192;
 const maxStoreBytes = maxServers * (maxConfigBytes + 128) + 1024;
 const idPattern = /^[a-z0-9][a-z0-9_-]{0,63}$/;
@@ -96,10 +98,26 @@ function names(items = [], pattern = envName) {
   return Object.freeze([...items]);
 }
 
+function vaultList(items = []) {
+  if (!Array.isArray(items) || items.length > 16) throw failure(400, "Invalid MCP vault list");
+  const seen = new Set();
+  const result = [];
+  for (const item of items) {
+    if (!onlyKeys(item, ["name", "path"])) throw failure(400, "Invalid MCP vault entry");
+    const vaultPath = text(item.path, 2048, "vault path").trim();
+    if (!isAbsolute(vaultPath)) throw failure(400, "Vault path must be absolute");
+    if (seen.has(vaultPath)) continue;
+    seen.add(vaultPath);
+    const name = item.name === undefined ? (basename(vaultPath) || vaultPath) : text(item.name, 128, "vault name").trim();
+    result.push(Object.freeze({ name, path: vaultPath }));
+  }
+  return Object.freeze(result);
+}
+
 function configOf(id, value) {
   const common = ["id", "name", "enabled", "transport", "approvalPolicy"];
   const transport = value?.transport;
-  const keys = id === driveId ? [...common, "builtIn", "builtinKind", "customOAuthClientId"] :
+  const keys = id === obsidianId ? [...common, "builtIn", "builtinKind", "vaults"] :
     transport === "stdio" ? [...common, "command", "args", "cwd", "envKeys", "envPassthrough"] :
     transport === "http" ? [...common, "url", "headerKeys", "authMode"] : [];
   if (!keys.length || !onlyKeys(value, keys) || (Object.hasOwn(value, "id") && value.id !== id) ||
@@ -109,7 +127,7 @@ function configOf(id, value) {
   const config = { id, name: text(value.name, 128, "name").trim(), enabled: value.enabled, transport };
   config.approvalPolicy = value.approvalPolicy ?? "follow";
   if (!["follow", "auto", "ask"].includes(config.approvalPolicy)) throw failure(400, "Invalid MCP policy");
-  if (id === driveId && transport !== "builtin") throw failure(400, "Reserved server");
+  if (id === obsidianId && transport !== "builtin") throw failure(400, "Reserved server");
   if (transport === "stdio") {
     config.command = executable(value.command);
     if (!Array.isArray(value.args) || value.args.length > 32) throw failure(400, "Invalid MCP argument list");
@@ -123,8 +141,7 @@ function configOf(id, value) {
     if (!["none", "headers", "oauth"].includes(config.authMode)) throw failure(400, "Invalid MCP auth");
     config.headerKeys = names(value.headerKeys, headerName);
   } else {
-    Object.assign(config, drive, { enabled: value.enabled });
-    if (value.customOAuthClientId) config.customOAuthClientId = text(value.customOAuthClientId, 512, "client ID");
+    Object.assign(config, obsidian, { enabled: value.enabled, vaults: vaultList(value.vaults) });
   }
   if (Buffer.byteLength(JSON.stringify(config)) > maxConfigBytes) throw failure(400, "MCP configuration is too large");
   return Object.freeze(config);
@@ -163,6 +180,7 @@ function readCatalog(path) {
         !Array.isArray(data.servers) || data.servers.length > maxServers) throw new Error();
     for (const record of data.servers) {
       const id = record?.config?.id;
+      if (id === legacyDriveId) continue;
       if (!onlyKeys(record, ["config", "revision"]) || typeof id !== "string" || !idPattern.test(id) ||
           records.has(id) || typeof record.revision !== "string" || !revisionPattern.test(record.revision)) throw new Error();
       records.set(id, { config: configOf(id, record.config), revision: record.revision });
@@ -184,7 +202,7 @@ export function createMcpServers(userData, { createClient, vault, workspaceBridg
   if (!originalDirectory.isDirectory()) throw failure(500, "Invalid MCP settings directory");
   const path = join(directory, "mcp-servers.json");
   const catalog = readCatalog(path);
-  let records = new Map([[driveId, { config: configOf(driveId, drive), revision: randomUUID() }], ...catalog]);
+  let records = new Map([[obsidianId, { config: configOf(obsidianId, obsidian), revision: randomUUID() }], ...catalog]);
   const clients = new Map();
   const pendingDisposals = new Set();
   let closed = false;
@@ -248,12 +266,18 @@ export function createMcpServers(userData, { createClient, vault, workspaceBridg
       renameSync(staging, target);
     } finally { if (inspect(staging)) unlinkSync(staging); }
   }
-  const usesOAuth = config => config?.transport === "builtin" || config?.authMode === "oauth";
+  const usesOAuth = config => config?.transport === "http" && config?.authMode === "oauth";
   const oauth = createMcpOAuth({ vault, openExternal, onSuccess: id => { void connect(id); },
     onFailure: id => { if (runtime.has(id)) runtime.get(id).lastError = "OAuth authorization failed"; } });
   function initial(config) {
     return { config, tools: [], startupMs: null, lastError: null, updatedAt: Date.now(),
-      status: !config.enabled ? "disabled" : usesOAuth(config) ? "auth_required" : "starting" };
+      status: !config.enabled
+        ? "disabled"
+        : config.transport === "builtin" && !config.vaults?.length
+          ? "needs_setup"
+          : usesOAuth(config)
+            ? "auth_required"
+            : "starting" };
   }
   for (const config of configured()) runtime.set(config.id, initial(config));
 
@@ -261,8 +285,9 @@ export function createMcpServers(userData, { createClient, vault, workspaceBridg
     const { config, status, startupMs, lastError, updatedAt, tools } = state;
     return { config, status, startupMs, lastError, updatedAt, toolCount: tools.length,
       fullSchemaTokens: tools.reduce((sum, tool) => sum + tool.estimatedTokens, 0),
-      authenticated: !!state.authenticated, hasCustomOAuthSecret: !!state.hasCustomOAuthSecret,
-      needsAuth: status === "auth_required", memoryBytes: memory ? await sampleMemoryBytes(clients.get(config.id)?.pid?.()) : null };
+      authenticated: !!state.authenticated, hasCustomOAuthSecret: false,
+      needsAuth: status === "auth_required", needsSetup: status === "needs_setup",
+      memoryBytes: memory ? await sampleMemoryBytes(clients.get(config.id)?.pid?.()) : null };
   }
 
   const ready = () => [...runtime.values()].filter(state => state.status === "ready" && state.tools.length);
@@ -328,16 +353,16 @@ export function createMcpServers(userData, { createClient, vault, workspaceBridg
     function fail(error) {
       if (!active()) return;
       const auth = error.code === "MCP_AUTH_REQUIRED";
-      Object.assign(state, { status: auth ? "auth_required" : "failed", authenticated: false, tools: [],
+      const setup = error.code === "MCP_SETUP_REQUIRED";
+      Object.assign(state, { status: setup ? "needs_setup" : auth ? "auth_required" : "failed", authenticated: false, tools: [],
         challenge: error.wwwAuthenticate, updatedAt: Date.now(),
-        lastError: auth ? null : /^MCP /.test(error.message) ? error.message.slice(0, 1100) : "MCP connection failed" });
+        lastError: (auth || setup) ? null : /^MCP /.test(error.message) ? error.message.slice(0, 1100) : "MCP connection failed" });
       dispose(id);
     }
     try {
       cache(id);
-      if (id === driveId && config.customOAuthClientId) state.hasCustomOAuthSecret = !!await vault.get(secretKey(id));
       if (!config.enabled) return state;
-      if (id === driveId && !config.customOAuthClientId && !process.env.OFFICEDEX_GDRIVE_CLIENT_ID) return state;
+      if (id === obsidianId && !config.vaults?.length) return state;
       const getAccessToken = () => oauth.token(config);
       if (usesOAuth(config)) {
         await getAccessToken();
@@ -351,7 +376,7 @@ export function createMcpServers(userData, { createClient, vault, workspaceBridg
         if (config.authMode === "headers") return values(config.headerKeys, `mcp:hdr:${id}`);
         return {};
       };
-      const client = id === driveId ? createGoogleDriveMcp({ workspaceBridge, getAccessToken }) :
+      const client = id === obsidianId ? createObsidianMcp({ vaults: config.vaults }) :
         createClient({ ...config, env, resolveHeaders, onDisconnect: fail });
       clients.set(id, client);
       const list = await client.listTools();
@@ -373,7 +398,7 @@ export function createMcpServers(userData, { createClient, vault, workspaceBridg
     let config;
     if (body !== undefined) {
       if (!object(body)) throw failure(400, "Invalid MCP configuration");
-      const { envUpdates, headerUpdates, customOAuthSecret, ...input } = body;
+      const { envUpdates, headerUpdates, ...input } = body;
       for (const [field, prefix, updates, allowed, pattern] of [
         ["envKeys", "env", envUpdates, input.transport === "stdio", envName],
         ["headerKeys", "hdr", headerUpdates, input.transport === "http" && input.authMode === "headers", headerName],
@@ -394,10 +419,6 @@ export function createMcpServers(userData, { createClient, vault, workspaceBridg
       }
       if (input.transport === "http" && input.authMode !== "headers") input.headerKeys = [];
       config = configOf(id, input);
-      if (customOAuthSecret !== undefined) {
-        if (id !== driveId) throw failure(400, "Invalid client secret");
-        changes.set(secretKey(id), customOAuthSecret === null ? null : text(customOAuthSecret, 4096, "client secret"));
-      } else if (previous?.customOAuthClientId !== config.customOAuthClientId) changes.set(secretKey(id), null);
       next.set(id, { config, revision: randomUUID() });
     } else next.delete(id);
     for (const [field, prefix] of [["envKeys", "env"], ["headerKeys", "hdr"]]) {
@@ -405,8 +426,7 @@ export function createMcpServers(userData, { createClient, vault, workspaceBridg
         if (!config?.[field]?.includes(key)) changes.set(`mcp:${prefix}:${id}:${key}`, null);
       }
     }
-    if (usesOAuth(previous) && (!usesOAuth(config) || previous.url !== config.url ||
-        previous.customOAuthClientId !== config.customOAuthClientId || changes.has(secretKey(id)))) changes.set(tokenKey(id), null);
+    if (usesOAuth(previous) && (!usesOAuth(config) || previous.url !== config.url)) changes.set(tokenKey(id), null);
     oauth.cancel(id);
     const rollback = [];
     const write = (key, value) => value == null ? vault.delete(key) : vault.set(key, value);
@@ -450,6 +470,10 @@ export function createMcpServers(userData, { createClient, vault, workspaceBridg
     if (closed) throw failure(503, "MCP server settings are closed");
     const ok = body => ({ status: 200, body });
     if (pathname === "/v1/mcp/import" && method === "POST") return ok(await importServers(body));
+    if (pathname === obsidianVaultsRoute) {
+      if (method !== "GET") throw failure(405, "Unsupported MCP server operation");
+      return ok({ candidates: discoverObsidianVaults() });
+    }
     if (pathname === collection) {
       if (method !== "GET") throw failure(405, "Unsupported MCP server operation");
       const servers = await Promise.all([...runtime.values()].map(state => snapshot(state, searchParams?.get("includeMemory") === "1")));
@@ -470,7 +494,7 @@ export function createMcpServers(userData, { createClient, vault, workspaceBridg
     const state = runtime.get(id);
     if (!state) throw failure(404, "Unknown MCP server");
     if (!action && method === "DELETE") {
-      if (id === driveId) throw failure(403, "Built-in MCP server");
+      if (id === obsidianId) throw failure(403, "Built-in MCP server");
       await mutate(id);
       return { status: 204 };
     }
@@ -523,7 +547,7 @@ export function createMcpServers(userData, { createClient, vault, workspaceBridg
     },
     route(request) {
       const { pathname, method } = request;
-      if (pathname !== "/v1/mcp/import" && pathname !== collection && !pathname.startsWith(`${collection}/`)) return;
+      if (pathname !== "/v1/mcp/import" && pathname !== obsidianVaultsRoute && pathname !== collection && !pathname.startsWith(`${collection}/`)) return;
       if (method === "GET") return handle(request);
       const task = writes.then(() => handle(request));
       writes = task.catch(() => {});

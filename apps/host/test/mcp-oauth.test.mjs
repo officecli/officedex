@@ -5,7 +5,7 @@ import { once } from "node:events";
 import { test } from "node:test";
 import { createMcpOAuth } from "../src/mcp-oauth.mjs";
 
-for (const google of [true, false]) test(`PKCE callback, state and single-flight refresh (google=${google})`, async t => {
+test("generic remote HTTP OAuth 2.1 PKCE callback, state validation, and single-flight refresh", async t => {
   let authorize, exchanges = 0;
   const server = createServer(async (req, res) => {
     const reply = value => res.end(JSON.stringify(value));
@@ -28,11 +28,9 @@ for (const google of [true, false]) test(`PKCE callback, state and single-flight
   await once(server, "listening");
   const base = `http://127.0.0.1:${server.address().port}`;
   const vault = new Map();
-  const oauth = createMcpOAuth({ vault, openExternal: url => { authorize = new URL(url).searchParams; },
-    env: { OFFICEDEX_GDRIVE_CLIENT_ID: "desktop", OFFICEDEX_GDRIVE_OAUTH_AUTH_URL: base + "/auth",
-      OFFICEDEX_GDRIVE_OAUTH_TOKEN_URL: base + "/token" } });
+  const oauth = createMcpOAuth({ vault, openExternal: url => { authorize = new URL(url).searchParams; } });
   t.after(() => { oauth.close(); server.close(); });
-  const config = google ? { id: "drive", transport: "builtin" } : { id: "http", url: base + "/mcp" };
+  const config = { id: "http", transport: "http", url: base + "/mcp", authMode: "oauth" };
   await oauth.start(config);
   assert.equal(authorize.get("client_id"), "desktop");
   assert.equal(authorize.get("code_challenge_method"), "S256");

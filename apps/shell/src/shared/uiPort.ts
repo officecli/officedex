@@ -981,6 +981,7 @@ export interface WindowPort {
   onSaveRequested?(listener: () => void): () => void;
   onFocusShortcut?(listener: (key: "\\" | "j") => void): () => void;
   setFocusShortcuts?(toggleMode: boolean, togglePeek: boolean): void;
+  onToggleSidebarRequested?(listener: () => void): () => void;
   onCloseTabRequested?(listener: () => void): () => void;
   setTheme?(theme: "light" | "dark"): void;
   printActive?(): void;
@@ -994,20 +995,32 @@ export interface WindowPort {
 /* ------------------------------------------------------------------- port */
 
 export type McpPolicy = "follow" | "auto" | "ask";
+export interface ObsidianVaultEntry {
+  name: string;
+  path: string;
+}
+export interface ObsidianVaultCandidate {
+  id: string;
+  name: string;
+  path: string;
+  open?: boolean;
+  updatedAt?: number | null;
+}
 export type McpConfig = { id: string; name: string; enabled: boolean; approvalPolicy: McpPolicy } & (
   | { transport: "stdio"; command: string; args: string[]; cwd?: string; envKeys: string[]; envPassthrough: string[] }
   | { transport: "http"; url: string; authMode: "none" | "headers" | "oauth"; headerKeys: string[] }
-  | { transport: "builtin"; builtIn: true; builtinKind: "google-drive"; customOAuthClientId?: string }
+  | { transport: "builtin"; builtIn: true; builtinKind: "obsidian"; vaults: ObsidianVaultEntry[] }
 );
 export interface McpSnapshot {
   config: McpConfig;
-  status: "disabled" | "starting" | "ready" | "auth_required" | "failed";
+  status: "disabled" | "starting" | "ready" | "auth_required" | "needs_setup" | "failed";
   startupMs: number | null;
   memoryBytes: number | null;
   toolCount: number;
   fullSchemaTokens: number;
   authenticated: boolean;
   needsAuth: boolean;
+  needsSetup?: boolean;
   hasCustomOAuthSecret: boolean;
   lastError: string | null;
   updatedAt: number;
@@ -1026,7 +1039,6 @@ export interface McpList {
 export interface McpSecrets {
   envUpdates?: Record<string, string | null>;
   headerUpdates?: Record<string, string | null>;
-  customOAuthSecret?: string | null;
 }
 export interface McpPort {
   snapshot(memory?: boolean): Promise<McpList>;
@@ -1035,6 +1047,7 @@ export interface McpPort {
   authenticate(id: string): Promise<{ status: "started"; authorizeUrl: string }>;
   logout(id: string): Promise<McpSnapshot>;
   importJson(json: string): Promise<{ imported: string[]; skipped: { name: string; reason: string }[] }>;
+  obsidianVaults?(): Promise<ObsidianVaultCandidate[]>;
   save(config: McpConfig & McpSecrets): Promise<void>;
   remove(id: string): Promise<void>;
 }

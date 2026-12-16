@@ -11,7 +11,7 @@ const collection = "/v1/mcp/servers";
 const stdio = { name: "Local tool", enabled: true, transport: "stdio", command: "python3", args: ["-u", "tools.py"] };
 const http = { name: "Remote tool", enabled: true, transport: "http", url: "https://example.invalid/mcp" };
 
-const driveId = "builtin-google-drive";
+const obsidianId = "builtin-obsidian";
 async function fixture(t, createClient = () => ({ close() {}, listTools: async () => [] })) {
   const userData = await mkdtemp(join(tmpdir(), "officedex-mcp-registry-"));
   const instances = new Set();
@@ -35,19 +35,34 @@ async function fixture(t, createClient = () => ({ close() {}, listTools: async (
   return { open, directory, vault, userData, file: join(directory, "mcp-servers.json") };
 }
 
-test("v1 migration, encrypted updates, import and OAuth routes", async t => {
+test("v1 migration, legacy Drive cleanup, Obsidian vaults, encrypted updates, and import", async t => {
   const store = await fixture(t);
+  const vaultDir = join(store.userData, "MyVault");
+  await mkdir(vaultDir, { recursive: true });
   await mkdir(store.directory);
-  await writeFile(store.file, JSON.stringify({ version: 1, servers: [{ config: { id: "local", ...stdio }, revision: crypto.randomUUID() }] }));
+  await writeFile(store.file, JSON.stringify({
+    version: 1,
+    servers: [
+      { config: { id: "builtin-google-drive", name: "Google Drive", enabled: true, transport: "builtin", builtIn: true, builtinKind: "google-drive" }, revision: crypto.randomUUID() },
+      { config: { id: "local", ...stdio }, revision: crypto.randomUUID() },
+    ],
+  }));
   const { registry, put, get, remove, post } = store.open({ openExternal() {} });
   await registry.startBackground();
-  assert.equal((await get()).body.servers[1].config.approvalPolicy, "follow");
-  await assert.rejects(remove(driveId), { status: 403 });
-  const builtin = (await get()).body.servers[0].config;
-  await put(driveId, { ...builtin, customOAuthClientId: "client", customOAuthSecret: "private-value" });
-  assert.equal((await post(`${driveId}/auth/start`)).body.status, "started");
-  await post(`${driveId}/auth/logout`);
-  await put(driveId, { ...builtin, enabled: false, approvalPolicy: "ask", customOAuthSecret: null });
+  const initialList = (await get()).body.servers;
+  assert.equal(initialList[0].config.id, obsidianId);
+  assert.equal(initialList[0].status, "needs_setup");
+  assert.equal(initialList[1].config.approvalPolicy, "follow");
+  await assert.rejects(remove(obsidianId), { status: 403 });
+  const builtin = initialList[0].config;
+  await put(obsidianId, { ...builtin, vaults: [{ name: "MyVault", path: vaultDir }] });
+  const connected = (await post(`${obsidianId}/reconnect`)).body;
+  assert.equal(connected.status, "ready");
+  assert.equal(connected.toolCount, 6);
+  const candidates = await registry.route({ method: "GET", pathname: "/v1/mcp/obsidian/vaults" });
+  assert.equal(candidates.status, 200);
+  assert.ok(Array.isArray(candidates.body.candidates));
+  await put(obsidianId, { ...builtin, enabled: false, approvalPolicy: "ask", vaults: [] });
   assert.equal((await get()).body.servers[0].status, "disabled");
   const result = await registry.route({ method: "POST", pathname: "/v1/mcp/import", body: { mcpServers: {
     imported: { command: "node", env: { TOKEN: "private-value" } }, local: stdio, invalid: { command: "bad command" },
@@ -59,7 +74,7 @@ test("v1 migration, encrypted updates, import and OAuth routes", async t => {
   assert.equal(store.vault.get("mcp:env:imported:TOKEN"), "private-value");
   const disk = await readFile(store.file, "utf8");
   assert.equal(JSON.parse(disk).version, 2);
-  assert.doesNotMatch(disk + JSON.stringify(await get()), /private-value|private-header/);
+  assert.doesNotMatch(disk + JSON.stringify(await get()), /private-value|private-header|builtin-google-drive/);
   await remove("web");
   await remove("imported");
   assert.equal(store.vault.size, 0);
@@ -102,7 +117,7 @@ test("Drive bridge confines exports and reads to project assets", async t => {
 test("configuration routes preserve config and revisions across restart", async t => {
   const store = await fixture(t);
   const first = store.open();
-  assert.equal((await first.get()).body.servers[0].status, "auth_required");
+  assert.equal((await first.get()).body.servers[0].status, "needs_setup");
   assert.equal(await first.registry.route({ method: "GET", pathname: "/v1/settings" }), undefined);
   await assert.rejects(first.registry.route({ method: "POST", pathname: collection }), { status: 405 });
   await assert.rejects(first.remove("absent"), { status: 404 });
@@ -145,7 +160,7 @@ test("revisions also bind the settings loaded from disk", async t => {
   assert.notEqual(reopened.registry.revision("local"), revision);
 });
 
-test("the authenticated Host gateway serves the registry and protects Drive", async t => {
+test("the authenticated Host gateway serves the registry and protects Obsidian", async t => {
   const { open } = await fixture(t);
   const { registry } = open();
   const token = "a".repeat(64);
@@ -159,7 +174,7 @@ test("the authenticated Host gateway serves the registry and protects Drive", as
   const config = { id: "local", ...stdio, approvalPolicy: "follow", envKeys: [], envPassthrough: [] };
   assert.deepEqual((await saved.json()).config, config);
   assert.deepEqual((await (await fetch(url, { headers })).json()).servers[1].config, config);
-  assert.equal((await fetch(`${url}/${driveId}`, { method: "DELETE", headers })).status, 403);
+  assert.equal((await fetch(`${url}/${obsidianId}`, { method: "DELETE", headers })).status, 403);
   assert.equal((await fetch(`${url}/local`, { method: "DELETE", headers })).status, 204);
 });
 

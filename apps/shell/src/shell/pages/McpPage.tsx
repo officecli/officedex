@@ -60,14 +60,21 @@ function Workspace({ port }: { port: McpPort }) {
     return <button type="button" className={icon ? "dx-ib" : "dx-btn"} title={label} aria-label={icon ? label : undefined}
       data-act="mcp-edit" onClick={() => edit(s)}><Settings className="dx-icon" size={16} aria-hidden="true" />{!icon && t("mcp.edit")}</button>;
   };
-  const auth = (s: McpSnapshot) => s.needsAuth && (s.config.transport === "builtin" ||
-    (s.config.transport === "http" && s.config.authMode === "oauth")) ?
-    <button type="button" className="dx-btn" data-act="mcp-auth" disabled={busy}
-      onClick={() => void change(() => port.authenticate(s.config.id), t("mcp.authError"), s)}>{t("mcp.auth")}</button> : null;
+  const auth = (s: McpSnapshot) => {
+    if (s.status === "needs_setup" && s.config.transport === "builtin") {
+      return <button type="button" className="dx-btn" data-act="mcp-select-vault" disabled={busy}
+        onClick={() => edit(s)}>{t("mcp.selectVault")}</button>;
+    }
+    if (s.needsAuth && s.config.transport === "http" && s.config.authMode === "oauth") {
+      return <button type="button" className="dx-btn" data-act="mcp-auth" disabled={busy}
+        onClick={() => void change(() => port.authenticate(s.config.id), t("mcp.authError"), s)}>{t("mcp.auth")}</button>;
+    }
+    return null;
+  };
   const selected = view.kind === "detail" ? data?.servers.find(s => s.config.id === view.id) : undefined;
   const rows = data?.servers.filter(({ config: c, status }) =>
-    (filter === "all" || (filter === "attention" ? ["auth_required", "failed"].includes(status) : status === filter)) &&
-    `${c.name} ${c.transport === "http" ? c.url : c.transport === "stdio" ? c.command : ""}`.toLowerCase().includes(search.toLowerCase()));
+    (filter === "all" || (filter === "attention" ? ["auth_required", "needs_setup", "failed"].includes(status) : status === filter)) &&
+    `${c.name} ${c.transport === "http" ? c.url : c.transport === "stdio" ? c.command : c.vaults.map(v => `${v.name} ${v.path}`).join(" ")}`.toLowerCase().includes(search.toLowerCase()));
   const crumbTitle = view.kind === "directory" ? t("mcp.directory")
     : view.kind === "import" ? t("mcp.import")
     : view.kind === "detail" ? (selected?.config.name ?? t("mcp.title"))

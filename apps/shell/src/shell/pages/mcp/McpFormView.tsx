@@ -1,8 +1,9 @@
-import { useState, type FormEvent } from "react";
-import { Plus, X } from "lucide-react";
+import { useEffect, useState, type FormEvent } from "react";
+import { FolderOpen, Plus, X } from "lucide-react";
 import { useT } from "@officedex/ui-shared/i18n";
-import type { McpConfig, McpPolicy, McpPort, McpSnapshot } from "../../../shared/uiPort";
+import type { McpConfig, McpPolicy, McpPort, McpSnapshot, ObsidianVaultCandidate, ObsidianVaultEntry } from "../../../shared/uiPort";
 import { openConfirmDialog } from "../../kit/dialogs";
+import { desktopPreload } from "../../port/nativeWindow";
 import { Select, Toggle } from "../settings/kit";
 
 export function blank(): McpConfig {
@@ -55,12 +56,19 @@ function validUrl(value: string) {
   } catch { return false; }
 }
 
+function vaultNameFromPath(rawPath: string) {
+  const trimmed = rawPath.trim().replace(/[\\/]+$/, "");
+  const segments = trimmed.split(/[\\/]/).filter(Boolean);
+  return segments.at(-1) || trimmed;
+}
+
 export function McpFormView({ initial, editing, port, back }: {
   initial: McpConfig; editing?: McpSnapshot; port: McpPort; back: () => void;
 }) {
   const t = useT();
   const local = initial.transport === "stdio" ? initial : undefined;
   const remote = initial.transport === "http" ? initial : undefined;
+  const builtin = initial.transport === "builtin" ? initial : undefined;
   const [name, setName] = useState(initial.name);
   const [transport, setTransport] = useState(initial.transport);
   const [enabled, setEnabled] = useState(initial.enabled);
@@ -72,12 +80,35 @@ export function McpFormView({ initial, editing, port, back }: {
   const [url, setUrl] = useState(remote?.url ?? "");
   const [authMode, setAuth] = useState(remote?.authMode ?? "none");
   const [headers, setHeaders] = useState<Pair[]>(pairs(remote?.headerKeys ?? []));
-  const [client, setClient] = useState(initial.transport === "builtin" ? initial.customOAuthClientId ?? "" : "");
-  const [secret, setSecret] = useState<string | null>("");
+  const [vaults, setVaults] = useState<ObsidianVaultEntry[]>(builtin?.vaults ?? []);
+  const [candidates, setCandidates] = useState<ObsidianVaultCandidate[]>([]);
+  const [manualVaultPath, setManualVaultPath] = useState("");
   const [approvalPolicy, setPolicy] = useState(initial.approvalPolicy);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const title = t(editing ? "mcp.edit" : "mcp.custom");
+
+  useEffect(() => {
+    if (transport !== "builtin" || !port.obsidianVaults) return;
+    let active = true;
+    port.obsidianVaults().then(items => { if (active) setCandidates(items); }, () => { if (active) setCandidates([]); });
+    return () => { active = false; };
+  }, [transport, port]);
+
+  function addVault(path: string, customName?: string) {
+    const clean = path.trim();
+    if (!clean) return;
+    setError("");
+    setVaults(current => current.some(v => v.path === clean) ? current : [...current, { name: (customName || vaultNameFromPath(clean)).trim(), path: clean }]);
+  }
+
+  async function pickVaultFolder() {
+    const picker = desktopPreload()?.pickDirectory;
+    if (!picker) return;
+    const picked = await picker();
+    if (picked) addVault(picked);
+  }
+
   async function save(e: FormEvent) {
     e.preventDefault();
     if (busy) return;
@@ -86,8 +117,7 @@ export function McpFormView({ initial, editing, port, back }: {
     const base = { id: initial.id, name: name.trim(), enabled, approvalPolicy };
     try {
       if (initial.transport === "builtin") {
-        await port.save({ ...initial, ...base, customOAuthClientId: client.trim() || undefined,
-          customOAuthSecret: secret === "" ? undefined : secret });
+        await port.save({ ...initial, ...base, vaults });
       } else if (transport === "http") {
         const headerKeys = remote?.headerKeys ?? [];
         await port.save({ ...base, transport, url: url.trim(), authMode, headerKeys,
@@ -107,17 +137,64 @@ export function McpFormView({ initial, editing, port, back }: {
         catch { throw new Error(t("mcp.deleteFailed")); }
       } });
   }
+  const hasNativePicker = Boolean(desktopPreload()?.pickDirectory);
   return <form className="dx-mcp-form" aria-label={title} onSubmit={save}>
     <header className="dx-page-header">
       <div><h1>{transport === "builtin" ? initial.name : title}</h1></div>
     </header>
     {transport === "builtin" ? <>
-      <p>{t("mcp.drive")}</p>
-      <label className="dx-form-field"><span>{t("mcp.client")}</span><input value={client} onChange={e => setClient(e.target.value)} /></label>
-      <label className="dx-form-field"><span>{t("mcp.secret")}</span><input type="password" autoComplete="new-password" placeholder={editing?.hasCustomOAuthSecret && secret !== null ? t("mcp.keep") : ""}
-        value={secret ?? ""} onChange={e => setSecret(e.target.value)} /></label>
-      <div className="dx-mcp-line"><p>{t("mcp.encrypted")}</p>
-        {editing?.hasCustomOAuthSecret && <button type="button" className="dx-btn" data-act="mcp-clear" onClick={() => setSecret(null)}>{t("mcp.clear")}</button>}</div>
+      <p>{t("mcp.obsidian")}</p>
+      <div className="dx-mcp-group">
+        <strong>{t("mcp.vaults")}</strong>
+        {vaults.length === 0 ? <p>{t("mcp.needs_setup")}</p> : vaults.map(vault => (
+          <div key={vault.path} className="dx-mcp-line dx-mcp-vault-row" data-vault-path={vault.path}>
+            <div className="dx-mcp-grow">
+              <strong>{vault.name}</strong>
+              <p>{vault.path}</p>
+            </div>
+            <button type="button" className="dx-ib" data-act="mcp-remove-vault"
+              aria-label={`${t("mcp.remove")}: ${vault.name}`} title={t("mcp.remove")}
+              onClick={() => setVaults(current => current.filter(item => item.path !== vault.path))}>
+              <X className="dx-icon" size={16} aria-hidden="true" />
+            </button>
+          </div>
+        ))}
+        <div className="dx-mcp-line">
+          {hasNativePicker && (
+            <button type="button" className="dx-btn" data-act="mcp-pick-vault" onClick={() => void pickVaultFolder()}>
+              <FolderOpen size={15} strokeWidth={1.5} aria-hidden="true" />{t("mcp.chooseFolder")}
+            </button>
+          )}
+          <input
+            aria-label={t("mcp.addVault")}
+            className="dx-mcp-grow"
+            placeholder={t("mcp.vaultPathPlaceholder")}
+            value={manualVaultPath}
+            onChange={e => setManualVaultPath(e.target.value)}
+          />
+          <button type="button" className="dx-btn" data-act="mcp-add-vault-path"
+            disabled={!manualVaultPath.trim()}
+            onClick={() => { addVault(manualVaultPath); setManualVaultPath(""); }}>
+            <Plus size={15} strokeWidth={1.5} aria-hidden="true" />{t("mcp.addVault")}
+          </button>
+        </div>
+      </div>
+      <div className="dx-mcp-group">
+        <strong>{t("mcp.detectedVaults")}</strong>
+        {candidates.length === 0 ? <p>{t("mcp.noVaultsDetected")}</p> : candidates.map(candidate => {
+          const added = vaults.some(v => v.path === candidate.path);
+          return <div key={candidate.path} className="dx-mcp-line dx-mcp-vault-row" data-candidate-vault={candidate.path}>
+            <div className="dx-mcp-grow">
+              <strong>{candidate.name}</strong>
+              <p>{candidate.path}</p>
+            </div>
+            <button type="button" className="dx-btn" data-act="mcp-confirm-vault" disabled={added}
+              onClick={() => addVault(candidate.path, candidate.name)}>
+              {t(added ? "mcp.added" : "mcp.addVault")}
+            </button>
+          </div>;
+        })}
+      </div>
     </> : <>
       <label className="dx-form-field"><span>{t("mcp.name")}</span><input required value={name} onChange={e => setName(e.target.value)} /></label>
       <div className="dx-filters" aria-label={t("mcp.transport")}>
