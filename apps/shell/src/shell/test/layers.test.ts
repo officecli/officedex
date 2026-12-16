@@ -941,6 +941,7 @@ describe("the z-index ladder", () => {
       "src/shell/image/composer/imageComposer.css  .shell-ig-tool:disabled, .shell-ig-mode-close:disabled { opacity }",
       'src/shell/image/composer/imageComposer.css  .shell-ig-tool[aria-expanded="true"] > .shell-ig-chevron { transform }',
       "src/shell/image/imageWorkspace.css  .shell-image-action:disabled { opacity }",
+      'src/shell/styles/mcp.css  #dx-layers .dx-skill-command-menu [data-mcp-inactive="true"] { opacity }',
     ]);
   });
 
