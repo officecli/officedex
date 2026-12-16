@@ -107,6 +107,26 @@ describe("the sidebar's project tree", () => {
     expect(view.all("#dx-sidebar [data-act=open-chat]")).toHaveLength(0);
   });
 
+  it("renders leading icons on every project, conversation and file action menu item", async () => {
+    const view = await shell();
+    const menuItems = () => [...document.querySelectorAll<HTMLButtonElement>("#dx-layers .dx-menu [role=menuitem]")];
+
+    fireEvent.click(view.find("#dx-sidebar [data-act=project-menu][data-id=launch]")!);
+    expect(menuItems().length).toBeGreaterThan(0);
+    expect(menuItems().every((item) => Boolean(item.querySelector(".dx-menu-leading svg")))).toBe(true);
+
+    fireEvent.click(view.find("#dx-sidebar [data-act=toggle-project][data-id=launch]")!);
+    fireEvent.click(view.find(`#dx-sidebar [data-act=chat-menu][data-id=${PROTOTYPE_CHAT_IDS.plan}]`)!);
+    expect(menuItems().map((item) => item.textContent)).toEqual(["Rename", "Move", "Pin", "Archive", "Delete"]);
+    expect(menuItems().every((item) => Boolean(item.querySelector(".dx-menu-leading svg")))).toBe(true);
+
+    fireEvent.click(view.find("#dx-sidebar [data-act=local]")!);
+    await waitFor(() => expect(view.find(".dx-local-page [data-act=file-menu]")).not.toBeNull());
+    fireEvent.click(view.find(".dx-local-page [data-act=file-menu]")!);
+    expect(menuItems().length).toBeGreaterThan(0);
+    expect(menuItems().every((item) => Boolean(item.querySelector(".dx-menu-leading svg")))).toBe(true);
+  });
+
   it("opens the project library directly from the Projects heading", async () => {
     const view = await shell();
     const library = view.view.getByRole("button", { name: "Projects", exact: true });

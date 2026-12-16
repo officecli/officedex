@@ -1,5 +1,5 @@
 import { useCallback } from "react";
-import { Archive, Pencil, RotateCcw, SquarePen, Trash2 } from "lucide-react";
+import { Archive, FolderInput, Pencil, Pin, PinOff, RotateCcw, SquarePen, Trash2 } from "lucide-react";
 
 import { useT } from "@officedex/ui-shared/i18n";
 import { openConfirmDialog, openNameDialog } from "../kit/dialogs";
@@ -188,8 +188,10 @@ export function useWorkspaceMenus() {
   const chatMenu = useCallback(
     (chat: Chat, anchor: HTMLElement) => {
       const isOpen = (ref: { conversationId: string | null }) => ref.conversationId === chat.id;
+      const restore = { label: t("dx.menu.restore"), leading: <RotateCcw size={16} />, onSelect: () => restoreChat(chat) };
       const rename = {
         label: t("dx.menu.rename"),
+        leading: <Pencil size={16} />,
         onSelect: () =>
           openNameDialog({
             title: t("dx.menu.rename"),
@@ -201,6 +203,7 @@ export function useWorkspaceMenus() {
       };
       const remove = {
         label: t("dx.menu.delete"),
+        leading: <Trash2 size={16} />,
         onSelect: () => {
           const running = STOPPABLE.has(chat.summary.status) ? 1 : 0;
           openConfirmDialog({
@@ -223,17 +226,18 @@ export function useWorkspaceMenus() {
         },
       };
       if (chat.deleted) {
-        openMenu(anchor, [{ label: t("dx.menu.restore"), onSelect: () => restoreChat(chat) }]);
+        openMenu(anchor, [restore]);
         return;
       }
       if (chat.archived) {
-        openMenu(anchor, [{ label: t("dx.menu.restore"), onSelect: () => restoreChat(chat) }, rename, "-", remove]);
+        openMenu(anchor, [restore, rename, "-", remove]);
         return;
       }
       openMenu(anchor, [
         rename,
         {
           label: t("dx.menu.move"),
+          leading: <FolderInput size={16} />,
           onSelect: () => {
             const destinations = [{ id: defaultFolderId, name: t("dx.file.noProject") }, ...projects.filter(activeProject)]
               .filter((project) => project.id !== chat.folderId);
@@ -273,11 +277,13 @@ export function useWorkspaceMenus() {
         },
         {
           label: t(chat.pinned ? "dx.menu.unpin" : "dx.menu.pin"),
+          leading: chat.pinned ? <PinOff size={16} /> : <Pin size={16} />,
           onSelect: () => setChatMeta(chat.id, { pinned: !chat.pinned }),
         },
         "-",
         {
           label: t("dx.menu.archive"),
+          leading: <Archive size={16} />,
           onSelect: () => {
             setChatMeta(chat.id, { archived: true });
             leaveChatIfOpen(isOpen);

@@ -277,4 +277,14 @@ describe("a template referenced with /", () => {
     expect(view.state().page).toBe("home");
     await waitFor(() => expect(homeInput(view).value).toBe("/Quarterly review "));
   });
+
+  it("renders leading icons on every template card menu item", async () => {
+    const view = await shell(createFakePptxTemplates([quarterly]));
+    await openTemplates(view);
+    await waitFor(() => expect(view.find("[data-act=skill-menu]")).not.toBeNull());
+    await press(view.find("[data-act=skill-menu]"));
+    const items = [...document.querySelectorAll<HTMLButtonElement>("#dx-layers .dx-menu [role=menuitem]")];
+    expect(items.map((item) => item.textContent)).toEqual(["Details", "Rename", "Remove"]);
+    expect(items.every((item) => Boolean(item.querySelector(".dx-menu-leading svg")))).toBe(true);
+  });
 });
