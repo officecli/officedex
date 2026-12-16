@@ -1,4 +1,4 @@
-import type { McpPort, McpServerConfig, McpList, McpSnapshot, McpTool } from "../shared/uiPort";
+import type { McpPort, McpList, McpSnapshot, McpTool } from "../shared/uiPort";
 import { hostResult, type HostRequest } from "./hostHttp";
 
 const collection = "/v1/mcp/servers";
@@ -10,11 +10,6 @@ function serverRoute(id: string) {
 
 export function createHostMcp(request: HostRequest): McpPort {
   return {
-    async list() {
-      const { servers } = await hostResult(request<{ servers: McpServerConfig[] }>("GET", collection));
-      if (!Array.isArray(servers)) throw new Error("Invalid MCP server list");
-      return servers;
-    },
     snapshot: memory => hostResult(request<McpList>("GET", collection + (memory ? "?includeMemory=1" : ""))),
     tools: async id => (await hostResult(request<{ tools: McpTool[] }>("GET", `${serverRoute(id)}/tools`))).tools,
     reconnect: id => hostResult(request<McpSnapshot>("POST", `${serverRoute(id)}/reconnect`)),

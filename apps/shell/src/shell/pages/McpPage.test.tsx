@@ -1,11 +1,10 @@
-import { chooseWorkspaceValue } from "../../test/chooseWorkspaceValue";
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { createHostHttp } from "../../../services/hostHttp";
-import { createHostMcp } from "../../../services/hostMcp";
-import type { McpServerConfig } from "../../../shared/uiPort";
-import { resetLayers } from "../../kit/layers";
-import { renderShell } from "../../test/renderShell";
+import { createHostHttp } from "../../services/hostHttp";
+import { createHostMcp } from "../../services/hostMcp";
+import type { McpConfig as McpServerConfig } from "../../shared/uiPort";
+import { resetLayers } from "../kit/layers";
+import { renderShell } from "../test/renderShell";
 
 const origin = "http://127.0.0.1:12345";
 const token = "a".repeat(64);
@@ -13,6 +12,7 @@ const collection = "/v1/mcp/servers";
 const existing: McpServerConfig = {
   id: "13bd3b1e-f0eb-4cb7-8368-a67a90afca61", name: "Local index", enabled: false,
   transport: "stdio", command: "/bin/index", args: ["--name", "two words", ""],
+  approvalPolicy: "follow", envKeys: [], envPassthrough: [],
 };
 
 afterEach(() => {
@@ -32,7 +32,10 @@ function host(initial: McpServerConfig[] = []) {
     expect(new Headers(init?.headers).get("authorization")).toBe(`Bearer ${token}`);
     requests.push({ method, pathname: url.pathname, ...(body !== undefined && { body }) });
     if (faults.delete(method)) return new Response("test failure", { status: 503 });
-    if (url.pathname === collection && method === "GET") return Response.json({ servers: [...servers.values()] });
+    if (url.pathname === collection && method === "GET") return Response.json({
+      servers: [...servers.values()].map(config => ({ config, status: config.enabled ? "ready" : "disabled", toolCount: 0 })),
+      summary: { lazyIndexTokens: 10, fullSchemaTokens: 80, savedTokens: 70 },
+    });
     const id = decodeURIComponent(url.pathname.slice(collection.length + 1));
     expect(url.pathname).toBe(`${collection}/${encodeURIComponent(id)}`);
     if (method === "PUT") {
@@ -51,14 +54,33 @@ function host(initial: McpServerConfig[] = []) {
 
 async function openSettings(mcp: ReturnType<typeof host>["mcp"]) {
   const { view } = await renderShell({ mcp });
-  fireEvent.click(within(view.container.querySelector<HTMLElement>("#dx-sidebar")!).getByRole("button", { name: "Settings" }));
-  expect(screen.getByRole("heading", { name: "Settings" })).toBeInTheDocument();
-  expect(screen.queryByRole("region", { name: "MCP servers" })).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "Connections & permissions" }));
-  return within(await screen.findByRole("region", { name: "MCP servers" }));
+  fireEvent.click(within(view.container.querySelector<HTMLElement>("#dx-sidebar")!).getByRole("button", { name: "MCPs" }));
+  return within(await screen.findByRole("region", { name: "MCPs" }));
 }
 
-it("manages Stdio and HTTP servers from the normal Settings navigation", async () => {
+async function add() {
+  fireEvent.click(screen.getByRole("button", { name: "Add" }));
+  fireEvent.click(await screen.findByText("Connect to a custom MCP"));
+  return within(await screen.findByRole("form"));
+}
+
+it("opens the built-in inspector, directory presets and JSON preview", async () => {
+  await renderShell({});
+  fireEvent.click(screen.getByRole("button", { name: "MCPs" }));
+  fireEvent.click(await screen.findByText("Google Drive"));
+  expect(await screen.findByText("Discovered tools")).toBeVisible();
+  fireEvent.click(screen.getByText("Back"));
+  fireEvent.click(screen.getByText("Browse directory"));
+  fireEvent.click(screen.getAllByText("Configure")[0]);
+  expect(screen.getByLabelText("Name")).toHaveValue("Notion");
+  fireEvent.click(screen.getByText("Cancel"));
+  fireEvent.click(screen.getByText("Add"));
+  fireEvent.click(await screen.findByText("Import mcpServers JSON"));
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: '{"mcpServers":{"fixture":{"command":"node"}}}' } });
+  expect(screen.getByText("fixture")).toBeVisible();
+});
+
+it("manages Stdio and HTTP servers from the top level", async () => {
   const { mcp, requests, servers } = host([existing]);
   const section = await openSettings(mcp);
   const enabled = await section.findByRole("switch", { name: "Local index: Enabled" });
@@ -67,50 +89,49 @@ it("manages Stdio and HTTP servers from the normal Settings navigation", async (
   await waitFor(() => expect(enabled).toBeChecked());
   expect(servers.get(existing.id)).toEqual({ ...existing, enabled: true });
 
-  fireEvent.click(section.getByRole("button", { name: "Edit server: Local index" }));
-  let dialog = within(await screen.findByRole("dialog", { name: "Edit server" }));
+  fireEvent.click(section.getByRole("button", { name: "Edit config: Local index" }));
+  let dialog = within(await screen.findByRole("form"));
   expect(dialog.getByRole("textbox", { name: "Argument 2" })).toHaveValue("two words");
   expect(dialog.getByRole("textbox", { name: "Argument 3" })).toHaveValue("");
   fireEvent.click(dialog.getByRole("button", { name: "Remove argument 1" }));
   fireEvent.click(dialog.getByRole("button", { name: "Add argument" }));
   fireEvent.change(dialog.getByRole("textbox", { name: "Argument 3" }), { target: { value: "--quiet" } });
   fireEvent.click(dialog.getByRole("button", { name: "Save" }));
-  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  await waitFor(() => expect(screen.queryByRole("form")).not.toBeInTheDocument());
   expect(servers.get(existing.id)).toEqual({ ...existing, enabled: true, args: ["two words", "", "--quiet"] });
 
-  fireEvent.click(section.getByRole("button", { name: "Add server" }));
-  dialog = within(await screen.findByRole("dialog", { name: "Add server" }));
+  dialog = await add();
   fireEvent.change(dialog.getByRole("textbox", { name: "Name" }), { target: { value: "Remote catalog" } });
   fireEvent.change(dialog.getByRole("textbox", { name: "Command" }), { target: { value: "unused-command" } });
-  chooseWorkspaceValue(dialog.getByRole("combobox", { name: "Transport" }), "http");
+  fireEvent.click(dialog.getByText("Streamable HTTP"));
   expect(dialog.queryByRole("textbox", { name: "Command" })).not.toBeInTheDocument();
   fireEvent.change(dialog.getByRole("textbox", { name: "Server URL" }), { target: { value: "https://example.test/mcp" } });
   fireEvent.click(dialog.getByRole("button", { name: "Save" }));
-  expect(await section.findByRole("switch", { name: "Remote catalog: Enabled" })).not.toBeChecked();
+  expect(await section.findByRole("switch", { name: "Remote catalog: Enabled" })).toBeChecked();
   const remote = [...servers.values()].find((server) => server.name === "Remote catalog");
-  expect(remote).toEqual({ id: expect.stringMatching(/^[0-9a-f-]{36}$/), name: "Remote catalog", enabled: false,
+  expect(remote).toMatchObject({ id: expect.stringMatching(/^[0-9a-f-]{36}$/), name: "Remote catalog", enabled: true,
     transport: "http", url: "https://example.test/mcp" });
-  expect(requests.at(-1)?.pathname).toBe(`${collection}/${remote!.id}`);
+  expect(requests.filter(r => r.method === "PUT").at(-1)?.pathname).toBe(`${collection}/${remote!.id}`);
 
-  fireEvent.click(section.getByRole("button", { name: "Delete server: Local index" }));
+  fireEvent.click(section.getByRole("button", { name: "Edit config: Local index" }));
+  fireEvent.click(section.getByText("Delete server"));
   dialog = within(await screen.findByRole("dialog", { name: "Delete server" }));
   fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
   expect(servers.has(existing.id)).toBe(true);
-  fireEvent.click(section.getByRole("button", { name: "Delete server: Local index" }));
+  fireEvent.click(section.getByText("Delete server"));
   dialog = within(await screen.findByRole("dialog", { name: "Delete server" }));
   fireEvent.click(dialog.getByRole("button", { name: "Delete server" }));
-  await waitFor(() => expect(section.queryByRole("switch", { name: "Local index: Enabled" })).not.toBeInTheDocument());
-  expect(requests.at(-1)).toEqual({ method: "DELETE", pathname: `${collection}/${existing.id}` });
+  await waitFor(() => expect(servers.has(existing.id)).toBe(false));
+  expect(requests).toContainEqual({ method: "DELETE", pathname: `${collection}/${existing.id}` });
 });
 
 it("validates HTTP configuration and keeps the same draft and ID after a failed save", async () => {
   const { mcp, requests, servers, faults } = host();
   const section = await openSettings(mcp);
-  await section.findByText("No MCP servers configured.");
-  fireEvent.click(section.getByRole("button", { name: "Add server" }));
-  const dialog = within(await screen.findByRole("dialog", { name: "Add server" }));
+  await section.findByText("No matches");
+  const dialog = await add();
   fireEvent.change(dialog.getByRole("textbox", { name: "Name" }), { target: { value: "Index" } });
-  chooseWorkspaceValue(dialog.getByRole("combobox", { name: "Transport" }), "http");
+  fireEvent.click(dialog.getByText("Streamable HTTP"));
   const url = dialog.getByRole("textbox", { name: "Server URL" });
   for (const invalid of ["https://user:password@example.test/mcp", "https://example.test/mcp?token=test", "http://example.test/mcp"]) {
     fireEvent.change(url, { target: { value: invalid } });
@@ -127,7 +148,8 @@ it("validates HTTP configuration and keeps the same draft and ID after a failed 
   expect(servers.size).toBe(0);
   fireEvent.click(dialog.getByRole("button", { name: "Save" }));
   await section.findByRole("switch", { name: "Index: Enabled" });
-  expect(requests.at(-1)).toEqual(requests.at(-2));
+  const puts = requests.filter(r => r.method === "PUT");
+  expect(puts[1]).toEqual(puts[0]);
 });
 
 it("offers a list retry and keeps a failed switch at its persisted value", async () => {
@@ -135,7 +157,7 @@ it("offers a list retry and keeps a failed switch at its persisted value", async
   faults.add("GET");
   const section = await openSettings(mcp);
   expect(await section.findByRole("alert")).toHaveTextContent("Could not load");
-  expect(section.getByRole("button", { name: "Add server" })).toBeDisabled();
+  expect(section.getByRole("button", { name: "Add" })).toBeDisabled();
   fireEvent.click(section.getByRole("button", { name: "Retry" }));
   const enabled = await section.findByRole("switch", { name: "Local index: Enabled" });
   faults.add("PUT");

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
-import { ChevronDown, ChevronRight, CircleAlert, Settings, SquarePen } from "lucide-react";
+import { ChevronDown, ChevronRight, CircleAlert, Plug, Settings, SquarePen } from "lucide-react";
 
 import { useLocale, useT } from "@officedex/ui-shared/i18n";
 import type { Account } from "../account/useAccount";
@@ -430,6 +430,11 @@ export function Sidebar({
           <span className="dx-nav-beta" title={t("dx.nav.betaDescription")} aria-hidden="true">
             {t("dx.nav.beta")}
           </span>
+        </button>
+        <button type="button" className={state.page === "mcps" ? "dx-nav-item dx-selected" : "dx-nav-item"}
+          data-act="mcps" title={t("mcp.title")} aria-current={state.page === "mcps" ? "page" : undefined}
+          onClick={() => dispatch({ type: "go", page: "mcps" })}>
+          <Plug size={18} aria-hidden="true" /><span>{t("mcp.title")}</span>
         </button>
       </div>
 

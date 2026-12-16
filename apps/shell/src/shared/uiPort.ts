@@ -979,11 +979,6 @@ export interface WindowPort {
 
 /* ------------------------------------------------------------------- port */
 
-export type McpServerConfig = { id: string; name: string; enabled: boolean } & (
-  | { transport: "stdio"; command: string; args: string[] }
-  | { transport: "http"; url: string }
-);
-
 export type McpPolicy = "follow" | "auto" | "ask";
 export type McpConfig = { id: string; name: string; enabled: boolean; approvalPolicy: McpPolicy } & (
   | { transport: "stdio"; command: string; args: string[]; cwd?: string; envKeys: string[]; envPassthrough: string[] }
@@ -1020,14 +1015,13 @@ export interface McpSecrets {
   customOAuthSecret?: string | null;
 }
 export interface McpPort {
-  list(): Promise<McpServerConfig[]>;
   snapshot(memory?: boolean): Promise<McpList>;
   tools(id: string): Promise<McpTool[]>;
   reconnect(id: string): Promise<McpSnapshot>;
   authenticate(id: string): Promise<{ status: "started"; authorizeUrl: string }>;
   logout(id: string): Promise<McpSnapshot>;
   importJson(json: string): Promise<{ imported: string[]; skipped: { name: string; reason: string }[] }>;
-  save(config: McpServerConfig | (McpConfig & McpSecrets)): Promise<void>;
+  save(config: McpConfig & McpSecrets): Promise<void>;
   remove(id: string): Promise<void>;
 }
 
