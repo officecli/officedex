@@ -278,3 +278,99 @@ test("creates a blank file from Local in Electron", async ({ page, hostRequest }
   expect(created).toHaveLength(1);
   expect(created[0].type).toBe("doc");
 });
+
+test("moves conversations between projects and out to Unfiled via sidebar drag-and-drop with Host persistence", async ({ page, hostRequest }, info) => {
+  test.setTimeout(90_000);
+  const alpha = await hostRequest<{ id: string }>("POST", "/v1/folders", { name: "Alpha Project" });
+  const beta = await hostRequest<{ id: string }>("POST", "/v1/folders", { name: "Beta Project" });
+  const session = await hostRequest<{ id: string }>("POST", "/v1/sessions", {
+    title: "Quarterly roadmap sync",
+    folderId: alpha.id,
+  });
+
+  await page.reload();
+  const sidebar = page.locator("#dx-sidebar");
+  const alphaTree = sidebar.locator(`[data-project="${alpha.id}"]`);
+  const betaTree = sidebar.locator(`[data-project="${beta.id}"]`);
+  await expect(alphaTree).toBeVisible();
+  await expect(betaTree).toBeVisible();
+
+  // Expand Alpha and verify chatMenu has leading icons and no Move item.
+  await alphaTree.locator("[data-act=toggle-project]").click();
+  const alphaChatRow = alphaTree.locator(`.dx-chat-tree:has([data-act=open-chat][data-id="${session.id}"])`);
+  await expect(alphaChatRow).toBeVisible();
+  await expect(alphaChatRow).toHaveAttribute("draggable", "true");
+  await alphaChatRow.hover();
+  await alphaChatRow.locator("[data-act=chat-menu]").click();
+  const menu = page.getByRole("menu");
+  await expect(menu.getByRole("menuitem")).toHaveText(["Rename", "Pin", "Archive", "Delete"]);
+  for (const name of ["Rename", "Pin", "Archive", "Delete"]) {
+    const item = menu.getByRole("menuitem", { name, exact: true });
+    const icon = await item.locator(".dx-menu-leading svg").boundingBox();
+    expect(icon).toMatchObject({ width: 16, height: 16 });
+  }
+  await menu.screenshot({ path: info.outputPath("chat-menu-icons.png") });
+  await page.keyboard.press("Escape");
+
+  // Open the conversation so we also verify staying on the open chat during moves.
+  await alphaChatRow.locator("[data-act=open-chat]").click();
+  await expect(page.locator(".dx-conversation-title")).toHaveText("Quarterly roadmap sync");
+
+  // 1. Drag from Alpha onto collapsed Beta -> moves into Beta, expands Beta, stays on chat, offers Undo.
+  await alphaChatRow.dragTo(betaTree);
+  const betaChatRow = betaTree.locator(`.dx-chat-tree:has([data-act=open-chat][data-id="${session.id}"])`);
+  await expect(betaChatRow).toBeVisible();
+  await expect(alphaChatRow).toHaveCount(0);
+  await expect(betaTree.locator("[data-act=toggle-project]")).toHaveAttribute("aria-expanded", "true");
+  await expect(page.locator(".dx-conversation-title")).toHaveText("Quarterly roadmap sync");
+
+  // Undo moves it back to Alpha and persists in Host.
+  const undoButton = page.getByRole("button", { name: "Undo", exact: true });
+  await expect(undoButton).toBeVisible();
+  await undoButton.click();
+  await expect(alphaChatRow).toBeVisible();
+  await expect(betaChatRow).toHaveCount(0);
+  await expect.poll(async () => {
+    const list = await hostRequest<{ conversationId: string }[]>("GET", `/v1/sessions?folderId=${encodeURIComponent(alpha.id)}`);
+    return list.some((row) => row.conversationId === session.id);
+  }).toBe(true);
+
+  // 2. Drag again into Beta and verify persistence across real Electron reload.
+  await alphaChatRow.dragTo(betaTree);
+  await expect(betaChatRow).toBeVisible();
+  await page.reload();
+  await expect(betaTree).toBeVisible();
+  await expect(betaTree.locator(`[data-act=open-chat][data-id="${session.id}"]`)).toBeVisible();
+  await expect(alphaTree.locator(`[data-act=open-chat][data-id="${session.id}"]`)).toHaveCount(0);
+
+  // 3. Drag out of Beta onto the dynamic Unfiled drop zone -> removes from project and persists across reload.
+  const betaRowAfterReload = betaTree.locator(`.dx-chat-tree:has([data-act=open-chat][data-id="${session.id}"])`);
+  const box = (await betaRowAfterReload.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 + 12, box.y + box.height / 2 + 12, { steps: 5 });
+  const unfileZone = sidebar.locator("[data-unfiled-drop-zone]");
+  if (!(await unfileZone.isVisible())) {
+    // Fallback for headless Chromium mouse-down not initiating native HTML5 drag until drop target exists.
+    await page.mouse.up();
+    await betaRowAfterReload.dispatchEvent("dragstart");
+    await expect(unfileZone).toBeVisible();
+    await unfileZone.dispatchEvent("dragover");
+    await expect(unfileZone).toHaveAttribute("data-drop-target", "true");
+    await unfileZone.dispatchEvent("drop");
+  } else {
+    const zbox = (await unfileZone.boundingBox())!;
+    await page.mouse.move(zbox.x + zbox.width / 2, zbox.y + zbox.height / 2, { steps: 8 });
+    await expect(unfileZone).toHaveAttribute("data-drop-target", "true");
+    await page.mouse.up();
+  }
+
+  await expect(betaTree.locator(`[data-act=open-chat][data-id="${session.id}"]`)).toHaveCount(0);
+  await expect.poll(async () => {
+    const list = await hostRequest<{ conversationId: string }[]>("GET", "/v1/sessions?folderId=folder%3Adefault");
+    return list.some((row) => row.conversationId === session.id);
+  }).toBe(true);
+  await page.reload();
+  await expect(betaTree.locator(`[data-act=open-chat][data-id="${session.id}"]`)).toHaveCount(0);
+  await expect(sidebar.locator(`#dx-recent-conversations [data-act=open-chat][data-id="${session.id}"]`)).toBeVisible();
+});
