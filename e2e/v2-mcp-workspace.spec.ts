@@ -181,9 +181,23 @@ test("MCP workspace, OAuth, Drive export and approved upload", async ({}, info) 
     await page.locator("#dx-sidebar [data-act=new-conversation]").click();
     const homeInput = page.locator(".dx-home-composer [data-draft]");
     await homeInput.click();
-    await homeInput.pressSequentially("Use /Google");
+    await homeInput.pressSequentially("Use /");
+    const slashMenu = page.locator(".dx-skill-command-menu");
+    await expect(slashMenu).toBeVisible();
+    await slashMenu.screenshot({ path: info.outputPath("slash-menu-all.png") });
+    await homeInput.pressSequentially("Google");
     const slashOption = page.locator('[data-act="mcp-slash-select"][data-id="builtin-google-drive"]');
     await expect(slashOption).toBeVisible();
+    await expect(slashOption.locator(".dx-slash-match")).toHaveText("Google");
+    const menuMetrics = await page.evaluate(() => {
+      const composer = document.querySelector(".dx-home-composer .dx-composer")?.getBoundingClientRect();
+      const menu = document.querySelector(".dx-skill-command-menu")?.getBoundingClientRect();
+      const row = document.querySelector('.dx-skill-command-menu [role="option"]')?.getBoundingClientRect();
+      return { composerWidth: composer?.width ?? 0, menuWidth: menu?.width ?? 0, rowHeight: row?.height ?? 0 };
+    });
+    expect(Math.abs(menuMetrics.menuWidth - menuMetrics.composerWidth)).toBeLessThanOrEqual(2);
+    expect(menuMetrics.rowHeight).toBeLessThanOrEqual(34);
+    await slashMenu.screenshot({ path: info.outputPath("slash-menu-filtered.png") });
     await slashOption.click();
     const mcpPill = page.locator('.dx-home-composer .dx-inline-token[data-mcp="builtin-google-drive"]');
     await expect(mcpPill).toContainText("Google Drive");

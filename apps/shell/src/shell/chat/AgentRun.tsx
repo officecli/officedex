@@ -1459,20 +1459,26 @@ function RunError({ summary, detail }: { summary?: string; detail?: string }) {
       {technical ? (
         <details>
           <summary>{t("dx.run.technicalDetails")}</summary>
-          <pre className="dx-error">{technical}</pre>
-          <button
-            type="button"
-            className="dx-btn"
-            data-act="copy-error"
-            onClick={() =>
-              void navigator.clipboard?.writeText(technical).then(
-                () => setCopied(true),
-                () => setCopied(false),
-              )
-            }
-          >
-            {t(copied ? "dx.run.copiedDetails" : "dx.run.copyDetails")}
-          </button>
+          <div className="dx-run-error-box">
+            <div className="dx-run-error-box-head">
+              <button
+                type="button"
+                className="dx-run-error-copy"
+                data-act="copy-error"
+                data-copied={copied ? "true" : undefined}
+                onClick={() =>
+                  void navigator.clipboard?.writeText(technical).then(
+                    () => setCopied(true),
+                    () => setCopied(false),
+                  )
+                }
+              >
+                <Icon name={copied ? "Check" : "Copy"} size={12} />
+                {t(copied ? "dx.run.copiedDetails" : "dx.run.copyDetails")}
+              </button>
+            </div>
+            <pre className="dx-error">{technical}</pre>
+          </div>
         </details>
       ) : null}
     </section>

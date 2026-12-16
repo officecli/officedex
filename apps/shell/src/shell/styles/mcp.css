@@ -65,8 +65,12 @@
 }
 
 #dx-layers .dx-skill-command-menu [data-mcp-inactive="true"] {
+  opacity: 0.72;
   color: var(--dx-muted);
 }
-#dx-layers .dx-skill-command-menu [data-mcp-inactive="true"] strong {
+#dx-layers .dx-skill-command-menu [data-mcp-inactive="true"] .dx-slash-name {
   color: var(--dx-muted);
+}
+#dx-layers .dx-skill-command-menu [data-mcp-inactive="true"] .dx-slash-meta {
+  color: var(--dx-warning);
 }

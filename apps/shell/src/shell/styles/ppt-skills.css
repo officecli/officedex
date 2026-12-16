@@ -423,45 +423,79 @@
 }
 
 #dx-layers .dx-skill-command-menu {
-  padding: 6px;
-  max-height: min(340px, calc(100vh - 24px));
+  padding: 5px;
+  max-width: calc(100vw - 24px);
+  max-height: min(320px, calc(100vh - 24px));
   overflow-y: auto;
 }
 
-.dx-skill-command-heading {
+#dx-layers .dx-skill-command-menu button {
   display: flex;
-  justify-content: space-between;
   align-items: center;
-  padding: 8px 8px 12px;
-  font-size: var(--dx-fs-12);
+  gap: 8px;
+  width: 100%;
+  min-height: 32px;
+  height: 32px;
+  padding: 0 9px;
+  text-align: left;
+  border-radius: 6px;
+}
+
+#dx-layers .dx-skill-command-menu .dx-slash-icon {
+  flex: none;
+  width: 15px;
+  height: 15px;
   color: var(--dx-muted);
 }
 
-#dx-layers .dx-skill-command-menu button {
-  gap: 10px;
-  min-height: 44px;
-  text-align: left;
+#dx-layers .dx-skill-command-menu [data-act="mcp-slash-select"] .dx-slash-icon {
+  color: var(--dx-blue);
 }
 
-#dx-layers .dx-skill-command-menu button>span:not(.dx-file-icon) {
-  min-width: 0;
-  flex: 1;
-}
-
-#dx-layers .dx-skill-command-menu strong {
-  display: block;
+#dx-layers .dx-skill-command-menu .dx-slash-name {
+  flex: 0 0 auto;
+  max-width: 48%;
   font-size: var(--dx-fs-13);
   line-height: 20px;
   font-weight: 500;
+  color: var(--dx-text);
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
 
-#dx-layers .dx-skill-command-menu small {
-  display: block;
-  font-size: var(--dx-fs-11);
+#dx-layers .dx-skill-command-menu .dx-slash-match {
+  background: transparent;
+  color: var(--dx-blue);
+  font-weight: 600;
+  padding: 0;
+}
+
+#dx-layers .dx-skill-command-menu .dx-slash-desc {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: var(--dx-fs-12);
+  line-height: 20px;
   color: var(--dx-muted);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+#dx-layers .dx-skill-command-menu .dx-slash-meta {
+  flex: 0 0 auto;
+  font-size: var(--dx-fs-12);
+  line-height: 20px;
+  color: var(--dx-muted);
+  white-space: nowrap;
+}
+
+#dx-layers .dx-skill-command-menu[data-narrow="true"] .dx-slash-name {
+  max-width: 56%;
+}
+
+#dx-layers .dx-skill-command-menu[data-narrow="true"] .dx-slash-meta {
+  display: none;
 }
 
 #dx-layers .dx-skill-command-menu [aria-selected=true] {
@@ -469,7 +503,7 @@
 }
 
 #dx-layers .dx-skill-command-menu p {
-  padding: 8px;
+  padding: 8px 9px;
   font-size: var(--dx-fs-13);
   line-height: 20px;
   color: var(--dx-muted);
@@ -477,9 +511,12 @@
 
 #dx-layers .dx-skill-command-menu .dx-skill-manage {
   border-top: 1px solid var(--dx-line);
-  margin-top: 6px;
+  margin-top: 4px;
+  height: 30px;
+  min-height: 30px;
   border-radius: 0 0 6px 6px;
   font-size: var(--dx-fs-12);
+  color: var(--dx-muted);
 }
 
 .dx-message-skill,
