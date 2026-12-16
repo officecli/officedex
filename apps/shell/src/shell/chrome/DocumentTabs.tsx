@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, type DragEvent, type KeyboardEvent } from "react";
-import { Cloud, CloudCheck, Eye, Maximize, Minimize, Share } from "lucide-react";
+import { Cloud, CloudCheck, Eye, Share } from "lucide-react";
 
 import { useT } from "@officedex/ui-shared/i18n";
 import moreIcon from "../assets/titlebar/more.svg";
@@ -12,7 +12,7 @@ import { usePort } from "../port/PortContext";
 import { fileFailureMessageKey } from "@officedex/contracts/fileFailure";
 import type { FileMeta } from "../../shared/uiPort";
 import { useShell } from "../state/ShellContext";
-import { hasChat, showsFocusLauncher, showsTabStrip, tabIsChat } from "../state/shellReducer";
+import { showsTabStrip, tabIsChat } from "../state/shellReducer";
 import { closeTabShortcutLabel, isCloseTabShortcut } from "./closeTabShortcut";
 import { STAGE_TAB_ID, type LiveStageTab } from "./liveStageTab";
 import { RestartUpdatePill } from "./RestartUpdatePill";
@@ -141,22 +141,6 @@ export function DocumentTabs({
   const statusLabel = activeFile ? t(statusKeyOf(activeStatus, activeFile)) : "";
   const saveHint = activeFile?.failure ? t(fileFailureMessageKey(activeFile.failure))
     : activeStatus === "unsaved" ? t("dx.status.unsavedSaveHint") : statusLabel;
-  const maximized = showsFocusLauncher(state);
-  const paneLabel = t(maximized ? "dx.focus.restorePane" : "dx.focus.maximizePane");
-  const PaneIcon = maximized ? Minimize : Maximize;
-  const paneButton = (hasChat(state) || maximized) && (
-    <button
-      type="button"
-      className="dx-source-title-button"
-      data-act="toggle-focus"
-      aria-label={paneLabel}
-      data-tooltip={paneLabel}
-      aria-keyshortcuts="Meta+\ Control+\"
-      onClick={() => dispatch({ type: "toggle-focus", narrow: window.innerWidth <= 960 })}
-    >
-      <PaneIcon size={16} strokeWidth={1.5} aria-hidden="true" />
-    </button>
-  );
 
   const onTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
     if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
@@ -385,11 +369,8 @@ export function DocumentTabs({
             >
               <img src={moreIcon} alt="" />
             </button>
-            {paneButton}
         </div>
-      ) : paneButton && (
-        <div className="dx-source-header-actions">{paneButton}</div>
-      )}
+      ) : null}
       {showUpdatePill && <RestartUpdatePill />}
     </div>
   );

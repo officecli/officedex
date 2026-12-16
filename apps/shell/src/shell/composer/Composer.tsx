@@ -247,6 +247,7 @@ export type ComposerSubmission = Pick<
 
 export interface ComposerProps {
   placement: ComposerPlacement;
+  dormant?: boolean;
   /**
    * What the half-written message belongs to — a conversation, a document.
    * Drafts are kept per object (OD-UI-1.2 §02), so a message begun in one
@@ -330,7 +331,7 @@ export function Composer(props: ComposerProps) {
   return <ComposerInput key={recoveryKey ?? "ordinary"} {...props} recoveryKey={recoveryKey} suggestedTarget={suggestedTarget} />;
 }
 
-function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = false, canStop = busy, task, queueControls, onSend, onStop, onRegisterFill, onRegisterImageMode, onImageModeChange, imageTask = false, recoveryKey, suggestedTarget }: ComposerProps & {
+function ComposerInput({ placement, draftKey = "", dormant = false, imageOnly = false, busy = false, canStop = busy, task, queueControls, onSend, onStop, onRegisterFill, onRegisterImageMode, onImageModeChange, imageTask = false, recoveryKey, suggestedTarget }: ComposerProps & {
   recoveryKey?: string;
   suggestedTarget: ReturnType<typeof useImageEditTarget>;
 }) {
@@ -525,7 +526,7 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
    * Only the composer beside the task listens: Home's belongs to the next task.
    */
   useComposerFillRequests((next) => {
-    if (placement !== "task") return;
+    if (dormant || placement !== "task") return;
     const hasText = latestDraft.current.text.length > 0;
     if (!hasText) {
       if (mode === "image") setText(next);
@@ -544,6 +545,23 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
 
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const richInputRef = useRef<RichComposerHandle>(null);
+  // FocusPeek writes to the same draft slot. Leave the live selection and
+  // history alone unless the slot actually changed while the dock slept.
+  const sleepingDraft = useRef<Draft | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (recoveryKey) return; // Image edits already subscribe to imageDraftUpdates.
+    const saved = drafts.get(memoryKey) ?? EMPTY_DRAFT;
+    if (dormant) {
+      sleepingDraft.current = saved;
+      return;
+    }
+    const previous = sleepingDraft.current;
+    sleepingDraft.current = undefined;
+    if (!previous || previous === saved) return;
+    latestDraft.current = saved;
+    setDraft(saved);
+    richInputRef.current?.restoreDraft(saved.docJson, saved.text);
+  }, [dormant, memoryKey, recoveryKey]);
   const focusComposerInput = (options?: FocusOptions) => {
     if (mode === "image") inputRef.current?.focus(options);
     else richInputRef.current?.focus(options);
@@ -630,6 +648,10 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
    */
   const wasBusy = useRef(busy);
   useEffect(() => {
+    if (dormant) {
+      wasBusy.current = busy;
+      return;
+    }
     if (wasBusy.current && !busy) lastSent = null;
     if (!wasBusy.current && busy && restoredByStop && lastSentImageKey === recoveryKey) {
       const restored = restoredByStop;
@@ -641,7 +663,7 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
       });
     }
     wasBusy.current = busy;
-  }, [busy]);
+  }, [busy, dormant]);
 
   async function stop() {
     const sent = lastSent;
@@ -695,7 +717,7 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
    */
   useEffect(() => {
     const input = inputRef.current;
-    if (!input) return;
+    if (dormant || !input) return;
     // OD-CHAT §2: 56–200 in every placement. The image creator keeps its own.
     const min = mode === "image" ? (placement === "home" ? 88 : 58) : 56;
     const max = mode === "image" ? (placement === "home" ? 220 : 145) : 200;
@@ -714,7 +736,7 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
     });
     observer.observe(input);
     return () => observer.disconnect();
-  }, [text, placement, mode]);
+  }, [text, placement, mode, dormant]);
 
   /*
    * A recogniser outlives the component that started it. Leaving the composer

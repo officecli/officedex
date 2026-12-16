@@ -205,7 +205,7 @@ test.describe("focus editing", () => {
   test("the compact panel stays above its launcher and clear of window controls", async ({ page }) => {
     await open(page, "C7");
     await page.locator('[data-act="toggle-focus-peek"]').click();
-    await expect(page.locator("#dx-conversation")).toHaveCount(0);
+    await expect(page.locator("#dx-conversation")).toBeHidden();
     const panel = (await rectOf(page, "#dx-focus-panel"))!;
     const launcher = (await rectOf(page, ".dx-focus-launcher"))!;
     expect(panel.top).toBeGreaterThanOrEqual(40);
@@ -224,7 +224,7 @@ test.describe("focus editing", () => {
     const content = page.locator("#dx-content");
     const before = (await content.boundingBox())!.width;
     await page.locator('[data-act="toggle-focus"]').click();
-    await expect(page.locator("#dx-conversation")).toHaveCount(0);
+    await expect(page.locator("#dx-conversation")).toBeHidden();
     expect((await content.boundingBox())!.width).toBeGreaterThan(before);
     await page.locator('[data-act="toggle-focus-peek"]').click();
     await page.locator('[data-act="expand-focus"]').click();

@@ -19,6 +19,7 @@ import { runStateOf, isRunning } from "./chat/runState";
 import { DocumentTabs } from "./chrome/DocumentTabs";
 import { resolveLiveStageTab } from "./chrome/liveStageTab";
 import { useShellAppUpdate } from "./chrome/UpdateGate";
+import { FocusControls } from "./chrome/FocusControls";
 import { GlobalControls } from "./chrome/GlobalControls";
 import { useChatEntry } from "./chrome/useChatEntry";
 import { useShellScrollbars } from "./chrome/useShellScrollbars";
@@ -53,7 +54,7 @@ import { McpPage } from "./pages/McpPage";
 import { usePort } from "./port/PortContext";
 import { workspaceClasses } from "./state/workspaceClasses";
 import { activeProject, useShell } from "./state/ShellContext";
-import { hasChat, navMaxWidth, showsFocusLauncher, tabIsChat, workspaceClosed } from "./state/shellReducer";
+import { hasChat, navMaxWidth, showsFocusLauncher, showsTabStrip, tabIsChat, workspaceClosed } from "./state/shellReducer";
 import { useT } from "@officedex/ui-shared/i18n";
 import "./app.css";
 import "./styles/ua-baseline.css";
@@ -383,13 +384,16 @@ function Workspace({ hostConnection }: { hostConnection?: () => Promise<HostConn
           newChatProjectId={newChatProjectId}
           onOpenFeatures={toggleFeatures}
           featuresExpanded={featuresExpanded}
-          resizing={sidebarResizing}
+          resizing={sidebarResizing || resizing}
           reduceMotion={reduceMotion}
         />
 
         <SidebarResizer onResizing={setSidebarResizing} />
 
-        {docked && <ConversationPane showUpdatePill={closed} />}
+        {(docked || (focus && state.chat !== null)) && (
+          <ConversationPane showUpdatePill={closed} dormant={!docked}
+            resizing={resizing || sidebarResizing} reduceMotion={reduceMotion} />
+        )}
         {docked && <Splitter onResizing={setResizing} />}
 
         <main id="dx-content" inert={closed ? true : undefined} onPointerDownCapture={event => {
@@ -464,11 +468,11 @@ function Workspace({ hostConnection }: { hostConnection?: () => Promise<HostConn
 
         {/*
           Rendered after `#dx-conversation` and `#dx-content` so Chromium's
-          DOM-ordered draggable-region calculation lets `#dx-global-controls`'s
-          `no-drag` buttons punch through the full-width top drag bars when the
-          sidebar is collapsed.
+          DOM-ordered draggable-region calculation lets both corners' no-drag
+          buttons punch through the full-width top drag bars.
         */}
         <GlobalControls />
+        {!closed && showsTabStrip(state) && (docked || focus) && <FocusControls />}
 
         {!atHome && featureFlyout ? (
           <aside id="dx-feature-flyout" data-ui-scope="officedex" aria-label={t("dx.features.title")}>

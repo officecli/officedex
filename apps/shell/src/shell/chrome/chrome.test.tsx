@@ -691,6 +691,21 @@ describe("the divider between the columns", () => {
 });
 
 describe("the workspace switch", () => {
+  it("only offers full view in the window corner beside a chat", async () => {
+    const view = await shell();
+    const toggle = () => view.find("[data-act=toggle-focus]");
+    for (const page of ["home", "projects", "local", "settings", "skills", "mcps"] as const) {
+      await view.dispatch({ type: "go", page });
+      expect(toggle()).toBeNull();
+    }
+    await view.dispatch({ type: "open-local-file", fileId: "doc" });
+    expect(toggle()).toBeNull();
+    await openLaunchChat(view);
+    expect(toggle()?.parentElement?.id).toBe("dx-focus-controls");
+    expect(toggle()?.getAttribute("aria-keyshortcuts")).toBe("Shift+Meta+F Control+Shift+F");
+    await view.dispatch({ type: "toggle-workspace" });
+    expect(toggle()).toBeNull();
+  });
   it("is absent with no conversation, and with a conversation that has nothing beside it", async () => {
     const view = await shell();
     expect(view.find("#dx-workspace-toggle")).toBeNull();

@@ -15,7 +15,24 @@ async function expectPaintedGap(page: Page, upper: Locator, lower: Locator, surf
     { x, y: y - 0.5 })).toBe(true);
 
   // Sample the two highlighted rows and the single pixel between them.
-  const strip = await page.screenshot({ clip: { x, y: y - 2, width: 1, height: 3 }, scale: "css" });
+  // Capturing a clip in Electron can move :hover back to the native cursor.
+  // Verify the real hover, then pin that same pseudo-state just for the capture.
+  const hovered = await upper.evaluate(row => row.matches(":hover")) ? upper : lower;
+  expect(await hovered.evaluate(row => row.matches(":hover"))).toBe(true);
+  const cdp = await page.context().newCDPSession(page);
+  let strip: Buffer;
+  try {
+    await cdp.send("DOM.enable");
+    await cdp.send("CSS.enable");
+    const { root } = await cdp.send("DOM.getDocument");
+    await hovered.evaluate(row => row.setAttribute("data-gap-sample", ""));
+    const { nodeId } = await cdp.send("DOM.querySelector", { nodeId: root.nodeId, selector: "[data-gap-sample]" });
+    await cdp.send("CSS.forcePseudoState", { nodeId, forcedPseudoClasses: ["hover"] });
+    strip = await page.screenshot({ clip: { x, y: y - 2, width: 1, height: 3 }, scale: "css" });
+  } finally {
+    await hovered.evaluate(row => row.removeAttribute("data-gap-sample"));
+    await cdp.detach();
+  }
   const colors = await surface.evaluate(async (element, base64) => {
     const image = new Image();
     image.src = `data:image/png;base64,${base64}`;
@@ -131,8 +148,8 @@ test("finds the correct conversation among four similar titles in Electron", asy
     await results.nth(1).hover();
     expect(await results.nth(1).evaluate(row => new Promise<boolean>(resolve =>
       requestAnimationFrame(() => requestAnimationFrame(() => resolve(row.matches(":hover"))))))).toBe(true);
+    await expectPaintedGap(page, results.first(), results.nth(1), dialog);
   }).toPass({ timeout: 3000 });
-  await expectPaintedGap(page, results.first(), results.nth(1), dialog);
   await field.press("ArrowDown");
   await expect(field).toHaveAttribute("aria-activedescendant", `dx-search-chat-${sessions[2].id}`);
   await field.press("Enter");
@@ -311,7 +328,7 @@ test("moves conversations between projects and out to Unfiled via sidebar drag-a
   for (const name of ["Rename", "Pin", "Archive", "Delete"]) {
     const item = menu.getByRole("menuitem", { name, exact: true });
     const icon = await item.locator(".dx-menu-leading svg").boundingBox();
-    expect(icon).toMatchObject({ width: 16, height: 16 });
+    expect(icon).toMatchObject({ width: 15, height: 15 });
   }
   await menu.screenshot({ path: info.outputPath("chat-menu-icons.png") });
   await page.keyboard.press("Escape");

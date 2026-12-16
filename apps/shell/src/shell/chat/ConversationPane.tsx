@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { useT } from "@officedex/ui-shared/i18n";
 import { useAgent } from "../agent/AgentContext";
 import { Composer } from "../composer/Composer";
-import { useReduceMotion } from "../composer/useComposerSettings";
+import { usePaneMotion } from "../chrome/usePaneMotion";
 import { Icon } from "../kit/Icon";
 import { ImageTranscript } from "../image/ImageTranscript";
 import { useImageSeries } from "../image/useImageSeries";
@@ -62,12 +62,17 @@ function anchorTopOf(container: HTMLElement, node: HTMLElement): number {
   return container.scrollTop + (nodeRect.top - containerRect.top);
 }
 
-export function ConversationPane({ showUpdatePill = false }: { showUpdatePill?: boolean } = {}) {
+export function ConversationPane({ showUpdatePill = false, dormant = false, reduceMotion = false, resizing = false }: {
+  showUpdatePill?: boolean;
+  dormant?: boolean;
+  reduceMotion?: boolean;
+  resizing?: boolean;
+} = {}) {
   const t = useT();
   const { state, dispatch, currentChat, chatMeta, setChatWorkspace, toggleChatBookmark, activeFile, scope } = useShell();
   const agent = useAgent();
   const assets = useProjectAssets();
-  const reduceMotion = useReduceMotion();
+  const { motion, onAnimationEnd } = usePaneMotion(dormant, reduceMotion || resizing);
   const pane = useRef<HTMLElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const composer = useRef<HTMLDivElement>(null);
@@ -182,17 +187,20 @@ export function ConversationPane({ showUpdatePill = false }: { showUpdatePill?: 
     [reduceMotion],
   );
 
-  useEffect(
+  useLayoutEffect(
     () => () => {
       if (pulseTimer.current !== null) window.clearTimeout(pulseTimer.current);
       if (scrollSpyRaf.current !== null) window.cancelAnimationFrame(scrollSpyRaf.current);
+      scrollSpyRaf.current = null;
+      pulseTimer.current = null;
     },
-    [],
+    [dormant],
   );
 
   // Keep the scroll bottom inset synchronized with the floating composer's live
   // height (multi-line draft, attachments, queued prompt, ApprovalDock).
   useLayoutEffect(() => {
+    if (dormant) return;
     const paneEl = pane.current;
     const composerEl = state.panel === "chat" ? composer.current : null;
     if (!paneEl) return;
@@ -219,13 +227,13 @@ export function ConversationPane({ showUpdatePill = false }: { showUpdatePill?: 
       observer?.disconnect();
       window.removeEventListener("resize", syncInset);
     };
-  }, [state.panel, key]);
+  }, [state.panel, key, dormant]);
 
   // Measure the scroll viewport inside `#dx-conversation` so the timeline rail
   // stays strictly between the header and the dynamic-height floating composer.
   useLayoutEffect(() => {
     const element = scroller.current;
-    if (!element || !showTimeline) return;
+    if (dormant || !element || !showTimeline) return;
     const measure = () => {
       const top = element.offsetTop || 40;
       const composerHeight = composer.current?.offsetHeight ?? 0;
@@ -243,15 +251,16 @@ export function ConversationPane({ showUpdatePill = false }: { showUpdatePill?: 
       observer?.disconnect();
       window.removeEventListener("resize", measure);
     };
-  }, [showTimeline, key, state.chatWidth]);
+  }, [showTimeline, key, state.chatWidth, dormant]);
 
   useLayoutEffect(() => {
+    if (dormant) return;
     if (!showTimeline) {
       setActiveTurnId(null);
       return;
     }
     syncActiveTurn();
-  }, [showTimeline, timelineTurns, key, syncActiveTurn]);
+  }, [showTimeline, timelineTurns, key, syncActiveTurn, dormant]);
 
   const persisted = conversationId ? chatMeta[conversationId]?.workspace : undefined;
   const persistedRef = useRef(persisted);
@@ -260,7 +269,7 @@ export function ConversationPane({ showUpdatePill = false }: { showUpdatePill?: 
   // Restore where this conversation was left; remember where the last one was.
   useLayoutEffect(() => {
     const element = scroller.current;
-    if (!element) return;
+    if (dormant || !element) return;
     const remembered = persistedRef.current;
     const saved =
       scrollMemory.get(key) ??
@@ -279,12 +288,12 @@ export function ConversationPane({ showUpdatePill = false }: { showUpdatePill?: 
     };
     // `state.panel` and the conversation are both part of `key`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key]);
+  }, [key, dormant]);
 
   // A task update: follow it, or say there is something new below.
   useLayoutEffect(() => {
     const element = scroller.current;
-    if (!element || state.panel !== "chat") return;
+    if (dormant || !element || state.panel !== "chat") return;
     const target = pendingRestore.current;
     if (target !== null) {
       element.scrollTop = target;
@@ -293,9 +302,10 @@ export function ConversationPane({ showUpdatePill = false }: { showUpdatePill?: 
     }
     if (following.current) element.scrollTop = element.scrollHeight;
     else setBehind(true);
-  }, [task, state.panel]);
+  }, [task, state.panel, dormant]);
 
   const onScroll = () => {
+    if (dormant) return;
     const element = scroller.current;
     if (!element) return;
     following.current = element.scrollHeight - element.scrollTop - element.clientHeight < FOLLOW_THRESHOLD;
@@ -311,6 +321,8 @@ export function ConversationPane({ showUpdatePill = false }: { showUpdatePill?: 
 
   return (
     <section id="dx-conversation" data-ui-scope="officedex" data-local-chat={chat ? undefined : ""}
+      inert={dormant || undefined} aria-hidden={dormant || undefined}
+      data-chat-motion={motion} onAnimationEnd={onAnimationEnd}
       ref={pane} aria-label={title}>
       <div className="dx-pane-top">
         <h2 className="dx-conversation-title dx-ellipsis" title={title}>
@@ -388,10 +400,11 @@ export function ConversationPane({ showUpdatePill = false }: { showUpdatePill?: 
             {behind ? <span>{t("dx.chat.latest")}</span> : null}
           </button>
         ) : null}
-        <ApprovalDock task={task} agent={agent} panel={pane} />
+        {!dormant && <ApprovalDock task={task} agent={agent} panel={pane} />}
         <Composer
           // A conversation's draft is its own; switching conversations switches drafts.
           key={draftKey}
+          dormant={dormant}
           draftKey={draftKey}
           placement={chat ? "task" : "floating"}
           busy={agent.busy}

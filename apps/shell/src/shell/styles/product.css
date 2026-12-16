@@ -2660,6 +2660,45 @@
   width: 64px;
 }
 
+/* The right corner belongs to the window, not to either resizable column. */
+#dx-focus-controls {
+  position: absolute;
+  top: 0;
+  right: var(--dx-win-overlay-inset, 0px);
+  height: 40px;
+  padding-right: 8px;
+  display: flex;
+  align-items: center;
+  z-index: var(--dx-z-global-controls);
+  pointer-events: none;
+}
+
+#dx-workspace.dx-with-chat.dx-chat-right:not(.dx-workspace-closed) #dx-conversation > .dx-pane-top,
+#dx-workspace.dx-with-chat:not(.dx-chat-right):not(.dx-workspace-closed) #dx-content > .dx-tabs-strip,
+#dx-workspace.dx-focus #dx-content > .dx-tabs-strip {
+  padding-right: calc(var(--dx-win-overlay-inset, 0px) + var(--dx-full-view-width, 36px) + 6px);
+}
+
+/* Narrow windows show the document in place of the dock, on either side. */
+@media (max-width: 960px) {
+  #dx-workspace.dx-with-chat.dx-chat-right:not(.dx-workspace-closed) #dx-content > .dx-tabs-strip {
+    padding-right: calc(var(--dx-win-overlay-inset, 0px) + 42px);
+  }
+}
+
+#dx-focus-controls [data-act="toggle-focus"] {
+  -webkit-app-region: no-drag;
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  background: transparent;
+  transform-origin: right center;
+  cursor: pointer;
+}
+
+#dx-workspace #dx-focus-controls [data-act="toggle-focus"],
 #dx-workspace #dx-global-controls [data-act="toggle-sidebar"] {
   margin-left: 0;
   width: 28px;
@@ -2685,15 +2724,37 @@
   border-radius: 5px;
 }
 
+#dx-workspace #dx-focus-controls [data-act="toggle-focus"]:hover,
 #dx-workspace #dx-global-controls [data-act="toggle-sidebar"]:hover {
   color: var(--dx-text);
   background: var(--dx-hover);
 }
 
+#dx-workspace #dx-focus-controls [data-act="toggle-focus"]:active,
 #dx-workspace #dx-global-controls [data-act="toggle-sidebar"]:active {
   color: var(--dx-text);
   background: var(--dx-pressed);
   transform: scale(0.94);
+}
+
+#dx-workspace.dx-focus #dx-focus-controls [data-act="toggle-focus"] {
+  width: auto;
+  gap: 6px;
+  padding: 0 11px 0 9px;
+  border-radius: 999px;
+  font: var(--dx-type-ui);
+  white-space: nowrap;
+  color: var(--dx-text);
+  background: var(--dx-hover);
+}
+
+#dx-workspace.dx-focus #dx-focus-controls [data-act="toggle-focus"]:hover {
+  background: var(--dx-selected);
+}
+
+#dx-workspace.dx-focus #dx-focus-controls [data-act="toggle-focus"]:active {
+  background: var(--dx-pressed);
+  transform: scale(0.96);
 }
 
 #dx-workspace #dx-global-controls [data-act="toggle-sidebar"] .dx-icon {
@@ -2743,6 +2804,58 @@
   border-radius: 0;
   box-shadow: none;
   animation: dx-sidebar-close 150ms cubic-bezier(0.4, 0, 1, 1) forwards;
+}
+
+/* Keep the transcript and editor alive outside the grid. Only the closing
+   frame sequence needs to paint; no promotion or transform survives it. */
+#dx-conversation[inert] {
+  display: flex;
+  position: absolute;
+  grid-area: auto;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: var(--dx-chat);
+  pointer-events: none;
+}
+
+#dx-conversation[inert]:not([data-chat-motion="closing"]) {
+  visibility: hidden;
+  content-visibility: hidden;
+}
+
+#dx-workspace.dx-chat-right #dx-conversation[inert] {
+  left: auto;
+  right: 0;
+}
+
+#dx-conversation[data-chat-motion] {
+  --dx-chat-entry: -28px;
+  --dx-chat-exit: -100%;
+}
+
+#dx-workspace.dx-chat-right #dx-conversation[data-chat-motion] {
+  --dx-chat-entry: 28px;
+  --dx-chat-exit: 100%;
+}
+
+@keyframes dx-chat-open {
+  from { transform: translateX(var(--dx-chat-entry)); opacity: 0; }
+  to { transform: translateX(0); opacity: 1; }
+}
+
+@keyframes dx-chat-close {
+  from { transform: translateX(0); opacity: 1; }
+  to { transform: translateX(var(--dx-chat-exit)); opacity: 0; }
+}
+
+#dx-conversation[data-chat-motion="opening"] {
+  animation: dx-chat-open 165ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+#dx-conversation[data-chat-motion="closing"] {
+  z-index: var(--dx-z-chat-overlay);
+  animation: dx-chat-close 150ms cubic-bezier(0.4, 0, 1, 1) forwards;
 }
 
 /* Reveal Projects "+" only when hovering or focusing the Projects heading or
@@ -2804,6 +2917,8 @@
   padding-inline-end: 32px;
 }
 
+#shell.dx-reduced #dx-workspace #dx-focus-controls [data-act="toggle-focus"],
+#shell.dx-reduced #dx-conversation[data-chat-motion],
 #shell.dx-reduced #dx-global-controls [data-act="toggle-sidebar"],
 #shell.dx-reduced #dx-sidebar[data-nav-motion],
 #shell.dx-reduced #dx-sidebar .dx-project-group-heading > [data-act="new-project"],
@@ -2815,11 +2930,14 @@
   transition: none;
 }
 
+#shell.dx-reduced #dx-workspace #dx-focus-controls [data-act="toggle-focus"]:active,
 #shell.dx-reduced #dx-global-controls [data-act="toggle-sidebar"]:active {
   transform: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
+  #dx-workspace #dx-focus-controls [data-act="toggle-focus"],
+  #dx-conversation[data-chat-motion],
   #dx-workspace #dx-global-controls [data-act="toggle-sidebar"],
   #dx-sidebar[data-nav-motion],
   #dx-sidebar .dx-project-group-heading > [data-act="new-project"],
@@ -2831,6 +2949,7 @@
     transition: none;
   }
 
+  #shell #dx-workspace #dx-focus-controls [data-act="toggle-focus"]:active,
   #dx-workspace #dx-global-controls [data-act="toggle-sidebar"]:active {
     transform: none;
   }

@@ -101,7 +101,7 @@ test.describe("zh-CN renders the shell in Chinese", () => {
 
     // The fixed navigation rows, including Skills with its Beta badge.
     const rows = await page.locator("#dx-sidebar .dx-sidebar-main .dx-nav-item span").allTextContents();
-    expect(rows.map((row) => row.trim())).toEqual(["新对话", "搜索会话", "本地文件", "技能", "Beta"]);
+    expect(rows.map((row) => row.trim())).toEqual(["新对话", "搜索会话", "本地文件", "技能", "Beta", "MCP"]);
     expect(await attr(page, "#dx-project-group [role=tree]", "aria-label")).toBe("项目与对话");
     await expect(page.getByRole("button", { name: "新建项目" })).toBeVisible();
     await expect(page.getByRole("button", { name: "项目", exact: true })).toHaveAttribute("title", "项目库");
@@ -121,7 +121,7 @@ test.describe("zh-CN renders the shell in Chinese", () => {
     expect(await text(page, ".dx-home-section:not(.dx-feature-highlights) .dx-section-heading h2")).toBe("最近打开");
 
     // The composer is the one input on Home, and its placeholder is the reader's.
-    const placeholder = await attr(page, ".dx-composer textarea", "placeholder");
+    const placeholder = await attr(page, ".dx-composer [data-draft=home]", "data-placeholder");
     expect(placeholder, `composer placeholder: ${placeholder}`).toMatch(HAN);
 
     // Recent's column headers, including "状态" — Home's list has five columns.
@@ -182,7 +182,7 @@ test.describe("zh-CN renders the shell in Chinese", () => {
     await expect(save).toHaveAccessibleName(/^保存 /);
     await expect(save).toHaveAttribute("title", /^(已保存|未保存，点击保存)$/);
     await expect(page.locator("[data-act=share]")).toHaveAccessibleName("分享");
-    await expect(page.locator("[data-act=toggle-focus]")).toHaveAccessibleName("最大化文档区域");
+    await expect(page.locator("[data-act=toggle-focus]")).toHaveAccessibleName("进入全视图");
     await expect(page.locator("[data-act=editor-command][data-id=present], [data-act=editor-command][data-id=fullscreen]")).toHaveCount(0);
 
     // The conversation column beside it, and the divider between the two.
@@ -218,7 +218,7 @@ test.describe("zh-CN renders the shell in Chinese", () => {
     await chat.click();
     await expect(menu).toBeVisible();
     const chatItems = (await menu.locator("button").allTextContents()).map((entry) => entry.trim());
-    expect(chatItems).toEqual(["重命名", "移动", "置顶", "归档", "删除"]);
+    expect(chatItems).toEqual(["重命名", "置顶", "归档", "删除"]);
     await page.keyboard.press("Escape");
   });
 
@@ -226,7 +226,7 @@ test.describe("zh-CN renders the shell in Chinese", () => {
     await open(page, "C10");
 
     await expect(page.getByRole("heading", { name: "设置", level: 1 })).toBeVisible();
-    await expect(page.getByText("仅影响工作区，不改变文档外观。", { exact: true })).toBeVisible();
+    await expect(page.getByText("仅影响工作区，不改变文档外观。", { exact: true })).toHaveCount(0);
     await expect(page.getByRole("navigation", { name: "设置" })).toBeVisible();
 
     const nav = (await page.locator(".dx-settings-nav button").allTextContents()).map((entry) => entry.trim());
@@ -279,7 +279,7 @@ test.describe("en-US is the English the prototype wrote", () => {
     expect(await attr(page, "[data-act=home]", "aria-label")).toBe("OfficeDex Home");
 
     const rows = await page.locator("#dx-sidebar .dx-sidebar-main .dx-nav-item span").allTextContents();
-    expect(rows.map((row) => row.trim())).toEqual(["New chat", "Search conversations", "Local", "Skills", "Beta"]);
+    expect(rows.map((row) => row.trim())).toEqual(["New chat", "Search conversations", "Local", "Skills", "Beta", "MCPs"]);
     await expect(page.getByRole("button", { name: "Projects", exact: true })).toHaveAttribute("title", "Project library");
     expect(await attr(page, "#dx-project-group [role=tree]", "aria-label")).toBe("Projects and conversations");
     await expect(page.getByRole("button", { name: "New project" })).toBeVisible();
@@ -314,7 +314,7 @@ test.describe("en-US is the English the prototype wrote", () => {
     const save = page.locator("[data-act=save]");
     await expect(save).toHaveAccessibleName(/^Save /);
     await expect(save).toHaveAttribute("title", /^(Saved|Unsaved, click to save)$/);
-    await expect(page.locator("[data-act=toggle-focus]")).toHaveAccessibleName("Maximize document pane");
+    await expect(page.locator("[data-act=toggle-focus]")).toHaveAccessibleName("Enter full view");
     expect(await attr(page, "#dx-splitter [role=separator]", "aria-label")).toBe("Resize conversation");
     await expect(page.locator("#dx-workspace-toggle")).toHaveCount(0);
   });

@@ -79,6 +79,19 @@ describe("omitSessionNavigation", () => {
 });
 
 describe("bootPersisted", () => {
+  it("keeps the live sidebar separate from the pre-full-view choice across reloads", () => {
+    const focused = hydrateShellState(SESSION);
+    expect(focused.navCollapsed).toBe(true);
+    expect(toPersisted(focused).focusRestore).toEqual(SESSION.focusRestore);
+    for (const state of [focused, shellReducer(focused, { type: "toggle-nav" })]) {
+      writePersisted(toPersisted(state));
+      const boot = hydrateShellState(readPersisted());
+      expect(boot.navCollapsed).toBe(state.navCollapsed);
+      expect(shellReducer(boot, { type: "toggle-focus" }).navCollapsed).toBe(false);
+    }
+    const legacy = hydrateShellState({ ...SESSION, focusRestore: { chatWidth: 380 } });
+    expect(shellReducer(legacy, { type: "toggle-focus" })).toMatchObject({ chatWidth: 380, navCollapsed: true });
+  });
   it("migrates legacy floating state and only saves the new fields", () => {
     localStorage.setItem("officedex.shell.v2", JSON.stringify({ chatFloating: true, navCollapsed: false, chatWidth: 415 }));
     const boot = hydrateShellState(bootPersisted({}, ""));

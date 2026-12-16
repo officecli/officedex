@@ -10,7 +10,7 @@ interface NativeWindow {
   fullscreen(): Promise<boolean>;
   onFullscreenChange(listener: (fullscreen: boolean) => void): () => void;
   onSaveRequested(listener: () => void): () => void;
-  onFocusShortcut?(listener: (key: "\\" | "j") => void): () => void;
+  onFocusShortcut?(listener: (key: "f" | "j") => void): () => void;
   setFocusShortcuts?(toggleMode: boolean, togglePeek: boolean): void;
   onToggleSidebarRequested?(listener: () => void): () => void;
   onCloseTabRequested?(listener: () => void): () => void;

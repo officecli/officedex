@@ -74,8 +74,9 @@ describe("a Local document owns its conversation", () => {
   it("opens and expands a focus peek without starting a chat, then binds on first send", async () => {
     const view = await shell();
     const initialRows = await view.port.agent.list();
-    await view.dispatch({ type: "open-local-file", fileId: "brief" });
+    await view.dispatch({ type: "open-chat", chat: { folderId: PROTOTYPE_FOLDER_IDS.launch, conversationId: PROTOTYPE_CHAT_IDS.plan } });
     await view.dispatch({ type: "toggle-focus" });
+    await view.dispatch({ type: "open-local-file", fileId: "brief" });
     const launcher = () => view.find<HTMLButtonElement>('[data-act="toggle-focus-peek"]')!;
     expect(view.state().chat).toBeNull();
     fireEvent.click(launcher());

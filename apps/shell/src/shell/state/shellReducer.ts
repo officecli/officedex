@@ -36,7 +36,7 @@ export type SkillsSection = "library" | "ppt-templates";
 export type ChatPanel = "chat" | "assets";
 export type ChatPosition = "left" | "right";
 export type ChatMode = "docked" | "focus";
-export type FocusRestore = { chatWidth: number };
+export type FocusRestore = { chatWidth: number; navCollapsed?: boolean };
 
 /** The sidebar's default and minimum expanded width (1.0.12 UI-03). */
 export const NAV_WIDTH = 244;
@@ -338,7 +338,19 @@ function withoutChat(state: ShellState): ShellState {
 
 function leaveFocus(state: ShellState): ShellState {
   if (state.chatMode !== "focus") return state;
-  return { ...state, ...state.focusRestore, chatMode: "docked", focusPeek: false, focusRestore: null };
+  return {
+    ...state,
+    chatWidth: state.focusRestore?.chatWidth ?? state.chatWidth,
+    navCollapsed: state.focusRestore?.navCollapsed ?? state.navCollapsed,
+    chatMode: "docked", focusPeek: false, focusRestore: null,
+  };
+}
+
+/** An explicit sidebar gesture supersedes the choice saved on entry, even if already collapsed. */
+function setNav(state: ShellState, navCollapsed: boolean, navWidth = state.navWidth): ShellState {
+  const restore = state.chatMode === "focus" ? state.focusRestore : null;
+  if (state.navCollapsed === navCollapsed && state.navWidth === navWidth && (!restore || restore.navCollapsed === navCollapsed)) return state;
+  return { ...state, navCollapsed, navWidth, focusRestore: restore ? { ...restore, navCollapsed } : null };
 }
 
 function openChat(state: ShellState, chat: ChatRef, name?: string): ShellState {
@@ -461,12 +473,13 @@ export function shellReducer(state: ShellState, action: ShellAction): ShellState
           localChatOpen: !state.chat && canFocus(state),
         };
       }
-      if (!canFocus(state)) return state;
+      if (!hasChat(state)) return state;
       return {
         ...state,
         chatMode: "focus",
         focusPeek: false,
-        focusRestore: { chatWidth: state.chatWidth },
+        focusRestore: { chatWidth: state.chatWidth, navCollapsed: state.navCollapsed },
+        navCollapsed: true,
         workspaceOpen: state.chat !== null,
         dexOpen: false,
         localChatOpen: false,
@@ -489,27 +502,22 @@ export function shellReducer(state: ShellState, action: ShellAction): ShellState
       return { ...state, chatWidth: clamp(Math.round(action.width), CHAT_MIN_WIDTH, CHAT_MAX_WIDTH) };
 
     case "toggle-nav":
-      return { ...state, navCollapsed: !state.navCollapsed };
+      return setNav(state, !state.navCollapsed);
 
     case "resize-nav": {
       if (!Number.isFinite(action.width)) return state;
-      if (action.width < NAV_COLLAPSE_BELOW) return state.navCollapsed ? state : { ...state, navCollapsed: true };
+      if (action.width < NAV_COLLAPSE_BELOW) return setNav(state, true);
       const max = clamp(finite(action.max, NAV_MAX_WIDTH), NAV_WIDTH, NAV_MAX_WIDTH);
       const navWidth = clamp(Math.round(action.width), NAV_WIDTH, max);
-      return !state.navCollapsed && state.navWidth === navWidth ? state : { ...state, navCollapsed: false, navWidth };
+      return setNav(state, false, navWidth);
     }
 
     case "finish-nav-drag":
-      return state.navCollapsed && state.navWidth !== action.startWidth
-        ? { ...state, navWidth: clamp(finite(action.startWidth, NAV_WIDTH), NAV_WIDTH, NAV_MAX_WIDTH) }
-        : state;
+      return setNav(state, state.navCollapsed, state.navCollapsed
+        ? clamp(finite(action.startWidth, NAV_WIDTH), NAV_WIDTH, NAV_MAX_WIDTH) : state.navWidth);
 
     case "restore-nav":
-      return {
-        ...state,
-        navCollapsed: action.collapsed,
-        navWidth: clamp(finite(action.width, NAV_WIDTH), NAV_WIDTH, NAV_MAX_WIDTH),
-      };
+      return setNav(state, action.collapsed, clamp(finite(action.width, NAV_WIDTH), NAV_WIDTH, NAV_MAX_WIDTH));
 
     case "toggle-folder":
       return { ...state, expandedFolderIds: toggleIn(state.expandedFolderIds, action.folderId) };
@@ -780,6 +788,7 @@ export function hydrateShellState(persisted: Partial<PersistedShellState>): Shel
   const focus = persisted.chatMode === "focus" || (persisted.chatMode === undefined && persisted.chatFloating === true);
   const focusRestore = focus ? {
     chatWidth: clamp(finite(persisted.focusRestore?.chatWidth, chatWidth), CHAT_MIN_WIDTH, CHAT_MAX_WIDTH),
+    ...(typeof persisted.focusRestore?.navCollapsed === "boolean" && { navCollapsed: persisted.focusRestore.navCollapsed }),
   } : null;
   return {
     ...initialShellState,
@@ -795,8 +804,7 @@ export function hydrateShellState(persisted: Partial<PersistedShellState>): Shel
     focusAnchor: persisted.focusAnchor === "left" ? "left" : "right",
     chatPosition: persisted.chatPosition === "right" ? "right" : "left",
     chatWidth,
-    // Older focus sessions stored the user's sidebar choice inside focusRestore.
-    navCollapsed: (focus ? persisted.focusRestore?.navCollapsed ?? persisted.navCollapsed : persisted.navCollapsed) === true,
+    navCollapsed: persisted.navCollapsed === true,
     navWidth: clamp(finite(persisted.navWidth, NAV_WIDTH), NAV_WIDTH, NAV_MAX_WIDTH),
     expandedFolderIds: Array.isArray(persisted.expandedFolderIds) ? persisted.expandedFolderIds : [],
     openFileIds,

@@ -1197,7 +1197,16 @@ async function start() {
   win.webContents.on("before-input-event", (event, input) => {
     const modifier = process.platform === "darwin" ? input.meta && !input.control : input.control && !input.meta;
     const key = input.key?.toLowerCase();
-    if (input.type !== "keyDown" || !modifier || input.shift || input.isComposing) return;
+    if (input.type !== "keyDown" || !modifier || input.isComposing) return;
+    const fullView = input.shift && (input.code === "KeyF" || key === "f");
+    if (!input.alt && (fullView || (!input.shift && key === "j"))) {
+      if (!shellPage(win.webContents.mainFrame.url) ||
+          !(fullView ? focusShortcuts.toggleMode : focusShortcuts.togglePeek)) return;
+      event.preventDefault();
+      if (!input.isAutoRepeat) win.webContents.send("desktop:focus-shortcut", fullView ? "f" : "j");
+      return;
+    }
+    if (input.shift) return;
     if (input.alt) {
       if ((input.code === "KeyS" || key === "s") && shellPage(win.webContents.mainFrame.url)) {
         event.preventDefault();
@@ -1205,14 +1214,7 @@ async function start() {
       }
       return;
     }
-    if (!["p", "s", "w", "j", "\\"].includes(key)) return;
-    if (key === "j" || key === "\\") {
-      if (!shellPage(win.webContents.mainFrame.url) ||
-          !(key === "j" ? focusShortcuts.togglePeek : focusShortcuts.toggleMode)) return;
-      event.preventDefault();
-      if (!input.isAutoRepeat) win.webContents.send("desktop:focus-shortcut", key);
-      return;
-    }
+    if (!["p", "s", "w"].includes(key)) return;
     event.preventDefault();
     if (input.isAutoRepeat) return;
     if (key === "w") requestCloseTab();

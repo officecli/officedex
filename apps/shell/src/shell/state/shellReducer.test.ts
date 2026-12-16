@@ -5,6 +5,7 @@ import {
   CHAT_DEFAULT_WIDTH,
   CHAT_MAX_WIDTH,
   CHAT_MIN_WIDTH,
+  hasChat,
   hydrateShellState,
   initialShellState,
   NAV_WIDTH,
@@ -279,15 +280,34 @@ describe("the conversation column (§03)", () => {
     expect(workspaceClosed(run(closed, { type: "toggle-workspace" }))).toBe(false);
   });
 
-  it("keeps the sidebar independent and restores the chat width on exit", () => {
+  it("collapses both panes and restores the previous sidebar and chat width on exit", () => {
     for (const navCollapsed of [true, false]) {
       const focused = run({ ...chat, navCollapsed, chatWidth: 420 }, { type: "toggle-focus" });
-      expect(focused).toMatchObject({ chatMode: "focus", focusPeek: false, navCollapsed,
-        focusRestore: { chatWidth: 420 } });
-      expect(run(focused, { type: "toggle-nav" }, { type: "toggle-focus" }).navCollapsed).toBe(!navCollapsed);
+      expect(focused).toMatchObject({ chatMode: "focus", focusPeek: false, navCollapsed: true,
+        focusRestore: { chatWidth: 420, navCollapsed } });
+      expect(hasChat(focused)).toBe(false);
+      const opened = run(focused, { type: "toggle-nav" });
+      expect(opened).toMatchObject({ chatMode: "focus", navCollapsed: false });
+      expect(run(opened, { type: "toggle-focus" }).navCollapsed).toBe(false);
+      expect(run(opened, { type: "toggle-nav" }, { type: "toggle-focus" }).navCollapsed).toBe(true);
       const restored = run(focused, { type: "set-chat-width", width: 500 }, { type: "toggle-focus-peek" }, { type: "toggle-focus" });
       expect(restored).toMatchObject({ chatMode: "docked", focusPeek: false, focusRestore: null, navCollapsed, chatWidth: 420 });
     }
+  });
+
+  it("respects explicit sidebar drag and restore choices during full view", () => {
+    const focused = run(chat, { type: "toggle-focus" });
+    for (const action of [
+      { type: "resize-nav", width: 0 },
+      { type: "finish-nav-drag", startWidth: 310 },
+      { type: "restore-nav", width: 300, collapsed: true },
+    ] as const) {
+      const moved = run(focused, action);
+      expect(moved).toMatchObject({ chatMode: "focus", focusRestore: { navCollapsed: true } });
+      expect(run(moved, { type: "toggle-focus" }).navCollapsed).toBe(true);
+    }
+    expect(run(focused, { type: "resize-nav", width: 300 }, { type: "toggle-focus" }))
+      .toMatchObject({ navCollapsed: false, navWidth: 300 });
   });
 
   it("has no workspace-close action while focused", () => {
@@ -297,7 +317,7 @@ describe("the conversation column (§03)", () => {
   });
 
   it("keeps focus through a tab switch and an agent-created conversation, but not a sidebar switch", () => {
-    const state = run(chat, { type: "open-local-file", fileId: "a" }, { type: "toggle-focus" },
+    const state = run(chat, { type: "open-file", fileId: "a" }, { type: "toggle-focus" },
       { type: "toggle-focus-peek" }, { type: "resume-chat", chat: PLAN, fileId: "a", fromRun: true },
       { type: "open-local-file", fileId: "b" }, { type: "activate-file", fileId: "a" });
     expect(state).toMatchObject({ chatMode: "focus", focusPeek: false, chat: PLAN, activeFileId: "a" });
@@ -319,6 +339,8 @@ describe("the conversation column (§03)", () => {
   });
 
   it("has nothing to toggle without a conversation", () => {
+    const local = run(initialShellState, { type: "open-local-file", fileId: "a" });
+    expect(run(local, { type: "toggle-focus" })).toBe(local);
     expect(run(initialShellState, { type: "toggle-workspace" })).toBe(initialShellState);
     expect(run(initialShellState, { type: "toggle-focus" })).toBe(initialShellState);
   });

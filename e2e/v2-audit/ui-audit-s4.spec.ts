@@ -98,19 +98,20 @@ test("the header keeps its close control reachable while composing", async ({ de
 test("entering and expanding focus editing restores the content column", async ({ desktop: { page } }) => {
   await page.locator('[data-act="open-chat"][data-id="review-session"]').click();
   const chat = page.locator("#dx-conversation");
-  const button = page.locator('.dx-tabs-strip [data-act="toggle-focus"]');
+  const button = page.locator('#dx-focus-controls [data-act="toggle-focus"]');
   const sidebar = page.locator('[data-act="toggle-sidebar"]');
   const expanded = (await sidebar.getAttribute("aria-expanded"))!;
   const before = await bounds(chat);
   await button.click();
   await expect(page.locator("#dx-workspace")).toHaveClass(/dx-focus/);
-  await expect(chat).toHaveCount(0);
-  await expect(sidebar).toHaveAttribute("aria-expanded", expanded);
+  await expect(chat).toBeHidden();
+  await expect(sidebar).toHaveAttribute("aria-expanded", "false");
   await page.locator('[data-act="toggle-focus-peek"]').click();
   await expect(page.locator("#dx-focus-panel")).toBeVisible();
   await button.click();
   await expect(page.locator("#dx-focus-panel")).toHaveCount(0);
   await expect(button).toBeVisible();
+  await expect(sidebar).toHaveAttribute("aria-expanded", expanded);
   await expect.poll(async () => (await bounds(chat)).x).toBeCloseTo(before.x, 0);
 });
 
@@ -138,15 +139,14 @@ test("document tabs scroll only horizontally", async ({ desktop: { page, open } 
 
 test("document pane controls share a centerline and right inset", async ({ desktop: { page } }, info) => {
   const actions = page.locator(".dx-source-action-icons");
-  // Target the shell shortcut explicitly: Writer may own keyboard focus after opening.
-  await actions.locator('[data-act="save"]').press("ControlOrMeta+Backslash");
-  await expect(page.locator("#dx-workspace")).toHaveClass(/dx-focus/);
+  await actions.locator('[data-act="save"]').press("ControlOrMeta+Shift+f");
+  await expect(page.locator("#dx-workspace")).not.toHaveClass(/dx-focus/);
   const buttons = actions.getByRole("button");
   await expect(actions.locator('[data-id="fullscreen"]')).toHaveCount(0);
-  await expect(buttons).toHaveCount(5);
+  await expect(buttons).toHaveCount(4);
   await expect(buttons.nth(0)).toHaveAttribute("data-tooltip", "Saved");
   await expect(buttons.nth(1)).toHaveAccessibleName("Share");
-  await expect(buttons.last()).toHaveAttribute("data-act", "toggle-focus");
+  await expect(buttons.last()).toHaveAttribute("data-act", "file-menu");
   const boxes = await Promise.all((await buttons.all()).map(bounds));
   const last = boxes[boxes.length - 1];
   const gap = boxes[1].x - boxes[0].x - boxes[0].width;
