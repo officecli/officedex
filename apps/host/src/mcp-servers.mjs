@@ -232,6 +232,22 @@ export function createMcpServers(userData, { createClient, vault, workspaceBridg
 
   const configured = () => [...records.values()].map(({ config }) => config);
   const runtime = new Map();
+  const schemas = join(directory, "mcp-schemas");
+  function cache(id, tools) {
+    if (!tools && !inspect(schemas)) return;
+    mkdirSync(schemas, { recursive: true, mode: 0o700 });
+    if (!lstatSync(schemas).isDirectory()) throw failure(500, "Invalid MCP schema directory");
+    const target = join(schemas, `${id}.json`);
+    if (!tools) {
+      if (inspect(target)) unlinkSync(target);
+      return;
+    }
+    const staging = join(schemas, `${randomUUID()}.tmp`);
+    try {
+      writeFileSync(staging, JSON.stringify({ revision: records.get(id).revision, tools }), { flag: "wx", mode: 0o600 });
+      renameSync(staging, target);
+    } finally { if (inspect(staging)) unlinkSync(staging); }
+  }
   const usesOAuth = config => config?.transport === "builtin" || config?.authMode === "oauth";
   const oauth = createMcpOAuth({ vault, openExternal, onSuccess: id => { void connect(id); },
     onFailure: id => { if (runtime.has(id)) runtime.get(id).lastError = "OAuth authorization failed"; } });
@@ -280,6 +296,7 @@ export function createMcpServers(userData, { createClient, vault, workspaceBridg
       dispose(id);
     }
     try {
+      cache(id);
       if (id === driveId && config.customOAuthClientId) state.hasCustomOAuthSecret = !!await vault.get(secretKey(id));
       if (!config.enabled) return state;
       if (id === driveId && !config.customOAuthClientId && !process.env.OFFICEDEX_GDRIVE_CLIENT_ID) return state;
@@ -303,6 +320,7 @@ export function createMcpServers(userData, { createClient, vault, workspaceBridg
       if (active() && clients.get(id) === client) {
         state.tools = list.map(tool => ({ ...tool, readOnly: tool.annotations?.readOnlyHint === true,
           estimatedTokens: tool.estimatedTokens ?? Math.ceil(Buffer.byteLength(JSON.stringify(tool)) / 4) }));
+        cache(id, state.tools);
         Object.assign(state, { status: "ready", startupMs: Date.now() - started, updatedAt: Date.now() });
       }
     } catch (error) { fail(error); }
@@ -365,7 +383,7 @@ export function createMcpServers(userData, { createClient, vault, workspaceBridg
       for (const [key, value] of rollback.reverse()) await write(key, value);
       throw error;
     }
-    if (!config) runtime.delete(id);
+    if (!config) { runtime.delete(id); cache(id); }
     else void connect(id);
   }
 
