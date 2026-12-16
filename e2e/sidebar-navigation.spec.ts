@@ -125,7 +125,13 @@ test("finds the correct conversation among four similar titles in Electron", asy
   await field.fill(titlePrefix);
   await expect(dialog.getByRole("option")).toHaveCount(4);
   const results = dialog.getByRole("option");
-  await results.nth(1).hover();
+  // Electron may lay out the populated dialog again after the first pointer move.
+  // Verify the intended hover before sampling the painted separator.
+  await expect(async () => {
+    await results.nth(1).hover();
+    expect(await results.nth(1).evaluate(row => new Promise<boolean>(resolve =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve(row.matches(":hover"))))))).toBe(true);
+  }).toPass({ timeout: 3000 });
   await expectPaintedGap(page, results.first(), results.nth(1), dialog);
   await field.press("ArrowDown");
   await expect(field).toHaveAttribute("aria-activedescendant", `dx-search-chat-${sessions[2].id}`);

@@ -26,6 +26,15 @@
   & .dx-mcp-metrics { display: grid; gap: var(--dx-fs-16); grid-template-columns: repeat(auto-fit, minmax(9em, 1fr)); }
   & pre, & textarea { font: var(--dx-type-code); white-space: pre-wrap; }
   & summary, & button[data-act="mcp-detail"] { text-align: left; cursor: pointer; color: var(--dx-text); }
+  & .dx-mcp-row button[data-act="mcp-detail"] {
+    display: block;
+    height: auto;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    padding: var(--dx-composer-padding);
+    border-radius: var(--dx-composer-padding);
+  }
+  & .dx-mcp-row button .dx-mcp-meta { display: block; }
   & summary:hover, & button[data-act="mcp-detail"]:hover { background: var(--dx-hover); }
   & small { font: var(--dx-type-meta); background: var(--dx-selected); padding-inline: var(--dx-composer-padding); border-radius: var(--dx-composer-padding); }
   & [data-act="mcp-back"] { align-self: flex-start; }
@@ -43,6 +52,8 @@
     border-radius: var(--dx-composer-padding);
   }
   & label input { display: block; width: 100%; }
+  & .dx-mcp-line input[type="search"] { width: min(100%, var(--dx-nav)); margin-inline-start: auto; font: var(--dx-type-ui); }
+  & .dx-mcp-line input:not(.dx-mcp-grow):not([type="search"]) { width: min(100%, var(--dx-nav)); }
   & .dx-mcp-form :is(input, .dx-mcp-line, div > button) { margin-top: var(--dx-composer-padding); }
   & .dx-mcp-form footer { border-top: thin solid var(--dx-line); padding-top: var(--dx-fs-12); }
 }

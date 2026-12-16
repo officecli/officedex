@@ -26,7 +26,9 @@ export function answer(request, record) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   for await (const line of createInterface({ input: process.stdin })) {
-    const reply = answer(JSON.parse(line), params => appendFileSync(process.argv[2], JSON.stringify(params) + "\n"));
+    const reply = answer(JSON.parse(line), params => appendFileSync(process.argv[2], JSON.stringify({
+      ...params, cwd: process.cwd(), passed: process.env.MCP_PASS, value: process.env.MCP_VALUE, hidden: process.env.MCP_HIDDEN,
+    }) + "\n"));
     if (reply) process.stdout.write(JSON.stringify(reply) + "\n");
   }
 }
