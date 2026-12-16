@@ -7,6 +7,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { FileMeta } from "../../apps/shell/src/shared/uiPort";
 import { attachLiveStageTrace } from "./live-stage-trace";
+import { acceptUsageNotice, desktopLanguageArgs } from "./desktop-locale";
 
 const fixtures = fileURLToPath(new URL("../fixtures/", import.meta.url));
 const entry = fileURLToPath(new URL("../../apps/desktop/main.mjs", import.meta.url));
@@ -29,7 +30,7 @@ export function launchDesktop(userData: string, extraEnv: Record<string, string>
   const args = packaged
     ? (process.platform === "darwin" ? ["--use-mock-keychain"] : [])
     : (process.platform === "darwin" ? ["--use-mock-keychain", entry] : [entry]);
-  return _electron.launch({ executablePath, args, env });
+  return _electron.launch({ executablePath, args: [...desktopLanguageArgs(), ...args], env });
 }
 
 export function requestDesktopHost(page: Awaited<ReturnType<ElectronApplication["firstWindow"]>>): HostRequest {
@@ -47,6 +48,7 @@ export function requestDesktopHost(page: Awaited<ReturnType<ElectronApplication[
 
 export const test = base.extend<{
   app: ElectronApplication;
+  desktopEnv: Record<string, string>;
   userData: string;
   dismissUsageNotice: boolean;
   hostRequest: HostRequest;
@@ -60,19 +62,17 @@ export const test = base.extend<{
       await use(userData);
     } finally { await rm(directory, { recursive: true, force: true }); }
   },
-  app: async ({ userData }, use) => {
-    const app = await launchDesktop(userData);
+  desktopEnv: [{}, { option: true }],
+  app: async ({ userData, desktopEnv }, use) => {
+    const app = await launchDesktop(userData, desktopEnv);
     try { await use(app); } finally { await app.close(); }
   },
   dismissUsageNotice: [true, { option: true }],
   page: async ({ app, dismissUsageNotice }, use, testInfo) => {
     const page = await app.firstWindow();
     await page.waitForURL("https://workspace.officedex.local/");
-    await expect(page.locator("#dx-sidebar")).toBeVisible();
-    if (dismissUsageNotice) {
-      const notice = page.getByRole("button", { name: "Got it", exact: true });
-      if (await notice.isVisible()) await notice.click();
-    }
+    await expect(page.locator('#shell[data-loaded="true"] #dx-sidebar')).toBeVisible();
+    if (dismissUsageNotice) await acceptUsageNotice(page);
     await use(page);
     if (!page.isClosed()) await attachLiveStageTrace(page, testInfo);
   },

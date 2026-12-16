@@ -38,6 +38,22 @@ function notRunning(pid) {
   assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
 }
 
+test("OfficeCLI spawn failures report the system code without paths or arguments", async t => {
+  const { runner, input } = await setup(t, "success", { binary: join(tmpdir(), "missing-private-name.exe") });
+  await assert.rejects(runner.generateDocument(input), { message: "Could not start OfficeCLI (ENOENT). Check the installed binary." });
+});
+
+test("Windows launches Node fixtures with the script path as one argument", { skip: process.platform !== "win32" }, async t => {
+  const dir = await mkdtemp(join(tmpdir(), "bridge test "));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  for (const ext of ["mjs", "cjs", "JS"]) {
+    const binary = join(dir, `fixture.${ext}`);
+    await writeFile(binary, `process.exit(process.argv[2] === "agent-bridge" ? 17 : 1);`);
+    const { runner, input } = await setup(t, "success", { binary });
+    await assert.rejects(runner.generateDocument(input), /exited before.*exit 17/);
+  }
+});
+
 test("PPT streams accepted, correlated slides before returning a local artifact", async t => {
   const { runner, input, readLog } = await setup(t, "success", { requireViteFreePresentation: true });
   const slides = [];
@@ -523,10 +539,11 @@ test("unexpected streams and failures produce bounded, sanitized errors", async 
     ["invalid-utf8", /Invalid OfficeCLI message/],
     ["rpc-error", /Check your OfficeCLI account or license/],
     ["stderr-limit", /diagnostic stream exceeds/],
-    ["early-exit", /exited before/],
+    ["early-exit", /exited before.*exit 7/],
     ["early-limit", /too much output before acknowledging/],
     ["question", /requested input during noninteractive/],
     ["failed", /generation failed/],
+    ["hosted-exhausted", /^OfficeCLI generation failed during plan\. Hosted credits exhausted\. \(execution_failed, HTTP 402\)$/],
     ["render-failed", /^OfficeCLI generation failed during render\. \(worker_died\)$/],
     ["svg-host-failed", /^OfficeCLI generation failed during render\. \(svg_host_failed\)$/],
     ["unknown-failure", /^OfficeCLI generation failed\.$/],

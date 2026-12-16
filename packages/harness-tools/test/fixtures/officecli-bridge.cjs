@@ -143,6 +143,12 @@ function handle(request) {
     })]));
     return;
   }
+  if (scenario === "hosted-exhausted") {
+    process.stdout.write(Buffer.concat([ack, event(id, "task.failed", {
+      stage: "plan", code: "execution_failed", http_status: 402, message: `Anonymous credits exhausted. ${secret}`,
+    })]));
+    return;
+  }
   if (["render-failed", "svg-host-failed", "unknown-failure", "provider-missing"].includes(scenario)) {
     const payload = {
       "render-failed": { stage: "render", code: "worker_died" },

@@ -165,7 +165,14 @@ test("reserves the live localized pill width including Windows caption space", a
     });
     const button = toggle(page);
     await expect(button).toHaveText(label);
-    expect(await right(button)).toBeLessThanOrEqual(1280 - 138);
+    const captionEdge = await page.evaluate(() => {
+      const overlay = (navigator as Navigator & { windowControlsOverlay?: {
+        visible: boolean; getTitlebarAreaRect(): DOMRect;
+      } }).windowControlsOverlay;
+      return Math.min(innerWidth - 138, overlay?.visible ? overlay.getTitlebarAreaRect().right : innerWidth);
+    });
+    expect(await right(button)).toBeLessThanOrEqual(captionEdge);
+    await button.click({ trial: true });
     await expectClear(page, '.dx-tabs-strip [data-act="file-menu"]');
     await expectClear(page, ".dx-tabs-strip .dx-restart-update");
     expect(await button.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);

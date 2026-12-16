@@ -26,7 +26,7 @@ test("optional updates download silently, show Restart to Update pill when ready
   async function launch() {
     app = await _electron.launch({
       executablePath: process.env.OFFICEDEX_ELECTRON_BINARY ?? path.join(cache, "electron-44.12.0/Electron.app/Contents/MacOS/Electron"),
-      args: [path.join(root, "apps/desktop/main.mjs")],
+      args: [...desktopLanguageArgs(), path.join(root, "apps/desktop/main.mjs")],
       env: {
         ...process.env,
         OFFICEDEX_DEV_USER_DATA_DIR: profile,
@@ -88,8 +88,7 @@ test("optional updates download silently, show Restart to Update pill when ready
     });
     await page.reload();
     await page.locator('#shell[data-loaded="true"]').waitFor();
-    const gotIt = page.getByRole("button", { name: "Got it" });
-    if (await gotIt.isVisible()) await gotIt.click();
+    await acceptUsageNotice(page);
     return page;
   }
 
@@ -176,3 +175,4 @@ test("optional updates download silently, show Restart to Update pill when ready
     await rm(profile, { recursive: true, force: true });
   }
 });
+import { acceptUsageNotice, desktopLanguageArgs } from "./support/desktop-locale";

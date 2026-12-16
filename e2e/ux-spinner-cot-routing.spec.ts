@@ -139,13 +139,21 @@ test.describe("spinner reduced-motion, Responses CoT UX, and natural-language do
     test.setTimeout(90_000);
     const app = await launchDesktop(userData, {
       OFFICEDEX_DEV_OFFICECLI_BINARY: path.resolve("e2e/fixtures/live-stage-officecli.mjs"),
-      OFFICEDEX_LIVE_STAGE_FIXTURE_HOLD_MS: "4000",
     });
+    // Word first requests a draft from the model, before starting the CLI.
+    const model = createServer(request => request.resume());
     try {
+      await new Promise<void>(resolve => model.listen(0, "127.0.0.1", resolve));
       const page = await app.firstWindow();
       await page.waitForURL("https://workspace.officedex.local/");
-      const notice = page.getByRole("button", { name: "Got it", exact: true });
-      if (await notice.isVisible()) await notice.click();
+      const hostRequest = requestDesktopHost(page);
+      const { port } = model.address() as { port: number };
+      await hostRequest("PUT", "/v1/models", { type: "openai", protocol: "chat", model: "routing-fixture",
+        baseUrl: `http://127.0.0.1:${port}/v1`, apiKey: "fixture" });
+      await hostRequest("PUT", "/v1/models/selection", { id: "custom" });
+      await page.reload();
+      await expect(page.locator(".dx-home-composer [data-act=model-picker]")).toHaveAccessibleName(/routing-fixture/);
+      await page.locator(".shell-usage-notice").getByRole("button", { name: "Got it", exact: true }).click();
 
       const composer = page.locator("[data-draft]:visible").first();
       await composer.fill("2 总结一下俄乌战争最新进展的 word 文档，2页左右。");
@@ -259,7 +267,6 @@ test.describe("spinner reduced-motion, Responses CoT UX, and natural-language do
       expect(layoutCheck.probe!.detailTop).toBeGreaterThanOrEqual(layoutCheck.probe!.labelBottom - 1);
 
       // Also verify the host recorded a docx generation turn rather than falling back to plain chat.
-      const hostRequest = requestDesktopHost(page);
       const sessions = await hostRequest<Array<{ id: string; conversationId?: string }>>("GET", "/v1/sessions");
       expect(sessions.length).toBeGreaterThan(0);
       const details = await Promise.all(
@@ -272,6 +279,8 @@ test.describe("spinner reduced-motion, Responses CoT UX, and natural-language do
       );
       expect(details.some(item => (item.task?.documentType ?? item.documentType) === "docx")).toBe(true);
     } finally {
+      model.closeAllConnections();
+      model.close();
       await app.close();
     }
   });

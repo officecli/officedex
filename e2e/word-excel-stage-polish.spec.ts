@@ -73,15 +73,28 @@ test("word-excel-stage S-WE1 S-WE2 S-WE3 outline, focus, wheel and styled Word h
   const run = await start(userData, "docx", { artifact: generated.filePath, steps: [
     doc(generated.frames[0]), checkpoint("outline"), doc(section(0)[0]), partial("Read"), checkpoint("typing"),
     partial("Read **加粗**"), ...section(2).map(doc), checkpoint("background"),
-    ...section(0).slice(1).map(doc), ...section(1).map(doc), checkpoint("long"), ...finish,
+    ...section(0).slice(1).map(doc), ...section(1).slice(0, -1).map(doc), checkpoint("paginated"),
+    doc(section(1).at(-1)), checkpoint("long"), ...finish,
   ] });
   const { app, page, stage, lock, native, follow, at } = run;
   const pills = page.locator('[data-act="live-section-focus"]');
-  const scroll = () => native.evaluate(root => {
+  const scroll = (settle = false) => native.evaluate(async (root, settle) => {
     const elements = [...root.querySelectorAll<HTMLElement>("#canvas, #canvas div")].filter(el =>
       el.clientHeight > 100 && el.scrollHeight > el.clientHeight && /^(auto|scroll)$/.test(getComputedStyle(el).overflowY));
-    return elements.sort((a, b) => b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight)[0]?.scrollTop ?? 0;
-  });
+    const viewport = elements.sort((a, b) => b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight)[0];
+    if (!viewport) return 0;
+    // The first >300 reading can be mid-glide. Compare the wheel against the
+    // settled position, not a sample taken while Writer is still scrolling.
+    if (settle) {
+      let previous = viewport.scrollTop;
+      for (let stable = 0; stable < 3;) {
+        await new Promise(requestAnimationFrame);
+        stable = previous === viewport.scrollTop ? stable + 1 : 0;
+        previous = viewport.scrollTop;
+      }
+    }
+    return viewport.scrollTop;
+  }, settle);
   try {
     await at("outline", async () => {
       await expect(native).toHaveAttribute("data-live-stage-doc-stats", /"metaApplied":true/, { timeout: 25_000 });
@@ -104,12 +117,17 @@ test("word-excel-stage S-WE1 S-WE2 S-WE3 outline, focus, wheel and styled Word h
       await expect(page.locator(".dx-draft-doc h2").filter({ hasText: "Overview" })).toHaveCount(1);
       expect(await scroll()).toBeLessThan(100);
     });
+    await at("paginated", async () => {
+      await expect(native).toHaveAttribute("data-live-stage-doc-stats", new RegExp(`"blocks":${generated.frames.length - 2}\\b`));
+      await expect.poll(() => native.evaluate(root => [...root.querySelectorAll("#canvas div")]
+        .some(el => el.clientHeight > 100 && el.scrollHeight - el.clientHeight > 600 && /^(auto|scroll)$/.test(getComputedStyle(el).overflowY)))).toBe(true);
+    });
     await at("long", async () => {
       await expect(native).toHaveAttribute("data-live-stage-doc-stats", new RegExp(`"blocks":${generated.frames.length - 1}\\b`), { timeout: 30_000 });
       await expect(page.locator(".dx-draft-doc")).not.toContainText("**");
       await expect(page.locator(".dx-draft-callout")).toHaveCount(3);
       await expect.poll(scroll).toBeGreaterThan(300);
-      const before = await scroll();
+      const before = await scroll(true);
       await run.clickLock();
       await page.mouse.wheel(0, -480);
       await expect(follow).toBeVisible();
@@ -143,6 +161,7 @@ test("word-excel-stage S-WE4 S-WE5 S-WE6 microbatches, worksheet pills and zero-
   expect(selection("result", 0)[0].rows).toEqual([["Lead", "Toni"]]);
   const run = await start(userData, "xlsx", { artifact: generated.filePath, steps: [
     ...generated.frames.filter(f => ["workbook_meta", "header"].includes(f.kind)).map(sheet),
+    checkpoint("headers"),
     sheet(batches[0]), checkpoint("first"),
     ...selection("rows", 1).map(sheet), ...selection("sheet_done", 1).map(sheet),
     sheet(batches[1]), ...selection("result", 0).map(sheet), checkpoint("sales"),
@@ -154,6 +173,9 @@ test("word-excel-stage S-WE4 S-WE5 S-WE6 microbatches, worksheet pills and zero-
     const pills = page.locator('.dx-live-stage-camera[data-stage-suite="sheet"]');
     const delta = pills.getByRole("button", { name: "Delta", exact: true });
     const sales = pills.getByRole("button", { name: "Sales", exact: true });
+    await at("headers", async () => {
+      await expect(native).toHaveAttribute("data-live-stage-sheet-stats", /"sheets":2/, { timeout: 25_000 });
+    });
     await at("first", async () => {
       await expect(native).toHaveAttribute("data-live-stage-sheet-stats", /"rows":1/, { timeout: 25_000 });
       await expect(note).toContainText("Sales");
