@@ -124,7 +124,7 @@ function updateYaml(version, releaseDate, assets) {
 
 /** Build both feeds locally under a new output directory, suitable for staging as a unit. */
 export async function generateV2UpdateChannel({
-  version, assetsDir, outDir, channel = CHANNEL_STABLE, dryRun = false, assetBaseUrl, signingKey, publicKey,
+  version, assetsDir, outDir, channel = CHANNEL_STABLE, dryRun = false, skipWindows = false, assetBaseUrl, signingKey, publicKey,
   mandatory = false, minSupportedVersion = "", notes = "", publishedAt = new Date(), env = process.env,
 }) {
   ({ channel, version } = assertVersionMatchesChannel(channel, version));
@@ -135,19 +135,23 @@ export async function generateV2UpdateChannel({
     throw new Error("A dual-channel release requires version 1.1.0 or newer");
   }
   if (minSupportedVersion !== "") validateVersion(minSupportedVersion, "Minimum supported version");
-  if (typeof notes !== "string" || typeof mandatory !== "boolean" || typeof dryRun !== "boolean") {
+  if (typeof notes !== "string" || typeof mandatory !== "boolean" || typeof dryRun !== "boolean" || typeof skipWindows !== "boolean") {
     throw new Error("Invalid release options");
   }
   const releaseDate = new Date(publishedAt).toISOString();
   const base = assetBase(assetBaseUrl, version);
   const staged = await selectAssets(assetsDir, version);
-  const missing = required.filter(slot => !staged.has(slot));
+  const activeSlots = [...supported.keys()].filter(slot => !skipWindows || !slot.startsWith("win:"));
+  const requiredSlots = required.filter(slot => !skipWindows || !slot.startsWith("win:"));
+  const missing = requiredSlots.filter(slot => !staged.has(slot));
   if (!dryRun && missing.length) throw new Error(`Incomplete v2 release. Missing artifacts: ${missing.join(", ")}`);
-  if (![...staged.keys()].some(slot => supported.get(slot))) throw new Error("No staged macOS ZIP or Windows NSIS installer");
+  if (!activeSlots.some(slot => staged.has(slot) && supported.get(slot))) {
+    throw new Error("No staged macOS ZIP or Windows NSIS installer");
+  }
 
   const signing = signer({ dryRun, signingKey, publicKey, env });
   const assets = new Map();
-  for (const slot of supported.keys()) {
+  for (const slot of activeSlots) {
     if (staged.has(slot)) assets.set(slot, await hashAsset(assetsDir, staged.get(slot), base));
   }
   const legacyAssets = Object.fromEntries([...assets].flatMap(([slot, { url, sha256, size }]) => {
@@ -201,10 +205,10 @@ async function publishLocal(output, files) {
 const usage = `Usage: node scripts/v2-update-channel.mjs --version <1.y.z|2.x.y> --assets-dir <dir> --out-dir <new-dir>
   [--channel stable|beta] [--asset-base-url <https://host/release-directory/>]
   [--notes <text>] [--min-supported <x.y.z>] [--mandatory] [--published-at <ISO date>]
-  [--signing-key <PEM path>] [--dry-run [--public-key <base64>]]
+  [--signing-key <PEM path>] [--skip-windows] [--dry-run [--public-key <base64>]]
 
 Reads flat OfficeDex-<version>-mac-<x64|arm64>.<zip|dmg> and OfficeDex-<version>-win-<x64|arm64>.exe assets.
-Release mode requires both Mac ZIP/DMG pairs and Windows x64 NSIS, and uses the trusted release signing key.
+Release mode requires both Mac ZIP/DMG pairs and Windows x64 NSIS (unless --skip-windows is set), and uses the trusted release signing key.
 Dry run allows a partial release, uses a throwaway key when no key is supplied, and writes under <out-dir>/dry-run.
 All writes are local.`;
 
@@ -213,7 +217,8 @@ async function main() {
     version: { type: "string" }, "assets-dir": { type: "string" }, "out-dir": { type: "string" },
     channel: { type: "string" }, "asset-base-url": { type: "string" }, notes: { type: "string" },
     "min-supported": { type: "string" }, mandatory: { type: "boolean" }, "published-at": { type: "string" },
-    "signing-key": { type: "string" }, "public-key": { type: "string" }, "dry-run": { type: "boolean" }, help: { type: "boolean" },
+    "signing-key": { type: "string" }, "public-key": { type: "string" }, "skip-windows": { type: "boolean" },
+    "dry-run": { type: "boolean" }, help: { type: "boolean" },
   } });
   if (values.help) {
     console.log(usage);
@@ -224,7 +229,8 @@ async function main() {
     version: values.version, assetsDir: values["assets-dir"], outDir: values["out-dir"],
     channel: values.channel, assetBaseUrl: values["asset-base-url"], notes: values.notes,
     minSupportedVersion: values["min-supported"], mandatory: values.mandatory, publishedAt: values["published-at"],
-    signingKey: values["signing-key"], publicKey: values["public-key"], dryRun: values["dry-run"],
+    signingKey: values["signing-key"], publicKey: values["public-key"], skipWindows: values["skip-windows"],
+    dryRun: values["dry-run"],
   });
   console.log(JSON.stringify(result, null, 2));
 }

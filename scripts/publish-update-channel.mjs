@@ -190,6 +190,7 @@ async function publishV2({ args, channel, version, target, github, generate, env
   generate ??= (await import("./v2-update-channel.mjs")).generateV2UpdateChannel;
   const options = {
     assetsDir, channel, version, dryRun, env,
+    skipWindows: Boolean(args["skip-windows"] && args["skip-windows"] !== "false"),
     assetBaseUrl: args["asset-base-url"],
     minSupportedVersion: args["min-supported"],
     mandatory: Boolean(args.mandatory && args.mandatory !== "false"),
@@ -214,10 +215,14 @@ async function publishV2({ args, channel, version, target, github, generate, env
     const manifest = distManifestPath(channel);
     const signature = `${manifest}${SIGNATURE_SUFFIX}`;
     const feedDirectory = path.dirname(manifest);
-    const electronFeeds = ["latest-mac.yml", "latest.yml"].map(name => path.join(feedDirectory, name));
+    const electronFeeds = (options.skipWindows ? ["latest-mac.yml"] : ["latest-mac.yml", "latest.yml"])
+      .map(name => path.join(feedDirectory, name));
     const [archivedManifest, archivedSignature] = legacyDistPaths(channel, version).slice(2);
-    if (missing.length || files.length !== 4 || ![manifest, signature, ...electronFeeds].every(file => files.includes(file))) {
-      throw new Error("The v2 release must provide the signed manifest and both Electron updater feeds");
+    const expectedFiles = [manifest, signature, ...electronFeeds];
+    if (missing.length || files.length !== expectedFiles.length || !expectedFiles.every(file => files.includes(file))) {
+      throw new Error(options.skipWindows
+        ? "The v2 release must provide the signed manifest and macOS Electron updater feed"
+        : "The v2 release must provide the signed manifest and both Electron updater feeds");
     }
     const contents = new Map(await Promise.all(files.map(async file => [file, await readFile(path.join(output, file), "utf8")])));
     verifyManifest(contents.get(manifest), contents.get(signature), publicKey);
