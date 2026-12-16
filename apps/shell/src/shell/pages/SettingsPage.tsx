@@ -42,6 +42,7 @@ import {
 } from "./settings/dialogs";
 import { Row, Select, Toggle } from "./settings/kit";
 import { McpSettings } from "./settings/McpSettings";
+import { ProviderSettings } from "./settings/ProviderSettings";
 import { OfficeCliUpdates } from "./settings/OfficeCliUpdates";
 
 const LICENSE_URL = "https://github.com/officecli/officedex/blob/main/LICENSE";
@@ -445,6 +446,9 @@ function Models({
   onAccount: () => void;
 }) {
   const t = useT();
+  const { models } = usePort();
+  if (models.providers) return <ProviderSettings api={models.providers} signedIn={signedIn}
+    onAccount={onAccount} onOpenAccount={onOpenAccount} />;
   const provider = settings.llmProvider;
   const custom = provider && provider.type !== "official" ? provider : null;
 

@@ -885,7 +885,12 @@ export interface AgentPort {
 
 /* ----------------------------------------------------------------- models */
 
+export type ProviderProtocol = import("@officedex/contracts/uiPort").ProviderProtocol;
+
 export interface Model {
+  protocol?: ProviderProtocol;
+  providerId?: string;
+  defaultId?: string;
   id: string;
   name: string;
   provider: string;
@@ -917,6 +922,7 @@ export interface CustomModelInput {
 }
 
 export interface ModelPort {
+  providers?: import("@officedex/contracts/uiPort").ModelPort["providers"];
   probe(target: "configured" | "confirmed-paid-official"): Promise<import("@officedex/contracts/services").ProviderTestResult>;
   list(): Promise<Model[]>;
   /**

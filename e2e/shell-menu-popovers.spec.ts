@@ -40,6 +40,7 @@ test("redesigned approval, model, and project menus render clean single-line opt
   await page.reload();
 
   // 1. Home project picker: heading "Project", transparent checked fill, no outline on mouse open.
+  await expect(page.locator(`#dx-recent-conversations [data-id="${session.id}"][data-act=open-recent-chat]`)).toBeVisible();
   const projectPicker = page.locator("[data-act=home-project-picker]");
   await projectPicker.click();
   const projectMenu = page.locator("#dx-layers .dx-menu.dx-home-context-menu");

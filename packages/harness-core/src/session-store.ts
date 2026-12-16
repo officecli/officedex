@@ -15,6 +15,7 @@ const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true });
 const fields = {
   "session.created": ["title", "folderId"], "session.titled": ["title"], "turn.start": ["turnId", "messageId"],
+  "session.model": ["modelId"],
   "step.start": ["turnId", "stepId", "label"], "step.end": ["turnId", "stepId"],
   "turn.end": ["turnId", "outcome"], "system.message": ["text"],
   "edit.reviewed": ["turnId", "suggestionId", "fileId", "action"],

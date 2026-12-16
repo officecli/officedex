@@ -6,6 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { _electron, type ElectronApplication } from "playwright";
 import { digest, fingerprint, startProviders } from "./fixtures/v2-dual-track-provider.mjs";
+import { chooseWorkspaceValue } from "./support/workspace-choice";
 
 const entry = fileURLToPath(new URL("../apps/desktop/main.mjs", import.meta.url));
 const fixture = fileURLToPath(new URL("./fixtures/v2-dual-track-provider.mjs", import.meta.url));
@@ -31,10 +32,15 @@ async function dismissNotice(page: Page) {
   if (await notice.isVisible()) await notice.click();
 }
 
-async function openChat(page: Page, id: string) {
+async function openChat(page: Page, id: string, withDeck: boolean) {
   await expect(page.locator("#dx-sidebar")).toBeVisible();
   await dismissNotice(page);
   await page.locator(`[data-act="open-chat"][data-id="${id}"]`).click({ timeout: 12_000 });
+  // Restoring the generated deck switches the chat to a split view and remounts its composer.
+  if (withDeck) {
+    const editor = page.frameLocator('iframe[title="dual-track-result.pptx"]');
+    await expect(editor.locator("html")).toHaveAttribute("data-ready", "presentation", { timeout: 15_000 });
+  }
   await expect(page.locator(".dx-chat-composer-wrap textarea")).toBeVisible();
 }
 
@@ -104,6 +110,7 @@ test("Electron keeps one conversation across Hosted and native BYOK model routes
 
     let desktop = await launch();
     let id: string;
+    let withDeck = false;
     const turnURL = () => `${desktop.origin}/v1/sessions/${id}/turns`;
     const modelPicker = () => desktop.page.locator(
       `${id ? ".dx-chat-composer-wrap" : ".dx-home-composer"} [data-act="model-picker"]`,
@@ -117,10 +124,12 @@ test("Electron keeps one conversation across Hosted and native BYOK model routes
       const { page } = desktop;
       const composer = page.locator(".dx-chat-composer-wrap");
       await composer.locator("textarea").fill(prompt);
+      const sendButton = composer.locator('[data-act="send"]');
+      await expect(sendButton).toBeEnabled({ timeout: 5000 });
       const [posted] = await Promise.all([
         page.waitForResponse(response => response.url() === turnURL() && response.request().method() === "POST",
           { timeout: 12_000 }),
-        composer.getByTitle("Send message", { exact: true }).click({ timeout: 12_000 }),
+        sendButton.click({ timeout: 5000 }),
       ]);
       expect(posted.status()).toBe(202);
       const ended = async () => (await journal()).filter(event => event.type === "turn.end").slice(previous);
@@ -136,15 +145,19 @@ test("Electron keeps one conversation across Hosted and native BYOK model routes
       expect(result).toMatchObject({ id: "custom", name });
       expect(Object.hasOwn(result, "apiKey")).toBe(false);
       await desktop.page.reload();
-      if (id) await openChat(desktop.page, id);
+      if (id) await openChat(desktop.page, id, withDeck);
       else await dismissNotice(desktop.page);
-      await expect(modelPicker()).toHaveText(name);
+      if (id) {
+        await modelPicker().click();
+        await desktop.page.getByRole("menuitemradio", { name: new RegExp(profile.model) }).click({ timeout: 5000 });
+      }
+      await expect(modelPicker()).toHaveText(profile.model, { timeout: 5000 });
     }
     async function selectHosted() {
       await dismissNotice(desktop.page);
       await modelPicker().click();
-      await desktop.page.getByRole("menuitemradio", { name: "OfficeDex · OfficeDex", exact: true }).click();
-      await expect(modelPicker()).toHaveText("Auto · OfficeDex");
+      await desktop.page.getByRole("menuitemradio", { name: "OfficeDex", exact: true }).click({ timeout: 5000 });
+      await expect(modelPicker()).toHaveText("OfficeDex", { timeout: 5000 });
     }
     const requests = (route: string) => providers.requests.filter(item => item.path === route);
     const hostedChat = "/hosted/api/llm/v1/responses";
@@ -200,8 +213,8 @@ test("Electron keeps one conversation across Hosted and native BYOK model routes
       await app!.close();
       app = undefined;
       desktop = await launch();
-      await openChat(desktop.page, id);
-      await expect(modelPicker()).toHaveText("Local OpenAI Responses");
+      await openChat(desktop.page, id, withDeck);
+      await expect(modelPicker()).toHaveText("openai-fixture");
       await expect(assistantReply(desktop.page, "OpenAI Responses reply.")).toBeVisible({ timeout: 12_000 });
       await send(generationPrompt, "Created dual-track-result.pptx.");
       const log = (await readFile(invocationLog, "utf8")).trim().split("\n").map(line => JSON.parse(line));
@@ -212,6 +225,7 @@ test("Electron keeps one conversation across Hosted and native BYOK model routes
       expect(await desktop.host("GET", "/v1/files")).toEqual(expect.arrayContaining([
         expect.objectContaining({ name: "dual-track-result.pptx", artifactTaskId: expect.any(String) }),
       ]));
+      withDeck = true;
     });
 
     await test.step("Anthropic and DeepSeek native chat with visible Anthropic generation guidance", async () => {
@@ -241,6 +255,139 @@ test("Electron keeps one conversation across Hosted and native BYOK model routes
       expect(requests(hostedChat)).toHaveLength(2);
       expect(requests(limitCheck)).toHaveLength(3);
       expect(await desktop.host("GET", "/v1/sessions")).toMatchObject([{ id }]);
+    });
+
+    await test.step("Providers, discovery, search and default selection stay independent of the current chat", async () => {
+      const { page } = desktop;
+      await page.route("**/v1/auth/whoami", route => route.fulfill({ json: { mode: "account", userId: "fixture" } }));
+      await modelPicker().click();
+      await page.getByRole("menuitem", { name: "Manage providers" }).click({ timeout: 5000 });
+      await page.locator('[data-act="add-model"]').click({ timeout: 5000 });
+      const form = page.locator(".dx-provider-form");
+      const protocol = form.getByRole("combobox", { name: "Protocol" });
+      await expect(protocol).toHaveText("OpenAI Chat Completions", { timeout: 5000 });
+      const rect = await protocol.boundingBox();
+      const arrow = await form.locator(".dx-setting-select > .dx-icon").boundingBox();
+      expect(arrow!.x + arrow!.width).toBeLessThanOrEqual(rect!.x + rect!.width - 6);
+      await protocol.click();
+      await expect(page.getByRole("listbox").getByRole("option")).toHaveText([
+        "OpenAI Chat Completions", "OpenAI Responses", "Anthropic Messages",
+      ], { timeout: 5000 });
+      await page.locator("#dx-modal").screenshot({ path: test.info().outputPath("protocols.png"), scale: "css" });
+      await page.getByRole("option", { name: "Anthropic Messages" }).click({ timeout: 5000 });
+      await form.locator('[name="providerName"]').fill("Studio API", { timeout: 5000 });
+      await form.locator('[name="endpoint"]').fill(`${providers.origin}/openai/v1`);
+      await form.locator('[name="key"]').fill(keys.openai);
+      await form.locator('[name="key"]').blur();
+      await expect(form.getByText("0 selected")).toBeVisible({ timeout: 5000 });
+      expect(requests("/openai/v1/models").at(-1)?.apiKey).toBe(digest(keys.openai));
+      await chooseWorkspaceValue(protocol, "responses");
+      await expect.poll(() => requests("/openai/v1/models").at(-1)?.bearer).toBe(digest(keys.openai));
+      await form.getByRole("checkbox", { name: /Select all/ }).check({ timeout: 5000 });
+      await expect(form.getByText("10 selected")).toBeVisible();
+      await page.locator("#dx-modal").screenshot({ path: test.info().outputPath("add-provider.png") });
+      await form.getByRole("button", { name: "Save" }).click();
+      const row = page.locator(".dx-provider-row").filter({ hasText: "Studio API" });
+      await expect(row.getByRole("status")).toHaveText("Connected", { timeout: 5000 });
+      await test.step("A forced check bypasses cached success, reports 401 and recovers on retry", async () => {
+        const count = requests("/openai/v1/models").length;
+        const check = async () => {
+          await row.locator('[data-act="provider-menu"]').click();
+          await page.getByRole("menuitem", { name: "Test connection" }).click();
+        };
+        providers.rejectDiscoveryOnce("/openai/v1/models");
+        await check();
+        await expect(row.getByRole("status")).toHaveText("Failed", { timeout: 5000 });
+        await expect(row.getByRole("status")).toHaveAttribute("data-tooltip", /HTTP 401/);
+        await check();
+        await expect(row.getByRole("status")).toHaveText("Connected", { timeout: 5000 });
+        expect(requests("/openai/v1/models")).toHaveLength(count + 2);
+      });
+      await page.locator(".dx-settings-content").screenshot({ path: test.info().outputPath("provider-list.png"), scale: "css" });
+      await page.locator('[data-act="default-model"]').click();
+      await page.locator(".dx-model-options input").fill("model-7");
+      await page.getByRole("menuitemradio", { name: /model-7/ }).click();
+      await expect.poll(async () => (await desktop.host("GET", "/v1/settings")).llmProvider?.model).toBe("model-7");
+      expect((await desktop.host("GET", `/v1/sessions/${id}/projection`)).modelId).toBe("official");
+      await openChat(page, id, withDeck);
+      await expect(modelPicker()).toHaveText("OfficeDex");
+      await modelPicker().click();
+      await page.locator(".dx-model-options input").fill("Studio");
+      await page.locator(".dx-model-pop").screenshot({ path: test.info().outputPath("chat-models.png") });
+      await page.getByRole("menuitemradio", { name: /model-6/ }).click();
+      await send("Use Studio instead.", "OpenAI Responses reply.");
+      expect(requests("/openai/v1/responses").at(-1)).toMatchObject({
+        bearer: digest(keys.openai), apiKey: undefined, body: { model: "model-6", stream: true },
+      });
+      await modelPicker().click();
+      await page.locator('[data-act="manage-providers"]').click({ timeout: 5000 });
+      await row.locator('[data-act="provider-menu"]').click();
+      await page.getByRole("menuitem", { name: "Edit provider" }).click();
+      await expect(protocol).toHaveText("OpenAI Responses");
+      await chooseWorkspaceValue(protocol, "chat");
+      await form.getByRole("checkbox", { name: "model-6" }).uncheck();
+      await form.locator('[data-act="manual-model"]').click();
+      await form.getByRole("textbox", { name: "Model ID" }).fill("manual-model");
+      await form.locator('[data-act="insert-model"]').click();
+      await form.getByRole("button", { name: "Save" }).click();
+      await expect(form).toHaveCount(0, { timeout: 5000 });
+      await openChat(page, id, withDeck);
+      await expect(modelPicker()).toHaveText("Model unavailable", { timeout: 5000 });
+      await page.locator(".dx-chat-composer-wrap textarea").fill("Not sent");
+      await expect(page.locator('.dx-chat-composer-wrap [data-act="send"]')).toBeDisabled();
+      await modelPicker().click();
+      await page.locator(".dx-model-options input").fill("manual-model");
+      await page.getByRole("menuitemradio", { name: /manual-model/ }).click();
+      await expect(modelPicker()).toHaveText("manual-model", { timeout: 5000 });
+      await send("Verify the updated protocol.", "OpenAI Chat reply.");
+      expect(requests("/openai/v1/chat/completions").at(-1)).toMatchObject({
+        bearer: digest(keys.openai), apiKey: undefined, body: { model: "manual-model", stream: true },
+      });
+      await modelPicker().click();
+      await page.locator('[data-act="manage-providers"]').click({ timeout: 5000 });
+      await test.step("Switch the same provider to Anthropic Messages without re-entering the saved key", async () => {
+        await row.locator('[data-act="provider-menu"]').click();
+        await page.getByRole("menuitem", { name: "Edit provider" }).click();
+        await expect(protocol).toHaveText("OpenAI Chat Completions");
+        await expect(form.locator('[name="key"]')).toHaveValue("");
+        await chooseWorkspaceValue(protocol, "anthropic");
+        await expect(form.getByRole("checkbox", { name: "manual-model" })).toBeChecked();
+        await form.getByRole("button", { name: "Save" }).click();
+        await expect(form).toHaveCount(0, { timeout: 5000 });
+        await expect.poll(() => requests("/openai/v1/models").at(-1)).toMatchObject({
+          apiKey: digest(keys.openai), bearer: undefined, anthropicVersion: "2023-06-01",
+        });
+        await expect(row.getByRole("status")).toHaveText("Connected");
+      });
+      const nav = page.locator(".dx-settings-nav");
+      await nav.getByText("General", { exact: true }).click({ timeout: 5000 });
+      await chooseWorkspaceValue(page.locator('[data-pref="theme"]'), "dark");
+      await chooseWorkspaceValue(page.locator('[data-pref="language"]'), "zh");
+      await nav.getByText("模型", { exact: true }).click({ timeout: 5000 });
+      await expect(row.getByRole("status")).toHaveText("已连接", { timeout: 5000 });
+      await expect(page.locator("#shell")).toHaveAttribute("data-theme", "dark");
+      await page.locator(".dx-settings-content").screenshot({ path: test.info().outputPath("provider-dark.png"), scale: "css" });
+    });
+
+    await test.step("Restart restores the UI-selected Messages protocol, default and per-chat model", async () => {
+      await app!.close();
+      app = undefined;
+      desktop = await launch();
+      const { page, host } = desktop;
+      const settings = await host("GET", "/v1/settings");
+      expect(settings.llmProvider).toMatchObject({ type: "anthropic", model: "model-7" });
+      await expect(page.locator(".dx-home-composer [data-act=model-picker]")).toHaveText("model-7", { timeout: 5000 });
+      await openChat(page, id, withDeck);
+      await expect(modelPicker()).toHaveText("manual-model", { timeout: 5000 });
+      await expect(page.locator("#dx-conversation").getByText("Verify the updated protocol.", { exact: true })).toBeVisible();
+      await send("Continue the same conversation after restart.", "Studio Messages reply.");
+      const messages = requests("/openai/v1/messages");
+      expect(messages).toHaveLength(1);
+      expect(messages[0]).toMatchObject({
+        apiKey: digest(keys.openai), bearer: undefined, anthropicVersion: "2023-06-01",
+        body: { model: "manual-model", stream: true },
+      });
+      expect(JSON.stringify(messages[0].body.messages)).toContain("Verify the updated protocol.");
     });
 
     await app!.close();

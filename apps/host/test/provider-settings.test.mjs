@@ -71,6 +71,116 @@ const event = (type, value = {}) => `event: ${type}\ndata: ${JSON.stringify({ ty
 const data = value => `data: ${JSON.stringify(value)}\n\n`;
 const chat = (text, reason = null) => data({ choices: [{ index: 0, delta: { content: text }, finish_reason: reason }] });
 
+test("catalog isolates credentials and pins concurrent sessions across restart, deletion and default changes", async t => {
+  const { open, root } = await fixture(t);
+  const first = open();
+  const save = input => first.route("PUT", "/v1/models/provider", input);
+  const keys = [randomUUID(), randomUUID()];
+  const shared = { baseUrl, models: ["one", "two", "one"] };
+  const { id } = (await save({ ...shared, name: "Team", apiKey: keys[0] })).body;
+  await save({ ...shared, name: "Personal", apiKey: keys[1] });
+  const catalog = (await first.route("GET", "/v1/models/catalog")).body;
+  assert.equal(catalog.length, 5);
+  assert.equal(catalog[0].defaultId, "official");
+  assert.notEqual(catalog[1].id, catalog[3].id);
+  await first.route("PUT", "/v1/models/selection", { id: catalog[4].id });
+  await save({ ...shared, id, name: "Renamed" });
+  const service = open();
+  const run = model => service.withModel(model.id, async () => {
+    await delay(1);
+    return (await service.resolveGeneration()).provider;
+  });
+  const [a, b, c] = await Promise.all([run(catalog[1]), run(catalog[4]), run(catalog[0])]);
+  assert.deepEqual([a.model, b.model, c.mode], ["one", "two", "hosted"]);
+  assert.equal(a.apiKey, keys[0]);
+  assert.equal(b.apiKey, keys[1]);
+  assert.equal((await service.resolveGeneration()).provider.apiKey, keys[1]);
+  await service.route("PUT", "/v1/models/provider", { ...shared, id, name: "Team", models: ["two"] });
+  await assert.rejects(run(catalog[1]), { status: 409 });
+  await service.route("DELETE", "/v1/models/provider", { id });
+  await assert.rejects(run(catalog[2]), { status: 409 });
+  assert.equal((await open().resolveGeneration()).provider.apiKey, keys[1]);
+  const settings = await readFile(join(root, "v2/settings.json"), "utf8");
+  for (const key of keys) assert.ok(!settings.includes(key) && !JSON.stringify(catalog).includes(key));
+});
+
+test("provider protocol switches keep the credential and session model while changing discovery and completion requests", async t => {
+  const { open, entries } = await fixture(t);
+  const seen = [];
+  const endpoint = await listen(t, (req, res) => {
+    seen.push({ path: req.url, bearer: req.headers.authorization, key: req.headers["x-api-key"], version: req.headers["anthropic-version"] });
+    req.resume();
+    const reply = req.method === "GET" ? { data: [{ id: "shared" }] } :
+      req.url.endsWith("/messages") ? { content: [{ type: "text", text: "ok" }], stop_reason: "end_turn" } :
+      req.url.endsWith("/responses") ? { status: "completed", output: [{ type: "message", content: [{ type: "output_text", text: "ok" }] }] } :
+      { choices: [{ index: 0, message: { role: "assistant", content: "ok" }, finish_reason: "stop" }] };
+    res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(reply));
+  });
+  const service = open();
+  const key = randomUUID();
+  const input = { name: "Test", baseUrl: endpoint, models: ["shared"] };
+  const save = body => service.route("PUT", "/v1/models/provider", { ...input, ...body });
+  await assert.rejects(save({ apiKey: key, protocol: "deepseek" }), { status: 400 });
+  await assert.rejects(service.route("POST", "/v1/models/discover", { baseUrl: endpoint, protocol: "other", apiKey: key }), { status: 400 });
+  assert.equal(seen.length, 0);
+  const { id } = (await save({ apiKey: key, protocol: "anthropic" })).body;
+  const modelId = (await service.route("GET", "/v1/models/catalog")).body[1].id;
+  await service.route("PUT", "/v1/models/selection", { id: modelId });
+  for (const [protocol, path] of [["anthropic", "/v1/messages"], ["responses", "/responses"], ["chat", "/chat/completions"], ["anthropic", "/v1/messages"]]) {
+    const anthropic = protocol === "anthropic";
+    const headers = { bearer: anthropic ? undefined : `Bearer ${key}`, key: anthropic ? key : undefined, version: anthropic ? "2023-06-01" : undefined };
+    const discovery = { path: anthropic ? "/v1/models" : "/models", ...headers };
+    await service.route("POST", "/v1/models/discover", { id, baseUrl: endpoint, protocol });
+    assert.deepEqual(seen.at(-1), discovery);
+    await save({ id, protocol });
+    const reopened = open();
+    const catalog = (await reopened.route("GET", "/v1/models/catalog")).body;
+    assert.equal(catalog[0].defaultId, modelId);
+    assert.equal(catalog[1].id, modelId);
+    assert.equal(catalog[1].protocol, protocol);
+    assert.ok((await reopened.route("POST", "/v1/models/check", { id })).body.ok);
+    assert.deepEqual(seen.at(-1), discovery);
+    const reply = await reopened.complete({ ...editRequest, stream: false }, () => assert.fail("unexpected Hosted request"));
+    assert.equal(reply.text, "ok");
+    assert.deepEqual(seen.at(-1), { path, ...headers });
+  }
+  assert.equal(entries.size, 1);
+});
+
+test("discovery is endpoint bound; checks coalesce, expire, bypass cache and never call completions", async t => {
+  const { open } = await fixture(t);
+  const service = open();
+  const requests = [];
+  const url = await listen(t, (req, res) => {
+    requests.push([req.method, req.url, req.headers.authorization]);
+    if (req.url !== "/v1/models") return res.writeHead(500).end();
+    res.end(JSON.stringify({ data: [{ id: "chat" }, { id: "chat" }, { id: "reason" }] }));
+  });
+  const config = { name: "Test", baseUrl: `${url}/v1`, models: ["chat"] };
+  const key = randomUUID();
+  const { id } = (await service.route("PUT", "/v1/models/provider", { ...config, apiKey: key })).body;
+  const check = force => service.route("POST", "/v1/models/check", { id, force });
+  await assert.rejects(service.route("POST", "/v1/models/discover", { id, baseUrl: `${url}/other` }), { status: 400 });
+  await assert.rejects(service.route("PUT", "/v1/models/provider", { ...config, id, baseUrl: `${url}/other` }), { status: 400 });
+  assert.equal(requests.length, 0);
+  assert.deepEqual((await service.route("POST", "/v1/models/discover", { id, baseUrl: config.baseUrl })).body, ["chat", "reason"]);
+  const [first, second] = await Promise.all([check(false), check(false)]);
+  assert.equal(first.body.ok, true);
+  assert.deepEqual(first, second);
+  await check(false);
+  assert.equal(requests.length, 2);
+  await check(true);
+  assert.equal(requests.length, 3);
+  const now = Date.now();
+  t.mock.method(Date, "now", () => now + 300_001);
+  await check(false);
+  assert.equal(requests.length, 4);
+  const changed = randomUUID();
+  await service.route("PUT", "/v1/models/provider", { ...config, id, apiKey: changed });
+  await check(false);
+  assert.deepEqual(requests, [key, key, key, key, changed].map(value => ["GET", "/v1/models", `Bearer ${value}`]));
+});
+
 test("Shell routes save selection and proxy across restart while keys travel only on private IPC", async t => {
   const { root, sent, open } = await fixture(t);
   const key = randomUUID();

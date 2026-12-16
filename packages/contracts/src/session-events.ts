@@ -12,7 +12,8 @@ export type SessionEditResult =
   | { status: "saved"; suggestion: AgentSuggestion }
   | { status: "unsaved"; editorChanged: boolean; reason: string };
 export interface SessionPayloads {
-  "session.created": { title: string; folderId: string; origin?: "legacy-v1"; documentType?: DocumentType; titleMode?: "auto" | "fixed" };
+  "session.created": { title: string; folderId: string; origin?: "legacy-v1"; documentType?: DocumentType; titleMode?: "auto" | "fixed"; modelId?: string };
+  "session.model": { modelId: string };
   "session.titled": { title: string };
   "turn.start": { turnId: string; messageId: string; documentType?: DocumentType; retryOf?: string; resumeDraftOf?: string; wordStage?: boolean;
     sourceFile?: string; template?: string; resume_images?: boolean; resume_checkpoint?: string; baseTaskId?: string; batch?: SessionBatchFile[] };

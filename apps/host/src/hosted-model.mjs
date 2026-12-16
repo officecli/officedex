@@ -164,6 +164,7 @@ function hostedModel({ binary, configPath, licenseStatePath, baseUrl, cliEnv, fe
     return new HostedAdapter({ fetch, baseUrl, credentials: () => credentials });
   }
   return {
+    async check(request) { await adapter(request); },
     async complete(request) { return (await adapter(request)).complete(request); },
     async search(request) { return (await adapter(request, true))?.search(request); },
   };
@@ -257,6 +258,7 @@ export function createHostedServices(env = process.env, fetch = globalThis.fetch
     return runtime;
   }
   return {
+    check: request => current().check(request),
     complete: request => current().complete(request),
     search: request => current().search(request),
   };

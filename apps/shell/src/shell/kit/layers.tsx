@@ -51,6 +51,8 @@ export interface MenuEntry {
   checked?: boolean;
   /** A leading element, e.g. a file icon in the @-mention list. */
   leading?: ReactNode;
+  /** Secondary text aligned to the trailing edge, e.g. the model provider. */
+  trailingLabel?: string;
 }
 
 export type MenuItem = MenuEntry | "-";
@@ -413,7 +415,7 @@ export function MenuLayer({ request, dismiss = closeMenu, id }: {
             aria-checked={request.role === "menu" ? item.checked : undefined}
             disabled={item.disabled}
             aria-keyshortcuts={item.disabled ? undefined : item.shortcut}
-            data-tooltip={item.shortcut ? item.label : undefined}
+            data-tooltip={item.trailingLabel ? `${item.label} · ${item.trailingLabel}` : item.shortcut ? item.label : undefined}
             title={item.unavailable?.reason}
             onClick={() => {
               dismiss(request.takeFocus);
@@ -425,7 +427,12 @@ export function MenuLayer({ request, dismiss = closeMenu, id }: {
                 {item.leading}
               </span>
             ) : null}
-            {item.description ? (
+            {item.trailingLabel ? (
+              <>
+                <span className="dx-grow dx-ellipsis">{item.label}</span>
+                <small className="dx-ellipsis">{item.trailingLabel}</small>
+              </>
+            ) : item.description ? (
               <span className="dx-menu-item-body">
                 <span className="dx-menu-item-label dx-ellipsis">{item.label}</span>
                 <small className="dx-menu-description">{item.description}</small>

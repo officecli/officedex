@@ -28,6 +28,8 @@ export interface SettingsSnapshot {
  * device); fall back rather than showing an empty model button.
  */
 function withLiveModel(settings: ShellSettings, models: Model[]): ShellSettings {
+  // A missing catalog selection is intentional: never silently change providers.
+  if (models[0]?.defaultId) return { ...settings, selectedModelId: models[0].defaultId };
   return models.some((model) => model.id === settings.selectedModelId)
     ? settings
     : { ...settings, selectedModelId: models[0]?.id ?? "" };
@@ -126,7 +128,7 @@ export class SettingsStore {
       try {
         const [settings, models] = await Promise.all([
           this.#port.settings.get(),
-          this.#port.models.list(),
+          this.#port.models.providers?.catalog() ?? this.#port.models.list(),
         ]);
         this.#load = "done";
         this.#emit({
@@ -164,7 +166,8 @@ export class SettingsStore {
     this.#emit({ ...this.#snapshot, value: { ...before, ...next } });
     try {
       const confirmed = await this.#port.settings.patch(next);
-      this.#emit({ ...this.#snapshot, value: confirmed });
+      this.#emit({ ...this.#snapshot, value: this.#port.models.providers
+        ? { ...confirmed, selectedModelId: this.#snapshot.value.selectedModelId } : confirmed });
       return true;
     } catch (reason) {
       const rollback: Partial<ShellSettings> = {};
@@ -255,7 +258,7 @@ export class SettingsStore {
     const read = ++this.#reads;
     const [settings, models] = await Promise.all([
       this.#port.settings.get(),
-      this.#port.models.list(),
+      this.#port.models.providers?.catalog() ?? this.#port.models.list(),
     ]);
     if (read !== this.#reads) return;
     this.#emit({

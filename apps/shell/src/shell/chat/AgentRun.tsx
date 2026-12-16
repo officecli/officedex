@@ -290,7 +290,8 @@ export function AgentRun({ task, agent, isLatest = true, priorAttempt = false, a
     const taskId = task.logicalTaskId ?? task.id;
     const modelLabel =
       task.modelName ??
-      (task.modelId ? settings.models.find((model) => model.id === task.modelId)?.name ?? task.modelId : null) ??
+      (task.modelId ? settings.models.find((model) => model.id === task.modelId)?.name ??
+        (/^[a-f0-9]{64}$/.test(task.modelId) ? t("dx.provider.unavailable") : task.modelId) : null) ??
       settings.models.find((model) => model.id === settings.value.selectedModelId)?.name ??
       t("settings.about.productName");
     const relatedNames = [

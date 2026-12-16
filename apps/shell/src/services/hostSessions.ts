@@ -608,7 +608,9 @@ type OfficeGeneration =
   | (GenerationMode & { kind: "document"; documentType: "docx" | "xlsx"; appendFileId?: string })
   | { kind: "image"; documentType: "img"; ratio?: "square" | "landscape" | "portrait"; size?: string; style?: string; baseFileId?: string }
   | { kind: "gif"; documentType: "gif"; fps?: number };
-type SubmissionIdentity = Pick<SendInput, "messageId" | "inputIntent" | "approvalMode" | "skillNames">;
+type SubmissionIdentity = Pick<SendInput, "messageId" | "inputIntent" | "approvalMode" | "skillNames"> & {
+  modelId?: string;
+};
 type Turn = Pick<SendInput, "text" | "mentions" | "attachments" | "reference"> & SubmissionIdentity;
 type Answer = Parameters<AgentPort["answer"]>[0];
 type ProjectionListener = (event: AgentEvent) => void;
@@ -1959,7 +1961,8 @@ export function createHostSessions(request: HostRequest, legacy: AgentPort) {
     reasoningTimers.set(id, timer);
   };
 
-  async function prepare({ key, sessionId, folderId, title, autoTitle, documentType }: {
+  async function prepare({ key, sessionId, folderId, title, autoTitle, documentType, modelId }: {
+    modelId?: string;
     key: string; sessionId?: string; folderId: string; title: string; autoTitle?: boolean; documentType?: EditorDocument | MediaDocument;
   }) {
     if (sessionId) recordKnownFolder(sessionId, folderId);
@@ -1999,7 +2002,7 @@ export function createHostSessions(request: HostRequest, legacy: AgentPort) {
           const req = request<AgentTask>(
             "POST",
             "/v1/sessions",
-            { ...(sessionId ? { id: sessionId } : {}), title, folderId, documentType, titleMode: autoTitle ? "auto" : "fixed" },
+            { ...(sessionId ? { id: sessionId } : {}), ...(modelId && { modelId }), title, folderId, documentType, titleMode: autoTitle ? "auto" : "fixed" },
             sessionId && checkedHostGen !== undefined ? { expectedHostGen: checkedHostGen } : undefined,
           );
           let created: AgentTask;
@@ -2109,6 +2112,7 @@ export function createHostSessions(request: HostRequest, legacy: AgentPort) {
 
   function inputFields(turn: SubmissionIdentity) {
     return {
+      ...(turn.modelId && { modelId: turn.modelId }),
       ...(turn.messageId && { messageId: turn.messageId }),
       ...(turn.skillNames?.length && { skillNames: turn.skillNames }),
       ...(turn.inputIntent === "queue" && { intent: turn.inputIntent }),

@@ -51,7 +51,8 @@ process.once("message", async boot => {
     resources.push(grants);
     const library = createLibrary(boot.userData, grants);
     resources.push(library);
-    const settings = createProviderSettings(boot.userData);
+    const hosted = createHostedServices();
+    const settings = createProviderSettings(boot.userData, { checkHosted: hosted.check });
     resources.push(settings);
     await migrateLegacy(boot.userData, { importLibrary: library.importLegacy, importSettings: settings.importLegacy, importArchives });
     const openRunner = createHostGenerationRunner({ getProvider: settings.resolveGeneration });
@@ -70,7 +71,6 @@ process.once("message", async boot => {
     resources.push(system);
     const publish = message => gateway.publish(message);
     const generate = createGeneration({ library, templates, openRunner, publish });
-    const hosted = createHostedServices();
     const hostedComplete = async request => {
       try { return await hosted.complete(request); }
       finally { auth.invalidate(); }
@@ -79,6 +79,7 @@ process.once("message", async boot => {
     resources.push(attachmentSource);
     const complete = request => settings.complete(request, hostedComplete);
     const sessions = createSessions(boot.userData, {
+      withModel: settings.withModel, resolveModelId: settings.resolveModelId,
       onEvent: event => gateway?.publish({ type: "session.event", sessionId: event.sessionId, event }),
       publish, generate, baseImageTaskId: library.baseImageTaskId,
       withCleanAttachmentSource: attachmentSource.withCleanSource,

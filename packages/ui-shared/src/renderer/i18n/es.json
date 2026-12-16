@@ -2445,6 +2445,7 @@
   "dx.settings.modelAddTitle": "Añadir un modelo",
   "dx.settings.modelEditTitle": "Editar modelo",
   "dx.settings.modelUrl": "URL del proveedor",
+  "dx.provider.protocol": "Protocolo",
   "dx.settings.modelId": "ID modelo",
   "dx.settings.modelKey": "API clave",
   "dx.settings.modelShowKey": "Show API clave",

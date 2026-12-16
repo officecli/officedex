@@ -63,6 +63,9 @@ test("the first request names the chat and subsequent turns keep its name", asyn
     const { port } = server.address() as { port: number };
     await hostRequest("PUT", "/v1/models", { type: "openai", protocol: "chat", model: "fixture",
       baseUrl: `http://127.0.0.1:${port}/v1`, apiKey: randomUUID() });
+    // The renderer has already loaded its default before this direct Host write.
+    await page.reload();
+    await expect(page.locator(".dx-home-composer [data-act=model-picker]")).toHaveText("fixture", { timeout: 5000 });
     const composer = page.locator("textarea[data-draft]:visible").first();
     await composer.fill(prompt);
     await composer.press("Enter");

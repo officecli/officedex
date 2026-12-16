@@ -11,6 +11,7 @@ import type { AgentTask, Attachment, FileType, Mention, SendInput } from "../../
 import { canUseImageBase, hostEditorSessions, hostMediaTextOnly, isWorkbookImageName } from "../../services/hostSessions";
 import { FileIcon, Icon, extensionOf } from "../kit/Icon";
 import { openConfirmDialog } from "../kit/dialogs";
+import { openModelPicker } from "./ModelPicker";
 import { notice, openMenu, type MenuItem } from "../kit/layers";
 import { useSessionApprovals } from "../agent/AgentContext";
 import { onTemplateUse, openSkills, readyTemplates, takeTemplateUse, useTemplateLibrary } from "../skills/templateLibrary";
@@ -219,7 +220,7 @@ const sameMessage = (left: Draft, right: Draft) =>
 export type ComposerSubmission = Pick<
   SendInput,
   "text" | "folderId" | "mentions" | "attachments" | "activeFileId" | "reference" | "documentType" | "imageGeneration" | "pptxTemplate" | "skillNames" | "generationMode" | "approvalMode" | "messageId" | "inputIntent" | "steerTurnId"
->;
+> & { modelId?: string };
 
 export interface ComposerProps {
   placement: ComposerPlacement;
@@ -331,6 +332,17 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
     { value: "full", icon: ShieldAlert, label: t("dx.composer.approvalFull"), detail: t("dx.composer.approvalFullDesc") },
   ] as const;
   const memoryKey = recoveryKey ?? `${placement}:${draftKey}`;
+  const providers = port.models.providers;
+  const conversation = placement === "home" ? undefined : task?.conversationId;
+  const modelScope = conversation ?? memoryKey;
+  const [choice, setChoice] = useState<{ scope: string; id: string }>();
+  const [switching, setSwitching] = useState(false);
+  const modelId = (choice?.scope === modelScope ? choice.id : conversation ? task?.modelId : undefined) ?? settings.value.selectedModelId;
+  const selectedModel = settings.models.find(model => model.id === modelId);
+  const unavailable = Boolean(providers && settings.models.length && !selectedModel);
+  useEffect(() => {
+    if (choice && (choice.scope !== modelScope || (conversation && task?.modelId === choice.id))) setChoice(undefined);
+  }, [choice, modelScope, conversation, task?.modelId]);
   const [storageFailed, setStorageFailed] = useState(false);
 
   const [draft, setDraft] = useState<Draft>(() => {
@@ -943,7 +955,7 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
       await stop();
       return;
     }
-    if (!canSend || draft.missing?.length || sending.current || composingRef.current) return;
+    if (!canSend || unavailable || switching || draft.missing?.length || sending.current || composingRef.current) return;
     if (!recoveryKey && !hostEditorSessions(port.agent)) {
       await sendDraft(inputIntent);
       return;
@@ -989,6 +1001,7 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
     }
 
     const submission: ComposerSubmission = {
+      ...(providers && modelId && { modelId }),
       ...(hostEditorSessions(port.agent) && mode !== "image" && { approvalMode }),
       ...(queueControls && inputIntent && { inputIntent }),
       ...(queueControls && inputIntent === "steer" && task && { steerTurnId: task.id }),
@@ -1177,7 +1190,7 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
         attachments,
         output,
       },
-      provider: settings.models.find((model) => model.id === settings.value.selectedModelId)?.provider ?? "",
+      provider: selectedModel?.provider ?? "",
       pathOf: port.files.pathOf ? (id) => port.files.pathOf!(id) : undefined,
       onChooseFromDisk: pickNativeAttachments,
       focusComposer: () => inputRef.current?.focus({ preventScroll: true }),
@@ -1200,6 +1213,21 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
   }
 
   function chooseModel(anchor: HTMLElement) {
+    if (providers) {
+      openModelPicker(anchor, {
+        models: settings.models, selected: modelId,
+        manage: () => dispatch({ type: "go", page: "settings", section: "models" }),
+        choose: async id => {
+          setSwitching(true);
+          try {
+            if (conversation) await providers.selectSession(conversation, id);
+            setChoice({ scope: modelScope, id });
+          } catch { notice(t("dx.provider.switchFailed")); }
+          finally { setSwitching(false); }
+        },
+      });
+      return;
+    }
     const current = settings.models.find((model) => model.id === settings.value.selectedModelId);
     openMenu(anchor, [
       ...settings.models.map((model) => ({
@@ -1306,7 +1334,7 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
       data-act={stopping ? "task-stop" : "send"}
       aria-keyshortcuts={stopping || slash !== null || mentionQuery !== null ? undefined
         : settings.value.enterToSend ? "Enter" : "Meta+Enter Control+Enter"}
-      disabled={submitting || ((!canSend || Boolean(draft.missing?.length)) && !stopping)}
+      disabled={submitting || ((!canSend || switching || unavailable || Boolean(draft.missing?.length)) && !stopping)}
       aria-label={t(stopping ? "shell.cx.stop" : intent && queueControls ? `shell.cx.${intent}` : "shell.cx.send")}
       title={t(stopping ? "shell.cx.stop" : intent && queueControls ? `shell.cx.${intent}` : "shell.cx.send")}
       onClick={() => void submit()}
@@ -1438,9 +1466,8 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
    * unless the user picked another — and follows a switch made anywhere. It is
    * the configuration's display name, not a claim about the model underneath.
    */
-  const selectedModel = settings.models.find((model) => model.id === settings.value.selectedModelId);
-  const modelName = selectedModel?.name || OFFICIAL_MODEL_NAME;
-  const modelDisplayLabel =
+  const modelName = unavailable ? t("dx.provider.unavailable") : selectedModel?.name || OFFICIAL_MODEL_NAME;
+  const modelDisplayLabel = providers ? modelName :
     !selectedModel || selectedModel.id === "official" || modelName === OFFICIAL_MODEL_NAME
       ? t("dx.composer.modelDefault")
       : modelName;
@@ -1638,9 +1665,10 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
               type="button"
               className="dx-model-button"
               data-act="model-picker"
+              disabled={Boolean(providers && (submitting || switching || running || answeringApproval || (conversation && task?.queued?.length)))}
               aria-label={t("dx.composer.chooseModelNamed", { name: modelName })}
-              aria-haspopup="menu"
-              title={modelName}
+              aria-haspopup={providers && settings.models.length > 8 ? "dialog" : "menu"}
+              title={providers && selectedModel?.custom ? `${modelName} · ${selectedModel.provider}` : modelName}
               onClick={(event) => chooseModel(event.currentTarget)}
             >
               <span className="dx-ellipsis">{modelDisplayLabel}</span>

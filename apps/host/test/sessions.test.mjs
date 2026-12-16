@@ -42,6 +42,35 @@ function endTurn(store, id, turnId, outcome = "completed") {
   return store.append(id, { type: "turn.end", payload: { turnId, outcome } });
 }
 
+test("a conversation pins its own model, refuses busy switches and blocks unavailable models", async t => {
+  const { userData, store } = fixture(t);
+  let selected = "official";
+  const available = new Set(["official", "other"]);
+  const options = { resolveModelId: async (id = selected) => {
+    if (!available.has(id)) throw Object.assign(new Error("Unavailable"), { status: 409 });
+    return id;
+  } };
+  const sessions = createSessions(userData, options);
+  await request(sessions, "POST", "", { id: "a", title: "A", folderId: "test" });
+  selected = "other";
+  await request(sessions, "POST", "", { id: "b", title: "B", folderId: "test" });
+  assert.equal((await request(sessions, "GET", "/a/projection")).body.modelId, "official");
+  assert.equal((await request(sessions, "GET", "/b/projection")).body.modelId, "other");
+  startTurn(store, "a", "one", "docx");
+  await assert.rejects(request(sessions, "PUT", "/a/model", { modelId: "other" }), { status: 409 });
+  endTurn(store, "a", "one");
+  await request(sessions, "PUT", "/a/model", { modelId: "other" });
+  await sessions.close();
+  selected = "official";
+  available.delete("other");
+  const restarted = createSessions(userData, options);
+  t.after(() => restarted.close());
+  assert.equal((await request(restarted, "GET", "/a/projection")).body.modelId, "other");
+  await assert.rejects(request(restarted, "POST", "/a/turns", { messageId: "two", text: "Continue" }), { status: 409 });
+  await request(restarted, "PUT", "/a/model", { modelId: "official" });
+  assert.equal((await request(restarted, "GET", "/a/projection")).body.messages[0].text, "prompt one");
+});
+
 test("a failed title request preserves the original name and does not retry on reopen or follow-up", { timeout: 5000 }, async t => {
   const { userData } = fixture(t);
   let titles = 0;
