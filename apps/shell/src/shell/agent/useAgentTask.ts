@@ -381,6 +381,7 @@ export function useAgentTask() {
                 : undefined))
             : undefined);
           const prepared = await hostEditor.prepare({
+            modelId: submission.modelId,
             key: `${existing ?? scopeKey}:${folderId}:${media}`, sessionId: existing, folderId, documentType: media,
             autoTitle: !(existing && chatMeta[existing]?.name || shellState.pendingChatName),
             title: (existing ? chatMeta[existing]?.name : undefined) || shellState.pendingChatName || submission.text.trim().slice(0, 80),
@@ -421,6 +422,7 @@ export function useAgentTask() {
           const textOnly = /(?:no|without|do not (?:add|include|create|generate))\s+(?:any\s+)?images?\b|不要(?:添加|生成|包含)?图片|无图片|纯文字/i.test(submission.text);
           const existing = queuedSessionId ?? (submission.newConversation ? undefined : submission.conversationId ?? conversationId ?? undefined);
           const task = await hostEditor.prepare({
+            modelId: submission.modelId,
             key: `${existing ?? scopeKey}:${folderId}:${outputType}`, sessionId: existing, folderId, documentType: outputType,
             autoTitle: !(existing && chatMeta[existing]?.name || shellState.pendingChatName),
             title: (existing ? chatMeta[existing]?.name : undefined) || shellState.pendingChatName || submission.text.trim().slice(0, 80),
@@ -487,6 +489,7 @@ export function useAgentTask() {
             turn = { ...submission, attachments };
           }
           const task = await hostEditor.prepare({
+            modelId: submission.modelId,
             key: existingId ?? scopeKey, sessionId: existingId, folderId: scopeFolderId,
             autoTitle: !(existingId && chatMeta[existingId]?.name || shellState.pendingChatName),
             title: (existingId ? chatMeta[existingId]?.name : shellState.pendingChatName) || hostFile.name,
@@ -535,6 +538,7 @@ export function useAgentTask() {
             attachments.push({ ...item, id: file.id, name: file.name });
           }
           const task = await hostEditor.prepare({
+            modelId: submission.modelId,
             key: existing ?? scopeKey, sessionId: existing, folderId,
             autoTitle: !(existing && chatMeta[existing]?.name || shellState.pendingChatName),
             title: (existing ? chatMeta[existing]?.name : undefined) || shellState.pendingChatName || submission.text.trim().slice(0, 80) || "Chat",

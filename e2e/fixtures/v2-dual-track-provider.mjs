@@ -18,6 +18,7 @@ const chat = (delta, finish_reason = null) => `data: ${JSON.stringify({
 export async function startProviders() {
   const requests = [];
   let exhausted = false;
+  let rejectNextDiscovery;
   const server = createServer(async (req, res) => {
     try {
       const parts = [];
@@ -28,6 +29,17 @@ export async function startProviders() {
         apiKey: req.headers["x-api-key"] && digest(req.headers["x-api-key"]),
         anthropicVersion: req.headers["anthropic-version"], fingerprint: req.headers["x-fingerprint-hash"] });
 
+      if (req.method === "GET" && req.url.endsWith("/models")) {
+        if (req.url === rejectNextDiscovery) {
+          rejectNextDiscovery = undefined;
+          res.writeHead(401).end();
+          return;
+        }
+        res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({
+          data: Array.from({ length: 10 }, (_, i) => ({ id: `model-${i}` })),
+        }));
+        return;
+      }
       if (req.url === "/hosted/api/cli/session") {
         res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({
           data: { authenticated: Boolean(bearer), user_id: 42 },
@@ -66,10 +78,12 @@ export async function startProviders() {
           last = event("response.output_text.delta", { output_index: 0, content_index: 0, delta: " reply." }) +
             event("response.completed", { response: { status: "completed", usage: { input_tokens: 6, output_tokens: 3 } } });
           break;
+        case "/openai/v1/messages":
         case "/anthropic/v1/messages":
           first = event("message_start", { message: { content: [], usage: { input_tokens: 6, output_tokens: 0 } } }) +
             event("content_block_start", { index: 0, content_block: { type: "text", text: "" } }) +
-            event("content_block_delta", { index: 0, delta: { type: "text_delta", text: "Anthropic native" } });
+            event("content_block_delta", { index: 0, delta: { type: "text_delta",
+              text: req.url === "/openai/v1/messages" ? "Studio Messages" : "Anthropic native" } });
           last = event("content_block_delta", { index: 0, delta: { type: "text_delta", text: " reply." } }) +
             event("content_block_stop", { index: 0 }) +
             event("message_delta", { delta: { stop_reason: "end_turn" }, usage: { output_tokens: 3 } }) +
@@ -96,6 +110,7 @@ export async function startProviders() {
   return {
     origin: `http://127.0.0.1:${server.address().port}`,
     requests,
+    rejectDiscoveryOnce(path) { rejectNextDiscovery = path; },
     exhaustHosted() { exhausted = true; },
     close() {
       return new Promise((resolve, reject) => {

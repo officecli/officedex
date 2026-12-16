@@ -264,9 +264,14 @@ export function projectUiTask(events: readonly SessionEvent[], labels?: GateLabe
     messages: [], suggestion: null, question: null,
   };
   let latest = base;
+  let modelId = head.payload.modelId;
   let title = base.title;
   for (const event of events.slice(1)) {
     if (event.sessionId !== head.sessionId) throw new Error("Mixed session history");
+    if (event.type === "session.model") {
+      modelId = event.payload.modelId;
+      continue;
+    }
     if (event.type === "session.titled") {
       title = event.payload.title;
       continue;
@@ -563,7 +568,7 @@ export function projectUiTask(events: readonly SessionEvent[], labels?: GateLabe
   }
   const journalSeq = events.at(-1)?.seq;
   const firstPrompt = events.find(event => event.type === "user.message")?.payload.text;
-  const result = { ...latest, messages, title, sessionGrants: deriveSessionGrants(events),
+  const result = { ...latest, messages, title, ...(modelId && { modelId }), sessionGrants: deriveSessionGrants(events),
     ...(!head.payload.titleMode && !head.payload.origin && firstPrompt &&
       head.payload.title === firstPrompt.trim().slice(0, 80) ? { legacyPromptTitle: true } : {}),
     ...(typeof journalSeq === "number" && Number.isFinite(journalSeq) && journalSeq > 0 ? { journalSeq } : {}),

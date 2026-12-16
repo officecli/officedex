@@ -885,7 +885,12 @@ export interface AgentPort {
 
 /* ----------------------------------------------------------------- models */
 
+export type ProviderProtocol = "chat" | "responses" | "anthropic";
+
 export interface Model {
+  protocol?: ProviderProtocol;
+  providerId?: string;
+  defaultId?: string;
   id: string;
   name: string;
   provider: string;
@@ -917,6 +922,14 @@ export interface CustomModelInput {
 }
 
 export interface ModelPort {
+  providers?: {
+    catalog(): Promise<Model[]>;
+    save(input: { id?: string; name: string; baseUrl: string; apiKey?: string; models: string[]; protocol: ProviderProtocol }): Promise<void>;
+    remove(id: string): Promise<void>;
+    discover(input: { id?: string; baseUrl: string; apiKey?: string; protocol: ProviderProtocol }, signal: AbortSignal): Promise<string[]>;
+    check(id: string, force: boolean): Promise<{ ok: boolean; checkedAt: number; status?: number; reason?: string }>;
+    selectSession(sessionId: string, modelId: string): Promise<void>;
+  };
   probe(target: "configured" | "confirmed-paid-official"): Promise<import("./services").ProviderTestResult>;
   list(): Promise<Model[]>;
   /**

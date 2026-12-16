@@ -196,7 +196,7 @@ function individualSummaries(events) {
 }
 
 export function createSessions(userData, { onEvent, publish, complete, findFile, generate, baseImageTaskId, agentFiles, agentScripts, agentMcp, agentCapabilities,
-  withCleanAttachmentSource } = {}) {
+  withCleanAttachmentSource, resolveModelId, withModel = (_modelId, run) => run() } = {}) {
   ensureDirectory(userData);
   const versioned = path.join(fs.realpathSync(userData), "v2");
   ensureDirectory(versioned);
@@ -213,6 +213,8 @@ export function createSessions(userData, { onEvent, publish, complete, findFile,
   const wordEditors = createWordEditors();
   const pausedOrEndedTurns = new Map();
   const shutdown = new AbortController();
+  const sessionModel = events => events.findLast(event => event.type === "session.model" ||
+    event.type === "session.created")?.payload.modelId;
 
   const store = new class extends SessionStore {
     append(id, input, expectedSeq) {
@@ -279,10 +281,10 @@ export function createSessions(userData, { onEvent, publish, complete, findFile,
       }
       // A failed live notification can be recovered by replaying the journal.
       try { onEvent?.(event); } catch {}
-      if (event.type === "user.message" && event.seq === 2 && complete && text(event.payload.text) &&
-          this.read(id)[0].payload.titleMode === "auto") {
+      if (event.type === "user.message" && complete && text(event.payload.text) &&
+          this.read(id)[0].payload.titleMode === "auto" && this.read(id).find(e => e.type === "user.message")?.seq === event.seq) {
         const signal = AbortSignal.any([shutdown.signal, AbortSignal.timeout(20_000)]);
-        const job = modelConversationTitle(event.payload.text, complete, signal).then(title => {
+        const job = withModel(sessionModel(this.read(id)), () => modelConversationTitle(event.payload.text, complete, signal)).then(title => {
           if (title && !signal.aborted) this.append(id, { type: "session.titled", payload: { title } });
         }).catch(() => {}).finally(() => jobs.delete(job));
         jobs.add(job);
@@ -366,10 +368,11 @@ export function createSessions(userData, { onEvent, publish, complete, findFile,
     if (shutdown.signal.aborted) return;
     const job = Promise.resolve().then(() => {
       if (shutdown.signal.aborted) return;
-      const documentType = readEvents(id)[0].payload.documentType;
-      return resumeTurnId ? agent.resume(resumeTurnId)
+      const events = readEvents(id);
+      const documentType = events[0].payload.documentType;
+      return withModel(sessionModel(events), () => resumeTurnId ? agent.resume(resumeTurnId)
         : agent.start(randomUUID(), message => message.generation?.documentType ??
-          (documentType === "img" ? undefined : documentType), action);
+          (documentType === "img" ? undefined : documentType), action));
     });
     jobs.add(job);
     void job.then(outcome => {
@@ -621,8 +624,8 @@ export function createSessions(userData, { onEvent, publish, complete, findFile,
         if (draftRoute[3] === "export") {
           const { task } = draftTask(store, id, turnId);
           if (!generate?.supportsWordDraft || !task.wordDraft?.paragraphs.length) throw failure(409, "No Word draft to export.");
-          const result = await generate({ options: { kind: "document", documentType: "docx" }, prompt: task.wordDraft.title,
-            sessionId: id, folderId: task.folderId, turnId: randomUUID(), signal: shutdown.signal, draftPayload: wordPayload(task.wordDraft) });
+          const result = await withModel(task.modelId, () => generate({ options: { kind: "document", documentType: "docx" }, prompt: task.wordDraft.title,
+            sessionId: id, folderId: task.folderId, turnId: randomUUID(), signal: shutdown.signal, draftPayload: wordPayload(task.wordDraft) }));
           result.announce();
           return { status: 201, body: { name: result.artifact.name, id: result.artifact.id } };
         }
@@ -748,12 +751,25 @@ export function createSessions(userData, { onEvent, publish, complete, findFile,
         if (method === "GET") return { status: 200, body: list(searchParams) };
         if (method === "POST") {
           const { id = randomUUID(), payload } = sessionHeader(body);
+          if (resolveModelId) payload.modelId = await resolveModelId(body.modelId);
           const event = store.append(id, { type: "session.created", payload }, 0);
           return { status: 201, body: projectUiTask([event]) };
         }
         return;
       }
 
+      const modelRoute = /^\/v1\/sessions\/([^/]+)\/model$/.exec(pathname);
+      if (modelRoute && method === "PUT" && resolveModelId) {
+        const id = routeId(modelRoute[1], checkConversationId);
+        if (!text(body?.modelId)) throw failure(400, "Expected model ID");
+        const modelId = await resolveModelId(body.modelId);
+        const events = readEvents(id);
+        if (!events.length) throw failure(404, "Unknown session");
+        const queue = projectQueue(events);
+        if (queue.active.size || queue.pending.length) throw failure(409, "Model is locked during a task");
+        if (sessionModel(events) !== modelId) store.append(id, { type: "session.model", payload: { modelId } }, events.length);
+        return { status: 204 };
+      }
       const match = /^\/v1\/sessions\/([^/]+)\/(projection|approval-grants\/revoke|turns|gates\/([^/]+)\/resolve|turns\/([^/]+)\/(cancel|pause|resume|intervene))$/.exec(pathname);
       if (!match) return;
       const [, sessionSegment, operation, gateSegment, turnSegment, controlAction] = match;
@@ -774,6 +790,15 @@ export function createSessions(userData, { onEvent, publish, complete, findFile,
         }
         if (turnSegment) return control(id, routeId(turnSegment, checkSessionId), controlAction, body);
         const input = operation === "turns" ? turnInput(body) : gateInput(body, routeId(gateSegment, checkGateId));
+        if (operation === "turns" && resolveModelId) {
+          const events = readEvents(id);
+          const previous = sessionModel(events);
+          const modelId = await resolveModelId(previous ?? body.modelId);
+          if (body.modelId !== undefined && body.modelId !== modelId) throw failure(409, "Session model changed");
+          const current = readEvents(id);
+          if (sessionModel(current) !== previous) throw failure(409, "Session model changed");
+          if (!previous && current.length) store.append(id, { type: "session.model", payload: { modelId } }, current.length);
+        }
         return submit(id, input, operation === "turns" ? body.generation : undefined);
       }
     },

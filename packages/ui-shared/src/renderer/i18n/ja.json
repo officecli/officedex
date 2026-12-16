@@ -2445,6 +2445,7 @@
   "dx.settings.modelAddTitle": "モデルを追加",
   "dx.settings.modelEditTitle": "編集モデル",
   "dx.settings.modelUrl": "プロバイダー URL",
+  "dx.provider.protocol": "プロトコル",
   "dx.settings.modelId": "モデルID",
   "dx.settings.modelKey": "API キーキー",
   "dx.settings.modelShowKey": "展示会情報 API キーキー",

@@ -1,8 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { constants } from "node:fs";
 import { lstat, mkdir, open, realpath, rename, rm } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { createByokRuntime, desktopCredentialClient } from "../../../packages/harness-llm/src/byok-runtime.mjs";
+import { ByokTransport, byokJson } from "../../../packages/harness-llm/src/byok-transport.ts";
 import { readHostOfficeCliProvider } from "./hosted-model.mjs";
 
 const official = { id: "official", name: "OfficeDex", provider: "OfficeDex", detail: "Included with your plan" };
@@ -58,9 +60,50 @@ function profileOf(input, previous, fromPreferences = false) {
   return { type, baseUrl, model, name, protocol };
 }
 
-function credentialId({ type, baseUrl }) {
-  // Share the endpoint identity used by the native BYOK runtime.
-  return createHash("sha256").update(`${type}\n${baseUrl}`).digest("hex");
+function providerProtocol(input, previous) {
+  if (input.protocol === undefined) return previous?.protocol ?? "chat";
+  if (!["chat", "responses", "anthropic"].includes(input.protocol)) throw error(400, "Unsupported provider protocol");
+  return input.protocol;
+}
+
+function credentialId({ type, baseUrl, id, credentialType = type }) {
+  // Keep the pre-catalog endpoint identity for the migrated slot only.
+  const scope = id && id !== "custom" ? `${id}\n` : "";
+  return createHash("sha256").update(`${scope}${credentialType}\n${baseUrl}`).digest("hex");
+}
+
+function modelKey(profile, model = profile.model) {
+  return createHash("sha256").update(`${credentialId(profile)}\n${model}`).digest("hex");
+}
+
+function modelIds(values) {
+  if (!Array.isArray(values) || !values.length || values.length > 4096) throw error(400, "Invalid model list");
+  return [...new Set(values.map(id => checkedText(id, "model ID", 256)))];
+}
+
+function defaultId(state) {
+  return state.selectedModelId === "custom" && state.llmProvider ? modelKey(state.llmProvider) : state.selectedModelId;
+}
+
+function profiles(state) {
+  return state.llmProvider ? [state.llmProvider, ...state.providers] : state.providers;
+}
+
+function selected(state, id = defaultId(state)) {
+  if (id === "official") return null;
+  for (const p of profiles(state)) {
+    const model = p.models.find(value => modelKey(p, value) === id);
+    if (model) return { ...p, model };
+  }
+  throw error(409, "Model unavailable. Select another model.");
+}
+
+function catalog(state) {
+  return [{ ...official, providerId: "official", defaultId: defaultId(state) }, ...profiles(state).flatMap(p =>
+    p.models.map(model => ({
+      id: modelKey(p, model), providerId: p.id, provider: p.name, name: model,
+      custom: true, detail: p.baseUrl, type: p.type, protocol: p.protocol === "deepseek" ? "chat" : p.protocol,
+    })))];
 }
 
 function modelOf(profile) {
@@ -134,14 +177,28 @@ function preferencesOf(base, patch, strict) {
 
 function settingsOf(source, llmProvider) {
   return {
-    ...preferencesOf(defaults, source, false), llmProvider,
+    ...preferencesOf(defaults, source, false), providers: [],
+    llmProvider: llmProvider && { ...llmProvider, id: "custom", models: [llmProvider.model] },
     selectedModelId: llmProvider && source.selectedModelId !== "official" ? "custom" : "official",
   };
 }
 
+function storedProfile(input) {
+  const profile = profileOf(input);
+  if (providerTypes.includes(input.credentialType)) profile.credentialType = input.credentialType;
+  return profile;
+}
+
 function storedSettings(source) {
   const candidate = source.llmProvider;
-  return settingsOf(source, candidate && candidate.type !== "official" ? profileOf(candidate) : null);
+  const state = settingsOf(source, candidate && candidate.type !== "official" ? storedProfile(candidate) : null);
+  if (state.llmProvider && candidate.models) state.llmProvider.models = modelIds(candidate.models);
+  if (source.providers) state.providers = source.providers.map(p => {
+    if (!/^[a-f0-9-]{36}$/.test(p.id)) throw error(500, "Invalid provider identity");
+    return { ...storedProfile(p), id: p.id, models: modelIds(p.models) };
+  });
+  if (/^[a-f0-9]{64}$/.test(source.selectedModelId)) state.selectedModelId = source.selectedModelId;
+  return state;
 }
 
 function legacyPreferences(source) {
@@ -195,10 +252,12 @@ async function readSettings(path) {
 }
 
 export function createProviderSettings(userData, {
-  channel = process, credentials, readHostedProvider = readHostOfficeCliProvider, probeProvider,
+  channel = process, credentials, readHostedProvider = readHostOfficeCliProvider, probeProvider, checkHosted,
 } = {}) {
   if (typeof userData !== "string" || !isAbsolute(userData)) throw new Error("Expected an absolute user data directory");
   const vault = credentials ?? desktopCredentialClient(channel);
+  const routing = new AsyncLocalStorage();
+  const health = new Map();
   let current;
   let queued = Promise.resolve();
   function serialize(action) {
@@ -218,7 +277,14 @@ export function createProviderSettings(userData, {
   }
 
   async function persist(next) {
-    const data = `${JSON.stringify(next, null, 2)}\n`;
+    // The legacy slot has an implicit identity and a single model by default.
+    const stored = { ...next };
+    if (!next.providers.length) delete stored.providers;
+    if (next.llmProvider) {
+      const { id, models, ...profile } = next.llmProvider;
+      stored.llmProvider = models.length === 1 ? profile : { ...profile, models };
+    }
+    const data = `${JSON.stringify(stored, null, 2)}\n`;
     if (Buffer.byteLength(data) > maxSettings) throw error(400, "Provider settings exceed the storage limit");
     const { versioned } = await directory(true);
     const staging = join(versioned, `.settings-${randomUUID()}.tmp`);
@@ -284,22 +350,49 @@ export function createProviderSettings(userData, {
     return current;
   }
 
-  function snapshot({ selectedModelId, llmProvider, ...settings }) {
+  function snapshot(state) {
+    const { selectedModelId, llmProvider, providers, ...settings } = state;
+    const profile = catalog(state).some(m => m.id === defaultId(state)) ? selected(state) : null;
     return { ...settings, defaultWorkspaceDir: join(userData, "workspace"),
-      llmProvider: selectedModelId === "custom" && llmProvider ? {
-        type: llmProvider.type, baseUrl: llmProvider.baseUrl, model: llmProvider.model, apiKey: configured,
+      llmProvider: profile ? {
+        type: profile.type, baseUrl: profile.baseUrl, model: profile.model, apiKey: configured,
       } : null,
     };
   }
 
-  async function saveProvider(state, patch, input, fromPreferences) {
-    const profile = profileOf(input, state.llmProvider, fromPreferences);
+  async function saveProvider(state, patch, input, fromPreferences, multi = false) {
+    const previous = multi ? profiles(state).find(p => p.id === input.id) : state.llmProvider;
+    if (multi && input.id !== undefined && !previous) throw error(404, "Unknown provider");
+    const models = multi ? modelIds(input.models) : undefined;
+    const protocol = multi ? providerProtocol(input, previous) : undefined;
+    const type = protocol === "anthropic" ? "anthropic" :
+      previous?.type === "anthropic" || (previous?.type === "deepseek" && protocol === "responses") ? "custom" :
+      previous?.type ?? "custom";
+    const profile = profileOf(multi ? {
+      model: models[0], type, name: checkedText(input.name, "provider name", 128),
+      baseUrl: input.baseUrl, protocol,
+    } : input, previous, fromPreferences);
+    // Same endpoint, different wire format: preserve both vault and session identities.
+    if (multi && previous?.baseUrl === profile.baseUrl) {
+      const originalType = previous.credentialType ?? previous.type;
+      if (originalType !== profile.type) profile.credentialType = originalType;
+    }
+    profile.id = previous?.id ?? (multi ? randomUUID() : "custom");
+    profile.models = models ?? [profile.model];
+    if (multi) {
+      new ByokTransport(profile.baseUrl);
+      if ([official, ...profiles(state)].some(p => p.id !== profile.id && p.name.toLowerCase() === profile.name.toLowerCase())) {
+        throw error(409, "Duplicate provider name");
+      }
+    }
     const id = credentialId(profile);
     const existing = await vault.get(id);
     const key = input.apiKey === undefined || input.apiKey === "" || input.apiKey === configured ? undefined :
       checkedText(input.apiKey, "provider key", 16_384);
-    if (!key && !existing.value) throw error(400, "Enter the API key for this provider endpoint");
-    const next = { ...patch, llmProvider: profile, selectedModelId: "custom" };
+    if (!key && (!existing.value || (multi && previous?.baseUrl !== profile.baseUrl))) throw error(400, "Enter the API key for this provider endpoint");
+    const next = { ...patch, selectedModelId: multi ? defaultId(state) : "custom" };
+    if (profile.id === "custom") next.llmProvider = profile;
+    else next.providers = previous ? state.providers.map(p => p.id === profile.id ? profile : p) : [...state.providers, profile];
     if (!key || key === existing.value) await persist(next);
     else {
       const saved = await vault.set(id, key, existing.revision);
@@ -310,28 +403,40 @@ export function createProviderSettings(userData, {
         throw cause;
       }
     }
-    return modelOf(profile);
+    health.delete(profile.id);
+    if (multi && previous && credentialId(previous) !== id) {
+      const oldId = credentialId(previous);
+      const old = await vault.get(oldId);
+      if (old.value) await vault.delete(oldId, old.revision);
+    }
+    return multi ? { id: profile.id } : modelOf(profile);
   }
 
-  async function removeProvider(state, patch = state) {
-    if (!state.llmProvider) {
+  async function removeProvider(state, patch = state, providerId) {
+    const profile = providerId ? profiles(state).find(p => p.id === providerId) : state.llmProvider;
+    if (providerId && !profile) throw error(404, "Unknown provider");
+    if (!profile) {
       await persist({ ...patch, llmProvider: null, selectedModelId: "official" });
       return;
     }
-    const id = credentialId(state.llmProvider);
+    const id = credentialId(profile);
     const existing = await vault.get(id);
     const deleted = existing.value ? await vault.delete(id, existing.revision) : undefined;
-    try { await persist({ ...patch, llmProvider: null, selectedModelId: "official" }); }
+    const next = { ...patch, selectedModelId: providerId ? defaultId(state) : "official" };
+    if (profile.id === "custom") next.llmProvider = null;
+    else next.providers = state.providers.filter(p => p.id !== providerId);
+    try { await persist(next); health.delete(profile.id); }
     catch (cause) {
       if (deleted) await vault.set(id, existing.value, deleted.revision);
       throw cause;
     }
   }
 
-  async function selectProvider(state, configPath, forGeneration) {
+  async function selectProvider(state, configPath, forGeneration, modelId) {
     const proxyUrl = state.proxy?.enabled ? state.proxy.url : undefined;
     if (state.proxy?.enabled && !proxyUrl) throw error(422, "The enabled proxy needs a valid URL in Settings.");
-    if (state.selectedModelId === "official") {
+    const profile = selected(state, modelId);
+    if (!profile) {
       try {
         const provider = configPath ? await readHostedProvider(configPath) : { mode: "hosted" };
         return { provider, proxyUrl };
@@ -339,7 +444,6 @@ export function createProviderSettings(userData, {
         throw error(503, "Unable to read the existing Hosted credential");
       }
     }
-    const profile = state.llmProvider;
     if (forGeneration && profile.protocol === "anthropic") {
       throw error(422, "OfficeCLI generation requires Hosted or an OpenAI-compatible provider. Your Anthropic selection is available for chat and editing.");
     }
@@ -353,7 +457,7 @@ export function createProviderSettings(userData, {
     request.signal?.throwIfAborted();
     const state = await serialize(load);
     request.signal?.throwIfAborted();
-    const profile = state.selectedModelId === "custom" ? state.llmProvider : null;
+    const profile = selected(state, routing.getStore());
     // Both existing completion transports can send directly. Enforce the proxy
     // requirement before invoking either transport or resolving its credential.
     if (state.proxy?.enabled) {
@@ -361,14 +465,62 @@ export function createProviderSettings(userData, {
     }
     if (!profile) return hostedComplete(request);
     if (profile.type === "azure") throw error(422, "Azure chat and editing require a native Azure transport.");
-    return createByokRuntime(profile, vault).complete(request);
+    return createByokRuntime(profile, { get: () => vault.get(credentialId(profile)) }).complete(request);
+  }
+
+  async function discover(state, input) {
+    if (state.proxy?.enabled) throw error(422, "Unsupported proxy");
+    const previous = profiles(state).find(p => p.id === input.id);
+    const protocol = providerProtocol(input, previous);
+    const baseUrl = checkedUrl(input.baseUrl ?? previous?.baseUrl, ["https:", "http:"], "provider endpoint").href.replace(/\/+$/, "");
+    new ByokTransport(baseUrl);
+    const key = input.apiKey ? checkedText(input.apiKey, "provider key", 16_384) :
+      previous?.baseUrl === baseUrl ? (await vault.get(credentialId(previous))).value : undefined;
+    if (!key) throw error(400, "Missing provider key");
+    const signal = AbortSignal.timeout(12_000);
+    const headers = protocol === "anthropic" ? { "x-api-key": key, "anthropic-version": "2023-06-01" } :
+      previous?.type === "azure" ? { "api-key": key } : { Authorization: `Bearer ${key}` };
+    const prefix = protocol === "anthropic" && new URL(baseUrl).pathname === "/" ? "/v1" : "";
+    const response = await fetch(`${baseUrl}${prefix}/models`, { headers, signal, redirect: "error", credentials: "omit" });
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw error(response.status, "Provider list unavailable");
+    }
+    const data = await byokJson(response, signal);
+    if (!Array.isArray(data?.data)) throw error(502, "Invalid model list");
+    const ids = data.data.map(m => m?.id).filter(id => typeof id === "string" && id.trim() && !id.includes(key));
+    return ids.length ? modelIds(ids) : [];
+  }
+
+  async function checkConnection({ id, force }) {
+    const state = await serialize(load);
+    if (id !== "official" && !profiles(state).some(p => p.id === id)) throw error(404, "Unknown provider");
+    const cached = health.get(id);
+    if (cached && (!cached.done || (!force && Date.now() - cached.done < 300_000))) return cached.job;
+    const entry = {};
+    entry.job = (async () => {
+      try {
+        if (state.proxy?.enabled) throw error(422, "Unsupported proxy");
+        if (id === "official") {
+          if (!checkHosted) throw error(503, "Unavailable");
+          await checkHosted({ signal: AbortSignal.timeout(12_000) });
+        } else await discover(state, { id });
+        return { ok: true, checkedAt: Date.now() };
+      } catch (cause) {
+        return { ok: false, checkedAt: Date.now(), status: cause.status ?? 0,
+          reason: cause.name === "TimeoutError" ? "timeout" : state.proxy?.enabled ? "proxy" :
+            [404, 405, 501].includes(cause.status) ? "unsupported" : undefined };
+      }
+    })().finally(() => { entry.done = Date.now(); });
+    health.set(id, entry);
+    return entry.job;
   }
 
   async function probe(target) {
     const start = Date.now();
     const probeType = target === "confirmed-paid-official" ? "officialPaid" : "http";
     const state = await serialize(load);
-    const profile = probeType === "http" && state.selectedModelId === "custom" ? state.llmProvider : null;
+    const profile = probeType === "http" ? selected(state) : null;
     const url = profile?.baseUrl ?? "";
     try {
       const signal = AbortSignal.timeout(12_000);
@@ -376,7 +528,7 @@ export function createProviderSettings(userData, {
         const selection = await serialize(() => selectProvider(profile ? state : { ...state, selectedModelId: "official" }));
         await probeProvider({ ...selection, target, signal });
       } else if (profile && profile.type !== "azure" && !state.proxy?.enabled) {
-        await createByokRuntime(profile, vault).complete({
+        await createByokRuntime(profile, { get: () => vault.get(credentialId(profile)) }).complete({
           requestId: randomUUID(), messages: [{ role: "user", content: "Reply with OK only." }], stream: false, signal,
         });
       } else {
@@ -393,8 +545,14 @@ export function createProviderSettings(userData, {
     close() { if (!credentials) vault.close(); },
     complete,
     importLegacy,
-    resolveProvider: ({ configPath } = {}) => serialize(async () => selectProvider(await load(), configPath, false)),
-    resolveGeneration: ({ configPath } = {}) => serialize(async () => selectProvider(await load(), configPath, true)),
+    withModel: (id, run) => routing.run(id, run),
+    resolveModelId: id => serialize(async () => {
+      const state = await load();
+      selected(state, id);
+      return id ?? defaultId(state);
+    }),
+    resolveProvider: ({ configPath, modelId = routing.getStore() } = {}) => serialize(async () => selectProvider(await load(), configPath, false, modelId)),
+    resolveGeneration: ({ configPath, modelId = routing.getStore() } = {}) => serialize(async () => selectProvider(await load(), configPath, true, modelId)),
     async route({ method, pathname, body }) {
       if (!["/v1/settings", "/v1/models", "/v1/models/selection", "/v1/models/test"].includes(pathname) &&
           !/^\/v1\/models\/[^/]+$/.test(pathname)) return;
@@ -402,12 +560,28 @@ export function createProviderSettings(userData, {
         if (!["configured", "confirmed-paid-official"].includes(body?.target)) throw error(400, "Invalid provider test target");
         return { status: 200, body: await probe(body.target) };
       }
+      if (method === "POST" && pathname === "/v1/models/discover") {
+        try { return { status: 200, body: await discover(await serialize(load), body) }; }
+        catch (cause) { throw error(cause.status ?? 502, "Unable to fetch provider models"); }
+      }
+      if (method === "POST" && pathname === "/v1/models/check") {
+        return { status: 200, body: await checkConnection(body ?? {}) };
+      }
       return serialize(async () => {
         const state = await load();
+        if (pathname === "/v1/models/catalog" && method === "GET") return { status: 200, body: catalog(state) };
+        if (pathname === "/v1/models/provider" && method === "PUT" && isObject(body)) {
+          return { status: 200, body: await saveProvider(state, state, body, false, true) };
+        }
+        if (pathname === "/v1/models/provider" && method === "DELETE" && body?.id) {
+          await removeProvider(state, state, body.id);
+          return { status: 204 };
+        }
         if (pathname === "/v1/settings") {
           if (method === "PATCH") {
             if (!isObject(body)) throw error(400, "Expected settings");
             const next = preferencesOf(state, body, true);
+            if (Object.hasOwn(body, "proxy")) health.clear();
             if (!Object.hasOwn(body, "llmProvider")) await persist(next);
             else if (body.llmProvider === null) await removeProvider(state, next);
             else await saveProvider(state, next, body.llmProvider, true);
@@ -423,7 +597,7 @@ export function createProviderSettings(userData, {
         }
         if (pathname === "/v1/models/selection" && method === "PUT") {
           const id = body?.id;
-          if (id !== "official" && (id !== "custom" || !state.llmProvider)) throw error(404, "Unknown model");
+          if (!(id === "custom" && state.llmProvider) && !catalog(state).some(m => m.id === id)) throw error(404, "Unknown model");
           await persist({ ...state, selectedModelId: id });
           return { status: 204 };
         }

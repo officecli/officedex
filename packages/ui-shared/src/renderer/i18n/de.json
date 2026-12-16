@@ -2445,6 +2445,7 @@
   "dx.settings.modelAddTitle": "Hinzufügen eines Modells",
   "dx.settings.modelEditTitle": "Bearbeiten des Modells",
   "dx.settings.modelUrl": "Anbieter-URL",
+  "dx.provider.protocol": "Protokoll",
   "dx.settings.modelId": "Muster-ID",
   "dx.settings.modelKey": "API Schlüssel",
   "dx.settings.modelShowKey": "Schauspiel API Schlüssel",
