@@ -434,7 +434,7 @@ export function Sidebar({
         <button type="button" className={state.page === "mcps" ? "dx-nav-item dx-selected" : "dx-nav-item"}
           data-act="mcps" title={t("mcp.title")} aria-current={state.page === "mcps" ? "page" : undefined}
           onClick={() => dispatch({ type: "go", page: "mcps" })}>
-          <Plug size={18} aria-hidden="true" /><span>{t("mcp.title")}</span>
+          <Plug className="dx-icon" size={16} aria-hidden="true" /><span>{t("mcp.title")}</span>
         </button>
       </div>
 
