@@ -99,7 +99,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 36px;
+  padding: 36px 36px 76px;
   overflow: hidden;
 }
 
@@ -556,24 +556,6 @@
   filter: drop-shadow(var(--shell-shadow-mark));
 }
 
-.shell-gen-cursor .label {
-  position: absolute;
-  left: 22px;
-  top: 20px;
-  padding: 3px 9px;
-  border-radius: 999px;
-  background: var(--shell-ink);
-  color: var(--shell-ink-inverse);
-  font-size: var(--shell-text-sm);
-  white-space: nowrap;
-  opacity: 0;
-  transition: opacity 0.2s var(--shell-ease);
-}
-
-.shell-gen-cursor.is-click .label {
-  opacity: 1;
-}
-
 .shell-gen-cursor .ripple {
   position: absolute;
   left: 2px;
@@ -617,14 +599,23 @@
   transform: translateX(-50%);
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 8px 16px 8px 14px;
+  gap: 9px;
+  padding: 7px 15px 7px 10px;
   border-radius: 999px;
   background: var(--shell-paper);
   border: 1px solid var(--shell-line);
   box-shadow: var(--shell-shadow-menu);
   color: var(--shell-ink-title);
   font-size: var(--shell-text);
+  white-space: nowrap;
+}
+
+.shell-gen[data-phase="research"] .shell-gen-pill {
+  padding-left: 14px;
+}
+
+.shell-gen-pill-mark {
+  flex: none;
 }
 
 .shell-gen-pill .dots {

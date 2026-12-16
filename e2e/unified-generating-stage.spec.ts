@@ -12,7 +12,7 @@ const shots = join(here, "../test-results/ui-audit/unified-generating");
 async function measure(page: Page) {
   return page.evaluate(() => {
     const root = document.querySelector("[data-generating-stage='true']") as HTMLElement | null;
-    const mark = document.querySelector(".shell-gen-rider .od-mark") as HTMLElement | null;
+    const mark = document.querySelector(".shell-gen .od-mark") as HTMLElement | null;
     const paper =
       document.querySelector(".shell-gen-slide") ??
       document.querySelector(".shell-gen-doc-paper") ??
@@ -20,7 +20,7 @@ async function measure(page: Page) {
       document.querySelector(".shell-gen-stage");
     const panel = document.querySelector(".shell-gen-panel");
     const badge = document.querySelector(".shell-gen-badge");
-    const eye = document.querySelector(".shell-gen-rider .od-mark__eye") as HTMLElement | null;
+    const eye = document.querySelector(".shell-gen .od-mark__eye") as HTMLElement | null;
     if (!root || !mark || !paper) return { error: "missing stage root, mark, or paper" };
 
     const overlap = (a: DOMRect, b: DOMRect) => {
@@ -57,6 +57,8 @@ async function measure(page: Page) {
       hasSheetPaper: Boolean(document.querySelector(".shell-gen-sheet-paper")),
       hasSheetTabs: Boolean(document.querySelector(".shell-gen-sheet-tabs")),
       hasSlidePaper: Boolean(document.querySelector(".shell-gen-slide")),
+      hasCursorLabel: Boolean(document.querySelector(".shell-gen-cursor .label")),
+      hasPillMark: Boolean(document.querySelector(".shell-gen-pill .od-mark")),
     };
   });
 }
@@ -82,7 +84,14 @@ test.describe("unified pre-stream generating stage (slides / doc / sheet)", () =
         expect(metrics.text, `${kind}/${phase} text overlap`).toBe(0);
         expect(metrics.panel, `${kind}/${phase} panel overlap`).toBe(0);
         expect(metrics.badge, `${kind}/${phase} badge overlap`).toBe(0);
-        expect(metrics.markSize ?? 0, `${kind}/${phase} mark size`).toBeGreaterThanOrEqual(88);
+        expect(metrics.hasCursorLabel, `${kind}/${phase} no duplicate cursor label`).toBe(false);
+        if (phase === "research") {
+          expect(metrics.markSize ?? 0, `${kind}/${phase} mark size`).toBeGreaterThanOrEqual(88);
+          expect(metrics.hasPillMark, `${kind}/${phase} pill mark hidden during research`).toBe(false);
+        } else {
+          expect(metrics.markSize ?? 0, `${kind}/${phase} pill mark size`).toBeGreaterThanOrEqual(18);
+          expect(metrics.hasPillMark, `${kind}/${phase} inline pill mark`).toBe(true);
+        }
 
         if (metrics.accent) accents.set(kind, metrics.accent);
         if (phase !== "research") {
@@ -102,9 +111,9 @@ test.describe("unified pre-stream generating stage (slides / doc / sheet)", () =
     // All three document types must resolve to distinct theme accents.
     expect(new Set(accents.values()).size).toBe(3);
 
-    // Verify readable gaze amplitude on doc stage.
-    await openLayout(page, "?shellFixture=1&generatingStage=doc&phase=writing");
-    await page.waitForSelector("[data-generating-stage='true'][data-stage-kind='doc']");
+    // Verify readable gaze amplitude on doc research stage.
+    await openLayout(page, "?shellFixture=1&generatingStage=doc&phase=research");
+    await page.waitForSelector("[data-generating-stage='true'][data-stage-kind='doc'][data-phase='research']");
     const amplitude = await page.evaluate(() => {
       const mark = document.querySelector(".shell-gen-rider .od-mark") as HTMLElement | null;
       const eye = document.querySelector(".shell-gen-rider .od-mark__eye") as HTMLElement | null;

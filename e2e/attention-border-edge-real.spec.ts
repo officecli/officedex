@@ -37,7 +37,7 @@ async function expectFlushAttentionGeometry(page: Page) {
     expect(Math.abs(rect.x)).toBeLessThan(0.5);
     expect(Math.abs(rect.y)).toBeLessThan(0.5);
     expect(Math.abs(rect.width - geometry.hostWidth)).toBeLessThan(0.5);
-    expect(Math.abs(rect.height - geometry.hostHeight)).toBeLessThan(0.5);
+    expect(Math.abs(rect.height - (geometry.hostHeight - 2))).toBeLessThan(0.5);
     expect(rect.rx).toBe(0);
   }
 }

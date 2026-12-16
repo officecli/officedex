@@ -6,6 +6,12 @@ import "./agent.css";
 
 /** Default clearance for surfaces that don't frame the full viewport. */
 const INSET = 16;
+/**
+ * Lift the bottom edge of flush viewport framing by 2px so the delicate
+ * 1.6px/2.5px core stroke clears the window bezel instead of getting half-clipped
+ * by `overflow: hidden`.
+ */
+const EDGE_BOTTOM_CLEARANCE = 2;
 
 export interface AttentionBorderProps {
   /**
@@ -128,7 +134,8 @@ export function AttentionBorder({
       const left = effectiveInset + (insets?.left ?? 0);
       const top = effectiveInset + (insets?.top ?? 0);
       const right = effectiveInset + (insets?.right ?? 0);
-      const bottom = effectiveInset + (insets?.bottom ?? 0);
+      const bottomClearance = inset === undefined && frameEdge ? EDGE_BOTTOM_CLEARANCE : 0;
+      const bottom = effectiveInset + bottomClearance + (insets?.bottom ?? 0);
       const width = rect.width - left - right;
       const height = rect.height - top - bottom;
       // A host smaller than its own inset would be framed inside out.
@@ -136,7 +143,13 @@ export function AttentionBorder({
         overlay.hide(true);
         return;
       }
-      overlay.focus({ left, top, width, height, radius: radius ?? (frameEdge ? 0 : undefined) });
+      overlay.focus({
+        left,
+        top,
+        width,
+        height,
+        radius: radius ?? (frameEdge ? 0 : undefined),
+      });
     };
 
     paint();

@@ -10,11 +10,11 @@ const shots = join(here, "../test-results/ui-audit/slides-generating");
 
 async function measure(page: Page) {
   return page.evaluate(() => {
-    const mark = document.querySelector(".shell-gen-rider .od-mark") as HTMLElement | null;
+    const mark = document.querySelector(".shell-gen .od-mark") as HTMLElement | null;
     const slide = document.querySelector(".shell-gen-slide") ?? document.querySelector(".shell-gen-stage");
     const panel = document.querySelector(".shell-gen-panel");
     const badge = document.querySelector(".shell-gen-badge");
-    const eye = document.querySelector(".shell-gen-rider .od-mark__eye") as HTMLElement | null;
+    const eye = document.querySelector(".shell-gen .od-mark__eye") as HTMLElement | null;
     if (!mark || !slide) return { error: "missing mark or slide" };
 
     const overlap = (a: DOMRect, b: DOMRect) => {

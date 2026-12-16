@@ -96,7 +96,8 @@ describe("AttentionBorder", () => {
       expect(rect.getAttribute("x")).toBe("0");
       expect(rect.getAttribute("y")).toBe("0");
       expect(rect.getAttribute("width")).toBe("800");
-      expect(rect.getAttribute("height")).toBe("600");
+      // 600 - 2: bottom edge is lifted 2px so the delicate core stroke clears the window bezel.
+      expect(rect.getAttribute("height")).toBe("598");
       expect(rect.getAttribute("rx")).toBe("0");
     }
   });

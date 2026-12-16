@@ -885,7 +885,6 @@ describe("the z-index ladder", () => {
       "src/shell/editor/slidesGenerating/slidesGenerating.css  .shell-gen-chart .bar { transform }",
       "src/shell/editor/slidesGenerating/slidesGenerating.css  .shell-gen-chart .line circle { opacity }",
       "src/shell/editor/slidesGenerating/slidesGenerating.css  .shell-gen-cursor .arrow { filter }",
-      "src/shell/editor/slidesGenerating/slidesGenerating.css  .shell-gen-cursor .label { opacity }",
       "src/shell/editor/slidesGenerating/slidesGenerating.css  .shell-gen-cursor .ripple { opacity }",
       "src/shell/editor/slidesGenerating/slidesGenerating.css  .shell-gen-cursor { opacity }",
       "src/shell/editor/slidesGenerating/slidesGenerating.css  .shell-gen-eyebrow { opacity }",

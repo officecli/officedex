@@ -24,6 +24,7 @@ import type { GeneratingStageKind } from "./slidesGeneratingPreview";
 import "./slidesGenerating.css";
 
 const MARK_SIZE = 128;
+const PILL_MARK_SIZE = 20;
 const PHASE_STATUS: Record<GeneratingStageKind, Record<GenerationCanvasPhase, string>> = {
   slides: {
     research: "shell.canvas.gen.research",
@@ -115,7 +116,7 @@ export function GeneratingStage({ task, kind }: GeneratingStageProps) {
 
   const [land, setLand] = useState(false);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const stage = stageRef.current;
     if (!stage) return;
     const overlay = new AttentionOverlay(stage);
@@ -130,7 +131,7 @@ export function GeneratingStage({ task, kind }: GeneratingStageProps) {
     const stage = stageRef.current;
     const slide = slideRef.current;
     const rider = riderRef.current;
-    if (!stage || !rider) return;
+    if (!stage) return;
     const origin = stage.getBoundingClientRect();
     const boxOf = (el: Element | null): Rect | null => (el ? localBox(el, origin) : null);
     const stageBox: Rect = { x: 0, y: 0, w: stage.clientWidth, h: stage.clientHeight };
@@ -179,6 +180,10 @@ export function GeneratingStage({ task, kind }: GeneratingStageProps) {
       overlay?.hide(true);
     }
 
+    focusRef.current = { x: cursorTarget.x + cursorTarget.w * 0.5, y: cursorTarget.y + cursorTarget.h * 0.5, sweep: null };
+
+    if (!rider) return;
+
     const blocks: Rect[] = [];
     const push = (rect: DOMRect | Rect, soft: boolean) => {
       const local: Rect = "left" in rect
@@ -213,7 +218,6 @@ export function GeneratingStage({ task, kind }: GeneratingStageProps) {
     rider.dataset.pick = String(picked.index);
     rider.dataset.forced = picked.forced ? "1" : "0";
 
-    focusRef.current = { x: cursorTarget.x + cursorTarget.w * 0.5, y: cursorTarget.y + cursorTarget.h * 0.5, sweep: null };
     setLand(true);
   };
 
@@ -390,9 +394,11 @@ export function GeneratingStage({ task, kind }: GeneratingStageProps) {
 
         <div className="shell-gen-overlay" aria-hidden="true">
           <div className="shell-gen-cast">
-            <div className={`shell-gen-rider actor${land ? " is-land" : ""}`} ref={riderRef}>
-              <OdMark size={MARK_SIZE} tracksGaze />
-            </div>
+            {!showPaper ? (
+              <div className={`shell-gen-rider actor${land ? " is-land" : ""}`} ref={riderRef}>
+                <OdMark size={MARK_SIZE} tracksGaze />
+              </div>
+            ) : null}
             <div className="shell-gen-panel" ref={panelRef}>
               <div className="hd"><i />{t("shell.canvas.gen.searching")}</div>
               <div className="row"><span className="fav" /><span className="ln" style={{ ["--w" as string]: "86%" }} /></div>
@@ -413,11 +419,11 @@ export function GeneratingStage({ task, kind }: GeneratingStageProps) {
                 strokeLinejoin="round"
               />
             </svg>
-            <span className="label">{status}</span>
           </div>
         </div>
 
-        <div className="shell-gen-pill" role="status" aria-live="polite">
+        <div className="shell-gen-pill actor" role="status" aria-live="polite">
+          {showPaper ? <OdMark size={PILL_MARK_SIZE} className="shell-gen-pill-mark" /> : null}
           <span>{status}</span>
           <span className="dots" aria-hidden="true"><i /><i /><i /></span>
         </div>
