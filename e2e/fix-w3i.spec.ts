@@ -168,7 +168,7 @@ test.describe("OD-UI-1.2 tokens", () => {
     await expectType(page, "#dx-sidebar .dx-nav-item", "body");
     // type.metadata — time, format, non-critical notes.
     await expectType(page, ".dx-home-recent td.dx-metadata", "metadata");
-    await expectType(page, ".dx-composer textarea", "composer");
+    await expectType(page, ".dx-home .dx-composer [data-draft]", "composer");
 
     await open(page, "C3");
     // type.title — a page's title.
@@ -369,7 +369,8 @@ test.describe("OD-UI-1.2 tokens", () => {
     );
     // color.borderSubtle — "分隔线、装饰边框".
     expect((await styleOf(page, "#dx-splitter", ["background-color"]))["background-color"]).toBe(RGB.line);
-    expect((await styleOf(page, ".dx-composer", ["border-top-color"]))["border-top-color"]).toBe(RGB.line);
+    // The elevated chat composer uses --dx-chat-composer-line, not the splitter's line.
+    await expect(page.locator("#dx-conversation .dx-composer")).toHaveCSS("border-top-color", "rgba(23, 33, 43, 0.11)");
 
     await open(page, "C3");
     // color.text on body copy, color.textSecondary on metadata. §05: secondary

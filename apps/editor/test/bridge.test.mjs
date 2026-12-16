@@ -8,10 +8,27 @@ import {
   EditorAgentBridge,
   applySingleLineToolbar,
   applyWriterWholePageZoom,
+  locateReview,
   mediaBuffer,
   sheetCalculationMetadata,
   toolbarOptions,
 } from "../mount.mjs";
+
+test("review selects the shape on the addressed slide, not on the presentation", async () => {
+  const selection = [];
+  const slide = {
+    id: "four", load() {}, shapes: { load() {}, items: [{ id: "42", name: "Title" }] },
+    setSelectedShapes(ids) { selection.push(["shape", ...ids]); },
+  };
+  const presentation = {
+    slides: { getItemAt(index) { assert.equal(index, 3); return slide; } },
+    setSelectedSlides(ids) { selection.push(["slide", ...ids]); },
+  };
+  const PowerPoint = { run: run => run({ presentation, async sync() {} }) };
+  await locateReview({ suite: "presentation", api: { presentation: { getJsApi: () => ({ PowerPoint }) } } },
+    { location: { kind: "slides", slide: 4, shapeId: "42", shape: "Title" } });
+  assert.deepEqual(selection, [["slide", "four"], ["shape", "42"]]);
+});
 
 test("only a standalone Sheet calculation cache update leaves the save indicator unchanged", () => {
   const cache = '1t:1r@1j@T0$1d:3@1#17@13@De:3@3#9@1# 0 1 2["$2ev","$2ef","$2et"] 0 1["$mspread-custom-calc-csr","G:Ldy0t"]';

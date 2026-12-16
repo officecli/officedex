@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { toast } from "@officedex/ui-shared/ui";
 import { NotImplementedError } from "../../shared/notImplemented";
 import { withHostSessions } from "../../services/hostSessions";
-import type { AgentTask, SendInput } from "../../shared/uiPort";
+import type { AgentTask, ModelPort, SendInput } from "../../shared/uiPort";
 import { CanvasProvider } from "../canvas/CanvasContext";
 import { SelectionProvider } from "../canvas/SelectionContext";
 import { Layers, resetLayers } from "../kit/layers";
@@ -268,8 +268,10 @@ describe("Home's composer", () => {
   });
 });
 
-async function hostComposer(props: Partial<ComposerProps>, runningInputDefault?: SendInput["inputIntent"], enterToSend = true) {
+async function hostComposer(props: Partial<ComposerProps>, runningInputDefault?: SendInput["inputIntent"], enterToSend = true,
+  providers?: ModelPort["providers"]) {
   const port = createFakePort({ settings: { ...seedSettings(), runningInputDefault, enterToSend } });
+  if (providers) port.models.providers = providers;
   port.agent = withHostSessions(vi.fn(), port.agent);
   const onSend = vi.fn((_submission: ComposerSubmission) => true);
   const task: AgentTask = {
@@ -292,10 +294,49 @@ async function hostComposer(props: Partial<ComposerProps>, runningInputDefault?:
   const enter = (keys = {}) => act(async () => {
     fireEvent.keyDown(input, { key: "Enter", ...keys });
   });
-  return { view, input, enter, onSend };
+  return { view, input, enter, onSend, port };
 }
 
 describe("host composer toolbar", () => {
+  it("re-reads a default changed while the first catalog response was outstanding", async () => {
+    const port = createFakePort({ settings: seedSettings() });
+    const first = Promise.withResolvers<Awaited<ReturnType<ModelPort["list"]>>>();
+    const official = { id: "official", name: "OfficeDex", provider: "official" };
+    const catalog = vi.fn().mockReturnValueOnce(first.promise).mockResolvedValue([
+      { ...official, defaultId: "local" }, { id: "local", name: "Local model", provider: "fixture" },
+    ]);
+    port.models.providers = {
+      catalog, save: vi.fn(), remove: vi.fn(), discover: vi.fn(), check: vi.fn(), selectSession: vi.fn(),
+    };
+    const store = settingsStoreFor(port);
+    store.load();
+    const refreshed = store.refresh();
+    first.resolve([{ ...official, defaultId: "official" }]);
+    await refreshed;
+    expect(catalog).toHaveBeenCalledTimes(2);
+    expect(store.getSnapshot().value.selectedModelId).toBe("local");
+  });
+
+  it("leaves an inherited model to the Host and refreshes a stale official selection after an external write", async () => {
+    let defaultId = "official";
+    const providers = {
+      catalog: async () => [
+        { id: "official", name: "OfficeDex", provider: "official", defaultId },
+        { id: "local", name: "Local model", provider: "fixture", custom: true },
+      ],
+      save: vi.fn(), remove: vi.fn(), discover: vi.fn(), check: vi.fn(), selectSession: vi.fn(),
+    };
+    const { port, input, enter, onSend } = await hostComposer({ placement: "home", busy: false }, undefined, true, providers);
+    const selected = () => settingsStoreFor(port).getSnapshot().value.selectedModelId;
+    await waitFor(() => expect(selected()).toBe("official"));
+    defaultId = "local";
+    await type(input, "Use the current workspace default");
+    await enter();
+    expect(onSend).toHaveBeenCalledTimes(1);
+    expect(onSend.mock.calls[0][0]).not.toHaveProperty("modelId");
+    await waitFor(() => expect(selected()).toBe("local"));
+  });
+
   it.each(["home", "task", "floating"] as const)("groups icon-only context and permissions on %s", async placement => {
     const { view } = await hostComposer({ placement, busy: false });
     const start = view.container.querySelector(".dx-composer-tools-start")!;

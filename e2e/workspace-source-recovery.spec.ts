@@ -24,7 +24,7 @@ test("three empty lookups restore as one source step and accept a pasted follow-
   await page.locator(`#dx-sidebar button[data-id="${id}"]`).first().click();
   await expect(page.getByText("No sources found.", { exact: false })).toBeVisible();
   const source = page.getByRole("button", { name: "Paste source" });
-  const composer = page.locator("#dx-conversation textarea:visible").last();
+  const composer = page.locator("#dx-conversation [data-draft]:visible");
   await composer.fill("Official excerpt: ");
   await source.click();
   await expect(composer).toBeFocused();

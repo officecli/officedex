@@ -91,6 +91,7 @@ async function withPlanner(request: HostRequest, plan: (receipts: Map<string, st
   use: () => Promise<void>) {
   const token = randomUUID();
   let failure: unknown;
+  const planned: string[] = [];
   const server = createServer(async (req, res) => {
     try {
       if (req.method !== "POST" || req.url !== "/v1/chat/completions" || req.headers.authorization !== `Bearer ${token}`) {
@@ -110,7 +111,10 @@ async function withPlanner(request: HostRequest, plan: (receipts: Map<string, st
       const receipts = new Map(body.messages.filter(message => message.role === "tool")
         .map(message => [message.tool_call_id!, message.content]));
       const call = body.tools?.length ? plan(receipts) : undefined;
-      if (call) expect(body.tools?.map(tool => tool.function.name)).toContain(call.name);
+      if (call) {
+        expect(body.tools?.map(tool => tool.function.name)).toContain(call.name);
+        planned.push(call.name);
+      }
       const delta = call ? { tool_calls: [{
         index: 0, id: call.name, type: "function",
         function: { name: call.name, arguments: JSON.stringify(call.args) },
@@ -132,6 +136,7 @@ async function withPlanner(request: HostRequest, plan: (receipts: Map<string, st
       type: "openai", protocol: "chat", baseUrl: `http://127.0.0.1:${port}/v1`, model: "edit-fixture", apiKey: token,
     });
     await use();
+    return planned;
   } catch (error) {
     throw failure ?? error;
   } finally {
@@ -192,7 +197,7 @@ test.describe("new shell · core editing matrix", () => {
       .find(text => bodyBefore.indexOf(text) === bodyBefore.lastIndexOf(text));
     expect(query, "the generated document has no unique run to replace").toBeTruthy();
     const replacement = "OFFICEDEX E2E EDIT";
-    await withPlanner(hostRequest, receipts => receipts.has("word_replaceExact") ? undefined : {
+    const planned = await withPlanner(hostRequest, receipts => receipts.has("word_replaceExact") ? undefined : {
       name: "word_replaceExact", args: { find: query, text: replacement },
     }, async () => {
       const session = await approveEdit(page, hostRequest, file, "Rewrite that sentence for the core matrix.");
@@ -207,6 +212,7 @@ test.describe("new shell · core editing matrix", () => {
       await expect(card.getByRole("button", { name: "Revert", exact: true })).toBeEnabled();
       await assertSaved(userData, session, file, "word.replaceExact");
     });
+    expect(planned).toEqual(["word_replaceExact"]);
     const body = await partText(file.path, wordParts);
     expect(body).toContain(replacement);
     expect(body).not.toContain(query!);

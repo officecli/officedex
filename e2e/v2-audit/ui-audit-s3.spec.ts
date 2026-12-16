@@ -72,7 +72,7 @@ test("multiline drafts stay editable at narrow and wide widths", async ({ page }
   for (const width of [1024, 1440]) {
     await page.setViewportSize({ width, height: 800 });
     await draft(page).fill(message);
-    await expect(draft(page)).toHaveText(message);
+    await expect(draft(page).locator("p")).toHaveText(message.split("\n"));
     const box = await draft(page).boundingBox();
     expect(box!.height).toBeLessThan(400);
     expect(box!.x + box!.width).toBeLessThanOrEqual(width);
@@ -104,10 +104,12 @@ test("adding a workspace file to the draft leaves a removable reference", async 
   await open(page, "C1", session);
   await draft(page).pressSequentially("@MO");
   await page.getByRole("option").first().click();
-  const remove = page.locator(".dx-home [data-act=remove-ref]");
-  await expect(remove).toBeVisible();
-  await remove.click();
-  await expect(remove).toHaveCount(0);
+  const mention = draft(page).locator("[data-mention]");
+  await expect(mention).toBeVisible();
+  await expect(mention).toHaveAttribute("contenteditable", "false");
+  await draft(page).press("Backspace");
+  await expect(mention).toHaveCount(0);
+  await expect(draft(page)).toHaveText("");
 });
 test("send becomes available only after a draft has content", async ({ page }) => {
   await open(page, "C1", session);

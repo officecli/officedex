@@ -154,7 +154,7 @@ test("MCP workspace, built-in Obsidian vaults, slash pills, read and approved no
     await expect(obsidian).toHaveAttribute("data-status", "ready");
 
     const layout = await obsidian.evaluate(row => {
-      const title = row.querySelector("strong")!.getBoundingClientRect();
+      const title = row.querySelector(".dx-mcp-title")!.getBoundingClientRect();
       const meta = row.querySelector(".dx-mcp-meta")!.getBoundingClientRect();
       return {
         aligned: Math.abs(title.left - meta.left) < 2 && title.left - row.getBoundingClientRect().left < 16,

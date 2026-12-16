@@ -41,7 +41,7 @@ async function openChat(page: Page, id: string, withDeck: boolean) {
     const editor = page.frameLocator('iframe[title="dual-track-result.pptx"]');
     await expect(editor.locator("html")).toHaveAttribute("data-ready", "presentation", { timeout: 15_000 });
   }
-  await expect(page.locator(".dx-chat-composer-wrap textarea")).toBeVisible();
+  await expect(page.locator(".dx-chat-composer-wrap [data-draft]")).toBeVisible();
 }
 
 function assistantReply(page: Page, text: string) {
@@ -78,7 +78,7 @@ test("Electron keeps one conversation across Hosted and native BYOK model routes
     async function launch() {
       app = await _electron.launch({
         executablePath: OFFICEDEX_ELECTRON_BINARY,
-        args: [entry, "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1"],
+        args: [entry, ...(process.platform === "darwin" ? [] : ["--lang=en-US"]), "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1"],
         env: {
           PATH: `${path.dirname(process.execPath)}${path.delimiter}${process.env.PATH ?? ""}`, LANG: "en_US.UTF-8",
           OFFICEDEX_KIT_BINARY: OFFICEDEX_KIT_BINARY!, OFFICEDEX_EDITOR_DIST: OFFICEDEX_EDITOR_DIST!,
@@ -123,7 +123,7 @@ test("Electron keeps one conversation across Hosted and native BYOK model routes
       const previous = (await journal()).filter(event => event.type === "turn.end").length;
       const { page } = desktop;
       const composer = page.locator(".dx-chat-composer-wrap");
-      await composer.locator("textarea").fill(prompt);
+      await composer.locator("[data-draft]").fill(prompt);
       const sendButton = composer.locator('[data-act="send"]');
       await expect(sendButton).toBeEnabled({ timeout: 5000 });
       const [posted] = await Promise.all([
@@ -170,7 +170,7 @@ test("Electron keeps one conversation across Hosted and native BYOK model routes
       await expect(home).toBeVisible();
       await expect(page.locator("iframe")).toHaveCount(0);
       expect(await desktop.host("GET", "/v1/sessions")).toEqual([]);
-      await home.locator("textarea").fill("OpenAI Chat route fixture one.");
+      await home.locator("[data-draft]").fill("OpenAI Chat route fixture one.");
       const [response] = await Promise.all([
         page.waitForResponse(response => response.request().method() === "POST" &&
           response.url().startsWith(`${origin}/v1/sessions/`) && response.url().endsWith("/turns"), { timeout: 12_000 }),
@@ -333,7 +333,7 @@ test("Electron keeps one conversation across Hosted and native BYOK model routes
       await expect(form).toHaveCount(0, { timeout: 5000 });
       await openChat(page, id, withDeck);
       await expect(modelPicker()).toHaveText("Model unavailable", { timeout: 5000 });
-      await page.locator(".dx-chat-composer-wrap textarea").fill("Not sent");
+      await page.locator(".dx-chat-composer-wrap [data-draft]").fill("Not sent");
       await expect(page.locator('.dx-chat-composer-wrap [data-act="send"]')).toBeDisabled();
       await modelPicker().click();
       await page.locator(".dx-model-options input").fill("manual-model");

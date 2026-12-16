@@ -28,18 +28,23 @@ test("workspace choices use the themed list and return keyboard focus", async ({
   await page.screenshot({ path: info.outputPath("general-light.png") });
 
   await page.getByRole("button", { name: "Connections & permissions" }).click();
-  await page.getByRole("button", { name: "Add server" }).click();
-  const modal = page.getByRole("dialog", { name: "Add server" });
-  const transport = modal.getByRole("combobox", { name: "Transport" });
-  await transport.click();
-  await expect(modal.getByRole("listbox")).toBeVisible();
+  await page.locator("[data-act=manage-mcps]").click();
+  const panel = page.getByRole("region", { name: "MCPs" });
+  const add = panel.locator("[data-act=mcp-add]");
+  const custom = page.getByRole("menuitem", { name: "Connect to a custom MCP" });
+  await add.click();
+  await expect(custom).toBeVisible();
   await page.keyboard.press("Escape");
-  await expect(transport).toBeFocused();
-  await transport.click();
-  await modal.getByRole("listbox").getByRole("option", { name: "HTTP" }).click();
-  await expect(modal.getByRole("textbox", { name: "Server URL" })).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(modal).toHaveCount(0);
+  await expect(add).toBeFocused();
+  await add.press("Enter");
+  await custom.click();
+  const http = panel.getByRole("button", { name: "Streamable HTTP" });
+  await http.click();
+  await expect(http).toHaveAttribute("aria-pressed", "true");
+  await expect(panel.getByRole("textbox", { name: "Server URL" })).toBeVisible();
+  await panel.locator("[data-act=mcp-cancel]").click();
+  await expect(http).toHaveCount(0);
+  await expect(add).toBeVisible();
 
   await page.locator("#dx-sidebar [data-act=account]").click();
   const opener = page.locator("[data-act=sign-in]");

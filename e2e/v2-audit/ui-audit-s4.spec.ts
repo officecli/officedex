@@ -97,6 +97,9 @@ test("the header keeps its close control reachable while composing", async ({ de
 
 test("entering and expanding focus editing restores the content column", async ({ desktop: { page } }) => {
   await page.locator('[data-act="open-chat"][data-id="review-session"]').click();
+  // The deck takes focus as it mounts. A later iframe focus closes the peek.
+  const deck = page.frameLocator('iframe[title="chat.pptx"]').locator("html");
+  await expect(deck).toHaveAttribute("data-ready", "presentation");
   const chat = page.locator("#dx-conversation");
   const button = page.locator('#dx-focus-controls [data-act="toggle-focus"]');
   const sidebar = page.locator('[data-act="toggle-sidebar"]');
@@ -106,7 +109,9 @@ test("entering and expanding focus editing restores the content column", async (
   await expect(page.locator("#dx-workspace")).toHaveClass(/dx-focus/);
   await expect(chat).toBeHidden();
   await expect(sidebar).toHaveAttribute("aria-expanded", "false");
-  await page.locator('[data-act="toggle-focus-peek"]').click();
+  const launcher = page.locator('[data-act="toggle-focus-peek"]');
+  await launcher.click();
+  await expect(launcher).toHaveAttribute("aria-expanded", "true");
   await expect(page.locator("#dx-focus-panel")).toBeVisible();
   await button.click();
   await expect(page.locator("#dx-focus-panel")).toHaveCount(0);
@@ -186,11 +191,19 @@ test("the default local bubble is inside the editor and above its status strip",
 
 test("the floating composer can open a context dialog beyond its scrolling log", async ({ desktop: { page } }) => {
   await openPanel(page);
-  await panel(page).locator('[data-act="context"]').click();
+  const trigger = panel(page).locator('[data-act="context"]');
+  await trigger.click();
   const dialog = page.getByRole("dialog");
   await contained(dialog, page.locator("#shell"));
-  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  const current = dialog.getByRole("checkbox", { name: /sample\.docx/ });
+  await expect(current).toBeChecked();
+  await current.uncheck();
+  await expect(dialog.locator("footer")).toContainText("0 selected");
+  await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
+  await expect(trigger).toBeFocused();
+  await trigger.click();
+  await expect(current).not.toBeChecked();
 });
 
 test("top-left parking cannot obscure the system window controls", async ({ desktop: { page } }) => {
@@ -331,7 +344,7 @@ for (const kind of Object.keys(kinds) as Kind[]) {
     await desktop.open(kind);
     if (kind === "xlsx") await openWorkbookReferencePanel(page);
     else await openPanel(page);
-    const draft = panel(page).locator("textarea");
+    const draft = panel(page).locator("[data-draft]");
     await draft.fill(`a draft for ${kind}`);
     await page.keyboard.press("Escape");
     await expect(panel(page)).toBeHidden();

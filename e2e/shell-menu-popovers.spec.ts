@@ -18,7 +18,7 @@ test("project actions show aligned leading icons", async ({ page, hostRequest },
     const item = menu.getByRole("menuitem", { name, exact: true });
     const icon = await item.locator(".dx-menu-leading svg").boundingBox();
     const label = await item.locator(".dx-ellipsis").boundingBox();
-    expect(icon).toMatchObject({ width: 16, height: 16 });
+    expect(icon).toMatchObject({ width: 15, height: 15 });
     expect(icon!.x + icon!.width).toBeLessThan(label!.x);
     labelOffsets.push(label!.x);
   }

@@ -125,7 +125,7 @@ test("the first run offers an empty library, an input and a quick start", async 
   await open(page, "C1", { ...session, params: { workspace: "empty" } });
   for (const width of widths) {
     await page.setViewportSize({ width, height: 740 });
-    await expect(page.locator(".dx-home textarea")).toBeInViewport();
+    await expect(page.locator(".dx-home [data-draft]")).toBeInViewport();
     await expect(page.locator(".dx-home [data-act=create-local]")).toHaveCount(4);
     await expect(page.locator(".dx-home .dx-empty [data-act=open-picker]")).toBeVisible();
   }

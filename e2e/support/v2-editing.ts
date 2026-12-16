@@ -65,7 +65,8 @@ export async function sendEditorPrompt(
   const panel = page.locator(".dx-dex-panel");
   if (!await panel.isVisible()) await page.locator('button.dx-dex[data-act="dex"]').click();
   if (options?.approvalMode) await selectApprovalMode(page, options.approvalMode, "panel");
-  const composer = panel.locator("textarea");
+  const composer = panel.locator("[data-draft]:visible");
+  await expect(composer).toBeEditable();
   await composer.fill(prompt);
   await composer.press("Enter");
   await expect(composer).toHaveText("");

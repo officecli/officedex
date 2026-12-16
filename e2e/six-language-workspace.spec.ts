@@ -55,6 +55,10 @@ test("English UI, Chinese request, Japanese report", async ({ page, app, hostReq
 });
 
 test("switches an open document and its preview without restarting", async ({ app, page, openFixture }) => {
+  // Desktop uses the bundled Writer locale when present, otherwise the
+  // repository's document-fr.json. They translate the Home tab differently.
+  const catalog = JSON.parse(await readFile(path.join(process.env.OFFICEDEX_EDITOR_DIST!, "resources/catalog.json"), "utf8"));
+  const bundledFrench = Boolean(catalog.suites.document.locales["fr-FR"]);
   const file = await openFixture("qa27/approved.docx");
   await realEditor(page, file.name, "document");
   const opened = app.waitForEvent("window");
@@ -65,14 +69,13 @@ test("switches an open document and its preview without restarting", async ({ ap
   await page.locator("#dx-sidebar [data-act=settings]").click();
   await chooseWorkspaceValue(page.locator("[data-pref=language]"), "fr");
   await expect(previewEditor).toHaveAttribute("lang", "fr-FR");
-  await expect(preview.frameLocator("iframe").locator("body")).toContainText("Mots");
+  await expect(preview.frameLocator("iframe").getByText(bundledFrench ? /^Nombre de mots:/ : /^Mots:/)).toBeVisible();
   expect(await app.evaluate(({ Menu }) => Menu.getApplicationMenu()?.items.map(item => item.label))).toContain("Fichier");
   await app.evaluate(({ app }, filename) => app.emit("open-file", { preventDefault() {} }, filename), file.path);
   const writer = await realEditor(page, file.name, "document");
-  await expect.poll(async () => {
-    for (const frame of page.frames().filter(frame => frame.url().startsWith("https://editor.officedex.local/"))) {
-      if (await frame.getByRole("tab", { name: "Accueil", exact: true }).isVisible()) return true;
-    }
-    return false;
-  }, { timeout: 15000 }).toBe(true);
+  await expect(writer.frame.locator("html")).toHaveAttribute("lang", "fr-FR");
+  const home = writer.frame.frameLocator("iframe").getByRole("tab", {
+    name: bundledFrench ? "Démarrer" : "Accueil", exact: true, selected: true,
+  });
+  await expect(home).toBeVisible({ timeout: 15_000 });
 });
