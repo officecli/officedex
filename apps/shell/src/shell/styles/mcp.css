@@ -97,10 +97,15 @@
   padding: 2px;
   border-radius: 4px;
   color: currentColor;
-  opacity: 0.65;
+  opacity: 0;
+  transition: opacity 120ms ease, background-color 120ms ease;
 }
 
-#dx-workspace .dx-composer .dx-reference-chip:is([data-mcp], [data-skill]) .dx-ib:hover {
+#dx-workspace .dx-composer .dx-reference-chip:is([data-mcp], [data-skill]):is(:hover, :focus-within) .dx-ib {
+  opacity: 0.7;
+}
+
+#dx-workspace .dx-composer .dx-reference-chip:is([data-mcp], [data-skill]) .dx-ib:is(:hover, :focus-visible) {
   opacity: 1;
   background: var(--dx-focus-wash);
 }
