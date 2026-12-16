@@ -618,6 +618,7 @@ export function ImageViewer({
           type="button"
           className="shell-image-viewer-percent"
           aria-label={t("shell.image.viewer.fit")}
+          data-tooltip={t("shell.image.viewer.fit")}
           title={t("shell.image.viewer.fit")}
           onClick={() => {
             setAnimate(true);
@@ -641,6 +642,7 @@ export function ImageViewer({
           type="button"
           className="shell-image-viewer-text"
           aria-label={t("shell.image.viewer.actualSize")}
+          data-tooltip={t("shell.image.viewer.actualSize")}
           title={t("shell.image.viewer.actualSize")}
           aria-pressed={Math.abs(current.scale - 1) < 0.001}
           onClick={() => zoomTo(1, null, true)}

@@ -1501,7 +1501,7 @@ export function EditorCanvasHost({
               { slide: pipFrame.slideIndex + 1 })}
           </span>
           <button type="button" className="dx-btn" data-act="live-stage-close-pip"
-            aria-label={t("shell.liveStage.close")} title={t("shell.liveStage.close")} onClick={() => dismissPip(pipKey)}>×</button>
+            aria-label={t("shell.liveStage.close")} data-tooltip={t("shell.liveStage.close")} title={t("shell.liveStage.close")} onClick={() => dismissPip(pipKey)}>×</button>
         </div>
         <div className="dx-live-stage-pip-art">
           <PresentationStage streamedSlide={pipFrame} previewImageClass="dx-draft-slide-image" />

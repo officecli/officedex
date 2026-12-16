@@ -1606,6 +1606,7 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
                 data-approval-mode={approval.value}
                 aria-haspopup="menu"
                 disabled={intent === "steer"}
+                data-tooltip={intent === "steer" ? t("shell.cx.steerPermission") : approval.detail}
                 title={intent === "steer" ? t("shell.cx.steerPermission") : approval.detail}
                 aria-label={approvalLabel}
                 onClick={event => openMenu(event.currentTarget, approvalOptions.map(option => ({
