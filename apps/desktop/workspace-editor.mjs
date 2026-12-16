@@ -14,6 +14,24 @@ export function recordId(value) {
   return encodeURIComponent(value);
 }
 
+export function createHostActionGuard({ trusted, legacyTabs, hostStartup, isHostReady }) {
+  return async function ensureHostActionReady(event, errorMessage, { allowWithoutHost = false, requireReady } = {}) {
+    if (!trusted(event) || legacyTabs) {
+      throw new Error(errorMessage);
+    }
+    if (!allowWithoutHost) {
+      try {
+        await hostStartup;
+      } catch {
+        throw new Error(errorMessage);
+      }
+      if (!trusted(event) || !isHostReady() || (requireReady && !requireReady())) {
+        throw new Error(errorMessage);
+      }
+    }
+  };
+}
+
 export async function libraryRecord(connection, fileId, route) {
   const response = await fetch(`${connection.origin}/v1/files/${recordId(fileId)}/${route}`, {
     headers: { Authorization: `Bearer ${connection.token}` }, redirect: "error", signal: AbortSignal.timeout(10000),
