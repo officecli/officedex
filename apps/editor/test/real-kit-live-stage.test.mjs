@@ -114,6 +114,23 @@ test("real Kit Writer replaces blocks in order and anchors a late title", { time
   });
 });
 
+test("real Kit replaces outline placeholders without duplicating headings", { timeout: 60_000 }, async t => {
+  await runIfAvailable(t, async open => {
+    const doc = await open("docx");
+    await doc.apply({ kind: "meta", title: "Report", outline: ["First", "Second", "Third"], placeholderText: "Drafting…" });
+    assert.match(await doc.read(), /First\s+Drafting…\s+Second\s+Drafting…\s+Third\s+Drafting…/);
+    await doc.apply({ kind: "block", index: 0, blockId: "s0-b0", block: { type: "heading", level: 1, text: "First" } });
+    const text = await doc.read();
+    assert.match(text, /First\s+Second/);
+    assert.equal(text.match(/First/g)?.length, 1);
+    await doc.apply({ kind: "block", blockId: "s0-b1", index: 1,
+      block: { type: "table", columns: ["Account", "Owner"], rows: [["East", "Sam"], ["West", "Toni"]] } });
+    assert.match(await doc.read(), /First[\s\S]*Account[\s\S]*Toni[\s\S]*Second/);
+    await doc.close();
+    assert.deepEqual(doc.errors(), []);
+  });
+});
+
 test("real Kit Writer orders staged sections by index and clears their anchors on fallback", { timeout: 60_000 }, async t => {
   await runIfAvailable(t, async open => {
     const doc = await open("docx");

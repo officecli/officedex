@@ -54,6 +54,28 @@ it("merges contiguous pending sheet batches into one native write", async () => 
   } finally { close(); }
 });
 
+it("holds later partials outside Word.run until their section has focus", async () => {
+  const { canvas, editor, emit, close } = host();
+  try {
+    editor.openLiveStage.mockResolvedValue({ fileId: "live", sessionId: "live", suite: "document" });
+    const entry = (sequence: number, index: number, partial: boolean) => ({ sequence, op: {
+      kind: "block" as const, blockId: `s${Math.floor(index / 1000)}-b1`, index, partial,
+      block: { type: "paragraph" as const, text: String(sequence) },
+    } });
+    const base = { taskId: "outline", statusText: "" };
+    canvas.showLiveDocumentStage!({ ...base, blocks: [
+      { sequence: 1, op: { kind: "meta", title: "Plan", outline: ["A", "B", "C"] } },
+      entry(2, 2001, true), entry(3, 2001, true), entry(4, 1, true),
+    ] });
+    await waitFor(() => expect(editor.openLiveStage).toHaveBeenCalled());
+    emit({ type: "state", sessionId: "live", dirty: false });
+    await waitFor(() => expect(editor.command).toHaveBeenCalledWith("live", expect.objectContaining({ op: entry(4, 1, true).op })));
+    expect(editor.command).toHaveBeenCalledTimes(2);
+    canvas.showLiveDocumentStage!({ ...base, blocks: [entry(5, 2001, false)] });
+    await waitFor(() => expect(editor.command).toHaveBeenCalledWith("live", expect.objectContaining({ op: entry(5, 2001, false).op })));
+  } finally { close(); }
+});
+
 function recording(id: string): KitViewSession {
   return { fileId: id, sessionId: id, suite: "presentation" };
 }

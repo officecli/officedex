@@ -382,6 +382,7 @@ export interface CanvasAdapter {
   showLiveWorkbookStage?(stage: CanvasLiveWorkbookStage | null): void;
   /** Opens, feeds, or closes the native live-writing Kit Writer document stage. */
   showLiveDocumentStage?(stage: CanvasLiveDocumentStage | null): void;
+  scrollLiveDocumentStage?(deltaY: number): Promise<{ scrollTop: number; atBottom: boolean } | undefined>;
   /** Acknowledges that the static cover for `ackId` has committed to the DOM before Kit clears a slide. */
   ackLiveStageCover?(ackId: string): void;
   /** Re-enqueues a slide whose prior draw failed solely on a cover-ACK decode timeout once its cover finishes decoding. */
