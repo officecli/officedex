@@ -2,6 +2,7 @@ import { Check, Search, Settings2 } from "lucide-react";
 import { useState } from "react";
 import { useT, translate } from "@officedex/ui-shared/i18n";
 import type { Model } from "../../shared/uiPort";
+import { ModelIcon } from "../kit/ProviderIcons";
 import { openMenu, openPopover, type MenuItem } from "../kit/layers";
 
 interface Picker {
@@ -14,7 +15,7 @@ interface Picker {
 export function openModelPicker(anchor: HTMLElement, options: Picker) {
   if (options.models.length <= 8) {
     const items: MenuItem[] = options.models.map(m => ({
-      label: m.name, checked: options.selected === m.id, trailingLabel: m.custom ? m.provider : undefined,
+      label: m.name, leading: <ModelIcon model={m} />, checked: options.selected === m.id, trailingLabel: m.custom ? m.provider : undefined,
       onSelect: () => { if (options.selected !== m.id) options.choose(m.id); },
     }));
     if (options.manage) items.push("-", { label: translate("dx.provider.manage"), leading: <Settings2 size={15} strokeWidth={1.5} />, onSelect: options.manage });
@@ -47,9 +48,10 @@ function ModelPicker({ models, selected, choose, manage, close }: Picker & { clo
       {items.map(m => <button type="button" key={m.id} data-act="pick-model" role="menuitemradio"
         aria-checked={selected === m.id} data-tooltip={m.custom ? `${m.name} · ${m.provider}` : m.name}
         onClick={() => { close(); if (m.id !== selected) choose(m.id); }}>
-        <Check size={15} strokeWidth={1.5} visibility={selected === m.id ? "visible" : "hidden"} />
+        <ModelIcon model={m} />
         <span className="dx-grow dx-ellipsis">{m.name}</span>
         {m.custom && <small className="dx-ellipsis">{m.provider}</small>}
+        <Check size={15} strokeWidth={1.5} visibility={selected === m.id ? "visible" : "hidden"} />
       </button>)}
       {!items.length && <p className="dx-muted">{t("dx.provider.empty")}</p>}
     </div>

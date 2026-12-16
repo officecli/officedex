@@ -111,6 +111,7 @@ const LADDER: Record<string, string> = {
   "--shell-z-menu": "300",
   "--shell-z-viewer": "350",
   "--shell-z-gate": "400",
+  "--dx-z-account": "var(--shell-z-gate)",
   // Composer-local: meaningful only inside `.shell-cx`.
   "--shell-z-cx-drop": "10",
   // Declared, not applied — `renderer/ui/styles/components.css` is shared with
@@ -687,7 +688,7 @@ const Z_INDEX_SITES: ZIndexSite[] = [
   {
     file: "src/shell/account/account.css",
     selector: ".shell-account",
-    rung: "--shell-z-gate",
+    rung: "--dx-z-account",
     context: "root",
     note:
       "The account page, covering the window while the user signs in. It is a " +
@@ -717,6 +718,11 @@ const Z_INDEX_SITES: ZIndexSite[] = [
  * a fix must delete the entry.
  */
 const KNOWN_STYLE_LITERALS: Record<string, { zIndex: number; colours: number; why: string }> = {
+  "src/shell/kit/ProviderIcons.tsx": {
+    zIndex: 0,
+    colours: 10,
+    why: "Provider identity colours in inline SVG artwork, independent of the workspace palette.",
+  },
   "src/shell/editor/EditorCanvasHost.tsx": {
     zIndex: 7,
     colours: 0,
@@ -951,7 +957,6 @@ describe("the z-index ladder", () => {
       "src/shell/image/composer/imageComposer.css  .shell-ig-tool:disabled, .shell-ig-mode-close:disabled { opacity }",
       'src/shell/image/composer/imageComposer.css  .shell-ig-tool[aria-expanded="true"] > .shell-ig-chevron { transform }',
       "src/shell/image/imageWorkspace.css  .shell-image-action:disabled { opacity }",
-      'src/shell/styles/mcp.css  #dx-layers .dx-skill-command-menu [data-mcp-inactive="true"] { opacity }',
     ]);
   });
 

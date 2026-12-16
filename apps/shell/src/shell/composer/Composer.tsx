@@ -12,6 +12,7 @@ import { canUseImageBase, hostEditorSessions, hostMediaTextOnly, isWorkbookImage
 import { FileIcon, Icon, extensionOf } from "../kit/Icon";
 import { openConfirmDialog } from "../kit/dialogs";
 import { openModelPicker } from "./ModelPicker";
+import { ModelIcon } from "../kit/ProviderIcons";
 import { notice, openMenu, type MenuItem } from "../kit/layers";
 import { useSessionApprovals } from "../agent/AgentContext";
 import { onTemplateUse, openSkills, readyTemplates, takeTemplateUse, useTemplateLibrary } from "../skills/templateLibrary";
@@ -1407,6 +1408,7 @@ function ComposerInput({ placement, draftKey = "", dormant = false, imageOnly = 
     openMenu(anchor, [
       ...settings.models.map((model) => ({
         label: model.provider ? `${model.name} · ${model.provider}` : model.name,
+        leading: <ModelIcon model={model} />,
         checked: model.id === current?.id,
         onSelect: () => {
           if (model.id === current?.id) return;
@@ -1817,6 +1819,7 @@ function ComposerInput({ placement, draftKey = "", dormant = false, imageOnly = 
               title={providers && selectedModel?.custom ? `${modelName} · ${selectedModel.provider}` : modelName}
               onClick={(event) => chooseModel(event.currentTarget)}
             >
+              {selectedModel && <ModelIcon model={selectedModel} size={14} />}
               <span className="dx-ellipsis">{modelDisplayLabel}</span>
               <Icon name="ChevronDown" />
             </button>

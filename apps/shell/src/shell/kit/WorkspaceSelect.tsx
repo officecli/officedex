@@ -1,13 +1,14 @@
-import { Children, isValidElement, useCallback, useId, useMemo, useRef, useState, type ButtonHTMLAttributes, type OptionHTMLAttributes } from "react";
+import { Children, isValidElement, useCallback, useId, useMemo, useRef, useState, type ButtonHTMLAttributes, type OptionHTMLAttributes, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { MenuLayer } from "./layers";
 
 export interface WorkspaceSelectProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, "value" | "onChange"> {
   value: string;
   onValueChange: (value: string) => void;
+  renderLeading?: (value: string) => ReactNode;
 }
 
-export function WorkspaceSelect({ children, value, onValueChange, className, disabled, ...props }: WorkspaceSelectProps) {
+export function WorkspaceSelect({ children, value, onValueChange, renderLeading, className, disabled, ...props }: WorkspaceSelectProps) {
   const trigger = useRef<HTMLButtonElement>(null);
   const id = useId();
   const [keyboard, setKeyboard] = useState<boolean | null>(null);
@@ -27,11 +28,11 @@ export function WorkspaceSelect({ children, value, onValueChange, className, dis
       anchor, role: "listbox" as const, side: "below" as const, takeFocus: true, initialKeyboardNav: keyboard,
       label: props["aria-label"] ?? anchor.labels?.[0]?.textContent ?? undefined,
       items: options.map(option => ({
-        ...option, checked: value === option.value,
+        ...option, checked: value === option.value, leading: renderLeading?.(option.value),
         onSelect: () => { if (option.value !== value) onValueChange(option.value); },
       })),
     };
-  }, [anchor, keyboard, disabled, props["aria-label"], value, options, onValueChange]);
+  }, [anchor, keyboard, disabled, props["aria-label"], value, options, onValueChange, renderLeading]);
   const host = anchor?.closest('dialog,[role="dialog"]') ?? document.getElementById("dx-layers") ?? anchor?.parentElement;
   return <>
     <button {...props} type="button" className={["dx-select-trigger", className].filter(Boolean).join(" ")}
@@ -44,7 +45,8 @@ export function WorkspaceSelect({ children, value, onValueChange, className, dis
           setKeyboard(true);
         }
       }}>
-      {options.find(option => option.value === value)?.label}
+      {renderLeading?.(value)}
+      <span className="dx-ellipsis">{options.find(option => option.value === value)?.label}</span>
     </button>
     {request && host && createPortal(<MenuLayer request={request} id={id} dismiss={dismiss} />, host)}
   </>;

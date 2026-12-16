@@ -58,7 +58,7 @@
  * nobody knows the state of.
  */
 
-import type { AgentTask, UiPort } from "../../shared/uiPort";
+import type { AgentTask, Model, UiPort } from "../../shared/uiPort";
 import { chatTurnFixture } from "./chatTurnFixture";
 import type { UpdatePhase } from "../../renderer/useAppUpdate";
 import type { AppUpdateRelease } from "../../shared/types";
@@ -304,6 +304,8 @@ export function readDevFixture(
       : prototype
         ? prototypePort(run, params.get("chatTurns") ?? (focusStatus === "unread" ? "success" : null))
         : auditPort(deckRun || gate, gate);
+  const catalog = params.get("settingsAudit");
+  if (port && (catalog === "short" || catalog === "long")) seedSettingsAudit(port, catalog);
 
   // Tabs come from the fixture, not from whatever the last session left in
   // localStorage — otherwise the first run against a browser profile that has
@@ -353,6 +355,28 @@ const CHROME_BY_NAME: Record<string, EditorChrome | undefined> = {
   slides: SLIDES_CHROME,
   doc: DOC_CHROME,
 };
+
+/** Only the opt-in Settings fixture exposes the desktop provider and support capabilities. */
+function seedSettingsAudit(port: UiPort, catalog: "short" | "long") {
+  const ids = ["gpt-6-astra", "claude-sonnet", "gemini-pro", "deepseek-chat", "qwen3", "kimi-k2", "glm-4", "minimax-m1", "o3"];
+  const models: Model[] = ids.slice(0, catalog === "short" ? 4 : ids.length).map((id, i) => ({
+    id, name: id, provider: i ? "Team gateway" : "OfficeDex", providerId: i ? "team" : "official",
+    custom: Boolean(i), protocol: "chat", detail: i ? "https://gateway.example.com" : undefined,
+  }));
+  port.account.current = async () => ({ mode: "account", email: "demo@example.com" });
+  port.models.providers = {
+    catalog: async () => models,
+    discover: async () => ids,
+    check: async () => ({ ok: true, checkedAt: Date.now() }),
+    save: async () => {}, remove: async () => {}, selectSession: async () => {},
+  };
+  port.support.capability = async () => ({ enabled: true });
+  port.support.report = async () => ({ ok: true, ref: "test-report" });
+  port.support.recentRuns = async () => [
+    { id: "run-test-id", workflow: "agent.test", status: "completed" },
+    { id: "old-test-id", workflow: "legacy.test", status: "completed" },
+  ];
+}
 
 function auditPort(deckRun: boolean, gate = false): UiPort {
   const now = Date.now();

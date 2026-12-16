@@ -15,8 +15,9 @@ export function useDraftRecovery() {
   return (drafts: Awaited<ReturnType<FilePort["listDrafts"]>>) =>
     openModal({ title: t("dx.settings.recovery"), render: close => <>
       <p>{t(drafts.length ? "dx.settings.draftsSafe" : "dx.settings.noDrafts")}</p>
-      {drafts.map(draft => <div className="dx-row" key={draft.id}>
-        <span>{draft.name} · {new Date(draft.updatedAt).toLocaleString()}</span>
+      {drafts.map(draft => <div className="dx-recovery-row" key={draft.id}>
+        <span className="dx-grow dx-ellipsis" data-tooltip={draft.name}>{draft.name}</span>
+        <span className="dx-metadata">{new Date(draft.updatedAt).toLocaleString()}</span>
         <button type="button" className="dx-btn" onClick={() => void attempt(async () => {
           const fileId = await files.restoreDraftCopy(draft.id);
           await reload();

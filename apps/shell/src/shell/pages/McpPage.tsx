@@ -127,7 +127,7 @@ function Workspace({ port }: { port: McpPort }) {
             const c = s.config;
             return <div className="dx-mcp-line dx-mcp-row" key={c.id} data-server={c.id} data-status={s.status}>
               <button type="button" data-act="mcp-detail" className="dx-mcp-grow" onClick={() => go({ kind: "detail", id: c.id })}>
-                <span className="dx-mcp-title"><strong>{c.name}</strong> {c.transport === "builtin" && <span className="dx-pill">{t("mcp.builtin")}</span>}</span>
+                <span className="dx-mcp-title">{c.name} {c.transport === "builtin" && <span className="dx-pill">{t("mcp.builtin")}</span>}</span>
                 <span className="dx-mcp-meta"><span data-status={s.status}>{t(`mcp.${s.status}`)}</span>
                   {s.status === "ready" && ` · ${startup(s)}${s.memoryBytes ? ` · ${memory(s)}` : ""} · ${s.toolCount} ${t("mcp.tools")} · ${s.fullSchemaTokens} tokens`}
                 </span>

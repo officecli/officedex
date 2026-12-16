@@ -12,6 +12,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { useT } from "@officedex/ui-shared/i18n";
 import { RadioGroup } from "@officedex/ui-shared/ui";
 import { defaultProxySettings, isValidProxyUrl } from "../../../renderer/defaults";
+import { ReportIssueDialog } from "../../../renderer/components/ReportIssueDialog";
 import { useAppUpdate, type UseAppUpdateValue } from "../../../renderer/useAppUpdate";
 import { errorMessage } from "../../../renderer/utils/values";
 import type { LlmProvider, ProviderTestResult, ProxySettings, UserSettings } from "../../../shared/types";
@@ -118,9 +119,11 @@ export function openExternalPolicy(t: Translate) {
       <>
         <p>{t("dx.settings.externalBody1")}</p>
         <p>{t("dx.settings.externalBody2")}</p>
-        <button type="button" className="dx-btn" data-act="permissions" onClick={() => openFileAccess(t)}>
-          {t("dx.settings.reviewFileAccess")}
-        </button>
+        <div className="dx-form-actions">
+          <button type="button" className="dx-btn dx-primary" data-act="permissions" onClick={() => openFileAccess(t)}>
+            {t("dx.settings.reviewFileAccess")}
+          </button>
+        </div>
       </>
     ),
   });
@@ -132,12 +135,12 @@ export function openTerms(t: Translate, onLicense: () => void) {
     render: (close) => (
       <>
         <p>{t("settings.about.disclaimerBody")}</p>
-        <div className="dx-actions">
-          <button type="button" className="dx-btn dx-primary" data-act="modal-close" onClick={close}>
-            {t("dx.action.close")}
-          </button>
+        <div className="dx-form-actions">
           <button type="button" className="dx-btn" onClick={onLicense}>
             {t("dx.settings.linkLicense")}
+          </button>
+          <button type="button" className="dx-btn dx-primary" data-act="modal-close" onClick={close}>
+            {t("dx.action.close")}
           </button>
         </div>
       </>
@@ -172,18 +175,14 @@ export function openUsage(t: Translate, credit: Credit | null, onModels: () => v
           <p>{t("dx.settings.usageUnknown")}</p>
         )}
         <p>{t("dx.settings.usageNote")}</p>
-        <button
-          type="button"
-          className="dx-btn"
-          data-act="settings"
-          data-id="models"
-          onClick={() => {
+        <div className="dx-form-actions">
+          <button type="button" className="dx-btn dx-primary" data-act="settings" data-id="models" onClick={() => {
             closeModal();
             onModels();
-          }}
-        >
-          {t("dx.settings.section.models")}
-        </button>
+          }}>
+            {t("dx.settings.section.models")}
+          </button>
+        </div>
       </>
     ),
   });
@@ -489,9 +488,11 @@ function ModelTest({ name, official, onEdit }: { name: string; official: boolean
           <span className="dx-spinner" />
           {t("dx.settings.modelTestingBody", { name })}
         </p>
-        <button type="button" className="dx-btn" data-act="cancel-model-test" onClick={closeModal}>
-          {t("dx.action.cancel")}
-        </button>
+        <div className="dx-form-actions">
+          <button type="button" className="dx-btn" data-act="cancel-model-test" onClick={closeModal}>
+            {t("dx.action.cancel")}
+          </button>
+        </div>
       </>
     );
   }
@@ -500,12 +501,7 @@ function ModelTest({ name, official, onEdit }: { name: string; official: boolean
     <>
       <p role="status">{formatProviderTestResult(result, t).text}</p>
       <p className="dx-helper">{t(result.ok ? "dx.settings.modelNote" : "dx.settings.modelTestNoTask")}</p>
-      <div className="dx-actions">
-        {!result.ok && onEdit ? (
-          <button type="button" className="dx-btn dx-primary" data-act="edit-model" onClick={onEdit}>
-            {t("dx.settings.modelEdit")}
-          </button>
-        ) : null}
+      <div className="dx-form-actions">
         <button
           type="button"
           className={result.ok || !onEdit ? "dx-btn dx-primary" : "dx-btn"}
@@ -514,6 +510,11 @@ function ModelTest({ name, official, onEdit }: { name: string; official: boolean
         >
           {t("dx.action.close")}
         </button>
+        {!result.ok && onEdit ? (
+          <button type="button" className="dx-btn dx-primary" data-act="edit-model" onClick={onEdit}>
+            {t("dx.settings.modelEdit")}
+          </button>
+        ) : null}
       </div>
     </>
   );
@@ -642,6 +643,13 @@ export function openActivity(t: Translate) {
 
 /* --------------------------------------------------------- help, diagnostics */
 
+export function openReportIssue(t: Translate, { onBack, taskId }: { onBack?: () => void; taskId?: string } = {}) {
+  openModal({
+    title: t("report.dialog.title"),
+    render: close => <ReportIssueDialog key={taskId} taskId={taskId} onCancel={onBack ?? close} />,
+  });
+}
+
 export function openDiagnostics(t: Translate) {
   openModal({
     title: t("dx.settings.diagnosticsTitle"),
@@ -649,7 +657,7 @@ export function openDiagnostics(t: Translate) {
     render: () => (
       <>
         <p>{t("diagnostics.description")}</p>
-        <AdvancedDiagnostics />
+        <AdvancedDiagnostics onReport={() => openReportIssue(t, { onBack: () => openDiagnostics(t) })} />
       </>
     ),
   });
@@ -686,9 +694,11 @@ function Help({ onModels }: { onModels: () => void }) {
       </div>
       <hr className="dx-divider" />
       <p>{t("dx.settings.helpBody")}</p>
-      <button type="button" className="dx-btn" data-act="diagnostics" onClick={() => openDiagnostics(t)}>
-        {t("dx.settings.prepareDiagnostics")}
-      </button>
+      <div className="dx-form-actions">
+        <button type="button" className="dx-btn dx-primary" data-act="diagnostics" onClick={() => openDiagnostics(t)}>
+          {t("dx.settings.prepareDiagnostics")}
+        </button>
+      </div>
     </>
   );
 }
@@ -766,9 +776,11 @@ function UpdateStages({ update }: { update: UseAppUpdateValue }) {
             <span className="dx-spinner" />
             {t("dx.settings.update.checkingBody")}
           </p>
-          <button type="button" className="dx-btn" data-act="cancel-update" onClick={closeModal}>
-            {t("dx.action.cancel")}
-          </button>
+          <div className="dx-form-actions">
+            <button type="button" className="dx-btn" data-act="cancel-update" onClick={closeModal}>
+              {t("dx.action.cancel")}
+            </button>
+          </div>
         </>
       );
     case "failed":
@@ -776,16 +788,18 @@ function UpdateStages({ update }: { update: UseAppUpdateValue }) {
         <>
           <p>{t("dx.settings.update.failedBody")}</p>
           <p className="dx-helper">{status.lastError || update.error}</p>
-          <button type="button" className="dx-btn dx-primary" data-act="update-check" onClick={() => void runCheck()}>
-            {t("dx.settings.update.retry")}
-          </button>
+          <div className="dx-form-actions">
+            <button type="button" className="dx-btn dx-primary" data-act="update-check" onClick={() => void runCheck()}>
+              {t("dx.settings.update.retry")}
+            </button>
+          </div>
         </>
       );
     case "available":
       return (
         <>
           <p>{t("dx.settings.update.availableBody", { version })}</p>
-          <div className="dx-actions">
+          <div className="dx-form-actions">
             <button type="button" className="dx-btn" data-act="modal-close" onClick={closeModal}>
               {t("dx.settings.update.later")}
             </button>
@@ -803,16 +817,18 @@ function UpdateStages({ update }: { update: UseAppUpdateValue }) {
             <span id="dx-update-progress" style={{ width: `${percent}%` }} />
           </div>
           <p id="dx-update-percent">{percent}%</p>
-          <button type="button" className="dx-btn" data-act="cancel-update" onClick={() => void cancel()}>
-            {t("dx.settings.update.cancel")}
-          </button>
+          <div className="dx-form-actions">
+            <button type="button" className="dx-btn" data-act="cancel-update" onClick={() => void cancel()}>
+              {t("dx.settings.update.cancel")}
+            </button>
+          </div>
         </>
       );
     case "ready":
       return (
         <>
           <p>{t("dx.settings.update.readyBody")}</p>
-          <div className="dx-actions">
+          <div className="dx-form-actions">
             <button type="button" className="dx-btn" data-act="modal-close" onClick={closeModal}>
               {t("dx.settings.update.installLater")}
             </button>
@@ -826,9 +842,11 @@ function UpdateStages({ update }: { update: UseAppUpdateValue }) {
       return (
         <>
           <p>{t("dx.settings.update.currentBody", { version: status.currentVersion })}</p>
-          <button type="button" className="dx-btn dx-primary" data-act="modal-close" onClick={closeModal}>
-            {t("dx.action.close")}
-          </button>
+          <div className="dx-form-actions">
+            <button type="button" className="dx-btn dx-primary" data-act="modal-close" onClick={closeModal}>
+              {t("dx.action.close")}
+            </button>
+          </div>
         </>
       );
   }

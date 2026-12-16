@@ -225,14 +225,14 @@
 
 /* The prototype sets these three with inline styles; they are rules here. */
 .dx-models-heading {
-  margin-bottom: 24px;
+  margin-bottom: 16px;
 }
 
-.dx-models-heading h2 {
-  margin: 0;
-}
-
-.dx-provider-default { flex-wrap: wrap; margin-bottom: 32px; }
+.dx-about-product { margin-bottom: 8px; padding-bottom: 12px; border-bottom: 1px solid var(--dx-line); }
+.dx-settings-content :is(.dx-profile-card,.dx-plan-card,.dx-model-card) { border-radius: 8px; }
+.dx-settings-content :is(.dx-profile-card,.dx-plan-card,.dx-model-card) h3 { margin: 0; }
+.dx-settings-content :is(.dx-profile-card,.dx-plan-card,.dx-model-card) p { margin: 6px 0 12px; }
+.dx-provider-default { flex-wrap: wrap; margin-bottom: 24px; }
 .dx-provider-default .dx-btn {
   min-width: min(100%, 186px);
   max-width: min(100%, 360px);
@@ -264,10 +264,12 @@
   border-radius: 8px;
   display: grid;
   place-items: center;
-  color: var(--dx-blue);
-  background: color-mix(in srgb, var(--dx-blue) 10%, var(--dx-surface));
+  border: 1px solid var(--dx-line);
+  background: var(--dx-canvas);
 }
-.dx-provider-row[data-id="official"] .dx-provider-mark { color: var(--dx-surface); background: var(--dx-text); }
+.dx-provider-row[data-id="official"] .dx-provider-mark { background: var(--dx-face-tile); border-color: var(--dx-face-tile); }
+#shell svg[data-brand] { flex: none; }
+#shell .dx-model-button[data-act="model-picker"] { gap: 4px; }
 .dx-provider-health {
   display: inline-flex;
   align-items: center;
@@ -289,25 +291,23 @@
   .dx-provider-row { gap: 6px; }
   .dx-provider-health { font: var(--dx-type-meta); }
 }
-#dx-modal.dx-provider-dialog { width: min(480px, calc(100vw - 32px)); }
+#dx-modal.dx-provider-dialog { width: min(520px, calc(100vw - 32px)); max-width: calc(100vw - 32px); }
 #dx-modal .dx-provider-form { display: flex; flex-direction: column; gap: 10px; }
-#dx-modal .dx-provider-form .dx-form-field { margin: 0; gap: 4px; font: var(--dx-type-ui); }
-.dx-provider-identity { display: grid; grid-template-columns: minmax(0, 1fr) 230px; gap: 12px; }
+#dx-modal .dx-provider-form :is(.dx-form-field,.dx-error) { margin: 0; }
+.dx-provider-identity { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 12px; }
 .dx-provider-identity .dx-form-field { min-width: 0; }
 #dx-modal .dx-provider-identity .dx-setting-select,
-#dx-modal .dx-provider-identity .dx-setting-select .dx-select-trigger { width: 100%; max-width: none; height: 40px; }
-#dx-modal .dx-provider-identity .dx-setting-select > .dx-icon { top: 13px; }
-@media (max-width: 490px) {
+#dx-modal .dx-provider-identity .dx-setting-select .dx-select-trigger { width: 100%; max-width: none; }
+@media (max-width: 540px) {
   .dx-provider-identity { grid-template-columns: minmax(0, 1fr); }
 }
 .dx-provider-key { display: flex; align-items: center; position: relative; }
 #dx-modal .dx-provider-key input { width: 100%; padding-right: 38px; }
 .dx-provider-key .dx-ib { position: absolute; right: 2px; }
-.dx-provider-catalog { border: 1px solid var(--dx-line); border-radius: 6px; overflow: hidden; }
+.dx-provider-catalog { border: 1px solid var(--dx-line); border-radius: 8px; overflow: hidden; }
+.dx-provider-catalog:has(.dx-provider-search:focus-within) { border-color: var(--dx-focus); }
 .dx-provider-search { display: flex; align-items: center; padding: 0 10px; color: var(--dx-muted); }
-.dx-provider-search:focus-within { box-shadow: inset 0 0 0 1px var(--dx-focus); }
-#shell .dx-provider-search input:focus-visible { outline: none; box-shadow: none; }
-#dx-modal .dx-provider-search input, .dx-model-pop .dx-provider-search input {
+#shell #dx-modal .dx-provider-search input, #shell .dx-model-pop .dx-provider-search input {
   min-width: 0;
   flex: 1;
   height: 34px;
@@ -335,7 +335,8 @@
   color: var(--dx-text);
   overflow-wrap: anywhere;
 }
-.dx-provider-items input[type="checkbox"] { width: 14px; height: 14px; flex: none; accent-color: var(--dx-text); }
+#dx-modal .dx-provider-form .dx-ib { width: 32px; height: 32px; }
+#shell #dx-modal .dx-provider-form .dx-row > input { height: 32px; }
 .dx-provider-items label:hover, .dx-model-options button:hover, .dx-provider-manual:hover { background: var(--dx-hover); }
 .dx-provider-manual { align-self: start; color: var(--dx-muted); }
 #dx-modal .dx-provider-form .dx-form-actions { margin: 0; border-top: 1px solid var(--dx-line); padding-top: 14px; }
@@ -343,14 +344,15 @@
 .dx-menu.dx-model-menu { width: min(330px, calc(100vw - 20px)); }
 .dx-model-menu small { color: var(--dx-muted); max-width: 38%; font: var(--dx-type-meta); }
 .dx-model-pop .dx-popover-body { padding: 5px; }
-.dx-model-pop .dx-provider-search { background: var(--dx-canvas); border-radius: 6px; margin-bottom: 4px; }
+.dx-model-pop .dx-provider-search { background: var(--dx-canvas); border: 1px solid var(--dx-line); border-radius: 6px; margin-bottom: 4px; }
+.dx-model-pop .dx-provider-search:focus-within { border-color: var(--dx-focus); }
 .dx-model-choices { max-height: 256px; overflow-y: auto; }
-.dx-model-options button { width: 100%; text-align: left; }
+.dx-model-options button { width: 100%; justify-content: flex-start; text-align: left; }
 .dx-model-options button svg { flex: none; }
-.dx-model-options button[aria-checked="true"] { font-weight: 500; }
 .dx-model-options small { max-width: 38%; }
 .dx-provider-default small { max-width: 48%; }
 .dx-model-options > button { border-top: 1px solid var(--dx-line); margin-top: 4px; border-radius: 0; }
+#dx-modal .dx-helper a { color: var(--dx-blue); }
 
 .dx-settings-note {
   margin-top: 24px;
@@ -791,11 +793,7 @@
   border-radius: 6px;
 }
 
-/*
- * Settings selects (UX30-09). 36px tall with the interface type (14/20/400);
- * `appearance: none` is what makes WebKit honour the height at all. The focus
- * ring is the base `select:focus` rule's; the chevron is the Local sort's icon.
- */
+/* Settings selects (UX30-09). The chevron is the Local sort's icon. */
 .dx-setting-select {
   position: relative;
   display: inline-flex;
@@ -804,7 +802,7 @@
   max-width: 220px;
 }
 #shell .dx-setting-select .dx-select-trigger {
-  border: 1px solid var(--dx-control);
+  border: 1px solid var(--dx-line);
   border-radius: 6px;
   background: var(--dx-surface);
   justify-content: flex-start;
@@ -817,7 +815,8 @@
   height: 36px;
   min-height: 36px;
   padding: 7px 32px 7px 12px;
-  font: var(--dx-type-body);
+  font: var(--dx-type-ui);
+  gap: 8px;
   color: var(--dx-text);
   cursor: pointer;
 }
@@ -1445,15 +1444,44 @@
   outline: none;
 }
 
-#dx-modal .dx-form-field input[name="name"]:focus {
+/* Shared form chrome. Keep these overrides out of editor and composer inputs. */
+#shell :is(.dx-settings-content,#dx-modal,.dx-mcp) .dx-form-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+#shell :is(.dx-settings-content,#dx-modal,.dx-mcp) :is(input:not([type=checkbox],[type=range],[type=hidden]),textarea,.dx-select-trigger,.dx-btn) {
+  box-sizing: border-box;
+  border-radius: 6px;
+  font: var(--dx-type-ui);
+}
+#shell :is(.dx-settings-content,#dx-modal,.dx-mcp) :where(input:not([type=checkbox],[type=range],[type=hidden]),textarea) {
+  border: 1px solid var(--dx-line);
+  padding-block: 7px;
+}
+#shell :is(.dx-settings-content,#dx-modal,.dx-mcp) :where(input:not([type=checkbox],[type=range],[type=hidden],.dx-search input),.dx-select-trigger,.dx-btn) {
+  height: 36px;
+}
+#shell :is(.dx-settings-content,#dx-modal,.dx-mcp) .dx-ib { border-radius: 6px; }
+#shell :is(.dx-settings-content,#dx-modal,.dx-mcp) :where(input,textarea,.dx-select-trigger,.dx-btn:not(.dx-primary,.dx-destructive)):hover:not(:disabled) {
+  border-color: var(--dx-card-hover-line);
+}
+#shell :is(.dx-settings-content,#dx-modal,.dx-mcp,.dx-model-pop) :is(input:not([type=checkbox],[type=range]),textarea,.dx-select-trigger,[data-act="default-model"]):focus {
   outline: none;
   box-shadow: none;
   border-color: var(--dx-focus);
+  transition: none;
 }
-
-#dx-modal .dx-form-field input[name="name"][aria-invalid="true"] {
+#shell :is(.dx-settings-content,#dx-modal,.dx-mcp) :is(input,textarea,.dx-select-trigger)[aria-invalid="true"]:not(:disabled) {
   border-color: var(--dx-error);
 }
+#shell :is(.dx-settings-content,#dx-modal,.dx-mcp,.dx-model-pop) :is(input,textarea)::placeholder {
+  color: var(--dx-placeholder);
+  opacity: 1;
+}
+#shell #dx-modal .dx-form-actions { justify-content: flex-end; }
+#shell #dx-modal .dx-table-wrap { border-radius: 8px; }
+#shell #dx-modal .dx-recovery-row .dx-grow { min-width: 0; }
 
 #dx-modal.dx-wide {
   width: min(820px, calc(100% - 32px));
@@ -1485,10 +1513,7 @@
 }
 
 #dx-modal .dx-modal-body .dx-btn {
-  height: 34px;
-  font-size: var(--dx-fs-13);
   padding: 0 14px;
-  border-radius: 8px;
 }
 
 /* Non-blocking anchored popover (Task details, + Context, File details, Move) */
@@ -1500,7 +1525,7 @@
   display: flex;
   flex-direction: column;
   border: 1px solid var(--dx-line);
-  border-radius: 12px;
+  border-radius: 8px;
   background: var(--dx-surface);
   color: var(--dx-text);
   box-shadow: 0 12px 32px var(--dx-shade-14), 0 2px 6px var(--dx-shade-05);

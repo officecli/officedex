@@ -6,13 +6,14 @@
  * shell, so that the browser hand-off is not read as a stuck in-app state. The
  * shell stays mounted underneath (see the note in `AccountPage.tsx`), which is
  * why this needs a z-index at all: it is a sibling of every region, and the
- * ladder's `--shell-z-gate` is the rung above the menus.
+ * ladder's `--dx-z-account` is the rung above the menus.
  *
  * Colours and sizes come from `tokens.css`. The one status colour is
- * `--shell-status-danger`, which already exists for exactly this — grey would
+ * `--dx-error`, which already exists for exactly this — grey would
  * report a failed sign-in the same way it reports a pending one.
  */
 .shell-account {
+  font: var(--dx-type-ui);
   box-sizing: border-box;
   width: 100%;
   height: 100%;
@@ -22,13 +23,13 @@
   margin: 0;
   position: fixed;
   inset: 0;
-  z-index: var(--shell-z-gate);
+  z-index: var(--dx-z-account);
   display: grid;
   place-items: center;
   padding: 24px;
   overflow: auto;
-  background: var(--shell-canvas);
-  color: var(--shell-ink);
+  background: var(--dx-canvas);
+  color: var(--dx-text);
 }
 
 .shell-account-card {
@@ -39,10 +40,10 @@
   width: 100%;
   max-width: 420px;
   padding: 28px 24px 18px;
-  border: 1px solid var(--shell-line);
-  border-radius: var(--shell-radius-panel);
-  background: var(--shell-paper);
-  box-shadow: var(--shell-shadow-panel);
+  border: 1px solid var(--dx-line);
+  border-radius: 14px;
+  background: var(--dx-surface);
+  box-shadow: 0 12px 32px var(--dx-shade-08);
   text-align: center;
 }
 
@@ -52,25 +53,23 @@
   flex: none;
   width: 40px;
   height: 40px;
-  border: 1px solid var(--shell-line-strong);
+  border: 1px solid var(--dx-line);
   border-radius: 50%;
-  background: var(--shell-chrome);
-  color: var(--shell-accent);
+  background: var(--dx-canvas);
+  color: var(--dx-text);
 }
 
 .shell-account-title {
   margin: 4px 0 0;
-  font-size: var(--shell-text-2xl);
-  font-weight: 500;
-  color: var(--shell-ink-title);
+  font: var(--dx-type-title);
+  color: var(--dx-text);
 }
 
 .shell-account-subtitle {
   margin: 0;
   max-width: 320px;
-  font-size: var(--shell-text-md);
-  line-height: 1.7;
-  color: var(--shell-ink-muted);
+  font: var(--dx-type-ui);
+  color: var(--dx-muted);
 }
 
 .shell-account-actions {
@@ -89,31 +88,34 @@
   justify-content: center;
   gap: 6px;
   width: 100%;
-  height: 34px;
+  height: 36px;
   padding: 0 12px;
-  border-radius: var(--shell-radius-control);
-  font: var(--shell-text-md) / 1 var(--shell-font);
+  border-radius: 6px;
+  font: var(--dx-type-ui);
+  font-weight: 500;
   cursor: pointer;
 }
 
 .shell-account-primary {
-  border: 0;
-  background: var(--shell-ink);
-  color: var(--shell-ink-inverse);
+  border: 1px solid var(--dx-primary);
+  background: var(--dx-primary);
+  color: var(--dx-surface);
 }
 
 .shell-account-primary:hover:not(:disabled) {
-  background: var(--shell-ink-title);
+  background: var(--dx-primary-hover);
 }
+#shell[data-theme="dark"] .shell-account-primary:hover:not(:disabled) { background: var(--dx-dark-primary-hover); }
 
 .shell-account-secondary {
-  border: 1px solid var(--shell-line-strong);
-  background: var(--shell-paper);
-  color: var(--shell-ink);
+  border: 1px solid var(--dx-line);
+  background: var(--dx-surface);
+  color: var(--dx-text);
 }
 
 .shell-account-secondary:hover:not(:disabled) {
-  background: var(--shell-hover);
+  border-color: var(--dx-card-hover-line);
+  background: var(--dx-hover);
 }
 
 .shell-account-primary:disabled,
@@ -129,15 +131,14 @@
 .shell-account-primary:focus-visible,
 .shell-account-secondary:focus-visible,
 .shell-account-back:focus-visible {
-  outline: 2px solid var(--shell-focus);
+  outline: 2px solid var(--dx-focus);
   outline-offset: 1px;
 }
 
 .shell-account-hint {
   margin: 0;
-  font-size: var(--shell-text-sm);
-  line-height: 1.6;
-  color: var(--shell-ink-faint);
+  font: var(--dx-type-meta);
+  color: var(--dx-muted);
 }
 
 .shell-account-status {
@@ -145,12 +146,12 @@
   align-items: center;
   gap: 6px;
   margin: 0;
-  font-size: var(--shell-text-md);
-  color: var(--shell-ink-muted);
+  font: var(--dx-type-ui);
+  color: var(--dx-muted);
 }
 
 .shell-account-status.is-failure {
-  color: var(--shell-status-danger);
+  color: var(--dx-error);
   text-align: left;
 }
 
@@ -161,16 +162,15 @@
   gap: 8px;
   width: 100%;
   padding: 10px;
-  border: 1px solid var(--shell-line);
-  border-radius: var(--shell-radius-item);
-  background: var(--shell-sunken);
+  border: 1px solid var(--dx-line);
+  border-radius: 6px;
+  background: var(--dx-canvas);
 }
 
 .shell-account-url-text {
   width: 100%;
-  font-size: var(--shell-text-sm);
-  line-height: 1.6;
-  color: var(--shell-ink-muted);
+  font: var(--dx-type-meta);
+  color: var(--dx-muted);
   text-align: left;
   word-break: break-all;
 }
@@ -183,31 +183,31 @@
 }
 
 .shell-account-url-actions .shell-account-secondary {
-  height: 28px;
   width: auto;
   flex: 1;
 }
 
 .shell-account-back {
   width: 100%;
-  height: 32px;
+  height: 36px;
   margin-top: 2px;
   border: 0;
-  border-radius: var(--shell-radius-control);
+  border-radius: 6px;
   background: none;
-  color: var(--shell-ink-muted);
-  font: var(--shell-text-md) / 1 var(--shell-font);
+  color: var(--dx-muted);
+  font: var(--dx-type-ui);
+  font-weight: 500;
   cursor: pointer;
 }
 
 .shell-account-back:hover {
-  background: var(--shell-hover);
-  color: var(--shell-ink);
+  background: var(--dx-hover);
+  color: var(--dx-text);
 }
 
 .shell-account-copyright {
-  font-size: var(--shell-text-xs);
-  color: var(--shell-ink-faint);
+  font: var(--dx-type-meta);
+  color: var(--dx-muted);
 }
 
 .shell-account-spin {

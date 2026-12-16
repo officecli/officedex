@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Blocks, Check, ChevronDown, Ellipsis, Eye, EyeOff, Layers, LoaderCircle, Pencil, PlugZap, Plus,
+import { Check, ChevronDown, Ellipsis, Eye, EyeOff, LoaderCircle, Pencil, PlugZap, Plus,
   RefreshCw, Search, Trash2, UserRound, X } from "lucide-react";
 import { useT } from "@officedex/ui-shared/i18n";
 import type { ModelPort, ProviderProtocol } from "../../../shared/uiPort";
-import { Select } from "./kit";
+import { Row, Select } from "./kit";
+import { ModelIcon, ProviderIcon, protocolIcon, providerBrand } from "../../kit/ProviderIcons";
 import { useComposerSettings } from "../../composer/useComposerSettings";
 import { openModelPicker } from "../../composer/ModelPicker";
 import { openConfirmDialog } from "../../kit/dialogs";
@@ -40,21 +41,21 @@ export function ProviderSettings({ api, signedIn, onAccount, onOpenAccount }: Pr
   return <>
     <div className="dx-row dx-models-heading">
       <h2 className="dx-grow">{t("dx.settings.section.models")}</h2>
-      <button type="button" className="dx-btn" data-act="add-model" onClick={() => edit()}>
+      <button type="button" className="dx-btn dx-primary" data-act="add-model" onClick={() => edit()}>
         <Plus size={15} strokeWidth={1.5} />{t("dx.provider.add")}
       </button>
     </div>
-    <div className="dx-row dx-provider-default">
-      <span className="dx-grow">{t("dx.provider.default")}</span>
+    <Row title={t("dx.provider.default")} className="dx-provider-default">
       <button type="button" className="dx-btn" data-act="default-model" aria-haspopup={settings.models.length > 8 ? "dialog" : "menu"}
         data-tooltip={current?.custom ? `${current.name} · ${current.provider}` : current?.name}
         disabled={!settings.models.length} onClick={e => openModelPicker(e.currentTarget, {
           models: settings.models, selected: settings.value.selectedModelId, choose: settings.selectModel,
         })}>
+        {current && <ModelIcon model={current} />}
         <span className="dx-ellipsis dx-grow">{current?.name ?? t(settings.models.length ? "dx.provider.unavailable" : "dx.settings.loading")}</span>
         {current?.custom && <small className="dx-ellipsis">{current.provider}</small>}<ChevronDown size={15} strokeWidth={1.5} />
       </button>
-    </div>
+    </Row>
     <div className="dx-provider-list">
       <h3>{t("dx.provider.providers")}</h3>
       {providers.map(p => <ProviderRow key={p.id} provider={p} api={api} onAccount={onAccount}
@@ -96,7 +97,9 @@ function ProviderRow({ provider: p, api, edit, onAccount }: Pick<Props, "api" | 
     openMenu(anchor, items);
   }
   return <div className="dx-provider-row" data-id={p.id}>
-    <span className="dx-provider-mark">{official ? <Layers size={18} strokeWidth={1.5} /> : <Blocks size={18} strokeWidth={1.5} />}</span>
+    <span className="dx-provider-mark">
+      <ProviderIcon size={20} brand={official ? "officedex" : providerBrand([p.name, p.baseUrl, ...p.models], p.protocol)} />
+    </span>
     <div className="dx-grow">
       <strong className="dx-ellipsis" data-tooltip={official ? p.name : p.baseUrl}>{p.name}</strong>
       <small>{official ? t("dx.provider.builtin") : t(p.models.length === 1 ? "dx.provider.one" : "dx.provider.count", { count: p.models.length })}</small>
@@ -128,7 +131,16 @@ function ProviderForm({ api, original, close }: { api: Api; original?: Provider;
   const request = useRef<AbortController | null>(null);
   const baseUrl = url.trim().replace(/\/+$/, "");
   const same = baseUrl === original?.baseUrl;
-  const canFetch = Boolean(baseUrl && (same || key.trim()));
+  const validUrl = /^https?:\/\/\S+$/i.test(baseUrl);
+  const canFetch = validUrl && Boolean(same || key.trim());
+  const [submitted, setSubmitted] = useState(false);
+  const invalid = !name.trim() ? "name" : !validUrl ? "url" : !canFetch ? "key" : !enabled.size ? "models" : null;
+  const validation = submitted && invalid ? {
+    name: t("dx.provider.nameRequired"),
+    url: t(baseUrl ? "dx.settings.modelUrlInvalid" : "dx.settings.modelUrlRequired"),
+    key: t("dx.settings.modelKeyRequired"),
+    models: t("dx.provider.modelsRequired"),
+  }[invalid] : "";
   const ids = [...new Set([...manual, ...available, ...(same ? original?.models ?? [] : [])])];
   const matches = ids.filter(id => id.toLowerCase().includes(query.trim().toLowerCase()));
   const all = matches.length > 0 && matches.every(id => enabled.has(id));
@@ -166,9 +178,14 @@ function ProviderForm({ api, original, close }: { api: Api; original?: Provider;
     if (!id) return;
     setManual(prev => [id, ...prev]); toggle([id], true); search(""); setCustom(null);
   }
-  const canSave = !busy && !pending && canFetch && name.trim() && enabled.size > 0;
-  async function save() {
-    if (!canSave) return;
+  async function save(form: HTMLFormElement) {
+    if (busy || pending) return;
+    setSubmitted(true);
+    if (invalid) {
+      const target = { name: "[name=providerName]", url: "[name=endpoint]", key: "[name=key]", models: "[data-act=manual-model]" };
+      form.querySelector<HTMLElement>(target[invalid])?.focus();
+      return;
+    }
     const finish = beginModalSubmission();
     if (!finish) return;
     setBusy(true);
@@ -179,15 +196,15 @@ function ProviderForm({ api, original, close }: { api: Api; original?: Provider;
       setMessage(t("dx.provider.saveFailed")); setBusy(false); finish(false);
     }
   }
-  return <form className="dx-provider-form" data-form="model" onSubmit={event => {
-    event.preventDefault(); if (custom !== null) insert(); else void save();
+  return <form className="dx-provider-form" data-form="model" noValidate onSubmit={event => {
+    event.preventDefault(); if (custom !== null) insert(); else void save(event.currentTarget);
   }}>
     <div className="dx-provider-identity">
-      <label className="dx-form-field">{t("dx.provider.name")}
-        <input name="providerName" autoFocus value={name} maxLength={128} onChange={e => setName(e.target.value)} /></label>
+      <label className="dx-form-field"><span>{t("dx.provider.name")}</span>
+        <input name="providerName" required aria-invalid={submitted && invalid === "name"} autoFocus value={name} maxLength={128} onChange={e => setName(e.target.value)} /></label>
       <div className="dx-form-field">
         <label htmlFor="dx-provider-protocol">{t("dx.provider.protocol")}</label>
-        <Select id="dx-provider-protocol" data-act="provider-protocol" aria-label={t("dx.provider.protocol")}
+        <Select id="dx-provider-protocol" data-act="provider-protocol" aria-label={t("dx.provider.protocol")} renderLeading={protocolIcon}
           value={protocol} disabled={busy} onValueChange={value => {
             if (value !== "chat" && value !== "responses" && value !== "anthropic") return;
             invalidate(); setProtocol(value); setAvailable([...enabled]); search("");
@@ -199,8 +216,8 @@ function ProviderForm({ api, original, close }: { api: Api; original?: Provider;
         </Select>
       </div>
     </div>
-    <label className="dx-form-field">{t("dx.settings.modelUrl")}
-      <input name="endpoint" type="url" value={url} placeholder="https://api.example.com/v1" spellCheck={false}
+    <label className="dx-form-field"><span>{t("dx.settings.modelUrl")}</span>
+      <input name="endpoint" type="url" required aria-invalid={submitted && invalid === "url"} value={url} placeholder="https://api.example.com/v1" spellCheck={false}
         onChange={e => {
           invalidate(); setUrl(e.target.value); setKey(""); setAvailable([]); show(false);
           setManual([]); setEnabled(new Set(e.target.value.trim().replace(/\/+$/, "") === original?.baseUrl ? original.models : []));
@@ -209,7 +226,7 @@ function ProviderForm({ api, original, close }: { api: Api; original?: Provider;
     <div className="dx-form-field">
       <label htmlFor="dx-provider-key">{t("dx.settings.modelKey")}</label>
       <div className="dx-provider-key">
-        <input id="dx-provider-key" name="key" autoComplete="new-password" spellCheck={false}
+        <input id="dx-provider-key" name="key" required={!same} aria-invalid={submitted && invalid === "key"} autoComplete="new-password" spellCheck={false}
           type={visible ? "text" : "password"} value={key} placeholder={same ? t("dx.settings.modelKeyKept") : undefined}
           onChange={e => { invalidate(); setKey(e.target.value); }} onBlur={e => {
             if (e.relatedTarget !== e.currentTarget.form?.querySelector('[data-act="refresh-models"]') && key.trim()) void discover();
@@ -219,7 +236,7 @@ function ProviderForm({ api, original, close }: { api: Api; original?: Provider;
       </div>
     </div>
     <div className="dx-row">
-      <span>{t("dx.settings.section.models")}</span>
+      <span className="dx-field-label">{t("dx.settings.section.models")}</span>
       <small className="dx-grow" role="status">{pending ? t("dx.provider.fetching") : t("dx.provider.selected", { count: enabled.size })}</small>
       <button className="dx-ib" type="button" data-act="refresh-models" aria-label={t("dx.provider.refresh")}
         data-tooltip={t("dx.provider.refresh")} disabled={!canFetch || pending} onClick={() => void discover()}><RefreshCw size={15} strokeWidth={1.5} /></button>
@@ -247,10 +264,10 @@ function ProviderForm({ api, original, close }: { api: Api; original?: Provider;
         <button type="button" className="dx-ib" data-act="cancel-insert" aria-label={t("dx.action.cancel")}
           onClick={() => setCustom(null)}><X size={16} strokeWidth={1.5} /></button>
       </div>}
-    {message && <p role="alert" className="dx-error">{message}</p>}
+    {(validation || message) && <p role="alert" className="dx-error">{validation || message}</p>}
     <div className="dx-form-actions">
       <button type="button" className="dx-btn" data-act="modal-close" onClick={close} disabled={busy}>{t("dx.action.cancel")}</button>
-      <button type="submit" className="dx-btn dx-primary" disabled={!canSave || custom !== null}>{t("dx.settings.modelSave")}</button>
+      <button type="submit" className="dx-btn dx-primary" disabled={busy || pending || custom !== null}>{t("dx.settings.modelSave")}</button>
     </div>
   </form>;
 }

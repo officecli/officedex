@@ -47,8 +47,8 @@ for (const width of [1280, 620]) {
     await page.setViewportSize({ width, height: 800 });
     await open(page, "C10", { session, params: { nav: width === 1280 ? "expanded" : "collapsed" } });
     const setting = page.locator('[data-pref="language"]');
-    await expect(setting).toHaveCSS("font-size", "14px");
-    await expect(setting).toHaveCSS("line-height", "22px");
+    await expect(setting).toHaveCSS("font-size", "13px");
+    await expect(setting).toHaveCSS("line-height", "20px");
     await expect(setting).toHaveCSS("height", "36px");
     await expect(setting.locator("xpath=ancestor::div[contains(@class,'dx-setting-row')]")).toHaveCSS("padding-top", "16px");
     await expectNoClip(page, '[data-pref="language"]');

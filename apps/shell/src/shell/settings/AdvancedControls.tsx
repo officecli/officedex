@@ -3,17 +3,13 @@ import { Copy, Download, Rocket } from "lucide-react";
 
 import {
   Button,
-  Empty,
   Modal,
   Switch,
-  Table,
   Tag,
   toast,
-  type TableColumn,
 } from "@officedex/ui-shared/ui";
 import { ImeInput, ImePasswordInput } from "@officedex/ui-shared/ime";
 import { Select } from "../pages/settings/kit";
-import { ReportIssueDialog } from "../../renderer/components/ReportIssueDialog";
 import { useT } from "@officedex/ui-shared/i18n";
 import { defaultProxySettings, isValidProxyUrl } from "../../renderer/defaults";
 import { providerPresets } from "../../renderer/providerPresets";
@@ -350,24 +346,13 @@ export function ProxyControl({
   );
 }
 
-/**
- * Diagnostics: the four things a user can hand to support.
- *
- * The report dialog is the one legacy component this page reuses directly. It
- * is a self-contained form over the shared primitives, and its two class names
- * (`report-context-bar`, `report-context-item`) are given rules in
- * `settings.css` — they had none anywhere in the repository, which is why this
- * is the only import of its kind here and why the rules are commented where
- * they are.
- */
-export function DiagnosticsControl() {
+export function DiagnosticsControl({ onReport }: { onReport: () => void }) {
   const { models, support } = usePort();
   const t = useT();
   const [exporting, setExporting] = useState(false);
   const [exported, setExported] = useState(false);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<ProviderTestResult | null>(null);
-  const [reportOpen, setReportOpen] = useState(false);
   const capability = useReportCapability();
 
   const handleExport = useCallback(async () => {
@@ -408,23 +393,26 @@ export function DiagnosticsControl() {
   return (
     <>
       <div className="shell-settings-actions">
-        <Button icon={<Download size={14} strokeWidth={1.5} />} loading={exporting} onClick={() => void handleExport()}>
+        <button type="button" className="dx-btn" disabled={exporting} aria-busy={exporting} onClick={() => void handleExport()}>
+          <Download size={14} strokeWidth={1.5} />
           {exported ? t("diagnostics.exported") : t("diagnostics.exportButton")}
-        </Button>
-        <Button icon={<Rocket size={14} strokeWidth={1.5} />} loading={testing} onClick={() => void handleProviderTest()}>
+        </button>
+        <button type="button" className="dx-btn" disabled={testing} onClick={() => void handleProviderTest()}>
+          <Rocket size={14} strokeWidth={1.5} />
           {testing ? t("diagnostics.providerTest.running") : t("diagnostics.providerTest.button")}
-        </Button>
-        <Button icon={<Copy size={14} strokeWidth={1.5} />} onClick={() => void handleCopySnapshot()}>
+        </button>
+        <button type="button" className="dx-btn" onClick={() => void handleCopySnapshot()}>
+          <Copy size={14} strokeWidth={1.5} />
           {t("diagnostics.copySnapshot")}
-        </Button>
+        </button>
         {capability?.enabled ? (
-          <Button type="primary" onClick={() => setReportOpen(true)}>
+          <button type="button" className="dx-btn dx-primary" data-act="report-issue" onClick={onReport}>
             {t("diagnostics.reportIssue")}
-          </Button>
+          </button>
         ) : null}
       </div>
       {testResult ? (
-        <Tag tone={testResult.ok ? "success" : "danger"}>
+        <span role="status" className="dx-pill" data-tone={testResult.ok ? "green" : "red"}>
           {testResult.ok
             ? (testResult.httpStatus > 0 ? t("settings.effective.testOkHttp") : t("settings.effective.testOkBridge"))
                 .replace("{status}", String(testResult.httpStatus))
@@ -433,10 +421,9 @@ export function DiagnosticsControl() {
             : testResult.error
               ? t("settings.effective.testNetworkError").replace("{error}", testResult.error)
               : t("settings.effective.testFail").replace("{status}", String(testResult.httpStatus))}
-        </Tag>
+        </span>
       ) : null}
       <span className="shell-settings-note">{t("diagnostics.feedbackHint")}</span>
-      <ReportIssueDialog open={reportOpen} onClose={() => setReportOpen(false)} />
     </>
   );
 }
@@ -482,73 +469,60 @@ export function RuntimeRunsControl() {
   const historicalCount = runs.filter(isHistoricalRuntimeRun).length;
   const visibleRuns = showHistorical ? runs : runs.filter((run) => !isHistoricalRuntimeRun(run));
 
-  const columns: TableColumn<DiagnosticRun>[] = [
-    {
-      title: t("tasks.runtime.column.workflow"),
-      dataIndex: "workflow",
-      render: (workflow, run) => (
-        <span className="shell-settings-runtime-run">
-          <strong tabIndex={0} data-tooltip={run.id}>{String(workflow)}</strong>
-          {isHistoricalRuntimeRun(run) ? (
-            <Tag tabIndex={0} data-tooltip={t("tasks.runtime.historical.tooltip")} color="gray">{t("tasks.runtime.historical.label")}</Tag>
-          ) : null}
-          {isExternalAgentRuntimeRun(run) ? (
-            <Tag tabIndex={0} data-tooltip={t("tasks.runtime.externalAgent.tooltip")} color="blue">{t("tasks.runtime.externalAgent.label")}</Tag>
-          ) : null}
-        </span>
-      ),
-    },
-    {
-      title: t("tasks.runtime.column.status"),
-      dataIndex: "status",
-      render: (status: DiagnosticRun["status"]) => <Tag color={runtimeStatusColor(status)}>{status}</Tag>,
-    },
-    {
-      title: t("tasks.runtime.column.step"),
-      dataIndex: "current_step",
-      render: (step) => (typeof step === "string" && step) || "—",
-    },
-    {
-      title: t("tasks.runtime.column.actions"),
-      dataIndex: "id",
-      render: (_value, run) => (
-        <span className="shell-settings-actions">
-          {["created", "running", "waiting_input", "waiting_approval", "waiting_client_tool", "review_ready"].includes(
-            run.status,
-          ) ? (
-            <Button size="small" loading={busyRun === run.id} onClick={() => void actOnRun(run, "cancel")}>
-              {t("tasks.runtime.cancel")}
-            </Button>
-          ) : null}
-          {["failed", "cancelled"].includes(run.status) && !isHistoricalRuntimeRun(run) ? (
-            <Button size="small" variant="secondary" loading={busyRun === run.id} onClick={() => void actOnRun(run, "retry")}>
-              {t("tasks.runtime.retry")}
-            </Button>
-          ) : null}
-        </span>
-      ),
-    },
-  ];
+  const [page, setPage] = useState(1);
+  const pages = Math.max(1, Math.ceil(visibleRuns.length / 8));
+  const current = Math.min(page, pages);
 
   return (
     <>
       <div className="shell-settings-actions">
         <span className="shell-settings-note">{t("tasks.runtime.subtitle")}</span>
         {historicalCount > 0 ? (
-          <Button size="small" variant="secondary" onClick={() => setShowHistorical((current) => !current)}>
+          <button type="button" className="dx-btn" onClick={() => { setPage(1); setShowHistorical(value => !value); }}>
             {showHistorical
               ? t("tasks.runtime.historical.hide")
               : t("tasks.runtime.historical.show", { count: historicalCount })}
-          </Button>
+          </button>
         ) : null}
       </div>
       {visibleRuns.length > 0 ? (
-        <Table rowKey="id" columns={columns} dataSource={visibleRuns} pagination={{ pageSize: 8, showSizeChanger: false }} />
+        <div className="dx-table-wrap">
+          <table>
+            <thead><tr>
+              {(["workflow", "status", "step", "actions"] as const).map(key =>
+                <th scope="col" key={key}>{t(`tasks.runtime.column.${key}`)}</th>)}
+            </tr></thead>
+            <tbody>{visibleRuns.slice((current - 1) * 8, current * 8).map(run => {
+              const historical = isHistoricalRuntimeRun(run);
+              const cancel = ["created", "running", "waiting_input", "waiting_approval", "waiting_client_tool", "review_ready"].includes(run.status);
+              const retry = !historical && ["failed", "cancelled"].includes(run.status);
+              return <tr key={run.id}>
+                <td><span className="shell-settings-runtime-run">
+                  <strong tabIndex={0} data-tooltip={run.id}>{run.workflow}</strong>
+                  {historical && <span className="dx-pill" tabIndex={0} data-tooltip={t("tasks.runtime.historical.tooltip")}>{t("tasks.runtime.historical.label")}</span>}
+                  {isExternalAgentRuntimeRun(run) && <span className="dx-pill" tabIndex={0} data-tone="blue"
+                    data-tooltip={t("tasks.runtime.externalAgent.tooltip")}>{t("tasks.runtime.externalAgent.label")}</span>}
+                </span></td>
+                <td><span className="dx-pill" data-tone={runtimeStatusColor(run.status)}>{run.status}</span></td>
+                <td>{run.current_step || "—"}</td>
+                <td>{(cancel || retry) && <button type="button" className="dx-btn" disabled={busyRun === run.id}
+                  onClick={() => void actOnRun(run, cancel ? "cancel" : "retry")}>
+                  {t(cancel ? "tasks.runtime.cancel" : "tasks.runtime.retry")}
+                </button>}</td>
+              </tr>;
+            })}</tbody>
+          </table>
+        </div>
       ) : (
-        <Empty description={t("tasks.runtime.empty")} />
+        <p className="dx-muted">{t("tasks.runtime.empty")}</p>
       )}
+      {pages > 1 && <div className="shell-settings-actions" data-align="end">
+        <button type="button" className="dx-btn" disabled={current === 1} onClick={() => setPage(current - 1)}>{t("preview.copy.previous")}</button>
+        <span className="dx-metadata">{current} / {pages}</span>
+        <button type="button" className="dx-btn" disabled={current === pages} onClick={() => setPage(current + 1)}>{t("preview.copy.next")}</button>
+      </div>}
       {error ? (
-        <div className="shell-settings-error" role="alert">
+        <div className="dx-banner dx-error" role="alert">
           {error}
         </div>
       ) : null}
