@@ -30,7 +30,7 @@
 import type { FileMeta } from "../../shared/uiPort";
 import type { PersistedShellState } from "./persist";
 
-export type Page = "home" | "local" | "projects" | "assets" | "editor" | "settings" | "image" | "skills";
+export type Page = "home" | "local" | "projects" | "assets" | "editor" | "settings" | "image" | "skills" | "mcps";
 /** Skills' two levels (1.0.12 §五): the skill cards, then PPT Templates' own page. */
 export type SkillsSection = "library" | "ppt-templates";
 export type ChatPanel = "chat" | "assets";
@@ -178,7 +178,7 @@ export type ShellAction =
   /** Home, Local, Settings or the image creator: leaves any conversation. */
   | {
       type: "go";
-      page: "home" | "local" | "projects" | "settings" | "image" | "skills";
+      page: "home" | "local" | "projects" | "settings" | "image" | "skills" | "mcps";
       section?: SettingsSectionId;
       /** Skills only: which level. Absent opens the skill cards. */
       skills?: SkillsSection;
@@ -767,7 +767,7 @@ export function hydrateShellState(persisted: Partial<PersistedShellState>): Shel
   const openFileIds = Array.isArray(persisted.openFileIds) ? persisted.openFileIds.filter((id) => typeof id === "string") : [];
   const tabContexts: Record<string, ChatRef | null> = {};
   for (const fileId of openFileIds) tabContexts[fileId] = chatRefOf(persisted.tabContexts?.[fileId]);
-  const pages: readonly Page[] = ["home", "local", "projects", "assets", "editor", "settings", "image", "skills"];
+  const pages: readonly Page[] = ["home", "local", "projects", "assets", "editor", "settings", "image", "skills", "mcps"];
   const page = pages.includes(persisted.page as Page) ? (persisted.page as Page) : initialShellState.page;
   const chat = chatRefOf(persisted.chat);
   const activeFileId =

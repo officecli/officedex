@@ -340,7 +340,23 @@ export function createFakePort(options: FakePortOptions = {}): UiPort {
     images: images.port(() => files),
 
     pptxTemplates: (options.pptxTemplates ?? createFakePptxTemplates()).port,
-    mcp: options.mcp,
+    mcp: options.mcp ?? {
+      async list() { return []; },
+      async snapshot() { return {
+        servers: [{ config: { id: "builtin-google-drive", name: "Google Drive", enabled: true, approvalPolicy: "follow",
+          transport: "builtin", builtIn: true, builtinKind: "google-drive" }, status: "auth_required",
+          startupMs: null, memoryBytes: null, toolCount: 0, fullSchemaTokens: 0, authenticated: false, needsAuth: true,
+          hasCustomOAuthSecret: false, lastError: null, updatedAt: 0 }],
+        summary: { lazyIndexTokens: 0, fullSchemaTokens: 0, savedTokens: 0 },
+      }; },
+      async tools() { return []; },
+      async save() { throw new Error("Desktop required"); },
+      async remove() { throw new Error("Desktop required"); },
+      async reconnect() { throw new Error("Desktop required"); },
+      async authenticate() { throw new Error("Desktop required"); },
+      async logout() { throw new Error("Desktop required"); },
+      async importJson() { throw new Error("Desktop required"); },
+    },
   };
 }
 

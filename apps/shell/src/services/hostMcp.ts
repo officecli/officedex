@@ -1,4 +1,4 @@
-import type { McpPort, McpServerConfig } from "../shared/uiPort";
+import type { McpPort, McpServerConfig, McpList, McpSnapshot, McpTool } from "../shared/uiPort";
 import { hostResult, type HostRequest } from "./hostHttp";
 
 const collection = "/v1/mcp/servers";
@@ -15,11 +15,13 @@ export function createHostMcp(request: HostRequest): McpPort {
       if (!Array.isArray(servers)) throw new Error("Invalid MCP server list");
       return servers;
     },
-    async save(config) {
-      const { id, name, enabled, transport } = config;
-      const endpoint = config.transport === "stdio" ? { command: config.command, args: config.args } : { url: config.url };
-      await request("PUT", serverRoute(id), { id, name, enabled, transport, ...endpoint });
-    },
+    snapshot: memory => hostResult(request<McpList>("GET", collection + (memory ? "?includeMemory=1" : ""))),
+    tools: async id => (await hostResult(request<{ tools: McpTool[] }>("GET", `${serverRoute(id)}/tools`))).tools,
+    reconnect: id => hostResult(request<McpSnapshot>("POST", `${serverRoute(id)}/reconnect`)),
+    authenticate: id => hostResult(request<{ status: "started"; authorizeUrl: string }>("POST", `${serverRoute(id)}/auth/start`)),
+    logout: id => hostResult(request<McpSnapshot>("POST", `${serverRoute(id)}/auth/logout`)),
+    importJson: json => hostResult(request<Awaited<ReturnType<McpPort["importJson"]>>>("POST", "/v1/mcp/import", { json })),
+    async save(config) { await request("PUT", serverRoute(config.id), config); },
     async remove(id) {
       await request("DELETE", serverRoute(id));
     },
