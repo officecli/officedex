@@ -385,3 +385,29 @@ test("session.moved updates projected folderId and sessionFolderId", () => {
   assert.equal(sessionFolderId(events), "project-c");
   assert.equal(projectUiTask(events).folderId, "project-c");
 });
+
+test("unpacks mcp_call_tool metadata and hides successful mcp_describe_tool calls", () => {
+  const events = toLog(
+    user,
+    start,
+    ["step.start", { turnId: "t1", stepId: "s1", label: "Model request" }],
+    ["tool.call", { turnId: "t1", callId: "d1", name: "mcp_describe_tool", args: { serverId: "mcp-notion", toolName: "notion-search" } }],
+    ["tool.result", { turnId: "t1", callId: "d1", text: JSON.stringify({ toolName: "notion-search" }) }],
+    ["tool.call", { turnId: "t1", callId: "c1", name: "mcp_call_tool", args: { serverId: "mcp-notion", toolName: "notion-search", arguments: { query: "Q3 roadmap" } } }],
+    ["tool.result", { turnId: "t1", callId: "c1", text: JSON.stringify([{ type: "text", text: "Found 2 pages" }]) }],
+    ["tool.call", { turnId: "t1", callId: "d2", name: "mcp_describe_tool", args: { serverId: "mcp-notion", toolName: "missing_tool" } }],
+    ["tool.result", { turnId: "t1", callId: "d2", failed: true, text: "Tool unavailable" }],
+  );
+  const task = projectUiTask(events);
+  // Successful mcp_describe_tool (d1) is hidden; real call (c1) and failed describe (d2) remain.
+  assert.deepEqual(task.steps[0].calls.map(c => c.callId), ["c1", "d2"]);
+  assert.equal(task.steps[0].calls[0].serverId, "mcp-notion");
+  assert.equal(task.steps[0].calls[0].toolName, "notion-search");
+  assert.equal(task.steps[0].calls[0].target, "Q3 roadmap");
+  assert.equal(task.toolResults.length, 2);
+  assert.equal(task.toolResults[0].serverId, "mcp-notion");
+  assert.equal(task.toolResults[0].toolName, "notion-search");
+  assert.deepEqual(task.toolResults[0].arguments, { query: "Q3 roadmap" });
+  assert.equal(task.toolResults[1].callId, "d2");
+  assert.equal(task.toolResults[1].failed, true);
+});

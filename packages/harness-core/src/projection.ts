@@ -177,7 +177,23 @@ function compactText(value: string, limit: number): string {
   return `${line.slice(0, limit - 1).replace(/[\uD800-\uDBFF]$/, "").trimEnd()}…`;
 }
 
+function extractMcpTarget(rawArgs: unknown): string | undefined {
+  if (!rawArgs || typeof rawArgs !== "object" || Array.isArray(rawArgs)) return undefined;
+  const obj = rawArgs as Record<string, unknown>;
+  for (const field of ["query", "url", "path", "fileName", "title", "page_id", "id", "fileId", "goal", "name", "key", "find", "purpose"]) {
+    const value = obj[field];
+    if (typeof value === "string" && value.trim()) return compactText(value, 100);
+  }
+  for (const value of Object.values(obj)) {
+    if (typeof value === "string" && value.trim()) return compactText(value, 100);
+  }
+  return undefined;
+}
+
 function extractCallTarget(name: string, args: Record<string, unknown>): string | undefined {
+  if (name === "mcp_call_tool" || name === "mcp_describe_tool") {
+    return extractMcpTarget(args.arguments);
+  }
   if (name === "office_create_document") {
     if (typeof args.fileName === "string" && args.fileName.trim()) return compactText(args.fileName, 80);
     if (typeof args.documentType === "string") return args.documentType.toUpperCase();
@@ -268,8 +284,17 @@ export function projectUiTask(events: readonly SessionEvent[], labels?: GateLabe
   const prompts = new Map<string, string>();
   const imageRuns = new Map<string, AgentImageRun>();
   const turnPrompts = new Map<string, string>();
-  const pendingTools = new Map<string, { kind: "script" | "mcp"; name: string; purpose?: string }>();
+  type PendingTool = {
+    kind: "script" | "mcp";
+    name: string;
+    serverId?: string;
+    toolName?: string;
+    arguments?: Record<string, unknown>;
+    purpose?: string;
+  };
+  const pendingTools = new Map<string, PendingTool>();
   const stepCalls = new Map<string, { call: AgentStepCall; startedAt: number }>();
+  const pendingDescribeCalls = new Map<string, { step?: AgentStep; call: AgentStepCall; tool: PendingTool; startedAt: number }>();
   const actionStarted = new Set<string>();
   const confirmedOutlines = new Map<string, NonNullable<AgentTask["outline"]>>();
   const base: AgentTask = {
@@ -387,7 +412,6 @@ export function projectUiTask(events: readonly SessionEvent[], labels?: GateLabe
         break;
       }
       case "tool.call": {
-        actionStarted.add(task.id);
         const { name, turnId, callId, args } = event.payload;
         if (name === "office_create_document" &&
             (args.documentType === "xlsx" || args.documentType === "docx" || args.documentType === "pptx")) {
@@ -395,12 +419,42 @@ export function projectUiTask(events: readonly SessionEvent[], labels?: GateLabe
         }
         const kind = name.startsWith("mcp_") ? "mcp" : name.startsWith("script_run") ? "script" : undefined;
         const purpose = args.purpose;
-        if (kind) pendingTools.set(JSON.stringify([turnId, callId]), { kind, name,
-          ...(name === "script_run_with_network" && typeof purpose === "string" && { purpose: purpose.slice(0, 240) }) });
+        const isMcpMeta = name === "mcp_call_tool" || name === "mcp_describe_tool";
+        const serverId = isMcpMeta && typeof args.serverId === "string" && args.serverId.trim() ? args.serverId.trim() : undefined;
+        const toolName = isMcpMeta && typeof args.toolName === "string" && args.toolName.trim() ? args.toolName.trim() : undefined;
+        const mcpArgs = name === "mcp_call_tool" && args.arguments && typeof args.arguments === "object" && !Array.isArray(args.arguments)
+          ? (args.arguments as Record<string, unknown>)
+          : undefined;
         const target = extractCallTarget(name, args);
-        const callEntry: AgentStepCall = { callId, name, ...(target ? { target } : {}), status: "running" };
-        // Progress steps from a previous sibling may already have finished.
+        const callEntry: AgentStepCall = {
+          callId,
+          name,
+          ...(serverId ? { serverId } : {}),
+          ...(toolName ? { toolName } : {}),
+          ...(target ? { target } : {}),
+          status: "running",
+        };
         const currentStep = task.steps.find(step => step.state === "active" && step.label === "Model request") ?? task.steps.at(-1);
+        // Hide lazy-loading internal `mcp_describe_tool` calls unless they fail.
+        if (name === "mcp_describe_tool") {
+          pendingDescribeCalls.set(JSON.stringify([turnId, callId]), {
+            step: currentStep,
+            call: callEntry,
+            tool: { kind: "mcp", name, ...(serverId ? { serverId } : {}), ...(toolName ? { toolName } : {}) },
+            startedAt: event.at,
+          });
+          break;
+        }
+        actionStarted.add(task.id);
+        if (kind) pendingTools.set(JSON.stringify([turnId, callId]), {
+          kind,
+          name,
+          ...(serverId ? { serverId } : {}),
+          ...(toolName ? { toolName } : {}),
+          ...(mcpArgs ? { arguments: mcpArgs } : {}),
+          ...(name === "script_run_with_network" && typeof purpose === "string" && { purpose: purpose.slice(0, 240) }),
+        });
+        // Progress steps from a previous sibling may already have finished.
         if (currentStep) {
           (currentStep.calls ??= []).push(callEntry);
           stepCalls.set(JSON.stringify([turnId, callId]), { call: callEntry, startedAt: event.at });
@@ -422,6 +476,20 @@ export function projectUiTask(events: readonly SessionEvent[], labels?: GateLabe
       case "tool.result": {
         const { turnId, callId, text, failed, spill } = event.payload;
         const key = JSON.stringify([turnId, callId]);
+        const described = pendingDescribeCalls.get(key);
+        if (described) {
+          pendingDescribeCalls.delete(key);
+          if (!event.payload.superseded && failed) {
+            described.call.status = "failed";
+            described.call.durationMs = Math.max(0, event.at - described.startedAt);
+            const summary = summarizeToolResult(text, failed);
+            if (summary) described.call.summary = summary;
+            if (described.step) (described.step.calls ??= []).push(described.call);
+            const preview = text.slice(0, 16_384).replace(/[\uD800-\uDBFF]$/, "");
+            (task.toolResults ??= []).push({ ...described.tool, callId, text: preview, failed, truncated: !!spill || preview.length < text.length });
+          }
+          break;
+        }
         const tracked = stepCalls.get(key);
         if (event.payload.superseded) {
           if (tracked) tracked.call.status = "skipped";
