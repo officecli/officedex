@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { turnApproval } from "./turn-approval.mjs";
+import { approvedForSession, hasSessionGrant, turnApproval, withSessionOption } from "./turn-approval.mjs";
 
 const digest = input => createHash("sha256").update(JSON.stringify(input)).digest("hex");
 const display = value => JSON.stringify(value).replace(/[\p{Cf}\p{Zl}\p{Zp}]/gu, c =>
@@ -52,19 +52,28 @@ export function createAgentMcp(servers) {
     if (requested && (requested.kind !== "mcp_approval" || !requested.question.options.some(o => o.id === approveOption))) {
       throw new Error("This MCP tool call changed during review.");
     }
-    const automatic = !requested && turnApproval(turn.input) === "full" && !turn.input.offlineContinuation;
+    const mode = turnApproval(turn.input);
+    const metadata = (mode === "ask" || mode === "auto") && !turn.input.offlineContinuation && {
+      scope: "mcp", grantKey: `mcp:${config.id}:${entry.name}`, grantBinding: entry.binding,
+      serverId: config.id, serverName: config.name, serverRevision: entry.revision,
+    };
+    const automatic = !requested && ((mode === "full" && !turn.input.offlineContinuation) ||
+      (metadata && hasSessionGrant(events, metadata)));
     const accepted = automatic || !!requested && events.some(e => e.type === "gate.resolved" && e.payload.gateId === gateId &&
-      e.payload.optionId === approveOption);
-    return { entry, accepted, gate: automatic ? undefined : { kind: "mcp_approval", approveOption, question: {
+      (e.payload.optionId === approveOption || (metadata && approvedForSession(requested, e.payload.optionId, approveOption))));
+    return { entry, accepted, gate: automatic ? undefined : withSessionOption({ kind: "mcp_approval", approveOption, question: {
       id: "", text: "Allow this MCP tool call once?", allowFreeform: false,
       approvalScope: { toolName: entry.name },
       details: [{ label: "Server", value: display(config.name) }, { label: "Connection", value: target },
         { label: "Tool", value: display(entry.name) }, { label: "Arguments", value: args }],
       options: [{ id: approveOption, label: "Allow once" }, { id: "reject", label: "Reject" }],
-    } } };
+    } }, metadata) };
   }
 
   return {
+    isGrantCurrent(grant) {
+      return Boolean(grant.serverRevision && servers.revision(grant.serverId) === grant.serverRevision);
+    },
     async available(signal, onUnavailable) { return (await discover(signal, onUnavailable)).map(item => item.definition); },
     async review(call, turn, context) { return (await approval(call, turn, context)).gate; },
     async execute(call, turn, context) {

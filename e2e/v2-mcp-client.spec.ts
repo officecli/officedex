@@ -72,7 +72,7 @@ test("configured Stdio and HTTP tools require separate desktop approvals", async
     await expect(enabled).toBeChecked();
     for (const [name, accept] of [["HTTP", false], ["Stdio", true], ["HTTP", true]] as const) {
       const { id } = await request("POST", "/v1/sessions", { title: name, folderId: "folder:default" });
-      await request("POST", `/v1/sessions/${id}/turns`, { text: name, messageId: randomUUID() });
+      await request("POST", `/v1/sessions/${id}/turns`, { text: name, messageId: randomUUID(), approvalMode: "auto" });
       const journal = path.join(root, "data", "v2", "sessions", id, "session.v1.jsonl");
       const events = async () => (await readFile(journal, "utf8")).trimEnd().split("\n").map(line => JSON.parse(line));
       await expect.poll(async () => (await events()).find(e => e.type === "gate.requested")?.payload.kind,
@@ -89,9 +89,28 @@ test("configured Stdio and HTTP tools require separate desktop approvals", async
       const form = page.locator('[data-approval="mcpApproval"]:visible');
       await form.getByRole("button", { name: "Details", exact: true }).click();
       await expect(form).toContainText(JSON.stringify({ title: name }));
-      await form.getByRole("button", { name: accept ? "Allow" : "Don't allow", exact: true }).click();
+      const grant = accept && name === "HTTP";
+      const split = form.getByRole("button", { name: "Allow report in this chat", exact: true });
+      await expect(split).toBeVisible();
+      if (grant) {
+        await split.click();
+        await page.getByRole("menuitem", { name: "Allow report in this chat", exact: true }).click();
+      } else {
+        await form.getByRole("button", { name: accept ? "Allow" : "Don't allow", exact: true }).click();
+      }
       await expect.poll(async () => (await events()).find(e => e.type === "turn.end")?.payload.outcome,
         { timeout: 15_000 }).toBe(accept ? "completed" : "rejected");
+      if (grant) {
+        await page.reload();
+        await expect(chat.or(toggle).first()).toBeVisible();
+        if (!await chat.isVisible() && await toggle.isVisible()) await toggle.click();
+        await chat.click();
+        const picker = page.locator('#dx-conversation [data-act="approval-picker"]');
+        await expect(picker).toHaveAttribute("data-has-session-grants", "true");
+        await picker.click();
+        await page.getByRole("menuitem", { name: /HTTP · report.*Revoke/ }).click();
+        await expect(picker).not.toHaveAttribute("data-has-session-grants", "true");
+      }
     }
     expect(calls).toEqual(["HTTP"]);
     expect(JSON.parse(await readFile(log, "utf8")).arguments).toEqual({ title: "Stdio" });

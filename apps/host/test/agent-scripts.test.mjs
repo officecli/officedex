@@ -28,10 +28,15 @@ async function fixture(t, { native = false } = {}) {
   const plan = new Map();
   const notifications = new EventEmitter();
   let targetIdentity = "initial-target";
+  const protectedPaths = [];
   let beforeDispatch;
   const agentScripts = createAgentScripts({
     scriptToolDefinitions: native ? scriptToolDefinitions : definitions,
-    resolveFsGrant: library.resolveFsGrant,
+    resolveFsGrant(id) {
+      const grant = library.resolveFsGrant(id);
+      grant.protectedPaths.push(...protectedPaths);
+      return grant;
+    },
     resolveScriptFile: native ? library.resolveScriptFile : undefined,
     createScriptTools: native ? createScriptTools : function ({ grant, exception }) {
       return {
@@ -103,7 +108,8 @@ async function fixture(t, { native = false } = {}) {
     }
   }
   return {
-    project, external, executions, modelRequests, begin, wait, post,
+    project, external, executions, modelRequests, begin, wait, post, protectedPaths,
+    projection: async id => (await sessions.route({ method: "GET", pathname: `/v1/sessions/${id}/projection` })).body,
     async importExternal() {
       return (await library.route({ method: "POST", pathname: "/v1/files", body: { path: external, folderId: project.id } })).body;
     },
@@ -116,6 +122,30 @@ async function fixture(t, { native = false } = {}) {
     async restart() { await sessions.close(); sessions = start(); },
   };
 }
+
+test("local script grant survives restart, never covers network and expires on folder change", async t => {
+  const host = await fixture(t);
+  const id = await host.begin("First calculation", [normalCall], undefined, undefined, "ask");
+  const gate = await host.wait(id, "gate.requested");
+  assert.equal(gate.question.approvalScope.scope, "local_scripts");
+  await host.answer(id, gate, "approve-session");
+  await host.wait(id, "turn.end");
+  await host.restart();
+  assert.equal((await host.projection(id)).sessionGrants[0].key, "local_scripts");
+  await host.begin("Another calculation", [normalCall, { ...normalCall, name: "script_run_with_network",
+    args: { ...normalCall.args, purpose: "Read a report" } }], id, undefined, "ask");
+  const network = await host.wait(id, "gate.requested", e => e.turnId !== gate.turnId);
+  assert.equal(network.kind, "sandbox_escalation");
+  assert.equal(network.question.options.length, 2);
+  assert.equal(host.executions.length, 2);
+  await host.answer(id, network, "reject", "deny-network");
+  await host.wait(id, "turn.end", e => e.turnId === network.turnId);
+  host.protectedPaths.push(path.join(host.project.path, "new.docx"));
+  assert.deepEqual((await host.projection(id)).sessionGrants, []);
+  await host.begin("New project calculation", [normalCall], id, undefined, "ask");
+  const changed = await host.wait(id, "gate.requested", e => ![gate.turnId, network.turnId].includes(e.turnId));
+  assert.notEqual(changed.question.approvalScope.grantBinding, gate.question.approvalScope.grantBinding);
+});
 
 for (const mode of ["ask", "auto", "full"]) {
   test(`Host enforces ${mode} on a network script writing outside the project`, { skip: process.platform !== "darwin" }, async t => {
@@ -381,9 +411,11 @@ if (process.platform === "darwin") {
     assert.equal((await host.wait(denied, "turn.end")).outcome, "failed");
     assert.ok(!host.events(denied).some(event => event.type === "gate.requested" || event.type === "tool.call"));
 
-    const id = await host.begin("Analyze the attached input", [scoped], undefined, [{ fileId: external.id, name: external.name }]);
+    const id = await host.begin("Analyze the attached input", [scoped], undefined, [{ fileId: external.id, name: external.name }], "auto");
     const gate = await host.wait(id, "gate.requested");
     assert.equal(gate.kind, "sandbox_escalation");
+    assert.equal(gate.question.options.length, 2);
+    assert.equal(gate.question.approvalScope.grantKey, undefined);
     const modelRequest = host.modelRequests.at(-1);
     assert.doesNotMatch(JSON.stringify({ messages: modelRequest.messages, tools: modelRequest.tools }),
       new RegExp(path.dirname(host.external).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));

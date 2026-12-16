@@ -550,6 +550,11 @@ export function createSessions(userData, { onEvent, publish, complete, findFile,
 
   function projection(id, events) {
     const task = projectUiTask(events);
+    task.sessionGrants = task.sessionGrants.filter(grant => {
+      if (grant.scope === "local_scripts") return agentScripts?.isGrantCurrent(task.folderId, grant.binding);
+      if (grant.scope === "mcp") return agentMcp?.isGrantCurrent(grant);
+      return true;
+    });
     const { accepts, input } = steering(id, events, task);
     if (!accepts) return task;
     const steerable = new Set(projectQueue(events).pending.filter(message => !message.generation &&
@@ -749,7 +754,7 @@ export function createSessions(userData, { onEvent, publish, complete, findFile,
         return;
       }
 
-      const match = /^\/v1\/sessions\/([^/]+)\/(projection|turns|gates\/([^/]+)\/resolve|turns\/([^/]+)\/(cancel|pause|resume|intervene))$/.exec(pathname);
+      const match = /^\/v1\/sessions\/([^/]+)\/(projection|approval-grants\/revoke|turns|gates\/([^/]+)\/resolve|turns\/([^/]+)\/(cancel|pause|resume|intervene))$/.exec(pathname);
       if (!match) return;
       const [, sessionSegment, operation, gateSegment, turnSegment, controlAction] = match;
       if (method === "GET" && operation === "projection") {
@@ -759,6 +764,14 @@ export function createSessions(userData, { onEvent, publish, complete, findFile,
       }
       if (method === "POST" && operation !== "projection") {
         const id = routeId(sessionSegment, checkConversationId);
+        if (operation === "approval-grants/revoke") {
+          if (!object(body) || Object.keys(body).some(key => key !== "grantKey") ||
+              ("grantKey" in body && !text(body.grantKey))) throw failure(400, "Expected an optional grantKey");
+          const events = readEvents(id);
+          if (!events.length) throw failure(404, "Unknown session");
+          const event = store.append(id, { type: "approval.revoked", payload: { ...body, revokedAt: Date.now() } });
+          return { status: 200, body: { seq: event.seq } };
+        }
         if (turnSegment) return control(id, routeId(turnSegment, checkSessionId), controlAction, body);
         const input = operation === "turns" ? turnInput(body) : gateInput(body, routeId(gateSegment, checkGateId));
         return submit(id, input, operation === "turns" ? body.generation : undefined);

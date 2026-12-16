@@ -24,6 +24,11 @@ import { translate } from "@officedex/ui-shared/i18n";
 import { agentErrorSummary, isDocumentError } from "../renderer/agentError";
 export { agentErrorSummary } from "../renderer/agentError";
 
+export async function revokeApprovalGrant(agent: AgentPort, task: AgentTask, grantKey?: string) {
+  if (!agent.revokeApprovalGrant) throw new Error(translate("shell.service.nothingToResume"));
+  await agent.revokeApprovalGrant(task.conversationId ?? task.id, grantKey);
+}
+
 /**
  * The agent surface over the desktop's task model.
  *

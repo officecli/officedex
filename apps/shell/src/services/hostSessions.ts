@@ -2358,6 +2358,11 @@ export function createHostSessions(request: HostRequest, legacy: AgentPort) {
 
   const agent: AgentPort = {
     ...legacy, ...reader,
+    async revokeApprovalGrant(id, grantKey) {
+      await hostResult(request("POST", `${sessionPath(id)}/approval-grants/revoke`,
+        grantKey === undefined ? {} : { grantKey }));
+      await refresh(id);
+    },
     applySuggestion: id => reviewEdit(id, "apply"),
     undoSuggestion: id => reviewEdit(id, "undo"),
     rejectSuggestion: id => reviewEdit(id, "reject"),

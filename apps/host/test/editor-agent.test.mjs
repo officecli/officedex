@@ -180,17 +180,18 @@ test("office_create_document gates explicit review even in full mode for new and
   }
 });
 
-test("office_create_document appends with ask/approve-turn or directly under auto/full", { timeout: 5000 }, async t => {
+test("office_create_document appends with ask/approve-session or directly under auto/full", { timeout: 5000 }, async t => {
   const args = { ...brief, appendFileId: workbook.id };
   for (const approvalMode of ["ask", "auto", "full"]) {
     const run = await officeTurn(t, [args, args], { input: { text: "Add two worksheets", approvalMode } });
     if (approvalMode === "ask") {
       assert.equal(run.first.kind, "edit_review");
       assert.deepEqual(run.first.question.approvalScope, {
+        scope: "routine_edits", grantKey: "routine_edits",
         toolName: officeTool, fileName: workbook.name, editSummary: { action: "add_worksheet" },
       });
       assert.equal(run.generations.length, 0);
-      assert.equal((await run.resolve("approve-turn")).outcome, "completed");
+      assert.equal((await run.resolve("approve-session")).outcome, "completed");
     } else assert.equal(run.first.outcome, "completed");
     assert.equal(run.generations.length, 2);
     assert.equal(run.generations[0].options.appendFileId, workbook.id);
@@ -742,7 +743,7 @@ test("auto mode gates formula replacement and bulk writes over 50 cells", { time
   assert.equal((await editor.event("turn.end")).payload.outcome, "completed");
 });
 
-test("ask mode offers Allow rest of this turn for routine edits, skips later routine edits, and still gates high-risk edits", { timeout: 5_000 }, async t => {
+test("ask mode offers chat approval for routine edits, skips later routine edits, and still gates high-risk edits", { timeout: 5_000 }, async t => {
   const sheet = { ...file, name: "Sales.xlsx", type: "sheet" };
   const formatArgs = {
     sheet_id: "AXNiC",
@@ -768,10 +769,10 @@ test("ask mode offers Allow rest of this turn for routine edits, skips later rou
   const { payload: firstGate } = await editor.event("gate.requested");
   assert.equal(firstGate.kind, "edit_review");
   assert.equal(firstGate.question.approvalScope?.target, "G29");
-  assert.deepEqual(firstGate.question.options.map(option => option.id), ["approve", "approve-turn", "reject"]);
+  assert.deepEqual(firstGate.question.options.map(option => option.id), ["approve", "approve-session", "reject"]);
 
   await host.request(`/${id}/gates/${encodeURIComponent(firstGate.gateId)}/resolve`, {
-    messageId: "allow-turn", optionId: "approve-turn",
+    messageId: "allow-session", optionId: "approve-session",
   });
   const fmtCmd = await editor.waitFor(msg => msg.tool === "workbook.format_cells");
   editor.send({ type: "client_tool.result", callId: fmtCmd.callId, ok: true, result: { saved: true } });
@@ -781,7 +782,7 @@ test("ask mode offers Allow rest of this turn for routine edits, skips later rou
   assert.equal("review_id" in writeCmd.args, false);
   editor.send({ type: "client_tool.result", callId: writeCmd.callId, ok: true, result: { saved: true, result: { written: 1 } } });
 
-  // Third edit is high-risk (delete rows) so it MUST still prompt for approval without approve-turn.
+  // Deleting rows still requires one-time approval.
   const secondGate = await editor.waitFor(msg =>
     msg.event?.type === "gate.requested" && msg.event.payload.gateId !== firstGate.gateId);
   assert.equal(secondGate.event.payload.question.approvalScope?.highRisk, true);

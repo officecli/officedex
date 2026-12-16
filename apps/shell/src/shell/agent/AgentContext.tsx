@@ -25,3 +25,10 @@ export function useAgent(): Agent {
   if (!agent) throw new Error("useAgent must be used inside <AgentProvider>");
   return agent;
 }
+
+/** Only the composer displaying this conversation can manage its grants. */
+export function useSessionApprovals(task?: Agent["task"]) {
+  const agent = useContext(AgentContext);
+  if (!task || !agent?.task || (task.conversationId ?? task.id) !== (agent.task.conversationId ?? agent.task.id)) return;
+  return { grants: task.sessionGrants ?? [], revoke: agent.revokeApprovalGrant };
+}

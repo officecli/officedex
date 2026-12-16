@@ -11,7 +11,8 @@ import type { AgentTask, Attachment, FileType, Mention, SendInput } from "../../
 import { canUseImageBase, hostEditorSessions, hostMediaTextOnly, isWorkbookImageName } from "../../services/hostSessions";
 import { FileIcon, Icon, extensionOf } from "../kit/Icon";
 import { openConfirmDialog } from "../kit/dialogs";
-import { notice, openMenu } from "../kit/layers";
+import { notice, openMenu, type MenuItem } from "../kit/layers";
+import { useSessionApprovals } from "../agent/AgentContext";
 import { onTemplateUse, openSkills, readyTemplates, takeTemplateUse, useTemplateLibrary } from "../skills/templateLibrary";
 import { useShell } from "../state/ShellContext";
 import { usePort } from "../port/PortContext";
@@ -554,6 +555,27 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
     : undefined;
   const approval = steeringApproval ?? approvalOptions.find(option => option.value === approvalMode)!;
   const approvalLabel = intent === "steer" && !steeringApproval ? t("shell.cx.steerPermission") : approval.label;
+  const approvals = useSessionApprovals(placement === "home" ? null : task);
+  const hasSessionGrants = approvals?.grants.some(grant =>
+    approval.value === "ask" || (approval.value === "auto" && grant.scope === "mcp"));
+  function openPermissions(anchor: HTMLButtonElement) {
+    const items: MenuItem[] = [];
+    if (approvals?.grants.length) {
+      for (const grant of approvals.grants) {
+        const label = grant.scope === "routine_edits" ? t("dx.approval.routineEdits")
+          : grant.scope === "local_scripts" ? t("dx.approval.localScripts")
+          : `${grant.serverName ?? grant.serverId} · ${grant.toolName ?? grant.label}`;
+        items.push({ label, description: t("dx.approval.revoke"), onSelect: () => void approvals.revoke(grant.key) });
+      }
+      items.push({ label: t("dx.approval.reset"), onSelect: () => void approvals.revoke() }, "-");
+    }
+    items.push(...approvalOptions.map(option => ({
+      label: option.label, description: option.detail, leading: <option.icon size={16} />,
+      checked: approvalMode === option.value, onSelect: () => setApprovalMode(option.value),
+    })));
+    openMenu(anchor, items, { side: "above", className: "dx-approval-menu",
+      heading: approvals?.grants.length ? t("dx.approval.allowedInChat") : t("dx.composer.approvalHeading") });
+  }
   const queue = task && queueControls ? <ComposerQueue key={task.conversationId ?? task.id} task={task} controls={queueControls} running={running} /> : null;
   /**
    * The send button doubles as Stop — but never on Home.
@@ -1604,17 +1626,16 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
                 className="dx-model-button dx-approval-button"
                 data-act="approval-picker"
                 data-approval-mode={approval.value}
+                data-has-session-grants={hasSessionGrants || undefined}
                 aria-haspopup="menu"
                 disabled={intent === "steer"}
                 title={intent === "steer" ? t("shell.cx.steerPermission") : approval.detail}
                 aria-label={approvalLabel}
-                onClick={event => openMenu(event.currentTarget, approvalOptions.map(option => ({
-                  label: option.label, description: option.detail, leading: <option.icon size={16} />,
-                  checked: approvalMode === option.value, onSelect: () => setApprovalMode(option.value),
-                })), { side: "above", heading: t("dx.composer.approvalHeading"), className: "dx-approval-menu" })}
+                onClick={event => openPermissions(event.currentTarget)}
               >
                 <approval.icon size={15} />
-                <span className="dx-ellipsis">{approvalLabel}</span>
+                <span className="dx-ellipsis dx-permission-long">{approvalLabel}</span>
+                <span className="dx-permission-short">{t(`dx.composer.short.${approval.value}`)}</span>
               </button>
             )}
           </div>

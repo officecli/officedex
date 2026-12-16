@@ -12,7 +12,7 @@ import { claimedMessage } from "../../../packages/harness-core/src/queue.ts";
 import { createGenerationProgressTracker } from "./generation-progress.mjs";
 import { generationLanguage } from "./generation-language.mjs";
 import { validGenerationFileName } from "./generation-options.mjs";
-import { turnApproval } from "./turn-approval.mjs";
+import { hasSessionGrant, routineEdits, turnApproval, withSessionOption } from "./turn-approval.mjs";
 
 const string = { type: "string" };
 const index = { type: "integer", minimum: 0 };
@@ -372,20 +372,23 @@ function editReview(turn, reply, context, call, highRisk = false) {
     event.type === "gate.requested" && event.payload.gateId === gateId);
   const turnAllowed = turn.events.some(event => event.type === "gate.resolved" &&
     event.payload.turnId === context.turnId && event.payload.gateId !== gateId && event.payload.optionId === "approve-turn");
-  if (!prior && !explicitReview && (mode === "full" || (!highRisk && (mode === "auto" || turnAllowed)))) return;
-  const allowTurn = mode === "ask" && !highRisk && !explicitReview;
+  const eligible = mode === "ask" && !highRisk && !explicitReview;
+  if (!prior && !explicitReview && (mode === "full" || (!highRisk && (mode === "auto" || turnAllowed)) ||
+      (eligible && hasSessionGrant(turn.events, routineEdits)))) return;
   return {
     prior,
     gate(question) {
-      return {
+      const gate = {
         kind: "edit_review", approveOption: "approve",
-        ...(allowTurn && { approveOptions: ["approve", "approve-turn"] }),
         question: { id: "", allowFreeform: false, ...question, options: [
           { id: "approve", label: "Apply" },
-          ...(allowTurn ? [{ id: "approve-turn", label: "Allow rest of this turn" }] : []),
           { id: "reject", label: "Reject" },
         ] },
       };
+      if (eligible && prior?.payload.question.options.some(option => option.id === "approve-turn")) {
+        return { ...gate, approveOptions: ["approve", "approve-turn"] };
+      }
+      return withSessionOption(gate, eligible && routineEdits);
     },
   };
 }

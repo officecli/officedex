@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import path from "node:path";
-import { turnApproval } from "./turn-approval.mjs";
+import { approvedForSession, hasSessionGrant, routineEdits, turnApproval, withSessionOption } from "./turn-approval.mjs";
 import { editPolicy } from "../../../packages/harness-core/src/edit-policy.ts";
 
 const writeTool = "fs_write";
@@ -33,14 +33,20 @@ export function createAgentFiles({ resolveFsGrant, fsToolDefinitions, createFsTo
     return `approve-${revision}`;
   }
 
-  function checkApproval(events, turnId, call, expected, required) {
+  function checkApproval(events, turnId, call, expected, mode, executing) {
     const reply = events.findLast(event => event.type === "assistant.message" && event.payload.turnId === turnId);
     const index = reply?.payload.calls?.findIndex(item => item.callId === call.callId);
     if (index === undefined || index < 0) throw new Error("Cannot locate the filesystem call under review.");
     const gateId = `${turnId}:${reply.seq}:${index}`;
+    const prior = events.find(event => event.type === "gate.requested" && event.payload.gateId === gateId)?.payload;
     const resolved = events.find(event => event.type === "gate.resolved" && event.payload.gateId === gateId);
     const actual = resolved?.payload.optionId;
-    if ((required || actual?.startsWith("approve-")) && actual !== expected) throw new Error(grantChanged);
+    const eligible = mode === "ask" && !call.args.overwrite;
+    const automatic = !prior && (mode === "full" || (mode === "auto" && !call.args.overwrite) ||
+      (eligible && hasSessionGrant(events, routineEdits)));
+    if (((executing && !automatic) || actual?.startsWith("approve-")) && actual !== expected &&
+        !(eligible && approvedForSession(prior, actual, expected))) throw new Error(grantChanged);
+    return { automatic, eligible };
   }
 
   return {
@@ -80,10 +86,9 @@ export function createAgentFiles({ resolveFsGrant, fsToolDefinitions, createFsTo
       const detail = JSON.stringify(args);
       if (detail.length > 64_000) throw new Error("This write is too large to review in one step.");
       const approveOption = approvalId(call, folderId, grant);
-      checkApproval(events, turnId, call, approveOption, false);
-      const mode = turnApproval(input);
-      if (mode === "full" || (mode === "auto" && !args.overwrite)) return;
-      return {
+      const { automatic, eligible } = checkApproval(events, turnId, call, approveOption, turnApproval(input), false);
+      if (automatic) return;
+      return withSessionOption({
         kind: "edit_review", approveOption,
         question: {
           id: "", text: `Write ${relative} in this project?`, allowFreeform: false,
@@ -97,16 +102,14 @@ export function createAgentFiles({ resolveFsGrant, fsToolDefinitions, createFsTo
           details: [{ label: "Proposed write", value: detail }],
           options: [{ id: approveOption, label: "Apply" }, { id: "reject", label: "Reject" }],
         },
-      };
+      }, eligible && routineEdits);
     },
     async execute(call, { input, folderId, events }, context) {
       const grant = grantFor(folderId);
       if (!grant) throw new Error(unavailable);
       if (call.name === writeTool) {
         checkWriteIntent(input, call.args);
-        const mode = turnApproval(input);
-        const required = mode !== "full" && (mode !== "auto" || call.args?.overwrite === true);
-        checkApproval(events, context.turnId, call, approvalId(call, folderId, grant), required);
+        checkApproval(events, context.turnId, call, approvalId(call, folderId, grant), turnApproval(input), true);
       }
       const tools = await createFsTools(grant);
       if (JSON.stringify(grantFor(folderId)) !== JSON.stringify(grant)) throw new Error("Project file permissions changed. Request the operation again.");

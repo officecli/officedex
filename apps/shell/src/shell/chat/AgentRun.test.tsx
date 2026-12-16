@@ -947,7 +947,7 @@ describe("a run that needs input", () => {
         details: [{ label: "Apply styles to one or more ranges on one worksheet.", value: rawJson }],
         options: [
           { id: "approve", label: "Apply" },
-          { id: "approve-turn", label: "Allow rest of this turn" },
+          { id: "approve-session", label: "Allow in this chat" },
           { id: "reject", label: "Reject" },
         ],
       },
@@ -967,9 +967,10 @@ describe("a run that needs input", () => {
     fireEvent.click(within(form).getByRole("button", { name: "Details" }));
     expect(tech.querySelector("dd pre")?.textContent).toContain('\n  "sheet_id": "AXNiC"');
 
-    const split = within(form).getByRole("button", { name: "Allow for rest of this turn" });
+    const split = within(form).getByRole("button", { name: "Allow routine edits in this chat" });
     fireEvent.click(split);
-    const menuItem = run.view.getByRole("menuitem", { name: "Allow for rest of this turn" });
+    const menuItem = run.view.getByRole("menuitem", { name: "Allow routine edits in this chat" });
+    expect(run.view.getAllByRole("menuitem")).toHaveLength(1);
     expect(menuItem).toHaveFocus();
     fireEvent.keyDown(menuItem, { key: "ArrowDown" });
     fireEvent.keyDown(menuItem, { key: "Escape" });
@@ -977,8 +978,8 @@ describe("a run that needs input", () => {
     expect(split).toHaveAttribute("aria-expanded", "false");
     expect(answer).not.toHaveBeenCalled();
     fireEvent.click(split);
-    fireEvent.click(run.view.getByRole("menuitem", { name: "Allow for rest of this turn" }));
-    await waitFor(() => expect(answer).toHaveBeenCalledExactlyOnceWith({ optionId: "approve-turn" }));
+    fireEvent.click(run.view.getByRole("menuitem", { name: "Allow routine edits in this chat" }));
+    await waitFor(() => expect(answer).toHaveBeenCalledExactlyOnceWith({ optionId: "approve-session" }));
   });
 
   it("renders high-impact edit approvals with risk badge, diff/examples, and no turn-skip button", async () => {
@@ -1016,7 +1017,7 @@ describe("a run that needs input", () => {
     expect(form.querySelector(".dx-approval-risk-badge")?.textContent).toBe("High impact");
     expect(form.querySelector(".dx-approval-summary")?.textContent).toBe("Replace formulas in Sales!A1:B30 (60 cells, 12 formulas)");
     expect(form.querySelector(".dx-approval-examples")?.textContent).toContain("B3: =SUM(B2:B10) → 1200");
-    expect(within(form).queryByRole("button", { name: "Allow for rest of this turn" })).toBeNull();
+    expect(form.querySelector('[data-act="approval-more"]')).toBeNull();
     expect(form.querySelector('button[type="submit"]')).toBeNull();
 
     fireEvent.click(within(form).getByRole("button", { name: "Apply" }));

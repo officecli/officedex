@@ -21,13 +21,15 @@ describe("describeApproval", () => {
       details: [{ label: "Script source", value: '"console.log(42)"' }] };
     const mcp = { ...base, kind: "mcp_approval", approvalScope: { toolName: "lookup" } };
     expect(describeApproval(approvalNodeKind(files)!, files, "en", t)).toMatchObject({
-      title: "Allow file access?", purpose: undefined, verb: "Allow",
+      title: "Allow file access?", purpose: undefined, verb: "Allow", sessionLabel: undefined,
     });
     expect(describeApproval(approvalNodeKind(script)!, script, "en", t)).toMatchObject({
       title: "Run helper script?", details: [{ label: "Script source", value: "console.log(42)" }],
+      sessionLabel: "Allow local scripts in this chat",
     });
     expect(describeApproval(approvalNodeKind(mcp)!, mcp, "en", t)).toMatchObject({
       title: "Use lookup?", scope: "This time only. Sends data to an external tool.",
+      sessionLabel: "Allow lookup in this chat",
     });
   });
 
@@ -35,7 +37,7 @@ describe("describeApproval", () => {
     const question = { ...base, kind: "edit_review", approvalScope: { fileName: "report.docx",
       editSummary: { action: "write_file" as const, overwrite: true } } };
     expect(describeApproval(approvalNodeKind(question)!, question, "en", t)).toMatchObject({
-      title: "Overwrite report.docx?", verb: "Overwrite", highRisk: true,
+      title: "Overwrite report.docx?", verb: "Overwrite", highRisk: true, sessionLabel: undefined,
     });
     expect(approvalNodeKind({ ...question, allowFreeform: true })).toBeUndefined();
   });

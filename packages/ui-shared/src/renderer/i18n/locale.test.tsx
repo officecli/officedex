@@ -1,6 +1,19 @@
 import { act, render, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { detectLocale, LocaleProvider, LOCALE_STORAGE_KEY, useLocale, useSetLocale, useT, type Locale } from "./index";
+import { detectLocale, LocaleProvider, LOCALE_STORAGE_KEY, translate, useLocale, useSetLocale, useT, type Locale } from "./index";
+
+it("translates chat permissions and interpolates the exact tool in all six locales", () => {
+  for (const locale of ["en", "zh", "de", "es", "fr", "ja"] as const) {
+    expect(translate("dx.approval.allowTool", { tool: "lookup_2" }, locale)).toContain("lookup_2");
+    for (const suffix of ["allowEdits", "allowScripts", "allowedInChat", "revoke", "reset", "routineEdits", "localScripts"]) {
+      const key = `dx.approval.${suffix}`;
+      const label = translate(key, {}, locale);
+      expect(label).not.toBe(key);
+      if (locale !== "en") expect(label).not.toBe(translate(key, {}, "en"));
+    }
+    for (const mode of ["ask", "auto", "full"]) expect(translate(`dx.composer.short.${mode}`, {}, locale).length).toBeLessThan(11);
+  }
+});
 
 function createMemoryStorage(): Storage {
   let store: Record<string, string> = {};

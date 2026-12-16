@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { deriveModelMessages, projectUiTask } from "../src/projection.ts";
+import { deriveModelMessages, deriveSessionGrants, projectUiTask } from "../src/projection.ts";
 import { SessionQueue } from "../src/queue.ts";
 
 const head = ["session.created", { title: "Quarterly brief", folderId: "f" }];
@@ -10,6 +10,30 @@ const second = ["user.message", { text: "next request", messageId: "u2" }];
 const toLog = (...rows) => [head, ...rows].map(([type, payload], i) => ({
   type, payload, sessionId: "s1", seq: i + 1, at: 100 + i, schemaVersion: 1,
 }));
+
+test("chat grants survive compaction, never promote turn approvals and can be revoked independently", () => {
+  const edit = { scope: "routine_edits", grantKey: "routine_edits" };
+  const mcp = { scope: "mcp", serverId: "a", toolName: "foo", grantKey: "mcp:a:foo", grantBinding: "first" };
+  const gate = (gateId, approvalScope, optionId = "approve-session") => [
+    ["gate.requested", { turnId: "t1", gateId, kind: approvalScope.scope === "mcp" ? "mcp_approval" : "edit_review",
+      question: { id: gateId, text: "Allow?", approvalScope, allowFreeform: false, options: [{ id: optionId, label: "Allow" }] } }],
+    ["gate.resolved", { turnId: "t1", gateId, optionId, answer: "" }],
+  ];
+  const old = toLog(user, start, ...gate("legacy", edit, "approve-turn"), ...gate("risk", { ...edit, highRisk: true }));
+  assert.deepEqual(deriveSessionGrants(old), []);
+  assert.equal(projectUiTask(old).resolvedApprovals[0].optionId, "approve-turn");
+  const history = [user, start, ...gate("edit", edit), ...gate("tool", mcp),
+    ["turn.end", { turnId: "t1", outcome: "completed" }], ["compaction.applied", { throughSeq: 8, summary: "work" }],
+    second, ["turn.start", { turnId: "t2", messageId: "u2" }]];
+  const events = toLog(...history);
+  assert.deepEqual(projectUiTask(events).sessionGrants.map(g => g.key), ["routine_edits", "mcp:a:foo"]);
+  const revoke = ["approval.revoked", { grantKey: "routine_edits" }];
+  const revoked = toLog(...history, revoke);
+  assert.deepEqual(deriveSessionGrants(revoked).map(g => g.key), ["mcp:a:foo"]);
+  assert.deepEqual(deriveModelMessages(revoked), deriveModelMessages(events));
+  assert.deepEqual(deriveSessionGrants(toLog(...history, revoke, ["approval.revoked", {}])), []);
+  assert.deepEqual(deriveSessionGrants(toLog(...history, revoke, ...gate("new", { ...mcp, grantBinding: "next" }, "reject"))).map(g => g.key), ["mcp:a:foo"]);
+});
 
 test("unstarted requests are visible in the UI queue and absent from the model", () => {
   const events = toLog(user, start, second);

@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { ChevronDown } from "lucide-react";
+import { approveSessionOption } from "@officedex/contracts/approval";
 import { useLocale, useT } from "@officedex/ui-shared/i18n";
 import type { AgentQuestion, AgentTask } from "../../shared/uiPort";
 import type { Agent } from "../agent/AgentContext";
@@ -49,9 +50,10 @@ function PendingApproval({ agent, panel, question, kind, description, escapeReje
   const [expanded, setExpanded] = useState(false);
   const mac = /Mac/i.test(navigator.platform);
   const approve = question.options.find(option => option.id === "approve") ??
-    question.options.find(option => option.id !== "reject" && option.id !== "approve-turn");
+    question.options.find(option => !["reject", "approve-turn", approveSessionOption].includes(option.id));
   const reject = question.options.find(option => option.id === "reject");
-  const turn = question.options.find(option => option.id === "approve-turn");
+  const sessionLabel = approve && question.options.some(option => option.id === approveSessionOption)
+    ? description.sessionLabel : undefined;
   const { icon, title, purpose, scope, verb, highRisk, files, examples, changes, details } = description;
 
   useLayoutEffect(() => {
@@ -148,7 +150,7 @@ function PendingApproval({ agent, panel, question, kind, description, escapeReje
             {t("dx.approval.reject")}
             {escapeRejects && <kbd className="dx-approval-shortcut" aria-hidden="true">Esc</kbd>}
           </button> : null}
-          <div className="dx-approval-primary" data-split={Boolean(approve && turn)}>
+          <div className="dx-approval-primary" data-split={Boolean(sessionLabel)}>
             {approve ? <button type="button" className="dx-btn dx-primary dx-approval-allow" data-act="agent-answer" data-option-id={approve.id}
               data-tooltip={verb}
               disabled={pending} aria-keyshortcuts={mac ? "Meta+Enter" : "Control+Enter"} onClick={() => void submit(approve.id)}>
@@ -157,14 +159,14 @@ function PendingApproval({ agent, panel, question, kind, description, escapeReje
                 {verb}<kbd className="dx-approval-shortcut" aria-hidden="true">{mac ? "⌘↩" : "Ctrl↩"}</kbd>
               </span>
             </button> : null}
-            {turn ? <button ref={split} type="button" className="dx-btn dx-primary dx-approval-split"
+            {sessionLabel ? <button ref={split} type="button" className="dx-btn dx-primary dx-approval-split"
               data-act="approval-more" aria-haspopup="menu" aria-expanded="false"
-              aria-label={t("dx.approval.allowTurn")} title={t("dx.approval.allowTurn")} disabled={pending}
+              aria-label={sessionLabel} title={sessionLabel} data-tooltip={sessionLabel} disabled={pending}
               onClick={event => {
                 const anchor = event.currentTarget;
                 if (anchor.getAttribute("aria-expanded") === "true") closeMenu(true);
-                else openMenu(anchor, [{ label: t("dx.approval.allowTurn"), onSelect: () => void submit(turn.id) }],
-                  { side: "above", label: t("dx.approval.allowTurn") });
+                else openMenu(anchor, [{ label: sessionLabel, onSelect: () => void submit(approveSessionOption) }],
+                  { side: "below", label: sessionLabel });
               }}><ChevronDown className="dx-icon" size={12} aria-hidden="true" /></button> : null}
           </div>
         </div>

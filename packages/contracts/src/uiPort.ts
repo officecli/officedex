@@ -26,6 +26,8 @@
  * place.
  */
 import type { FileFailure } from "./fileFailure";
+import type { SessionApprovalGrant, SessionGrantMetadata } from "./approval";
+export type { SessionApprovalGrant, SessionGrantScope } from "./approval";
 import type { AccountPort, SetupPort, SlidesPort, SupportPort, SystemPort, UpdatePort } from "./services";
 
 export type FileType = "doc" | "sheet" | "slides" | "image";
@@ -279,7 +281,7 @@ export interface AgentQuestion {
    * Structured approval metadata emitted by host/harness so the UI can render
    * localized, human-friendly approval prompts without parsing English prose.
    */
-  approvalScope?: {
+  approvalScope?: SessionGrantMetadata & {
     network?: boolean;
     readPaths?: string[];
     writePaths?: string[];
@@ -430,6 +432,7 @@ export interface ResolvedApproval {
 }
 
 export interface AgentTask {
+  sessionGrants?: SessionApprovalGrant[];
   resolvedApprovals?: ResolvedApproval[];
   legacyPromptTitle?: boolean;
   updatedRequirement?: string;
@@ -833,6 +836,7 @@ export interface AgentPort {
   retryBatch?(taskId: string): Promise<void>;
   sendQueued?(taskId: string): Promise<void>;
   removeQueued?(taskId: string, messageId: string): Promise<void>;
+  revokeApprovalGrant?(conversationId: string, grantKey?: string): Promise<void>;
   /**
    * Picks a failed run up from its `recovery`: finished pages are kept and only
    * the unfinished ones are written again, as a new run.

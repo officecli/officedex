@@ -20,6 +20,17 @@ function setup(t) {
   return { root, store, log: path.join(root, "case/session.v1.jsonl") };
 }
 
+test("approval revocations validate the key and timestamp and allow an explicit reset", t => {
+  const { store } = setup(t);
+  const revoke = payload => store.append("case", { type: "approval.revoked", payload });
+  for (const invalid of [{ grantKey: "" }, { grantKey: 1 }, { key: "misnamed" }, { revokedAt: -1 }]) {
+    assert.throws(() => revoke(invalid), /Invalid/);
+  }
+  revoke({ grantKey: "local_scripts", revokedAt: 12 });
+  revoke({});
+  assert.deepEqual(store.read("case").slice(1).map(e => e.payload), [{ grantKey: "local_scripts", revokedAt: 12 }, {}]);
+});
+
 test("append-only JSONL round trips Unicode and assigns consecutive revisions", t => {
   const { log, store } = setup(t);
   const original = fs.readFileSync(log);

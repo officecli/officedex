@@ -36,6 +36,7 @@ export interface SessionPayloads {
   "gate.requested": { turnId: string; gateId: string; kind: GateKind; question: AgentQuestion; outline?: AgentOutlinePage[] };
   /** `answer` is the existing freeform/outline payload. `reason` is the original text of a typed tool rejection only. */
   "gate.resolved": { turnId: string; gateId: string; answer: string; replyId?: string; optionId?: string; reason?: string };
+  "approval.revoked": { grantKey?: string; revokedAt?: number };
   "turn.intervene": { turnId: string; text: string; messageId?: string; fromQueue?: boolean };
   "draft.paragraph": { turnId: string; title: string; id: string; paragraph: import("./word-draft").DraftParagraph | null };
   "turn.paused": { turnId: string; reason?: string };
