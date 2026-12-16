@@ -237,6 +237,7 @@ for (const choice of ["allow", "reject", "typed"]) (choice === "allow" ? lookupW
     await chat.click();
     const approval = page.locator('[data-approval="sandboxApproval"]');
     await expect(approval).toContainText("Purpose: Check the official update");
+    await expect(approval.locator('[data-act="approval-more"]')).toHaveCount(0);
     await expect(approval).toContainText("This time only. The script can reach any website.");
     await expect(page.locator(".dx-chat-scroll [data-approval]")).toHaveCount(0);
     const allow = approval.getByRole("button", { name: "Allow", exact: true });

@@ -227,11 +227,15 @@ export function describeApproval(kind: ApprovalKind, question: ApprovalDescripti
   const write = edit && approvalScope?.editSummary?.action === "write_file";
   const overwrite = write && approvalScope.editSummary?.overwrite === true;
   const highRisk = approvalScope?.highRisk === true || overwrite;
+  const sessionLabel = highRisk || approvalScope?.network || files.length ? undefined
+    : edit ? t("dx.approval.allowEdits")
+    : kind === "scriptApproval" ? t("dx.approval.allowScripts")
+    : kind === "mcpApproval" && name ? t("dx.approval.allowTool", { tool: name }) : undefined;
   const title = edit
     ? name ? t(`dx.approval.${overwrite ? "overwriteFile" : write ? "writeFile" : "edit"}Title`, { name }) : question.text || t("dx.review.title")
     : t(`dx.approval.${type}Title`, { name: name || "MCP" });
   return {
-    type, name, title, purpose, highRisk, files,
+    type, name, title, purpose, highRisk, files, sessionLabel,
     icon: edit ? editIconName(approvalScope) : network ? "Globe" as const : "LockKeyhole" as const,
     scope: edit ? formatEditSummary(approvalScope, locale) ?? t("dx.approval.editBodyFallback")
       : t(`dx.approval.${network && files.length ? "networkAndFiles" : type}Body`),

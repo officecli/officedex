@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { turnApproval } from "./turn-approval.mjs";
+import { approvedForSession, hasSessionGrant, turnApproval, withSessionOption } from "./turn-approval.mjs";
 import { editPolicy } from "../../../packages/harness-core/src/edit-policy.ts";
 
 const unavailable = "Script tools are unavailable for this project.";
@@ -9,6 +9,8 @@ const normalTool = "script_run";
 const fileTool = "script_run_with_file";
 const networkTool = "script_run_with_network";
 const scriptApprovalPrefix = "run-script-once-";
+const scriptBinding = (folderId, snapshot) =>
+  createHash("sha256").update(JSON.stringify([folderId, snapshot])).digest("hex");
 const allowedArgs = new Map([
   [normalTool, ["runtime", "script"]],
   [fileTool, ["runtime", "script", "fileId", "access"]],
@@ -139,13 +141,17 @@ export function createAgentScripts({ resolveFsGrant, resolveScriptFile, scriptTo
     const action = await tools.prepare(request, { signal: context.signal });
     if (exception && !action.escalation && !fullAccess) throw new Error("Explicit approval is required for this script action.");
     validateGrant();
-    // An attached read-only file without network is a narrower grant than arbitrary network or external writes.
-    const automatic = fullAccess || (mode === "auto" && !action.escalation && !exception) ||
-      (mode === "auto" && exception?.readPaths?.length === 1);
-    return { action, tools, snapshot, validateGrant, automatic };
+    const automatic = fullAccess || (mode === "auto" && !action.escalation && !exception);
+    if (automatic) return { action, tools, validateGrant, automatic };
+    const metadata = mode === "ask" && !action.escalation && !exception && {
+      scope: "local_scripts", grantKey: "local_scripts", grantBinding: scriptBinding(turn.folderId, snapshot),
+    };
+    const review = reviewBinding(call, turn, context, action, snapshot, metadata);
+    return { action, tools, validateGrant, metadata, review,
+      automatic: !review.requested && metadata && hasSessionGrant(turn.events, metadata) };
   }
 
-  function reviewBinding(call, turn, context, action, snapshot) {
+  function reviewBinding(call, turn, context, action, snapshot, metadata) {
     const { sessionId, turnId, stepId } = context;
     const { events, folderId } = turn;
     const reply = events.findLast(event => event.type === "assistant.message" && event.payload.turnId === turnId);
@@ -174,11 +180,16 @@ export function createAgentScripts({ resolveFsGrant, resolveScriptFile, scriptTo
         !requested.question.options.some(option => option.id === approveOption))) {
       throw new Error(changed);
     }
-    return { kind, approveOption, text, details,
-      authorized: !!requested && resolved?.turnId === turnId && resolved?.optionId === approveOption };
+    return { kind, approveOption, text, details, requested,
+      authorized: !!requested && resolved?.turnId === turnId && (resolved.optionId === approveOption ||
+        (metadata && approvedForSession(requested, resolved.optionId, approveOption))) };
   }
 
   return {
+    isGrantCurrent(folderId, binding) {
+      const grant = grantFor(folderId);
+      return Boolean(grant && binding === scriptBinding(folderId, JSON.stringify(grant)));
+    },
     names: [...scriptToolDefinitions.map(({ name }) => name), networkTool, ...(scopedDefinition ? [fileTool] : [])],
     available(turn) {
       if (!canRun(turn.input) || !grantFor(turn.folderId)) return { definitions: [], files: [] };
@@ -191,30 +202,30 @@ export function createAgentScripts({ resolveFsGrant, resolveScriptFile, scriptTo
     async review(call, turn, context) {
       const scope = checkScope(call, turn, context);
       if (recoverableArgError(call)) return;
-      const { action, snapshot, automatic } = await prepare(call, turn, context, scope);
+      const { action, review, metadata, automatic } = await prepare(call, turn, context, scope);
       if (automatic) return;
-      const { kind, approveOption, text, details } = reviewBinding(call, turn, context, action, snapshot);
+      const { kind, approveOption, text, details } = review;
       const approvalScope = action.escalation?.approvalScope ?? {
         network: false,
         readPaths: [],
         writePaths: [],
         runtime: call.args.runtime,
       };
-      return {
+      return withSessionOption({
         kind, approveOption,
         question: {
           id: "", text, approvalScope, details: call.name === networkTool && call.args.purpose
             ? [{ label: "Purpose", value: call.args.purpose }, ...details] : details, allowFreeform: false,
           options: [{ id: approveOption, label: "Allow once" }, { id: rejectOption, label: "Reject" }],
         },
-      };
+      }, metadata);
     },
     async execute(call, turn, context) {
       const scope = checkScope(call, turn, context);
       const argError = recoverableArgError(call);
       if (argError) return { failed: true, text: argError };
-      const { action, tools, snapshot, validateGrant, automatic } = await prepare(call, turn, context, scope);
-      if (!automatic && !reviewBinding(call, turn, context, action, snapshot).authorized) {
+      const { action, tools, review, validateGrant, automatic } = await prepare(call, turn, context, scope);
+      if (!automatic && !review.authorized) {
         throw new Error("Explicit approval is required for this script action.");
       }
       validateGrant();

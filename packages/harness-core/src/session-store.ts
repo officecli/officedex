@@ -26,6 +26,7 @@ const fields = {
   "gate.resolved": ["turnId", "gateId", "answer"], "turn.intervene": ["turnId", "text"],
   "turn.paused": ["turnId"], "turn.resumed": ["turnId"], "artifact.changed": ["turnId", "fileId", "path", "name"],
   "compaction.applied": ["summary"],
+  "approval.revoked": [],
   "draft.paragraph": ["turnId", "title", "id"],
 } satisfies Record<SessionInput["type"], string[]>;
 
@@ -106,6 +107,12 @@ function validDetails(input: SessionInput, seq: number): boolean {
     case "tool.call":
     case "client_tool.requested": return call(input.payload);
     case "client_tool.resolved": return Object.hasOwn(input.payload, "result");
+    case "approval.revoked": {
+      const { grantKey, revokedAt } = input.payload;
+      return Object.keys(input.payload).every(key => key === "grantKey" || key === "revokedAt") &&
+        (grantKey === undefined || (typeof grantKey === "string" && Boolean(grantKey.trim()))) &&
+        (revokedAt === undefined || (Number.isSafeInteger(revokedAt) && revokedAt >= 0));
+    }
     case "gate.resolved": return [input.payload.replyId, input.payload.optionId].every(id => id === undefined || typeof id === "string") &&
       (input.payload.reason === undefined || (input.payload.optionId === "reject" && typeof input.payload.reason === "string" &&
         Boolean(input.payload.reason.trim()) && input.payload.answer === ""));

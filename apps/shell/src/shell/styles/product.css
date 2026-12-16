@@ -2172,17 +2172,28 @@
   background: transparent;
 }
 
+.dx-approval-button .dx-permission-short { display: none; }
+
+.dx-approval-button[data-has-session-grants="true"]::after {
+  content: "";
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--dx-success);
+}
+
 @container (width < 410px) {
   .dx-composer-tools .dx-approval-button {
-    flex: 0 0 32px;
-    width: 32px;
-    padding: 0;
+    flex: none;
+    width: auto;
+    gap: 4px;
+    padding-inline: 5px;
     justify-content: center;
   }
 
-  .dx-approval-button > span {
-    display: none;
-  }
+  .dx-approval-button .dx-permission-long { display: none; }
+  .dx-approval-button .dx-permission-short { display: inline; }
 }
 
 /* Codex-style seamless floating chat composer with 56px bottom fade (#dx-conversation) */

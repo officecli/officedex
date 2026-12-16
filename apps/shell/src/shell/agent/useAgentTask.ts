@@ -9,6 +9,7 @@ import type { AgentMessage, AgentOutlinePage, AgentTask, InputFileReplacement } 
 import { imageDimensions, imageSizeProblem, imageStyleText, ratioBucket } from "../../shared/imageGeneration";
 import { canUseImageBase, hostEditorSessions, hostMediaTextOnly, isWorkbookImageName, registerHostFolderScope } from "../../services/hostSessions";
 import { planModeRequested } from "../../services/planMode";
+import { revokeApprovalGrant } from "../../services/agent";
 import { useShell } from "../state/ShellContext";
 import { newConversationId } from "../state/libraryMeta";
 import { rememberConfirmedSuggestion } from "./confirmedSuggestions";
@@ -783,6 +784,9 @@ export function useAgentTask() {
       remove: (messageId: string) => attempt(() => hostEditor.queue(shown, messageId)),
     } : undefined,
     send,
+    revokeApprovalGrant: useCallback(async (grantKey?: string) => {
+      if (shown) await attempt(() => revokeApprovalGrant(port.agent, shown, grantKey));
+    }, [port, shown]),
     /** Empties the panel; the next message starts a new conversation. */
     newConversation: useCallback(async () => {
       // The panel disables the button while anything runs; this is the same

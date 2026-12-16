@@ -55,10 +55,10 @@ async function fixture(t) {
     await requestSession("POST", `/v1/sessions/${id}/turns`, { messageId: "input", text: prompt });
     return id;
   }
-  async function event(id, type) {
+  async function event(id, type, occurrence = 1) {
     const signal = AbortSignal.timeout(3_000);
     for (;;) {
-      const match = sessions.readEvents(id).find(event => event.type === type);
+      const match = sessions.readEvents(id).filter(event => event.type === type)[occurrence - 1];
       if (match) return match.payload;
       await once(emitter, "session", { signal });
     }
@@ -69,6 +69,7 @@ async function fixture(t) {
     });
   }
   return {
+    requestSession, calls,
     userData, external, get library() { return library; }, request, workspace, alpha, beta, requests, begin, event, answer,
     events: id => sessions.readEvents(id),
     async restart(beforeOpen) {
@@ -80,6 +81,30 @@ async function fixture(t) {
     },
   };
 }
+
+test("new project files share routine approval; overwrite stays one-shot and reset is journaled", async t => {
+  const host = await fixture(t);
+  const { id } = await host.requestSession("POST", "/v1/sessions", { title: "Files", folderId: host.alpha.id });
+  const post = (op, body) => host.requestSession("POST", `/v1/sessions/${id}/${op}`, body);
+  const write = async (name, overwrite = false) => {
+    host.calls.set(name, { name: "fs_write", callId: name, args: { path: name, content: "report", overwrite } });
+    await post("turns", { text: name, messageId: name, approvalMode: "ask" });
+  };
+  await write("first.txt");
+  const first = await host.event(id, "gate.requested");
+  assert.equal(first.question.approvalScope.grantKey, "routine_edits");
+  await host.answer(id, first, "approve-session");
+  assert.equal((await host.event(id, "turn.end")).outcome, "completed");
+  await write("second.txt");
+  assert.equal((await host.event(id, "turn.end", 2)).outcome, "completed");
+  assert.equal(await readFile(path.join(host.alpha.path, "second.txt"), "utf8"), "report");
+  await write("overwrite.txt", true);
+  assert.equal((await host.event(id, "gate.requested", 2)).question.options.length, 2);
+  await assert.rejects(post("approval-grants/revoke", { grantKey: "" }), { status: 400 });
+  await post("approval-grants/revoke", {});
+  assert.equal(host.events(id).at(-1).type, "approval.revoked");
+  assert.deepEqual((await host.requestSession("GET", `/v1/sessions/${id}/projection`)).sessionGrants, []);
+});
 
 test("normal Host sessions read, list, search and approve writes through their project grant", { timeout: 10_000 }, async t => {
   const host = await fixture(t);

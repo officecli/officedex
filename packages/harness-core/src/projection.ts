@@ -3,7 +3,51 @@ import type { AgentImageRun, AgentMessage, AgentPlanStep, AgentQuestion, AgentRe
 import { approvedPages, settleOutline } from "./outline.ts";
 import { recoveryForTurn } from "./document-state.ts";
 import { projectQueue } from "./queue.ts";
-import { approvalNodeKind } from "../../contracts/src/approval.ts";
+import { approvalNodeKind, approveSessionOption, type SessionApprovalGrant } from "../../contracts/src/approval.ts";
+
+function offeredGrant({ question, kind }: Extract<SessionEvent, { type: "gate.requested" }>["payload"]) {
+  const meta = question.approvalScope;
+  if (!meta || question.allowFreeform || meta.highRisk || meta.editSummary?.overwrite || meta.network ||
+      !question.options.some(option => option.id === approveSessionOption)) return;
+  const { scope, grantKey: key, grantBinding: binding, serverId, serverName, serverRevision, toolName } = meta;
+  if (!key) return;
+  const node = approvalNodeKind({ ...question, kind });
+  if (scope === "routine_edits" && key === scope && node === "editApproval") return { scope, key, label: scope };
+  if (typeof binding !== "string" || !binding) return;
+  if (scope === "local_scripts" && key === scope && node === "scriptApproval" &&
+      !meta.readPaths?.length && !meta.writePaths?.length) return { scope, key, binding, label: scope };
+  if (scope === "mcp" && node === "mcpApproval" && serverId && toolName && key === `mcp:${serverId}:${toolName}`) {
+    return { scope, key, binding, label: toolName, serverId, serverName, serverRevision, toolName };
+  }
+}
+
+/** Authorization uses the full journal, never the compacted model context. */
+export function deriveSessionGrants(events: readonly SessionEvent[]): SessionApprovalGrant[] {
+  const grants = new Map<string, SessionApprovalGrant>();
+  const pending = new Map<string, { gateId: string; grant: Omit<SessionApprovalGrant, "grantedAt"> }>();
+  for (const event of events) {
+    if (event.type === "gate.requested") {
+      const { turnId, gateId } = event.payload;
+      pending.delete(turnId);
+      const grant = offeredGrant(event.payload);
+      if (!grant) continue;
+      if (grants.get(grant.key)?.binding !== grant.binding) grants.delete(grant.key);
+      pending.set(turnId, { gateId, grant });
+    } else if (event.type === "gate.resolved") {
+      const { turnId, gateId, optionId } = event.payload;
+      const offer = pending.get(turnId);
+      if (!offer || offer.gateId !== gateId) continue;
+      pending.delete(turnId);
+      if (optionId === approveSessionOption) grants.set(offer.grant.key, { ...offer.grant, grantedAt: event.at });
+    } else if (event.type === "turn.end") {
+      pending.delete(event.payload.turnId);
+    } else if (event.type === "approval.revoked") {
+      if (event.payload.grantKey === undefined) grants.clear();
+      else grants.delete(event.payload.grantKey);
+    }
+  }
+  return [...grants.values()];
+}
 
 export type ModelMessage =
   | { role: "system"; content: string }
@@ -519,7 +563,7 @@ export function projectUiTask(events: readonly SessionEvent[], labels?: GateLabe
   }
   const journalSeq = events.at(-1)?.seq;
   const firstPrompt = events.find(event => event.type === "user.message")?.payload.text;
-  const result = { ...latest, messages, title,
+  const result = { ...latest, messages, title, sessionGrants: deriveSessionGrants(events),
     ...(!head.payload.titleMode && !head.payload.origin && firstPrompt &&
       head.payload.title === firstPrompt.trim().slice(0, 80) ? { legacyPromptTitle: true } : {}),
     ...(typeof journalSeq === "number" && Number.isFinite(journalSeq) && journalSeq > 0 ? { journalSeq } : {}),
