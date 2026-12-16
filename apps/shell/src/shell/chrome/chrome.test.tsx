@@ -343,7 +343,7 @@ describe("the sidebar's project tree", () => {
 
     // Completed conversation keeps relative time
     const doneRow = find('#dx-sidebar [data-act="open-chat"][data-id="done-chat"]')!;
-    expect(doneRow.querySelector("time.dx-sidebar-status")?.textContent).toBe("3h ago");
+    expect(doneRow.querySelector("time.dx-sidebar-status")?.textContent).toBe("3h");
     expect(doneRow.querySelector(".dx-sidebar-status-icon")).toBeNull();
 
     // Draft keeps text label

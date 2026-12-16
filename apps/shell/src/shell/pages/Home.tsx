@@ -210,9 +210,9 @@ function HomeRecent({ files }: { files: FileMeta[] }) {
 
   if (files.length === 0) {
     return (
-      <div className="dx-empty">
+      <div className="dx-empty dx-home-recent-empty">
         <h2>{t("dx.home.recentEmpty")}</h2>
-        <button type="button" className="dx-btn dx-primary" data-act="open-picker" aria-keyshortcuts="Meta+O Control+O" onClick={() => void library.openFromDisk()}>
+        <button type="button" className="dx-btn" data-act="open-picker" aria-keyshortcuts="Meta+O Control+O" onClick={() => void library.openFromDisk()}>
           {t("dx.action.open")}
         </button>
       </div>

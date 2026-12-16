@@ -1350,6 +1350,16 @@
   outline: none;
 }
 
+#dx-modal .dx-form-field input[name="name"]:focus {
+  outline: none;
+  box-shadow: none;
+  border-color: var(--dx-focus);
+}
+
+#dx-modal .dx-form-field input[name="name"][aria-invalid="true"] {
+  border-color: var(--dx-error);
+}
+
 #dx-modal.dx-wide {
   width: min(820px, calc(100% - 32px));
 }
@@ -2885,4 +2895,27 @@
 
 @media (prefers-reduced-motion: no-preference) {
   .dx-agent-timeline[aria-busy="true"] { scroll-behavior: smooth; }
+}
+
+/* Home Recent empty state: borderless inline row matching the table's divider rhythm. */
+#dx-workspace .dx-home-recent-empty {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 0 0;
+  border-top: 1px solid var(--dx-line);
+  text-align: left;
+}
+
+#dx-workspace .dx-home-recent-empty h2 {
+  margin: 0;
+  font-weight: 400;
+  color: var(--dx-muted);
+}
+
+#dx-workspace .dx-home-recent-empty .dx-btn {
+  flex: none;
+  height: 32px;
 }
