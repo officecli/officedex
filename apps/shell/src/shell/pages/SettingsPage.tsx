@@ -13,6 +13,7 @@ import type { DocumentType, UserSettings } from "../../shared/types";
 import type { Account as AccountIdentity, Credit } from "@officedex/contracts/services";
 import { usePort } from "../port/PortContext";
 import { avatarUrl } from "../chrome/Sidebar";
+import { DARK_MODE_ENABLED } from "@officedex/contracts/workspaceTheme";
 import { useShellAppUpdate } from "../chrome/UpdateGate";
 import { useComposerSettings } from "../composer/useComposerSettings";
 import { DexFace } from "../dex/DexFace";
@@ -246,17 +247,19 @@ function General({ settings, save }: { settings: UserSettings; save: (patch: Par
   return (
     <>
       <h2>{t("dx.settings.section.general")}</h2>
-      <Row title={t("dx.settings.appearance")} desc={t("dx.settings.appearanceDesc")}>
-        <Select
-          aria-label={t("dx.settings.appearance")}
-          data-pref="theme"
-          value={state.theme}
-          onValueChange={value => dispatch({ type: "set-theme", theme: value === "dark" ? "dark" : "light" })}
-        >
-          <option value="light">{t("dx.settings.theme.light")}</option>
-          <option value="dark">{t("dx.settings.theme.dark")}</option>
-        </Select>
-      </Row>
+      {DARK_MODE_ENABLED && (
+        <Row title={t("dx.settings.appearance")} desc={t("dx.settings.appearanceDesc")}>
+          <Select
+            aria-label={t("dx.settings.appearance")}
+            data-pref="theme"
+            value={state.theme}
+            onValueChange={value => dispatch({ type: "set-theme", theme: value === "dark" ? "dark" : "light" })}
+          >
+            <option value="light">{t("dx.settings.theme.light")}</option>
+            <option value="dark">{t("dx.settings.theme.dark")}</option>
+          </Select>
+        </Row>
+      )}
       <Row title={t("dx.settings.language")}>
         <Select
           aria-label={t("dx.settings.language")}

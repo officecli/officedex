@@ -1,4 +1,4 @@
-import { chooseWorkspaceValue } from "./support/workspace-choice";
+import { chooseWorkspaceValue, previewWorkspaceTheme } from "./support/workspace-choice";
 import path from "node:path";
 import { copyFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
@@ -35,9 +35,8 @@ test("aligns the empty project hint with its heading in both themes", async ({ p
   const group = page.locator("#dx-project-group");
   const hint = group.getByText("No projects", { exact: true });
   await page.locator("#dx-sidebar [data-act=settings]").click();
-  for (const theme of ["light", "dark"]) {
-    await chooseWorkspaceValue(page.locator('[data-pref="theme"]'), theme);
-    await expect(page.locator("#shell")).toHaveAttribute("data-theme", theme);
+  for (const theme of ["light", "dark"] as const) {
+    await previewWorkspaceTheme(page, theme);
     await expect(hint).toBeVisible();
     const metrics = await group.evaluate((element) => {
       const heading = element.querySelector(".dx-project-library-link")!;
@@ -190,7 +189,7 @@ test("keeps keyboard search usable in a narrow, dark Chinese workspace", async (
   await expect(page.locator(`#dx-recent-conversations [data-id="${id}"][data-act=open-chat]`)).toBeVisible();
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(810, 650));
   await page.locator("#dx-sidebar [data-act=settings]").click();
-  await chooseWorkspaceValue(page.locator('[data-pref="theme"]'), "dark");
+  await previewWorkspaceTheme(page, "dark");
   await chooseWorkspaceValue(page.locator('[data-pref="language"]'), "zh");
   const search = page.locator("#dx-sidebar [data-act=search-conversations]");
   await expect(search).toHaveText("搜索会话");
@@ -209,13 +208,12 @@ test("keeps keyboard search usable in a narrow, dark Chinese workspace", async (
   await expect(search).toBeFocused();
 });
 
-for (const theme of ["light", "dark"]) {
+for (const theme of ["light", "dark"] as const) {
   test(`uses a single focus border for search and project names in ${theme}`, async ({ page }, info) => {
     const sidebar = page.locator("#dx-sidebar");
     const dialog = page.locator("#dx-modal");
     await sidebar.locator("[data-act=settings]").click();
-    await chooseWorkspaceValue(page.locator('[data-pref="theme"]'), theme);
-    await expect(page.locator("#shell")).toHaveAttribute("data-theme", theme);
+    await previewWorkspaceTheme(page, theme);
 
     async function checkBorder(field: Locator, frame = field) {
       for (const key of [null, "Tab", "Shift+Tab"]) {

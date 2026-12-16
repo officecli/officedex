@@ -1,12 +1,12 @@
-import { chooseWorkspaceValue } from "./support/workspace-choice";
+import { chooseWorkspaceValue, previewWorkspaceTheme } from "./support/workspace-choice";
 import { expect, test } from "./support/v2-desktop";
 
 test("new project dialogs keep their field and keyboard focus in both themes and languages", async ({ page, app }, info) => {
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(810, 650));
   await page.locator('[data-act="settings"]').click();
-  for (const theme of ["light", "dark"]) {
+  for (const theme of ["light", "dark"] as const) {
+    await previewWorkspaceTheme(page, theme);
     for (const locale of ["en", "zh"]) {
-      await chooseWorkspaceValue(page.locator('[data-pref="theme"]'), theme);
       await chooseWorkspaceValue(page.locator('[data-pref="language"]'), locale);
       const opener = page.locator('[data-act="new-project"]');
       await opener.focus();

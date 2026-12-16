@@ -6,7 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { _electron, type ElectronApplication } from "playwright";
 import { digest, fingerprint, startProviders } from "./fixtures/v2-dual-track-provider.mjs";
-import { chooseWorkspaceValue } from "./support/workspace-choice";
+import { chooseWorkspaceValue, previewWorkspaceTheme } from "./support/workspace-choice";
 
 const entry = fileURLToPath(new URL("../apps/desktop/main.mjs", import.meta.url));
 const fixture = fileURLToPath(new URL("./fixtures/v2-dual-track-provider.mjs", import.meta.url));
@@ -361,7 +361,7 @@ test("Electron keeps one conversation across Hosted and native BYOK model routes
       });
       const nav = page.locator(".dx-settings-nav");
       await nav.getByText("General", { exact: true }).click({ timeout: 5000 });
-      await chooseWorkspaceValue(page.locator('[data-pref="theme"]'), "dark");
+      await previewWorkspaceTheme(page, "dark");
       await chooseWorkspaceValue(page.locator('[data-pref="language"]'), "zh");
       await nav.getByText("模型", { exact: true }).click({ timeout: 5000 });
       await expect(row.getByRole("status")).toHaveText("已连接", { timeout: 5000 });

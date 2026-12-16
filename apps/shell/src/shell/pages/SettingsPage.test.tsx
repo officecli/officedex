@@ -259,26 +259,24 @@ describe("a preference that has a backend", () => {
     expect(view.find("#shell")?.className).toContain("dx-reduced");
   });
 
-  // Appearance is this window's own state, so it changes the shell rather than
-  // going to the port.
-  it("changes the shell's theme from the appearance select", async () => {
+  it("hides Appearance and displays light without overwriting a saved dark preference", async () => {
     const view = await settings("general");
+    expect(view.find("[data-pref=theme]")).toBeNull();
+    expect(view.view.queryByText("Appearance")).toBeNull();
     expect(view.find("#shell")?.dataset.theme).toBe("light");
 
-    chooseWorkspaceValue(view.find("[data-pref=theme]")!, "dark");
-
-    expect(view.state().theme).toBe("dark");
-    expect(view.find("#shell")?.dataset.theme).toBe("dark");
-
-    chooseWorkspaceValue(view.find("[data-pref=theme]")!, "light");
-    expect(view.find("#shell")?.dataset.theme).toBe("light");
+    await view.dispatch({ type: "set-theme", theme: "dark" });
+    view.view.unmount();
+    const restored = await renderShell({ keepStorage: true });
+    expect(restored.state().theme).toBe("dark");
+    expect(restored.view.container.querySelector("#shell")).toHaveAttribute("data-theme", "light");
   });
 
   // UX30-09: each General select sits in the styled box (36px, shared chevron)
   // rather than drawing as the system pop-up button, and opens the workspace list.
   it("draws the General selects in the styled control", async () => {
     const view = await settings("general");
-    for (const pref of ["theme", "language", "defaultType"]) {
+    for (const pref of ["language", "defaultType"]) {
       const select = view.find<HTMLButtonElement>(`[data-pref=${pref}]`)!;
       expect(select.tagName).toBe("BUTTON");
       expect(select.parentElement?.className).toBe("dx-setting-select");

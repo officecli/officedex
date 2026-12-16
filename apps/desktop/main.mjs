@@ -1,5 +1,6 @@
 import { app, autoUpdater, BrowserWindow, dialog, Menu, Notification, safeStorage, screen, session, ipcMain, MessageChannelMain, shell as electronShell } from "electron";
 import { loadWindowState, saveWindowState, themeBackground } from "./window-state.mjs";
+import { workspaceTheme } from "../../packages/contracts/src/workspaceTheme.ts";
 import { mkdirSync } from "node:fs";
 import { copyFile, mkdtemp, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { createHash, randomUUID } from "node:crypto";
@@ -333,7 +334,7 @@ async function start() {
   const stateFile = path.join(dataDir, "v2", "window-state.json");
   const { bounds, maximize, theme: savedTheme } = loadWindowState(stateFile, screen.getPrimaryDisplay().workArea,
     screen.getAllDisplays().map(display => display.workArea));
-  let windowTheme = savedTheme;
+  let windowTheme = workspaceTheme(savedTheme);
   const chrome = process.platform === "darwin"
     ? { titleBarStyle: "hiddenInset", trafficLightPosition: { x: 14, y: 14 } }
     : process.platform === "win32"
@@ -430,8 +431,9 @@ async function start() {
     else if (action === "toggleFullscreen") win.setFullScreen(!win.isFullScreen());
     else if (action === "toggleMaximize") win.isMaximized() ? win.unmaximize() : win.maximize();
   });
-  ipcMain.on("desktop:theme", (event, theme) => {
-    if (!trusted(event) || (theme !== "dark" && theme !== "light")) return;
+  ipcMain.on("desktop:theme", (event, preference) => {
+    if (!trusted(event) || (preference !== "dark" && preference !== "light")) return;
+    const theme = workspaceTheme(preference);
     const changed = theme !== windowTheme;
     windowTheme = theme;
     if (!win.isDestroyed()) {
