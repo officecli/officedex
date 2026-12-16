@@ -92,7 +92,10 @@ export function deriveModelMessages(events: readonly SessionEvent[]): ModelMessa
       if (input) inputs.set(input.messageId, { ...input, text: event.payload.text });
     }
     let answered = false;
-    if (event.type === "gate.requested") gates.set(event.payload.turnId, event.payload.gateId);
+    // Structured questions deliver the answer in the tool result, not as a second user prompt.
+    if (event.type === "gate.requested" && !event.payload.question.items?.length) {
+      gates.set(event.payload.turnId, event.payload.gateId);
+    }
     if (event.type === "queue.removed" && !sent.has(event.payload.messageId)) removed.add(event.payload.messageId);
     if (event.type === "turn.end") gates.delete(event.payload.turnId);
     if (event.type === "gate.resolved" && gates.get(event.payload.turnId) === event.payload.gateId) {

@@ -252,6 +252,14 @@ export interface AgentQuestionOption {
   recommended?: boolean;
 }
 
+export interface AgentQuestionItem {
+  id: string;
+  text: string;
+  options: readonly AgentQuestionOption[];
+  multiSelect?: boolean;
+  allowFreeform?: boolean;
+}
+
 /**
  * The run is blocked until someone answers.
  *
@@ -261,6 +269,7 @@ export interface AgentQuestionOption {
  * stayed blocked forever, which is worse than a button that does nothing.
  */
 export interface AgentQuestion {
+  items?: readonly AgentQuestionItem[];
   /** Concrete proposed edits; only the Review Apply action may approve these. */
   changes?: Array<{ before: string; after: string }>;
   id: string;

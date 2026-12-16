@@ -943,6 +943,56 @@ describe("the actions row itself", () => {
 });
 
 describe("a run that needs input", () => {
+  const options = [{ id: "team", label: "Team", recommended: true }, { id: "board", label: "Board" }];
+  const audience = { id: "audience", text: "Who?", allowFreeform: true, options };
+
+  it("marks a recommendation and submits a single choice immediately", async () => {
+    const run = await stage("input", task => ({ ...task, question: { ...audience, kind: "question", items: [audience] } }));
+    const answer = vi.fn(async () => {});
+    run.port.agent.answer = answer;
+    const form = within(run.card().querySelector<HTMLElement>("[data-form=task-input]")!);
+    const button = form.getByRole("button", { name: /Team/ });
+    expect(within(button).getByText("Recommended")).toBeTruthy();
+    expect(form.getByRole("textbox")).toBeTruthy();
+    fireEvent.click(button);
+    await waitFor(() => expect(answer).toHaveBeenCalledExactlyOnceWith({ optionId: "team" }));
+  });
+
+  it("requires every item and submits toggles and custom answers together", async () => {
+    const items = [{ ...audience, multiSelect: true }, { ...audience, id: "owner", text: "Owner?" }];
+    const run = await stage("input", task => ({ ...task, question: { ...audience, options: [], kind: "question", items } }));
+    const answer = vi.fn(async () => {});
+    run.port.agent.answer = answer;
+    const form = run.card().querySelector<HTMLFormElement>("[data-form=task-input]")!;
+    const first = within(within(form).getByRole("group", { name: "1. Who?" }));
+    const second = within(within(form).getByRole("group", { name: "2. Owner?" }));
+    const submit = form.querySelector<HTMLButtonElement>("button[type=submit]")!;
+    expect(submit.disabled).toBe(true);
+    const team = first.getByRole("button", { name: /Team/ });
+    fireEvent.click(team);
+    fireEvent.click(first.getByRole("button", { name: "Board" }));
+    expect(team.getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(team);
+    expect(team.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.change(first.getByRole("textbox"), { target: { value: "Customers" } });
+    fireEvent.change(second.getByRole("textbox"), { target: { value: "  " } });
+    expect(submit.disabled).toBe(true);
+    fireEvent.submit(form);
+    expect(answer).not.toHaveBeenCalled();
+    const owner = second.getByRole("button", { name: /Team/ });
+    fireEvent.click(owner);
+    const board = second.getByRole("button", { name: "Board" });
+    fireEvent.click(board);
+    expect(owner.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.change(second.getByRole("textbox"), { target: { value: " Sales " } });
+    expect(board.getAttribute("aria-pressed")).toBe("false");
+    expect(submit.disabled).toBe(false);
+    fireEvent.click(submit);
+    await waitFor(() => expect(answer).toHaveBeenCalledExactlyOnceWith({ text: JSON.stringify([
+      { id: "audience", optionIds: ["board"], text: "Customers" }, { id: "owner", optionIds: [], text: "Sales" },
+    ]) }));
+  });
+
   it("asks its one question, with the answers it suggests", async () => {
     const run = await stage("input");
     const form = run.card().querySelector<HTMLFormElement>("[data-form=task-input]")!;

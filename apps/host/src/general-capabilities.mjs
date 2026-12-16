@@ -22,7 +22,8 @@ export function createGeneralCapabilities({
 } = {}) {
   const webTools = createWebTools({ fetchImpl, hostedSearch });
   const skills = createSkillTools({
-    skillRoots: [...skillRoots, ...(userData ? [path.join(userData, "skills")] : [])],
+    skillRoots,
+    userSkillRoots: userData ? [path.join(userData, "skills")] : [],
   });
   const plan = createPlanTools();
 

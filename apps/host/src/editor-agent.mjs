@@ -6,6 +6,7 @@ import { attachmentEditTimeoutMs, editorRequestTimeoutMs, isReadOnlyEditorTool, 
 import { sheetBorderStyles, workbookToolDefinitions } from "../../../packages/contracts/src/sheet-workbook-tools.ts";
 import { createSessionAgent } from "../../../packages/harness-core/src/session-agent.ts";
 import { editPolicy } from "../../../packages/harness-core/src/edit-policy.ts";
+import { askQuestionTool, questionGate } from "./ask-question.mjs";
 import { changeParagraph, checkDraftSource, draftTask, paragraphTool, wordPayload } from "./word-draft.mjs";
 import { deriveModelMessages, sessionFolderId } from "../../../packages/harness-core/src/projection.ts";
 import { claimedMessage } from "../../../packages/harness-core/src/queue.ts";
@@ -725,6 +726,14 @@ export function createEditorAgent({ store, sessionId, complete, publish, wordEdi
       },
     });
   }
+  tools.set(askQuestionTool.name, {
+    async execute({ args }, context) {
+      const gate = questionGate(args);
+      const { answers } = await requestGenerationInput(sessionId, context.turnId, gate,
+        AbortSignal.any([context.signal, shutdown]));
+      return { text: JSON.stringify({ answers }) };
+    },
+  });
   tools.set(createDocumentTool.name, {
     async execute(call, context) {
       const turn = readTurn(context);
@@ -789,6 +798,7 @@ export function createEditorAgent({ store, sessionId, complete, publish, wordEdi
             event.payload.turnId === context.turnId && event.payload.failed && batch.has(event.payload.callId))) {
           throw new Error("A tool in this batch failed. Inspect the result before continuing.");
         }
+        if (call.name === askQuestionTool.name) return;
         if (call.name === paragraphTool.name && draftsWord(turn.input)) return;
         if (call.name === draftReview && draftsWord(turn.input)) {
           return { kind: "edit_review", approveOption: "draft-reviewed", question: {
@@ -898,6 +908,7 @@ export function createEditorAgent({ store, sessionId, complete, publish, wordEdi
       const localDate = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
       const system = [
         "You are the OfficeDex document assistant. Use structured tool calls for requested in-place edits.",
+        "Inspect available documents and project files first. Use ask_question only for genuine unresolved decisions, not trivial yes/no checks. Put the recommended option first with recommended: true. Ask one question per step in iterative interviews like grill-me; group independent choices in one compact form. Ask in the user's language.",
         `Current local date: ${localDate}. Use this date when interpreting "latest", "recent", or relative time expressions; do not run shell scripts just to check the date.`,
         "Write chat replies, public progress summaries and tool descriptions in the language of the user's latest request. For a short ambiguous reply like OK, keep the previous conversation language. Only summarize actions for the user; keep private reasoning private.",
         "For in-place edits match the target passage's language. For new files, including files based on a template, use the user's request language for headings, labels and content, retaining the template layout. Follow explicit language choices for chat and documents independently.",
@@ -916,7 +927,6 @@ export function createEditorAgent({ store, sessionId, complete, publish, wordEdi
         ...(canCreate ? [
           "Use office_create_document whenever asked to create, generate, build or export an Excel workbook (.xlsx), Word document (.docx) or PowerPoint presentation (.pptx), including examples/demos, polite requests, follow-ups converting prior chat into a file, and new files based on attached or project files. Do not substitute Markdown in chat, fs_write or script_run for an Office file.",
           "Read relevant sources first. The external engine cannot access chat history or workspace files: include all requirements, structured tables, data, calculations, formulas and facts in the prompt. Omit appendFileId for new files and copies.",
-          "The aippt-jssdk-* skills in skill_list are internal PPT rendering references, not the document generation entry point. Only use them when the user explicitly selects them; do not call skill_read on them for routine generation.",
         ] : []),
         "If a tool result says the user declined the request and includes their message, treat that message as the user's latest direction. Continue the same task without repeating the declined action unless the user explicitly asks to reconsider it.",
         ...(file?.type === "doc" ? ["If no selection is supplied, inspect the target with word_readContext. To append a summary, use word_replaceExact on a short unique suffix, retaining it and appending the requested summary in the document language."] : []),
@@ -1055,7 +1065,7 @@ export function createEditorAgent({ store, sessionId, complete, publish, wordEdi
             : message)],
           tools: [...available.map(({ definition }) => definition), ...filesystem,
             ...(scripts?.definitions ?? []).filter(tool => !input?.offlineContinuation || tool.name !== "script_run_with_network"), ...external,
-            ...generalDefs,
+            ...generalDefs, askQuestionTool,
             ...(canCreate ? [createDocumentTool] : []),
             ...(drafting ? [paragraphTool] : [])],
           onDelta: delta => {

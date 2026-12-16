@@ -12,6 +12,7 @@ import { checkSessionId, SessionStore } from "../../../packages/harness-core/src
 import { createSpillStore } from "../../../packages/harness-core/src/spill.ts";
 import { EditorRequests } from "../../../packages/harness-tools/src/editor-requests.ts";
 import { isScriptReview } from "./agent-scripts.mjs";
+import { questionAnswers } from "./ask-question.mjs";
 import { createAttachmentEdits } from "./attachment-edits.mjs";
 import { createDocumentReviews } from "./document-reviews.mjs";
 import { createEditorAgent, editorTurnOutcome } from "./editor-agent.mjs";
@@ -471,12 +472,20 @@ export function createSessions(userData, { onEvent, publish, complete, findFile,
         !duplicateReply?.payload.reason) {
       throw failure(409, "This tool review is no longer pending");
     }
+    let answers;
     if (!original && !duplicateReply && !input.intent) {
       const pending = [...projectQueue(events).gates.values()];
       const gate = input.gateId ? pending.find(item => item.gateId === input.gateId) : pending.length === 1 ? pending[0] : undefined;
       if (gate?.gateId.startsWith(generationGatePrefix(gate.turnId))) {
         const waiting = generationReviews.get(gate.gateId);
         if (!waiting || waiting.signal.aborted) throw failure(409, "Generation was interrupted. Stop this turn before trying again.");
+        if (gate.kind === "question" && gate.question.items?.length) {
+          try {
+            answers = questionAnswers(gate.question.items, input);
+          } catch {
+            throw failure(400, "Answer each question using the offered options or a custom answer.");
+          }
+        }
         if (input.text.includes("\0") || (input.outline && (!input.outline.length || input.outline.some(page =>
           !gate.outline?.some(original => original.slide === page.slide) || page.title.includes("\0"))))) {
           throw failure(400, "Invalid generation review answer");
@@ -500,7 +509,7 @@ export function createSessions(userData, { onEvent, publish, complete, findFile,
         const { gateId, turnId } = accepted.payload;
         const waiting = generationReviews.get(gateId);
         if (waiting?.id === id && waiting.turnId === turnId && !waiting.signal.aborted) {
-          waiting.resolve(accepted.payload);
+          waiting.resolve(answers ? { ...accepted.payload, answers } : accepted.payload);
         } else if (events.some(event => event.type === "gate.requested" && event.payload.gateId === gateId &&
           event.payload.turnId === turnId && ["edit_review", "sandbox_escalation", "mcp_approval"].includes(event.payload.kind))) {
           run(id, agent, turnId);

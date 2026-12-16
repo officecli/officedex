@@ -103,12 +103,17 @@ export function SlashTemplateMenu({
         .filter((server) => server.config.enabled && server.status !== "disabled")
         .map((mcp): SlashEntry => ({ kind: "mcp", name: mcp.config.name, mcp })),
       ...templates.map((template): SlashEntry => ({ kind: "template", name: template.name, template })),
-      ...skills.map((skill): SlashEntry => ({ kind: "skill", name: skill.name, skill })),
+      ...skills.map((skill): SlashEntry => {
+        const key = `dx.skill.${skill.name}`;
+        const description = t(key);
+        return { kind: "skill", name: skill.name, skill: description === key ? skill : { ...skill, description } };
+      }),
     ];
     const filtered = raw.filter(
       (entry) =>
         !needle ||
         entry.name.toLocaleLowerCase().includes(needle) ||
+        (entry.kind === "skill" && entry.skill.description.toLocaleLowerCase().includes(needle)) ||
         (entry.kind === "mcp" && entry.mcp.config.id.toLocaleLowerCase().includes(needle)),
     );
     return filtered.sort((a, b) => {
@@ -119,7 +124,7 @@ export function SlashTemplateMenu({
       }
       return categoryRank(a) - categoryRank(b);
     });
-  }, [templates, skills, mcpServers, needle]);
+  }, [templates, skills, mcpServers, needle, t]);
   const [activeIndex, setActiveIndex] = useState(0);
 
   useEffect(() => {
@@ -258,7 +263,7 @@ export function SlashTemplateMenu({
               >
                 <SkillGlyph />
                 <strong className="dx-slash-name">{renderHighlighted(name, needle)}</strong>
-                <span className="dx-slash-desc" title={skill.description}>{skill.description}</span>
+                <span className="dx-slash-desc" title={skill.description}>{renderHighlighted(skill.description, needle)}</span>
                 {checked ? <Icon name="Check" size={14} /> : <span className="dx-slash-meta">Skill</span>}
               </button>
             );

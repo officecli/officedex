@@ -183,7 +183,7 @@ test("normal Host turns expose project scripts and require a new approval for ea
   assert.equal(gate.kind, "sandbox_escalation");
   assert.equal(gate.question.allowFreeform, false);
   assert.match(gate.question.details[0].value, /approved-report/);
-  assert.deepEqual(host.modelRequests[0].tools.map(tool => tool.name), [normalName, escalationName, "script_run_with_network"]);
+  assert.deepEqual(host.modelRequests[0].tools.map(tool => tool.name), [normalName, escalationName, "script_run_with_network", "ask_question"]);
   assert.ok(host.modelRequests[1].messages.some(message => message.role === "tool" && message.content.includes("could not be published")));
   assert.deepEqual(host.executions.map(item => item.scoped), [false]);
 
@@ -358,7 +358,7 @@ test("model fields cannot supply a grant or bypass a read-only or copy-only requ
   for (const prompt of ["Read-only inspection", "Save a modified copy and preserve the original"]) {
     const denied = await host.begin(prompt, [normalCall]);
     assert.equal((await host.wait(denied, "turn.end")).outcome, "failed");
-    assert.deepEqual(host.modelRequests.at(-1).tools, []);
+    assert.deepEqual(host.modelRequests.at(-1).tools.map(tool => tool.name), ["ask_question"]);
     assert.ok(!host.events(denied).some(event => event.type === "gate.requested" || event.type === "tool.call"));
   }
   assert.deepEqual(host.executions, []);

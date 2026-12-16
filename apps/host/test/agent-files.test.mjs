@@ -119,7 +119,7 @@ test("normal Host sessions read, list, search and approve writes through their p
   assert.equal(result.failed, undefined);
   assert.equal((await host.event(read, "turn.end")).outcome, "completed");
   const [first, second] = host.requests.get("Read alpha notes");
-  assert.deepEqual(first.tools.map(tool => tool.name).sort(), ["fs_list", "fs_read", "fs_search", "fs_write"]);
+  assert.deepEqual(first.tools.map(tool => tool.name).sort(), ["ask_question", "fs_list", "fs_read", "fs_search", "fs_write"]);
   assert.ok(second.messages.some(message => message.role === "tool" && message.callId === "fscall" && message.content.includes("needle alpha")));
 
   const list = await host.begin(defaultId, "List project files", "fs_list", { path: "." });
@@ -223,7 +223,7 @@ test("project FS grants isolate sibling, indexed, external and internal paths", 
   assert.equal((await host.event(retired, "tool.result")).failed, true);
   const missing = await host.begin(alpha.id, "Chat in retired project");
   await host.event(missing, "turn.end");
-  assert.deepEqual(host.requests.get("Chat in retired project")[0].tools, []);
+  assert.deepEqual(host.requests.get("Chat in retired project")[0].tools.map(tool => tool.name), ["ask_question"]);
 
   const readOnly = "Read-only inspection of workspace";
   const denied = await host.begin(defaultId, readOnly, "fs_write", { path: "read-only.txt", content: "no" });
@@ -288,7 +288,7 @@ test("the default grant closes when an indexed project moves, across replacement
     const prompt = `Try ${tool} after the project moved`;
     const id = await host.begin(defaultId, prompt, tool, args);
     assert.equal((await host.event(id, "turn.end")).outcome, "failed");
-    assert.deepEqual(host.requests.get(prompt)[0].tools, []);
+    assert.deepEqual(host.requests.get(prompt)[0].tools.map(tool => tool.name), ["ask_question"]);
     assert.ok(!host.events(id).some(event => ["tool.call", "tool.result", "gate.requested"].includes(event.type)));
   }
   assert.equal(await readFile(path.join(moved, "notes.txt"), "utf8"), "needle private project");
