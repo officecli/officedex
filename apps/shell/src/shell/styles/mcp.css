@@ -63,3 +63,10 @@
   & .dx-mcp-line input:not(.dx-mcp-grow):not([type="search"]) { width: min(100%, var(--dx-nav)); }
   & .dx-mcp-form footer { border-top: thin solid var(--dx-line); padding-top: var(--dx-fs-12); }
 }
+
+#dx-layers .dx-skill-command-menu [data-mcp-inactive="true"] {
+  color: var(--dx-muted);
+}
+#dx-layers .dx-skill-command-menu [data-mcp-inactive="true"] strong {
+  color: var(--dx-muted);
+}

@@ -608,7 +608,7 @@ type OfficeGeneration =
   | (GenerationMode & { kind: "document"; documentType: "docx" | "xlsx"; appendFileId?: string })
   | { kind: "image"; documentType: "img"; ratio?: "square" | "landscape" | "portrait"; size?: string; style?: string; baseFileId?: string }
   | { kind: "gif"; documentType: "gif"; fps?: number };
-type SubmissionIdentity = Pick<SendInput, "messageId" | "inputIntent" | "approvalMode" | "skillNames"> & {
+type SubmissionIdentity = Pick<SendInput, "messageId" | "inputIntent" | "approvalMode" | "skillNames" | "mcpServerIds"> & {
   modelId?: string;
   contextFiles?: Pick<FileMeta, "id" | "folderId">[];
 };
@@ -2117,6 +2117,7 @@ export function createHostSessions(request: HostRequest, legacy: AgentPort) {
       ...(turn.modelId && { modelId: turn.modelId }),
       ...(turn.messageId && { messageId: turn.messageId }),
       ...(turn.skillNames?.length && { skillNames: turn.skillNames }),
+      ...(turn.mcpServerIds?.length && { mcpServerIds: turn.mcpServerIds }),
       ...(turn.inputIntent === "queue" && { intent: turn.inputIntent }),
       ...(turn.approvalMode && { approvalMode: turn.approvalMode }),
     };

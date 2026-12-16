@@ -61,6 +61,7 @@ export function createAgentMcp(servers) {
       return Boolean(grant.serverRevision && servers.revision(grant.serverId) === grant.serverRevision);
     },
     promptContext: () => servers.promptContext(),
+    selectedContext: ids => servers.selectedContext?.(ids) ?? "",
     async available(signal) { signal?.throwIfAborted(); return servers.ready().length ? definitions : []; },
     async review(call, turn, context) { return (await approval(call, turn, context)).gate; },
     async execute(call, turn, context) {

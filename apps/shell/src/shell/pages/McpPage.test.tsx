@@ -177,3 +177,25 @@ it("offers an Edit config shortcut when OAuth authentication fails", async () =>
   fireEvent.click(within(banner).getByRole("button", { name: "Edit config" }));
   expect(await screen.findByLabelText("Client ID")).toBeVisible();
 });
+
+it("lists ready and auth-required MCP servers in the composer / menu", async () => {
+  const { mcp } = host([{ ...existing, enabled: true, name: "Notion" }]);
+  await renderShell({ mcp });
+  const box = screen.getByRole("textbox");
+  fireEvent.change(box, { target: { value: "/", selectionStart: 1, selectionEnd: 1 } });
+  const option = await screen.findByRole("option", { name: /Notion/ });
+  fireEvent.click(option);
+  expect(document.querySelector(`[data-mcp="${existing.id}"]`)).toHaveTextContent("Notion");
+  fireEvent.click(screen.getByRole("button", { name: "Remove Notion" }));
+  expect(document.querySelector(`[data-mcp="${existing.id}"]`)).toBeNull();
+});
+
+it("navigates to MCPs page when selecting an auth-required MCP from the / menu", async () => {
+  await renderShell({});
+  const box = screen.getByRole("textbox");
+  fireEvent.change(box, { target: { value: "/Google", selectionStart: 7, selectionEnd: 7 } });
+  const option = await screen.findByRole("option", { name: /Google Drive/ });
+  expect(option).toHaveAttribute("data-mcp-inactive", "true");
+  fireEvent.click(option);
+  expect(await screen.findByRole("region", { name: "MCPs" })).toBeVisible();
+});

@@ -633,6 +633,7 @@ export interface SendInput {
   steerTurnId?: string;
   pptxTemplate?: { id: string; version: number; localAssetDir: string };
   skillNames?: string[];
+  mcpServerIds?: string[];
   generationMode?: "fast" | "plan";
   text: string;
   /** The scope chip in the composer. Decision 2: scope is a property of the

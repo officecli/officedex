@@ -13,7 +13,7 @@ test("MCP workspace, OAuth, Drive export and approved upload", async ({}, info) 
   const data = path.join(root, "data");
   const document = Buffer.from(blankOfficeFile("doc"));
   const secret = randomUUID(), access = randomUUID(), refresh = randomUUID(), local = randomUUID();
-  let challenge = "", localFileId = "", uploaded = false, pkce = false;
+  let challenge = "", localFileId = "", uploaded = false, pkce = false, preloadedPrompt = "";
   const server = createServer(async (req, res) => {
     const parts = [];
     for await (const part of req) parts.push(part);
@@ -29,6 +29,8 @@ test("MCP workspace, OAuth, Drive export and approved upload", async ({}, info) 
     }
     if (url.pathname.startsWith("/v1/")) {
       const body = JSON.parse(bytes.toString());
+      const systemMsg = body.messages.find((m: any) => m.role === "system")?.content ?? "";
+      if (systemMsg.includes("explicitly requested using these MCP")) preloadedPrompt = systemMsg;
       const step = body.messages.filter(m => m.role === "tool").length;
       const args = { serverId: "builtin-google-drive", toolName: localFileId ? "gdrive_upload_file" : "gdrive_export_to_workspace",
         ...(step && { arguments: localFileId ? { localFileId } : { fileId: "doc" } }) };
@@ -153,9 +155,10 @@ test("MCP workspace, OAuth, Drive export and approved upload", async ({}, info) 
     for (const value of [secret, access, refresh, local]) {
       expect((disk + JSON.stringify(snapshot)).includes(value)).toBe(false);
     }
-    async function turn(upload: boolean) {
+    async function turn(upload: boolean, mcpServerIds?: string[]) {
       const { id } = await request<{ id: string }>("POST", "/v1/sessions", { title: "Drive", folderId: "folder:default" });
       await request("POST", `/v1/sessions/${id}/turns`, { text: upload ? "Upload" : "Export",
+        ...(mcpServerIds?.length && { mcpServerIds }),
         messageId: randomUUID(), approvalMode: upload ? "ask" : "full" });
       const events = async () => (await readFile(path.join(data, `v2/sessions/${id}/session.v1.jsonl`), "utf8"))
         .trimEnd().split("\n").map(line => JSON.parse(line));
@@ -175,7 +178,16 @@ test("MCP workspace, OAuth, Drive export and approved upload", async ({}, info) 
       }
       await expect.poll(async () => (await events()).find(e => e.type === "turn.end")?.payload.outcome).toBe("completed");
     }
-    await turn(false);
+    await page.locator("#dx-sidebar [data-act=new-conversation]").click();
+    const homeInput = page.locator(".dx-home-composer textarea[data-draft]");
+    await homeInput.fill("/Google");
+    const slashOption = page.locator('[data-act="mcp-slash-select"][data-id="builtin-google-drive"]');
+    await expect(slashOption).toBeVisible();
+    await slashOption.click();
+    await expect(page.locator('.dx-home-composer [data-mcp="builtin-google-drive"]')).toContainText("Google Drive");
+    await turn(false, ["builtin-google-drive"]);
+    expect(preloadedPrompt).toContain("gdrive_export_to_workspace");
+    expect(preloadedPrompt).toContain("targetFormat");
     const files = await request<{ id: string; name: string; path: string }[]>("GET", "/v1/files");
     const file = files.find(item => item.name === "Budget.docx")!;
     expect(await readFile(file.path)).toEqual(document);
