@@ -341,7 +341,6 @@ export function createFakePort(options: FakePortOptions = {}): UiPort {
 
     pptxTemplates: (options.pptxTemplates ?? createFakePptxTemplates()).port,
     mcp: options.mcp ?? {
-      async list() { return []; },
       async snapshot() { return {
         servers: [{ config: { id: "builtin-google-drive", name: "Google Drive", enabled: true, approvalPolicy: "follow",
           transport: "builtin", builtIn: true, builtinKind: "google-drive" }, status: "auth_required",

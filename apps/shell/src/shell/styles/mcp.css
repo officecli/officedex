@@ -1,0 +1,48 @@
+:where([data-ui-scope="officedex"]).dx-mcp {
+  font: var(--dx-type-body);
+  color: var(--dx-text);
+  overflow-wrap: anywhere;
+  & .dx-page-inner, & .dx-mcp-form {
+    display: flex;
+    flex-direction: column;
+    gap: var(--dx-fs-20);
+    align-items: stretch;
+  }
+  & .dx-page-inner { max-width: calc(var(--dx-nav) * 4); }
+  & .dx-mcp-form { width: min(100%, calc(var(--dx-chat) * 2)); }
+  & h1 { margin: 0; font: var(--dx-type-hero); }
+  & h2 { margin: 0; font: var(--dx-type-section); }
+  & strong, & label { font: var(--dx-type-label); }
+  & p, & .dx-mcp-meta { display: block; margin: 0; color: var(--dx-muted); font: var(--dx-type-ui); }
+  & .dx-mcp-line { display: flex; align-items: center; flex-wrap: wrap; gap: var(--dx-composer-padding); }
+  & .dx-mcp-grow { flex: 1 1 var(--dx-nav); min-width: 0; }
+  & .dx-mcp-row { padding-block: var(--dx-fs-14); border-bottom: thin solid var(--dx-line); }
+  & .dx-mcp-band, & .dx-mcp-metrics, & pre {
+    background: var(--dx-canvas);
+    border-radius: var(--dx-composer-padding);
+    padding: var(--dx-fs-16);
+    font: var(--dx-type-ui);
+  }
+  & .dx-mcp-metrics { display: grid; gap: var(--dx-fs-16); grid-template-columns: repeat(auto-fit, minmax(9em, 1fr)); }
+  & pre, & textarea { font: var(--dx-type-code); white-space: pre-wrap; }
+  & summary, & button[data-act="mcp-detail"] { text-align: left; cursor: pointer; color: var(--dx-text); }
+  & summary:hover, & button[data-act="mcp-detail"]:hover { background: var(--dx-hover); }
+  & small { font: var(--dx-type-meta); background: var(--dx-selected); padding-inline: var(--dx-composer-padding); border-radius: var(--dx-composer-padding); }
+  & [data-act="mcp-back"] { align-self: flex-start; }
+  & [aria-pressed="true"] { background: var(--dx-selected); color: var(--dx-text); }
+  & [data-act="mcp-remove"], & [role="alert"], & span[data-status="failed"] { color: var(--dx-error); }
+  & span[data-status="ready"] { color: var(--dx-success); }
+  & span[data-status="auth_required"] { color: var(--dx-warning); }
+  & input:not([type="hidden"]), & textarea {
+    box-sizing: border-box;
+    max-width: 100%;
+    border: thin solid var(--dx-line);
+    background: var(--dx-surface);
+    color: var(--dx-text);
+    padding: var(--dx-composer-padding) var(--dx-fs-12);
+    border-radius: var(--dx-composer-padding);
+  }
+  & label input { display: block; width: 100%; }
+  & .dx-mcp-form :is(input, .dx-mcp-line, div > button) { margin-top: var(--dx-composer-padding); }
+  & .dx-mcp-form footer { border-top: thin solid var(--dx-line); padding-top: var(--dx-fs-12); }
+}

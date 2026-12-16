@@ -42,7 +42,6 @@ import {
   type SettingsUpdate,
 } from "./settings/dialogs";
 import { Row, Select, Toggle } from "./settings/kit";
-import { McpSettings } from "./settings/McpSettings";
 import { ProviderSettings } from "./settings/ProviderSettings";
 import { OfficeCliUpdates } from "./settings/OfficeCliUpdates";
 
@@ -597,6 +596,15 @@ function Models({
 function Permissions({ settings, update }: { settings: UserSettings; update: SettingsUpdate }) {
   const t = useT();
   const { mcp } = usePort();
+  const { dispatch } = useShell();
+  const [summary, setSummary] = useState("");
+  useEffect(() => {
+    let active = true;
+    void mcp?.snapshot().then(({ servers }) => {
+      if (active) setSummary(`${t("mcp.ready")} ${servers.filter(item => item.status === "ready").length} / ${servers.length}`);
+    }).catch(() => { if (active) setSummary(t("mcp.loadFailed")); });
+    return () => { active = false; };
+  }, [mcp, t]);
 
   const proxy = settings.proxy;
   return (
@@ -622,7 +630,10 @@ function Permissions({ settings, update }: { settings: UserSettings; update: Set
           {t("dx.settings.viewPolicy")}
         </button>
       </Row>
-      {mcp ? <McpSettings port={mcp} /> : null}
+      {mcp ? <Row title={t("mcp.heading")} desc={summary}>
+        <button type="button" className="dx-btn" data-act="manage-mcps"
+          onClick={() => dispatch({ type: "go", page: "mcps" })}>{t("mcp.title")}</button>
+      </Row> : null}
     </>
   );
 }

@@ -49,6 +49,7 @@ import { filesTouchedBy } from "./pages/fileRows";
 import { useKeyboardShortcuts } from "./chrome/useKeyboardShortcuts";
 import { SettingsPage } from "./pages/SettingsPage";
 import { SkillsPage } from "./pages/SkillsPage";
+import { McpPage } from "./pages/McpPage";
 import { usePort } from "./port/PortContext";
 import { workspaceClasses } from "./state/workspaceClasses";
 import { activeProject, useShell } from "./state/ShellContext";
@@ -61,6 +62,7 @@ import "./styles/workspace-v12.css";
 import "./styles/attention.css";
 import "./styles/workspace-structure.css";
 import "./styles/ppt-skills.css";
+import "./styles/mcp.css";
 import "./styles/outer-typography.css";
 import "./styles/sidebar-resize.css";
 import { draftModelFromTask, sectionProgress } from "./editor/draftStage/draftModel";
@@ -401,6 +403,7 @@ function Workspace({ hostConnection }: { hostConnection?: () => Promise<HostConn
           {state.page === "assets" ? <AssetsPage /> : null}
           {state.page === "image" ? <ImageCreatePage /> : null}
           {state.page === "skills" ? <SkillsPage /> : null}
+          {state.page === "mcps" ? <McpPage /> : null}
           {state.page === "settings" ? <SettingsPage onOpenAccount={() => setAccountOpen(true)} /> : null}
           {chatEmpty ? <ChatEmpty /> : null}
 
