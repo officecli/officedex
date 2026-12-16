@@ -145,6 +145,14 @@
   height: 100%;
 }
 
+/* Keep inactive Writer viewports sized so fit-to-page zoom does not reset. */
+.shell-kit-writer-frame[hidden] {
+  display: block !important;
+  position: absolute;
+  inset: 0;
+  visibility: hidden;
+}
+
 .shell-kit-image {
   width: 100%;
   height: 100%;

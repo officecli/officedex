@@ -40,6 +40,7 @@ export class KitFrames {
     const frame = container.ownerDocument.createElement("iframe");
     frame.title = title;
     frame.className = "shell-kit-frame";
+    if (suite === "document") frame.classList.add("shell-kit-writer-frame");
     frame.hidden = !scratchContainer;
     if (scratchContainer) {
       frame.tabIndex = -1;

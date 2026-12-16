@@ -40,7 +40,7 @@ test("native workspace overlays and three independently saved editor tabs", asyn
     }
     app = await _electron.launch({
       executablePath: process.env.OFFICEDEX_ELECTRON_BINARY,
-      args: [path.join(root, "apps/desktop/main.mjs"), path.join(work, names[0])],
+      args: ["--lang=en-US", path.join(root, "apps/desktop/main.mjs"), path.join(work, names[0])],
       env: { ...process.env, OFFICEDEX_DESKTOP_PROBE: "0", OFFICEDEX_TEST_TABS: "0",
         OFFICEDEX_DEV_HOST_ENTRY: path.join(root, "apps/desktop/test/fixtures/workspace-host.cjs"),
         OFFICEDEX_DEV_USER_DATA_DIR: path.join(work, "data"), OFFICEDEX_DEV_OFFICECLI_HOME: path.join(work, "cli") },
@@ -48,6 +48,7 @@ test("native workspace overlays and three independently saved editor tabs", asyn
     const page = await app.firstWindow();
     await page.waitForURL("https://workspace.officedex.local/");
     const frame = (name: string) => page.frameLocator(`iframe[title="${name}"]`);
+    const viewport = (name: string) => frame(name).locator('[data-role="writer-document-scroll-container"]');
     const tab = (name: string) => page.locator(`[data-act="open-tab"][data-id="${name}"]`);
     const sessions = new Map<string, string>();
     for (const [index, name] of names.entries()) {
@@ -81,7 +82,7 @@ test("native workspace overlays and three independently saved editor tabs", asyn
     await page.locator('.dx-dex-panel [data-act="dex"]').click();
     await page.locator('[data-act="file-menu"]').click();
     await visibleSurface(page.getByRole("menu"));
-    await page.getByRole("menuitem", { name: "Rename" }).click();
+    await page.getByRole("menuitem", { name: "Rename", exact: true }).click();
     await visibleSurface(page.getByRole("dialog"));
     await page.screenshot({ path: info.outputPath("modal-over-editor.png") });
     await page.keyboard.press("Escape");
@@ -89,20 +90,16 @@ test("native workspace overlays and three independently saved editor tabs", asyn
     for (const [index, name] of names.entries()) {
       await tab(name).click();
       await expect(tab(name)).toHaveAttribute("aria-selected", "true");
-      const html = frame(name).locator("html");
-      const scroll = await html.evaluateHandle(root => Array.from(root.querySelectorAll<HTMLElement>("*"))
-        .filter(el => el.clientHeight > 100 && el.scrollHeight - el.clientHeight > 200 &&
-          /auto|scroll/.test(getComputedStyle(el).overflowY))
-        .sort((a, b) => b.clientWidth - a.clientWidth)[0]);
+      const scroll = viewport(name);
       const offset = (index + 1) * 60;
-      expect(scroll.asElement(), `A scrollable Writer viewport in ${name}`).toBeTruthy();
+      await expect(scroll).toBeVisible();
+      await expect.poll(() => scroll.evaluate(el => el.scrollHeight - el.clientHeight)).toBeGreaterThan(200);
       if (index === 0) {
-        const surface = scroll.asElement()!;
-        await surface.click({ button: "right", position: { x: 200, y: 150 } });
-        const link = frame(name).getByRole("menuitem", { name: /插入超链接|insert (?:hyper)?link/i });
-        const menu = frame(name).getByRole("menu").filter({ hasText: /插入超链接|insert (?:hyper)?link/i });
+        await scroll.click({ button: "right", position: { x: 200, y: 150 } });
+        const linkAction = '[role="menuitem"][data-action-id="insert-hyperlink"]';
+        const menu = frame(name).locator(`[role="menu"]:has(${linkAction})`);
         await visibleSurface(menu);
-        await link.click();
+        await menu.locator(linkAction).click();
         await expect(menu).toBeHidden();
         await page.keyboard.press("Escape");
       }
@@ -114,13 +111,14 @@ test("native workspace overlays and three independently saved editor tabs", asyn
         return el.scrollTop;
       }, offset), { timeout: 5000 }).toBe(offset);
       scrollOffsets.set(name, offset);
-      await scroll.dispose();
     }
     for (const name of names) {
       await tab(name).click();
-      await expect.poll(() => frame(name).locator("html").evaluate(root =>
-        Array.from(root.querySelectorAll("*")).map(el => el.scrollTop).filter(Boolean)))
-        .toContain(scrollOffsets.get(name));
+      await expect(tab(name)).toHaveAttribute("aria-selected", "true");
+      await expect(viewport(name)).toBeVisible();
+      await expect.poll(() => viewport(name).evaluate(el => el.scrollTop), {
+        message: `Writer scroll position after returning to ${name}`,
+      }).toBe(scrollOffsets.get(name));
     }
     for (const [index, name] of names.entries()) {
       await tab(name).click();
