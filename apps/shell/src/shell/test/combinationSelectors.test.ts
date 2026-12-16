@@ -178,6 +178,7 @@ const REGISTRY: Record<string, readonly ShellCombination[]> = {
   "#dx-workspace.dx-with-chat": ["C4", "C5", "C6", "C8"],
   "#dx-workspace:not(.dx-compact).dx-with-chat": ["C4", "C5", "C8"],
   "#dx-workspace.dx-with-chat:not(.dx-workspace-closed)": ["C4", "C5", "C6"],
+  "#dx-workspace.dx-with-chat:not(.dx-chat-right):not(.dx-workspace-closed)": ["C4", "C5"],
   "#dx-workspace.dx-with-chat.dx-workspace-closed": ["C8"],
   "#dx-workspace.dx-workspace-closed": ["C8"],
 

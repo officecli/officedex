@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useT } from "@officedex/ui-shared/i18n";
 import type { AgentTask } from "../../shared/uiPort";
 import { useAgent } from "../agent/AgentContext";
+import { FULL_VIEW_SHORTCUT } from "../chrome/FocusControls";
 import { Composer } from "../composer/Composer";
 import { useReduceMotion } from "../composer/useComposerSettings";
 import { DexFace } from "../dex/DexFace";
@@ -113,7 +114,7 @@ function FocusPeek({ draftKey, reduceMotion, context }: { draftKey: string; redu
           <AnchorIcon className="dx-icon" size={16} aria-hidden="true" />
         </button>
         <button type="button" className="dx-btn" data-act="expand-focus"
-          aria-keyshortcuts={"Meta+\\ Control+\\"}
+          aria-keyshortcuts={FULL_VIEW_SHORTCUT}
           onClick={() => dispatch({ type: "toggle-focus", narrow: window.innerWidth <= 960 })}>
           <PanelRightOpen className="dx-icon" size={16} aria-hidden="true" />{t("dx.focus.expand")}
         </button>

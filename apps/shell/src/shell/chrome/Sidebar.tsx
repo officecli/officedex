@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
+import { usePaneMotion } from "./usePaneMotion";
 import { Blocks, ChevronDown, ChevronRight, CircleAlert, Puzzle, Settings, SquarePen } from "lucide-react";
 
 import { useLocale, useT } from "@officedex/ui-shared/i18n";
@@ -72,26 +73,7 @@ export function Sidebar({
   const [draggingFromProject, setDraggingFromProject] = useState(false);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
 
-  const prevCollapsedRef = useRef(state.navCollapsed);
-  const [navMotion, setNavMotion] = useState<"opening" | "closing" | null>(null);
-
-  useLayoutEffect(() => {
-    const wasCollapsed = prevCollapsedRef.current;
-    prevCollapsedRef.current = state.navCollapsed;
-    if (wasCollapsed === state.navCollapsed) return;
-    if (resizing || reduceMotion) {
-      setNavMotion(null);
-      return;
-    }
-    const next = state.navCollapsed ? "closing" : "opening";
-    setNavMotion(next);
-    const timer = window.setTimeout(() => setNavMotion((current) => (current === next ? null : current)), next === "closing" ? 170 : 190);
-    return () => window.clearTimeout(timer);
-  }, [state.navCollapsed, resizing, reduceMotion]);
-
-  useEffect(() => {
-    if (resizing || reduceMotion) setNavMotion(null);
-  }, [resizing, reduceMotion]);
+  const { motion, onAnimationEnd } = usePaneMotion(state.navCollapsed, resizing || reduceMotion);
 
   const clearExpandTimer = useCallback(() => {
     if (expandTimerRef.current !== null) {
@@ -400,11 +382,9 @@ export function Sidebar({
     <aside
       id="dx-sidebar"
       data-ui-scope="officedex"
-      data-nav-motion={navMotion ?? undefined}
+      data-nav-motion={motion}
       inert={state.navCollapsed || undefined}
-      onAnimationEnd={(event) => {
-        if (event.target === event.currentTarget) setNavMotion(null);
-      }}
+      onAnimationEnd={onAnimationEnd}
     >
       <div className="dx-sidebar-cap" />
       <div className="dx-sidebar-main">

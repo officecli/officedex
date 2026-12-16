@@ -6,7 +6,7 @@ import { useShell } from "../state/ShellContext";
 import { useFileActions } from "./useFileActions";
 import { usePort } from "../port/PortContext";
 import { menuIsOpen, modalIsOpen, popoverIsOpen } from "../kit/layers";
-import { canFocus, showsFocusLauncher } from "../state/shellReducer";
+import { hasChat, showsFocusLauncher } from "../state/shellReducer";
 
 /**
  * Application shortcuts — OD-UI-1.2 §13.
@@ -33,7 +33,7 @@ export function useKeyboardShortcuts({
   const { save } = useFileActions();
   const { window: windowPort } = usePort();
 
-  const toggleFocus = state.chatMode === "focus" || canFocus(state);
+  const toggleFocus = state.chatMode === "focus" || hasChat(state);
   const togglePeek = showsFocusLauncher(state);
   const peekOpen = togglePeek && state.focusPeek;
   useEffect(() => {
@@ -45,7 +45,7 @@ export function useKeyboardShortcuts({
     if (!enabled) return;
     const focusShortcut = (key: string) => {
       if (modalIsOpen() || menuIsOpen() || popoverIsOpen()) return false;
-      if (key === "\\" && toggleFocus) dispatch({ type: "toggle-focus", narrow: window.innerWidth <= 960 });
+      if (key === "f" && toggleFocus) dispatch({ type: "toggle-focus", narrow: window.innerWidth <= 960 });
       else if (key === "j" && togglePeek) dispatch({ type: "toggle-focus-peek" });
       else return false;
       return true;
@@ -78,7 +78,8 @@ export function useKeyboardShortcuts({
       // session. That is not a disk save: the shell must still export it.
       if (event.defaultPrevented && !(key === "s" && !event.shiftKey && activeFile)) return;
       if (modalIsOpen()) return;
-      if (!event.shiftKey && focusShortcut(key)) {
+      if ((event.shiftKey && (event.code === "KeyF" || key === "f") && focusShortcut("f")) ||
+          (!event.shiftKey && key === "j" && focusShortcut("j"))) {
         event.preventDefault();
         event.stopImmediatePropagation();
       } else if (key === "k" && !event.shiftKey && onSearch) {

@@ -3,10 +3,10 @@ import { afterEach, expect, it, vi } from "vitest";
 import { useKeyboardShortcuts } from "./useKeyboardShortcuts";
 import { initialShellState } from "../state/shellReducer";
 
-const mocks = vi.hoisted(() => ({ save: vi.fn(), dispatch: vi.fn(), file: { id: "deck", name: "OD23.pptx" }, focused: false }));
+const mocks = vi.hoisted(() => ({ save: vi.fn(), dispatch: vi.fn(), file: { id: "deck", name: "OD23.pptx" }, focused: false, docked: true }));
 const windowPort = vi.hoisted(() => ({
   onSaveRequested: vi.fn<(listener: () => void) => () => void>(),
-  onFocusShortcut: vi.fn<(listener: (key: "\\" | "j") => void) => () => void>(),
+  onFocusShortcut: vi.fn<(listener: (key: "f" | "j") => void) => () => void>(),
   setFocusShortcuts: vi.fn(),
   onToggleSidebarRequested: vi.fn<(listener: () => void) => () => void>(),
 }));
@@ -15,24 +15,25 @@ vi.mock("./useFileActions", () => ({ useFileActions: () => ({ save: mocks.save }
 vi.mock("../nav/useLibraryActions", () => ({ useLibraryActions: () => ({ openFromDisk: vi.fn() }) }));
 vi.mock("../state/ShellContext", () => ({ useShell: () => ({
   dispatch: mocks.dispatch, activeFile: mocks.file,
-  state: { ...initialShellState, page: "editor", activeFileId: "deck", chatMode: mocks.focused ? "focus" : "docked" },
+  state: { ...initialShellState, page: "editor", activeFileId: "deck", localChatOpen: mocks.docked, chatMode: mocks.focused ? "focus" : "docked" },
 }) }));
 
 afterEach(() => {
   cleanup();
   document.querySelectorAll("iframe").forEach(frame => frame.remove());
   mocks.focused = false;
+  mocks.docked = true;
   vi.clearAllMocks();
 });
 
 it("reserves J for focus mode, including events relayed from an isolated native frame", () => {
-  let handle!: (key: "\\" | "j") => void;
+  let handle!: (key: "f" | "j") => void;
   windowPort.onFocusShortcut.mockImplementation(listener => { handle = listener; return vi.fn(); });
   const hook = renderHook(() => useKeyboardShortcuts({ onNew: vi.fn() }));
   expect(windowPort.setFocusShortcuts).toHaveBeenLastCalledWith(true, false);
   handle("j");
   expect(mocks.dispatch).not.toHaveBeenCalled();
-  handle("\\");
+  handle("f");
   expect(mocks.dispatch).toHaveBeenLastCalledWith(expect.objectContaining({ type: "toggle-focus" }));
   mocks.focused = true;
   hook.rerender();
@@ -41,6 +42,26 @@ it("reserves J for focus mode, including events relayed from an isolated native 
   expect(mocks.dispatch).toHaveBeenLastCalledWith({ type: "toggle-focus-peek" });
   hook.unmount();
   expect(windowPort.setFocusShortcuts).toHaveBeenLastCalledWith(false, false);
+});
+
+it("only takes modified Shift+F in a chat and leaves Find and backslash alone", () => {
+  const hook = renderHook(() => useKeyboardShortcuts({ onNew: vi.fn() }));
+  function press(init: KeyboardEventInit) {
+    const event = new KeyboardEvent("keydown", { key: "F", shiftKey: true, bubbles: true, cancelable: true, ...init });
+    document.body.dispatchEvent(event);
+    return event.defaultPrevented;
+  }
+  expect(press({ metaKey: true, key: "Ф", code: "KeyF" })).toBe(true);
+  expect(press({ ctrlKey: true })).toBe(true);
+  expect(press({ metaKey: true, shiftKey: false, key: "\\" })).toBe(false);
+  expect(press({ ctrlKey: true, shiftKey: false })).toBe(false);
+  expect(press({ metaKey: true, altKey: true })).toBe(false);
+  mocks.docked = false;
+  hook.rerender();
+  expect(windowPort.setFocusShortcuts).toHaveBeenLastCalledWith(false, false);
+  expect(press({ metaKey: true })).toBe(false);
+  expect(mocks.dispatch).toHaveBeenCalledTimes(2);
+  expect(mocks.dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: "toggle-focus" }));
 });
 
 it("saves through the same host action from slide title, notes and shell focus, exactly once", async () => {

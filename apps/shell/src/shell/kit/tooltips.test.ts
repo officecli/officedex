@@ -105,6 +105,8 @@ describe("the keyboard", () => {
     expect(shortcutKeycap("Meta+K Control+K", false)).toBe("Ctrl+K");
     expect(shortcutKeycap("Alt+Meta+S Control+Alt+S", true)).toBe("⌥⌘S");
     expect(shortcutKeycap("Alt+Meta+S Control+Alt+S", false)).toBe("Ctrl+Alt+S");
+    expect(shortcutKeycap("Shift+Meta+F Control+Shift+F", true)).toBe("⇧⌘F");
+    expect(shortcutKeycap("Shift+Meta+F Control+Shift+F", false)).toBe("Ctrl+Shift+F");
     const { withTip } = controls();
     withTip.setAttribute("aria-keyshortcuts", "Enter");
     fireEvent.focusIn(withTip);
@@ -267,21 +269,21 @@ describe("pointer/focus isolation and dynamic updates", () => {
     fireEvent.pointerUp(withTip);
     expect(tip()).toBeNull();
 
-    withTip.dataset.tooltip = "Restore document pane";
+    withTip.dataset.tooltip = "Exit full view";
     fireEvent.pointerMove(withTip);
     vi.advanceTimersByTime(500);
-    expect(tip()?.textContent).toBe("Restore document pane");
+    expect(tip()?.textContent).toBe("Exit full view");
   });
 
   it("updates an open tooltip when data-tooltip changes in place", async () => {
     const { withTip } = controls();
-    withTip.dataset.tooltip = "Maximize document pane";
+    withTip.dataset.tooltip = "Enter full view";
     fireEvent.focusIn(withTip);
-    expect(tip()?.textContent).toBe("Maximize document pane");
+    expect(tip()?.textContent).toBe("Enter full view");
 
-    withTip.dataset.tooltip = "Restore document pane";
+    withTip.dataset.tooltip = "Exit full view";
     await Promise.resolve();
-    expect(tip()?.textContent).toBe("Restore document pane");
+    expect(tip()?.textContent).toBe("Exit full view");
   });
 
   it("keeps a hovered tooltip alive when focus shifts into an embedded editor iframe", () => {

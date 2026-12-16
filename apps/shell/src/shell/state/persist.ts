@@ -22,7 +22,7 @@ export interface PersistedShellState {
   panel: ChatPanel;
   workspaceOpen: boolean;
   chatMode: ChatMode;
-  focusRestore: (FocusRestore & { navCollapsed?: boolean }) | null;
+  focusRestore: FocusRestore | null;
   focusAnchor: ChatPosition;
   /** Read-only compatibility with workspaces saved before focus editing. */
   chatFloating?: boolean;

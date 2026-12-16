@@ -426,11 +426,19 @@ const STACKING_CONTEXTS: StackingContext[] = [
   },
   {
     file: "src/shell/styles/product.css",
-    selector: '#dx-workspace #dx-global-controls [data-act="toggle-sidebar"]:active',
+    selector: '#dx-workspace #dx-focus-controls [data-act="toggle-focus"]:active, #dx-workspace #dx-global-controls [data-act="toggle-sidebar"]:active',
     property: "transform",
     traps: [],
     localRungs: [],
-    why: LEAF + " — tactile press scale on the sidebar toggle button",
+    why: LEAF + " — tactile press scale on the two corner toggles",
+  },
+  {
+    file: "src/shell/styles/product.css",
+    selector: '#dx-workspace.dx-focus #dx-focus-controls [data-act="toggle-focus"]:active',
+    property: "transform",
+    traps: [],
+    localRungs: [],
+    why: LEAF + " — lighter press scale on the wider exit pill",
   },
   {
     file: "src/shell/styles/product.css",
@@ -568,6 +576,8 @@ const Z_INDEX_SITES: ZIndexSite[] = [
       "context, so this compares at the root — against nothing that overlaps it.",
   },
   { file: V12, selector: "#dx-global-controls", rung: "--dx-z-global-controls", context: "root" },
+  { file: "src/shell/styles/product.css", selector: "#dx-focus-controls", rung: "--dx-z-global-controls", context: "root" },
+  { file: "src/shell/styles/product.css", selector: '#dx-conversation[data-chat-motion="closing"]', rung: "--dx-z-chat-overlay", context: "root" },
   {
     file: SIDEBAR_RESIZE,
     selector: "#dx-sidebar-resizer",

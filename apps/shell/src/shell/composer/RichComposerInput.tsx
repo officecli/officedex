@@ -158,6 +158,7 @@ export interface RichComposerHandle {
   focus(options?: FocusOptions): void;
   setPlainText(text: string, placeCaretAtEnd?: boolean): void;
   setDoc(docJson: unknown, fallbackText?: string, placeCaretAtEnd?: boolean): void;
+  restoreDraft(docJson: unknown, fallbackText: string): void;
   insertToken(token: InlineTokenData, replaceRange?: { from: number; to: number }): void;
   ensureToken(token: InlineTokenData): void;
   removeTokensBy(predicate: (token: InlineTokenData) => boolean): void;
@@ -552,6 +553,16 @@ export const RichComposerInput = forwardRef<RichComposerHandle, RichComposerInpu
     },
     setDoc(docJson, fallbackText = "", placeCaretAtEnd = true) {
       applyDoc(docFromJson(docJson, fallbackText), placeCaretAtEnd, true);
+    },
+    restoreDraft(docJson, fallbackText) {
+      const view = viewRef.current;
+      if (!view) return;
+      const doc = docFromJson(docJson, fallbackText);
+      if (view.state.doc.eq(doc)) return;
+      const tr = view.state.tr.replaceWith(0, view.state.doc.content.size, doc.content);
+      tr.setSelection(TextSelection.atEnd(tr.doc));
+      view.updateState(view.state.apply(tr));
+      syncDomAttributes(view);
     },
     insertToken(token, replaceRange) {
       insertTokenIntoView(token, replaceRange);
