@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { isReadOnlyEditorTool } from "../../../packages/contracts/src/editor-bridge.ts";
-import { projectUiTask } from "../../../packages/harness-core/src/projection.ts";
+import { projectUiTask, sessionFolderId } from "../../../packages/harness-core/src/projection.ts";
 import { canSteerQueued, claimedMessage, projectQueue, SessionQueue } from "../../../packages/harness-core/src/queue.ts";
 import { createSessionDisk } from "../../../packages/harness-core/src/session-disk.ts";
 import { modelConversationTitle } from "./conversation-title.mjs";
@@ -191,7 +191,7 @@ function individualSummaries(events) {
       attempt = previous?.[0].seq < attempt[0].seq ? previous : undefined;
     }
     const task = projectUiTask([events[0], ...Array.from(history).sort((a, b) => a.seq - b.seq)]);
-    return summary(task, task.id, run.at(-1).at);
+    return summary({ ...task, folderId: sessionFolderId(events) }, task.id, run.at(-1).at);
   });
 }
 
@@ -240,7 +240,7 @@ export function createSessions(userData, { onEvent, publish, complete, findFile,
         const generation = events.find(event => event.type === "user.message" &&
           event.payload.messageId === input.payload.messageId)?.payload.generation;
         if (generation?.kind === "image" && generation.baseFileId) {
-          const baseTaskId = baseImageTaskId(generation.baseFileId, events[0].payload.folderId);
+          const baseTaskId = baseImageTaskId(generation.baseFileId, sessionFolderId(events));
           if (baseTaskId) input = { ...input, payload: { ...input.payload, baseTaskId } };
         }
       }
@@ -403,12 +403,12 @@ export function createSessions(userData, { onEvent, publish, complete, findFile,
       if (!entry.isDirectory()) continue;
       try { checkConversationId(entry.name); } catch { continue; }
       const events = readEvents(entry.name);
-      if (!events.length || (folderId != null && events[0].payload.folderId !== folderId)) continue;
+      if (!events.length || (folderId != null && sessionFolderId(events) !== folderId)) continue;
       if (individualRuns === "true") {
         for (const row of individualSummaries(events)) rows.push(row);
       } else {
         const task = projectUiTask(events);
-        const row = summary(task, entry.name, events.findLast(event => event.type !== "session.titled").at);
+        const row = summary(task, entry.name, events.findLast(event => event.type !== "session.titled" && event.type !== "session.moved").at);
         const runTaskIds = events.flatMap(event => event.type === "turn.start" ? [event.payload.turnId] : []);
         rows.push({ ...row, runTaskIds, ...(task.image && { image: task.image }) });
       }
@@ -507,6 +507,21 @@ export function createSessions(userData, { onEvent, publish, complete, findFile,
     }
     agentFor(id).cancel(turnId);
     return { status: 200, body: { kind: "stopped" } };
+  }
+
+  function move(id, body) {
+    if (!object(body) || !text(body.folderId)) throw failure(400, "Expected folderId");
+    const events = readEvents(id);
+    if (!events.length) throw failure(404, "Unknown session");
+    const queue = projectQueue(events);
+    const task = projectUiTask(events);
+    if (queue.active.size || queue.gates.size || ["reading", "writing", "working", "paused", "awaiting-review"].includes(task.status)) {
+      throw failure(409, "Cannot move a conversation while a task is in progress.");
+    }
+    const folderId = body.folderId.trim();
+    if (task.folderId === folderId) return { status: 200, body: projection(id, events) };
+    const event = store.append(id, { type: "session.moved", payload: { folderId } }, events.length);
+    return { status: 200, body: projection(id, [...events, event]) };
   }
 
   function control(id, turnId, action, body) {
@@ -770,7 +785,7 @@ export function createSessions(userData, { onEvent, publish, complete, findFile,
         if (sessionModel(events) !== modelId) store.append(id, { type: "session.model", payload: { modelId } }, events.length);
         return { status: 204 };
       }
-      const match = /^\/v1\/sessions\/([^/]+)\/(projection|approval-grants\/revoke|turns|gates\/([^/]+)\/resolve|turns\/([^/]+)\/(cancel|pause|resume|intervene))$/.exec(pathname);
+      const match = /^\/v1\/sessions\/([^/]+)\/(projection|move|approval-grants\/revoke|turns|gates\/([^/]+)\/resolve|turns\/([^/]+)\/(cancel|pause|resume|intervene))$/.exec(pathname);
       if (!match) return;
       const [, sessionSegment, operation, gateSegment, turnSegment, controlAction] = match;
       if (method === "GET" && operation === "projection") {
@@ -780,6 +795,7 @@ export function createSessions(userData, { onEvent, publish, complete, findFile,
       }
       if (method === "POST" && operation !== "projection") {
         const id = routeId(sessionSegment, checkConversationId);
+        if (operation === "move") return move(id, body);
         if (operation === "approval-grants/revoke") {
           if (!object(body) || Object.keys(body).some(key => key !== "grantKey") ||
               ("grantKey" in body && !text(body.grantKey))) throw failure(400, "Expected an optional grantKey");

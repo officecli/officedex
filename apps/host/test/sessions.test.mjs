@@ -778,3 +778,45 @@ test("stops publishing live reasoning deltas while paused but retains persisted 
   const projection = await (await req("GET", `/${id}/projection`)).json();
   assert.ok(projection.steps[0].reasoning.startsWith("Private while paused."));
 });
+
+test("POST /v1/sessions/:id/move moves idle/completed sessions, updates folder filters without bumping recency, and rejects busy sessions", { timeout: 5000 }, async t => {
+  const { userData } = fixture(t);
+  const entered = Promise.withResolvers();
+  const reply = Promise.withResolvers();
+  const ended = Promise.withResolvers();
+  const sessions = createSessions(userData, {
+    onEvent(event) { if (event.type === "turn.end") ended.resolve(event); },
+    complete() { entered.resolve(); return reply.promise; },
+  });
+  t.after(() => sessions.close());
+
+  const { body: { id } } = await request(sessions, "POST", "", { title: "Move me", folderId: "folder-a" });
+  await request(sessions, "POST", `/${id}/turns`, { messageId: "m1", text: "Hello" });
+  await entered.promise;
+
+  // Active turn cannot be moved (409).
+  await assert.rejects(() => request(sessions, "POST", `/${id}/move`, { folderId: "folder-b" }), { status: 409 });
+
+  reply.resolve({ text: "Done" });
+  await ended.promise;
+
+  const [before] = (await request(sessions, "GET", "", undefined, { folderId: "folder-a" })).body;
+  assert.equal(before.conversationId, id);
+
+  // Move completed session to folder-b.
+  const moved = await request(sessions, "POST", `/${id}/move`, { folderId: "folder-b" });
+  assert.equal(moved.status, 200);
+  assert.equal(moved.body.folderId, "folder-b");
+
+  // Folder filter reflects the move and updatedAt is preserved.
+  assert.deepEqual((await request(sessions, "GET", "", undefined, { folderId: "folder-a" })).body, []);
+  const afterList = (await request(sessions, "GET", "", undefined, { folderId: "folder-b" })).body;
+  assert.equal(afterList.length, 1);
+  assert.equal(afterList[0].conversationId, id);
+  assert.equal(afterList[0].folderId, "folder-b");
+  assert.equal(afterList[0].updatedAt, before.updatedAt);
+
+  // Validation errors.
+  await assert.rejects(() => request(sessions, "POST", `/${id}/move`, { folderId: "   " }), { status: 400 });
+  await assert.rejects(() => request(sessions, "POST", "/missing-session/move", { folderId: "folder-b" }), { status: 404 });
+});

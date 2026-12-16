@@ -7,7 +7,7 @@ import { sheetBorderStyles, workbookToolDefinitions } from "../../../packages/co
 import { createSessionAgent } from "../../../packages/harness-core/src/session-agent.ts";
 import { editPolicy } from "../../../packages/harness-core/src/edit-policy.ts";
 import { changeParagraph, checkDraftSource, draftTask, paragraphTool, wordPayload } from "./word-draft.mjs";
-import { deriveModelMessages } from "../../../packages/harness-core/src/projection.ts";
+import { deriveModelMessages, sessionFolderId } from "../../../packages/harness-core/src/projection.ts";
 import { claimedMessage } from "../../../packages/harness-core/src/queue.ts";
 import { createGenerationProgressTracker } from "./generation-progress.mjs";
 import { generationLanguage } from "./generation-language.mjs";
@@ -479,7 +479,7 @@ function currentTurn(store, context, nonRecoverableCalls = new Set()) {
   const revisions = events.filter(event => event.type === "turn.intervene" && event.payload.turnId === turnId);
   const revisedInput = input && revisions.length ? { ...input, text: [input.text,
     ...revisions.map(event => `Updated user requirement: ${event.payload.text}`)].join("\n\n") } : input;
-  return { input: revisedInput, folderId: events[0].payload.folderId, events };
+  return { input: revisedInput, folderId: sessionFolderId(events), events };
 }
 
 function receipt(value) {

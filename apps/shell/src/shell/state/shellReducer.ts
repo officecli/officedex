@@ -222,6 +222,7 @@ export type ShellAction =
   | { type: "finish-nav-drag"; startWidth: number }
   | { type: "toggle-folder"; folderId: string }
   | { type: "reveal-folder"; folderId: string }
+  | { type: "move-chat"; conversationId: string; folderId: string; reveal?: boolean }
   /** Opens a file in the context on screen: the open conversation, or Local. */
   | { type: "open-file"; fileId: string; besideChat?: boolean }
   /** Opens a file as Local, leaving any conversation. */
@@ -517,6 +518,46 @@ export function shellReducer(state: ShellState, action: ShellAction): ShellState
       return state.expandedFolderIds.includes(action.folderId)
         ? state
         : { ...state, expandedFolderIds: [...state.expandedFolderIds, action.folderId] };
+
+    case "move-chat": {
+      const chat =
+        state.chat?.conversationId === action.conversationId
+          ? { ...state.chat, folderId: action.folderId }
+          : state.chat;
+      const homeChat =
+        state.homeChat?.conversationId === action.conversationId
+          ? { ...state.homeChat, folderId: action.folderId }
+          : state.homeChat;
+      let tabContextsChanged = false;
+      const nextTabContexts: Record<string, ChatRef | null> = {};
+      for (const [fileId, ref] of Object.entries(state.tabContexts)) {
+        if (ref?.conversationId === action.conversationId && ref.folderId !== action.folderId) {
+          nextTabContexts[fileId] = { ...ref, folderId: action.folderId };
+          tabContextsChanged = true;
+        } else {
+          nextTabContexts[fileId] = ref;
+        }
+      }
+      const expandedFolderIds =
+        action.reveal && !state.expandedFolderIds.includes(action.folderId)
+          ? [...state.expandedFolderIds, action.folderId]
+          : state.expandedFolderIds;
+      if (
+        chat === state.chat &&
+        homeChat === state.homeChat &&
+        !tabContextsChanged &&
+        expandedFolderIds === state.expandedFolderIds
+      ) {
+        return state;
+      }
+      return {
+        ...state,
+        chat,
+        homeChat,
+        tabContexts: tabContextsChanged ? nextTabContexts : state.tabContexts,
+        expandedFolderIds,
+      };
+    }
 
     case "open-file": {
       const openFileIds = state.openFileIds.includes(action.fileId)

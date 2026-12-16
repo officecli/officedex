@@ -522,6 +522,20 @@ export function createFakeAgent(deps: FakeAgentDeps): AgentPort {
       return task ? structuredClone(task) : null;
     },
 
+    async moveConversation(conversationId, folderId) {
+      const task = tasks.get(conversationId);
+      if (!task) return;
+      if (live(task.status) || task.status === "awaiting-review") {
+        throw new Error("Cannot move a conversation while a task is in progress.");
+      }
+      const previousFolder = task.folderId;
+      if (previousFolder === folderId) return;
+      task.folderId = folderId;
+      if (focus.get(previousFolder) === conversationId) focus.delete(previousFolder);
+      focus.set(folderId, conversationId);
+      emit(task);
+    },
+
     // The desktop keeps an edit made before any conversation for the next one;
     // the fake has nowhere to put it until a task exists, and drops it.
     async recordExchange({ folderId, conversationId, messages }) {

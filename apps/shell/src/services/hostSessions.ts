@@ -2585,6 +2585,26 @@ export function createHostSessions(request: HostRequest, legacy: AgentPort) {
       if (activeCurrentFolder === folderId) activeCurrentFolder = undefined;
       for (const listener of projectionListeners) listener({ kind: "cleared", folderId });
     },
+    async moveConversation(conversationId, folderId) {
+      const previousFolder = folders.get(conversationId) ?? knownFolders.get(conversationId) ?? baselines.get(conversationId)?.raw.folderId;
+      const moved = await hostResult(request<AgentTask>("POST", `${sessionPath(conversationId)}/move`, { folderId }));
+      folders.set(conversationId, folderId);
+      recordKnownFolder(conversationId, folderId);
+      evictSessionCache(conversationId);
+      for (const folder of new Set([previousFolder, folderId].filter((value): value is string => Boolean(value)))) {
+        cancelFolderReloadTimer(folder);
+        bumpFolderEpoch(folder);
+        confirmedFolderCurrent.delete(folder);
+        const inflight = inflightFolderReads.get(folder);
+        inflightFolderReads.delete(folder);
+        inflight?.supersede(null);
+        pendingFolderReloads.delete(folder);
+        if (activeCurrentFolder === folder) activeCurrentFolder = undefined;
+      }
+      if (moved) {
+        emitFromRefresh(conversationId, formatHostTaskErrors(moved));
+      }
+    },
   };
   async function queue(task: AgentTask, messageId?: string) {
     const id = task.conversationId ?? task.id;
