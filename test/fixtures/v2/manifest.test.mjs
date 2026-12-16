@@ -79,11 +79,15 @@ test("2.0 Host verifies fixture signatures and reports force-update decisions", 
       });
       const result = await service.route(checkRoute);
       assert.deepEqual(calls, [manifestUrl, `${manifestUrl}.sig`]);
+      assert.equal(result.status, 200);
       if (check.rejection) {
-        assert.deepEqual(result, { status: 503 });
+        assert.equal(result.body.latestVersion, null);
+        assert.equal(result.body.updateAvailable, false);
+        assert.equal(result.body.mandatory, false);
+        assert.equal(result.body.release, null);
+        assert.match(result.body.lastError, /Unable to refresh/);
         return;
       }
-      assert.equal(result.status, 200);
       assert.equal(result.body.latestVersion, "2.0.0");
       assert.equal(result.body.updateAvailable, check.available);
       assert.equal(result.body.mandatory, check.forced);
