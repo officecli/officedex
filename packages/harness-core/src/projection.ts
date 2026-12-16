@@ -243,6 +243,20 @@ function displayQuestion(event: Extract<SessionEvent, { type: "gate.requested" }
     options: question.options.map(option => fixed && question.options.length === 1 ? { ...option, label: fixed.approve } : { ...option }) };
 }
 
+export function sessionFolderId(events: readonly SessionEvent[]): string {
+  const head = events[0];
+  if (head?.type !== "session.created") throw new Error("Missing session header");
+  let folderId = head.payload.folderId;
+  for (let index = events.length - 1; index > 0; index -= 1) {
+    const event = events[index];
+    if (event.type === "session.moved") {
+      folderId = event.payload.folderId;
+      break;
+    }
+  }
+  return folderId;
+}
+
 export function projectUiTask(events: readonly SessionEvent[], labels?: GateLabels): AgentTask {
   const head = events[0];
   if (head?.type !== "session.created") throw new Error("Missing session header");
@@ -266,6 +280,7 @@ export function projectUiTask(events: readonly SessionEvent[], labels?: GateLabe
   let latest = base;
   let modelId = head.payload.modelId;
   let title = base.title;
+  let folderId = base.folderId;
   for (const event of events.slice(1)) {
     if (event.sessionId !== head.sessionId) throw new Error("Mixed session history");
     if (event.type === "session.model") {
@@ -274,6 +289,10 @@ export function projectUiTask(events: readonly SessionEvent[], labels?: GateLabe
     }
     if (event.type === "session.titled") {
       title = event.payload.title;
+      continue;
+    }
+    if (event.type === "session.moved") {
+      folderId = event.payload.folderId;
       continue;
     }
     if (event.type === "user.message") {
@@ -568,7 +587,7 @@ export function projectUiTask(events: readonly SessionEvent[], labels?: GateLabe
   }
   const journalSeq = events.at(-1)?.seq;
   const firstPrompt = events.find(event => event.type === "user.message")?.payload.text;
-  const result = { ...latest, messages, title, ...(modelId && { modelId }), sessionGrants: deriveSessionGrants(events),
+  const result = { ...latest, messages, title, folderId, ...(modelId && { modelId }), sessionGrants: deriveSessionGrants(events),
     ...(!head.payload.titleMode && !head.payload.origin && firstPrompt &&
       head.payload.title === firstPrompt.trim().slice(0, 80) ? { legacyPromptTitle: true } : {}),
     ...(typeof journalSeq === "number" && Number.isFinite(journalSeq) && journalSeq > 0 ? { journalSeq } : {}),

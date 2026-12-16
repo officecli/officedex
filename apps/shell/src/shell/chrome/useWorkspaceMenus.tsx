@@ -1,9 +1,9 @@
 import { useCallback } from "react";
-import { Archive, FolderInput, Pencil, Pin, PinOff, RotateCcw, SquarePen, Trash2 } from "lucide-react";
+import { Archive, Pencil, Pin, PinOff, RotateCcw, SquarePen, Trash2 } from "lucide-react";
 
 import { useT } from "@officedex/ui-shared/i18n";
 import { openConfirmDialog, openNameDialog } from "../kit/dialogs";
-import { notice, openMenu, openPopover } from "../kit/layers";
+import { notice, openMenu } from "../kit/layers";
 import { usePort } from "../port/PortContext";
 import { attempt } from "../port/reportPortFailure";
 import { activeProject, useShell, type Chat, type Project } from "../state/ShellContext";
@@ -14,21 +14,27 @@ import { useChatEntry } from "./useChatEntry";
  * The project and conversation menus, and the dialogs behind them.
  *
  * Short verbs, because the row already says what they act on (§18 r7): New
- * Chat / Rename / Archive / Delete for a project, Rename / Move / Pin /
- * Archive / Delete for a conversation. The confirmation keeps the object and
- * the consequence in full — a short menu label is not a licence to make the
- * dialog vague.
+ * Chat / Rename / Archive / Delete for a project, Rename / Pin / Archive /
+ * Delete for a conversation (moving between projects is done by dragging in
+ * the sidebar). The confirmation keeps the object and the consequence in full
+ * — a short menu label is not a licence to make the dialog vague.
  *
  * Archive and Delete are both recoverable, from Projects & conversations.
  * Neither touches a file.
  */
 /** What Delete stops: a run under way, or one held paused. Review waits on the user and stays. */
 const STOPPABLE = new Set<AgentStatus>(["reading", "writing", "working", "paused"]);
+/** Conversations with an active, paused, or pending-review turn cannot switch projects mid-run. */
+const UNMOVABLE = new Set<AgentStatus>(["reading", "writing", "working", "paused", "awaiting-review"]);
+
+export function canMoveChat(chat: Pick<Chat, "summary">): boolean {
+  return !UNMOVABLE.has(chat.summary.status);
+}
 
 export function useWorkspaceMenus() {
   const t = useT();
   const port = usePort();
-  const { state, dispatch, chats, projects, defaultFolderId, reload, setChatMeta, setProjectMeta } = useShell();
+  const { state, dispatch, chats, projects, reload, setChatMeta, setProjectMeta } = useShell();
 
   const entry = useChatEntry();
 
@@ -185,6 +191,41 @@ export function useWorkspaceMenus() {
     [t, projects, setChatMeta, dispatch],
   );
 
+  const moveChat = useCallback(
+    async (chat: Chat, targetFolderId: string, options: { announce?: boolean } = {}): Promise<boolean> => {
+      if (chat.folderId === targetFolderId) return false;
+      if (!canMoveChat(chat)) {
+        notice(t("dx.chat.moveBusy"));
+        return false;
+      }
+      const previousFolderId = chat.folderId;
+      const targetProject = projects.find((entry) => entry.id === targetFolderId && activeProject(entry));
+      let moved = false;
+      await attempt(async () => {
+        if (chat.started) {
+          if (!port.agent.moveConversation) throw new Error(t("dx.menu.moveDesktopOnly"));
+          await port.agent.moveConversation(chat.id, targetFolderId);
+        }
+        setChatMeta(chat.id, { folderId: targetFolderId });
+        dispatch({ type: "move-chat", conversationId: chat.id, folderId: targetFolderId, reveal: Boolean(targetProject) });
+        if (chat.started) await reload();
+        moved = true;
+      });
+      if (moved && options.announce !== false) {
+        const message = targetProject
+          ? t("dx.chat.movedToProject", { name: targetProject.name })
+          : t("dx.chat.movedToUnfiled");
+        notice(message, {
+          key: `move-chat:${chat.id}`,
+          label: t("dx.action.undo"),
+          onClick: () => void moveChat({ ...chat, folderId: targetFolderId }, previousFolderId, { announce: false }),
+        });
+      }
+      return moved;
+    },
+    [t, projects, port, setChatMeta, dispatch, reload],
+  );
+
   const chatMenu = useCallback(
     (chat: Chat, anchor: HTMLElement) => {
       const isOpen = (ref: { conversationId: string | null }) => ref.conversationId === chat.id;
@@ -236,46 +277,6 @@ export function useWorkspaceMenus() {
       openMenu(anchor, [
         rename,
         {
-          label: t("dx.menu.move"),
-          leading: <FolderInput size={16} />,
-          onSelect: () => {
-            const destinations = [{ id: defaultFolderId, name: t("dx.file.noProject") }, ...projects.filter(activeProject)]
-              .filter((project) => project.id !== chat.folderId);
-            openPopover({
-              anchor,
-              label: t("dx.menu.move"),
-              title: t("dx.menu.move"),
-              className: "move-popover",
-              render: (close) =>
-                destinations.length === 0 ? (
-                  <p className="dx-helper">{t("dx.menu.moveEmpty")}</p>
-                ) : (
-                  <div className="dx-move-list">
-                    {destinations.map((project) => (
-                      <button
-                        key={project.id}
-                        type="button"
-                        className="dx-move-item"
-                        onClick={() =>
-                          void attempt(async () => {
-                            if (!port.agent.moveConversation) throw new Error(t("dx.menu.moveDesktopOnly"));
-                            await port.agent.moveConversation(chat.id, project.id);
-                            setChatMeta(chat.id, { folderId: project.id });
-                            await reload();
-                            close();
-                            dispatch({ type: "open-chat", chat: { folderId: project.id, conversationId: chat.id } });
-                          })
-                        }
-                      >
-                        <span className="dx-ellipsis">{project.name}</span>
-                      </button>
-                    ))}
-                  </div>
-                ),
-            });
-          },
-        },
-        {
           label: t(chat.pinned ? "dx.menu.unpin" : "dx.menu.pin"),
           leading: chat.pinned ? <PinOff size={16} /> : <Pin size={16} />,
           onSelect: () => setChatMeta(chat.id, { pinned: !chat.pinned }),
@@ -297,8 +298,8 @@ export function useWorkspaceMenus() {
         remove,
       ]);
     },
-    [t, setChatMeta, leaveChatIfOpen, stopRuns, restoreChat, dispatch, defaultFolderId, projects, port, reload],
+    [t, setChatMeta, leaveChatIfOpen, stopRuns, restoreChat],
   );
 
-  return { newProject, newChat, projectMenu, chatMenu, restoreProject, restoreChat, chats };
+  return { newProject, newChat, projectMenu, chatMenu, restoreProject, restoreChat, moveChat, chats };
 }

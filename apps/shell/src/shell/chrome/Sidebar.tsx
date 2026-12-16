@@ -1,4 +1,4 @@
-import { useEffect, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
 import { ChevronDown, ChevronRight, CircleAlert, Settings, SquarePen } from "lucide-react";
 
 import { useLocale, useT } from "@officedex/ui-shared/i18n";
@@ -17,11 +17,13 @@ import { activeProject, usableChat, useShell, type Chat, type Project } from "..
 import { sameChat, type AvatarId, type ChatRef } from "../state/shellReducer";
 import { openSkills } from "../skills/templateLibrary";
 import { useChatEntry } from "./useChatEntry";
-import { useWorkspaceMenus } from "./useWorkspaceMenus";
+import { canMoveChat, useWorkspaceMenus } from "./useWorkspaceMenus";
 
 import giftIcon from "../assets/ui/ic_fluent_gift_open_20_regular.svg";
 
 const NEW_CHAT_SHORTCUT = "Meta+N Control+N";
+const CHAT_DRAG_MIME = "application/x-officedex-chat";
+const EXPAND_HOVER_MS = 500;
 
 const AVATARS = import.meta.glob<string>("../assets/avatars/dex-avatar-*.svg", {
   eager: true,
@@ -59,6 +61,37 @@ export function Sidebar({
     return () => window.clearInterval(timer);
   }, []);
 
+  const draggedChatRef = useRef<Chat | null>(null);
+  const expandTimerRef = useRef<number | null>(null);
+  const expandFolderRef = useRef<string | null>(null);
+  const [draggingChatId, setDraggingChatId] = useState<string | null>(null);
+  const [draggingFromProject, setDraggingFromProject] = useState(false);
+  const [dropTarget, setDropTarget] = useState<string | null>(null);
+
+  const clearExpandTimer = useCallback(() => {
+    if (expandTimerRef.current !== null) {
+      window.clearTimeout(expandTimerRef.current);
+      expandTimerRef.current = null;
+    }
+    expandFolderRef.current = null;
+  }, []);
+
+  const clearDragState = useCallback(() => {
+    draggedChatRef.current = null;
+    clearExpandTimer();
+    setDraggingChatId(null);
+    setDraggingFromProject(false);
+    setDropTarget(null);
+  }, [clearExpandTimer]);
+
+  useEffect(() => {
+    if (!draggingChatId) return;
+    window.addEventListener("dragend", clearDragState);
+    return () => window.removeEventListener("dragend", clearDragState);
+  }, [draggingChatId, clearDragState]);
+
+  useEffect(() => clearExpandTimer, [clearExpandTimer]);
+
   const visibleProjects = projects.filter(activeProject);
   const liveChats = chats.filter((chat) => usableChat(chat, projects, defaultFolderId));
   const projectedIds = new Set(visibleProjects.map((project) => project.id));
@@ -67,6 +100,34 @@ export function Sidebar({
   const unfiled = liveChats.filter((chat) => !projectedIds.has(chat.folderId) && !recentIds.has(chat.id));
   const pendingChat: ChatRef | null = state.chat && state.chat.conversationId === null ? state.chat : null;
   const pendingName = state.pendingChatName || t("dx.chat.untitled");
+
+  const resolveDraggedChat = (event: DragEvent<HTMLElement>): Chat | null => {
+    if (draggedChatRef.current) return draggedChatRef.current;
+    const id = event.dataTransfer?.getData(CHAT_DRAG_MIME);
+    if (!id) return null;
+    return liveChats.find((entry) => entry.id === id) ?? null;
+  };
+
+  const onUnfiledDragOver = (event: DragEvent<HTMLElement>) => {
+    const dragged = resolveDraggedChat(event);
+    if (!dragged || !projectedIds.has(dragged.folderId)) return;
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
+    if (dropTarget !== defaultFolderId) setDropTarget(defaultFolderId);
+  };
+
+  const onUnfiledDragLeave = (event: DragEvent<HTMLElement>) => {
+    if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+    setDropTarget((current) => (current === defaultFolderId ? null : current));
+  };
+
+  const onUnfiledDrop = (event: DragEvent<HTMLElement>) => {
+    const dragged = resolveDraggedChat(event);
+    clearDragState();
+    if (!dragged || !projectedIds.has(dragged.folderId)) return;
+    event.preventDefault();
+    void menus.moveChat(dragged, defaultFolderId);
+  };
 
   const onTreeKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (!["ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
@@ -140,8 +201,32 @@ export function Sidebar({
         </span>
       );
     };
+    const movable = canMoveChat(chat);
+    const dragging = draggingChatId === chat.id;
     return (
-      <div key={chat.id} className={selected ? "dx-chat-tree dx-selected" : "dx-chat-tree"} role="treeitem" aria-selected={selected}>
+      <div
+        key={chat.id}
+        className={selected ? "dx-chat-tree dx-selected" : "dx-chat-tree"}
+        role="treeitem"
+        aria-selected={selected}
+        draggable={movable || undefined}
+        data-dragging={dragging || undefined}
+        onDragStart={(event) => {
+          if (!movable) {
+            event.preventDefault();
+            return;
+          }
+          draggedChatRef.current = chat;
+          setDraggingChatId(chat.id);
+          setDraggingFromProject(projectedIds.has(chat.folderId));
+          if (event.dataTransfer) {
+            event.dataTransfer.effectAllowed = "move";
+            event.dataTransfer.setData(CHAT_DRAG_MIME, chat.id);
+            event.dataTransfer.setData("text/plain", chat.id);
+          }
+        }}
+        onDragEnd={clearDragState}
+      >
         <button type="button" data-act={duplicateInProject ? "open-recent-chat" : "open-chat"} data-id={chat.id} title={title} onClick={() => void entry.openChat(chat)}>
           <span className="dx-sidebar-chat-name" aria-label={title}>
             <span className="dx-ellipsis">{label.name}</span>
@@ -196,7 +281,42 @@ export function Sidebar({
     const rows = liveChats.filter((chat) => chat.folderId === project.id);
     const pending = pendingRow(project.id);
     return (
-      <div key={project.id} role="treeitem" aria-expanded={expanded} aria-label={project.name} data-project={project.id}>
+      <div
+        key={project.id}
+        role="treeitem"
+        aria-expanded={expanded}
+        aria-label={project.name}
+        data-project={project.id}
+        data-drop-target={dropTarget === project.id || undefined}
+        onDragOver={(event) => {
+          const dragged = resolveDraggedChat(event);
+          if (!dragged || dragged.folderId === project.id) return;
+          event.preventDefault();
+          if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
+          if (dropTarget !== project.id) setDropTarget(project.id);
+          if (!expanded && expandFolderRef.current !== project.id) {
+            clearExpandTimer();
+            expandFolderRef.current = project.id;
+            expandTimerRef.current = window.setTimeout(() => {
+              dispatch({ type: "reveal-folder", folderId: project.id });
+              expandTimerRef.current = null;
+              expandFolderRef.current = null;
+            }, EXPAND_HOVER_MS);
+          }
+        }}
+        onDragLeave={(event) => {
+          if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+          if (expandFolderRef.current === project.id) clearExpandTimer();
+          setDropTarget((current) => (current === project.id ? null : current));
+        }}
+        onDrop={(event) => {
+          const dragged = resolveDraggedChat(event);
+          clearDragState();
+          if (!dragged || dragged.folderId === project.id) return;
+          event.preventDefault();
+          void menus.moveChat(dragged, project.id);
+        }}
+      >
         <div className="dx-project-row">
           <button
             type="button"
@@ -345,13 +465,31 @@ export function Sidebar({
             ) : null}
           </div>
           {unfiled.length > 0 || unfiledPending ? (
-            <>
+            <div
+              className="dx-unfiled-group"
+              data-unfiled-drop-zone="true"
+              data-drop-target={dropTarget === defaultFolderId || undefined}
+              onDragOver={onUnfiledDragOver}
+              onDragLeave={onUnfiledDragLeave}
+              onDrop={onUnfiledDrop}
+            >
               <div className="dx-group-heading">{t("dx.nav.unfiled")}</div>
               <div role="tree" aria-label={t("dx.nav.unfiled")} onKeyDown={onTreeKeyDown}>
                 {unfiledPending}
                 {unfiled.map((chat) => chatRow(chat))}
               </div>
-            </>
+            </div>
+          ) : draggingFromProject ? (
+            <div
+              className="dx-unfile-drop-zone"
+              data-unfiled-drop-zone="true"
+              data-drop-target={dropTarget === defaultFolderId || undefined}
+              onDragOver={onUnfiledDragOver}
+              onDragLeave={onUnfiledDragLeave}
+              onDrop={onUnfiledDrop}
+            >
+              {t("dx.sidebar.dropToUnfile")}
+            </div>
           ) : null}
         </div>
         {recents.length > 0 ? (

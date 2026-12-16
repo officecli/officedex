@@ -11,7 +11,7 @@
  * of it — the alternative is a Local file silently joining whatever chat happens
  * to be beside it.
  */
-import { act, cleanup, fireEvent, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { resetLayers } from "../kit/layers";
@@ -117,7 +117,7 @@ describe("the sidebar's project tree", () => {
 
     fireEvent.click(view.find("#dx-sidebar [data-act=toggle-project][data-id=launch]")!);
     fireEvent.click(view.find(`#dx-sidebar [data-act=chat-menu][data-id=${PROTOTYPE_CHAT_IDS.plan}]`)!);
-    expect(menuItems().map((item) => item.textContent)).toEqual(["Rename", "Move", "Pin", "Archive", "Delete"]);
+    expect(menuItems().map((item) => item.textContent)).toEqual(["Rename", "Pin", "Archive", "Delete"]);
     expect(menuItems().every((item) => Boolean(item.querySelector(".dx-menu-leading svg")))).toBe(true);
 
     fireEvent.click(view.find("#dx-sidebar [data-act=local]")!);
@@ -125,6 +125,80 @@ describe("the sidebar's project tree", () => {
     fireEvent.click(view.find(".dx-local-page [data-act=file-menu]")!);
     expect(menuItems().length).toBeGreaterThan(0);
     expect(menuItems().every((item) => Boolean(item.querySelector(".dx-menu-leading svg")))).toBe(true);
+  });
+
+  it("moves conversations between projects and out to Unfiled by dragging in the sidebar, with Undo", async () => {
+    const view = await shell();
+    await openLaunchChat(view);
+
+    const dragRow = () =>
+      view.find(`#dx-sidebar [data-project=launch] [data-act=open-chat][data-id=${PROTOTYPE_CHAT_IDS.plan}]`)!.closest<HTMLElement>(".dx-chat-tree")!;
+    const quarterProject = () => view.find<HTMLElement>("#dx-sidebar [data-project=quarter]")!;
+    const transfer = () => {
+      const bag = new Map<string, string>();
+      return {
+        effectAllowed: "move",
+        dropEffect: "move",
+        setData: (type: string, value: string) => bag.set(type, value),
+        getData: (type: string) => bag.get(type) ?? "",
+      };
+    };
+
+    // Drag active conversation from launch into collapsed quarter project.
+    expect(dragRow().getAttribute("draggable")).toBe("true");
+    const dt1 = transfer();
+    fireEvent.dragStart(dragRow(), { dataTransfer: dt1 });
+    // Dynamic unfile drop zone appears while dragging a project chat.
+    expect(view.find("#dx-sidebar .dx-unfile-drop-zone")).not.toBeNull();
+    fireEvent.dragOver(quarterProject(), { dataTransfer: dt1 });
+    expect(quarterProject().getAttribute("data-drop-target")).toBe("true");
+    fireEvent.drop(quarterProject(), { dataTransfer: dt1 });
+
+    await waitFor(() => {
+      expect(view.find(`#dx-sidebar [data-project=quarter] [data-act=open-chat][data-id=${PROTOTYPE_CHAT_IDS.plan}]`)).not.toBeNull();
+    });
+    expect(view.state().chat).toEqual({ folderId: PROTOTYPE_FOLDER_IDS.quarter, conversationId: PROTOTYPE_CHAT_IDS.plan });
+    expect(view.state().expandedFolderIds).toContain(PROTOTYPE_FOLDER_IDS.quarter);
+
+    // Undo restores it back to launch.
+    const undo = await screen.findByRole("button", { name: "Undo" });
+    fireEvent.click(undo);
+    await waitFor(() => {
+      expect(view.find(`#dx-sidebar [data-project=launch] [data-act=open-chat][data-id=${PROTOTYPE_CHAT_IDS.plan}]`)).not.toBeNull();
+    });
+    expect(view.state().chat).toEqual({ folderId: PROTOTYPE_FOLDER_IDS.launch, conversationId: PROTOTYPE_CHAT_IDS.plan });
+
+    // Drag out of launch onto the dynamic unfile drop zone removes it from the project.
+    const dt2 = transfer();
+    fireEvent.dragStart(dragRow(), { dataTransfer: dt2 });
+    const unfileZone = view.find<HTMLElement>("#dx-sidebar [data-unfiled-drop-zone]")!;
+    fireEvent.dragOver(unfileZone, { dataTransfer: dt2 });
+    expect(unfileZone.getAttribute("data-drop-target")).toBe("true");
+    fireEvent.drop(unfileZone, { dataTransfer: dt2 });
+
+    await waitFor(() => {
+      expect(view.find(`#dx-sidebar [data-project=launch] [data-act=open-chat][data-id=${PROTOTYPE_CHAT_IDS.plan}]`)).toBeNull();
+    });
+    expect(view.state().chat).toEqual({ folderId: PROTOTYPE_FOLDER_IDS.local, conversationId: PROTOTYPE_CHAT_IDS.plan });
+  });
+
+  it("prevents dragging conversations that have a running or awaiting-review task", async () => {
+    const baseTask = prototypeTasks()[0]!;
+    const harness = await renderShell({
+      folders: prototypeFolders(),
+      files: prototypeFiles(),
+      tasks: [
+        { ...baseTask, id: "busy-run", conversationId: "busy-run", title: "Running chat", status: "working" },
+        { ...baseTask, id: "review-run", conversationId: "review-run", title: "Review chat", status: "awaiting-review" },
+      ],
+    });
+    const find = <T extends HTMLElement>(selector: string) => harness.view.container.querySelector<T>(selector);
+    await waitFor(() => expect(find("#dx-sidebar [data-act=toggle-project][data-id=launch]")).not.toBeNull());
+    fireEvent.click(find("#dx-sidebar [data-act=toggle-project][data-id=launch]")!);
+    const busyRow = find("#dx-sidebar [data-project=launch] [data-act=open-chat][data-id=busy-run]")!.closest<HTMLElement>(".dx-chat-tree")!;
+    const reviewRow = find("#dx-sidebar [data-project=launch] [data-act=open-chat][data-id=review-run]")!.closest<HTMLElement>(".dx-chat-tree")!;
+    expect(busyRow.hasAttribute("draggable")).toBe(false);
+    expect(reviewRow.hasAttribute("draggable")).toBe(false);
   });
 
   it("opens the project library directly from the Projects heading", async () => {

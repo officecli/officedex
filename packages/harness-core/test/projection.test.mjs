@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { deriveModelMessages, deriveSessionGrants, projectUiTask } from "../src/projection.ts";
+import { deriveModelMessages, deriveSessionGrants, projectUiTask, sessionFolderId } from "../src/projection.ts";
 import { SessionQueue } from "../src/queue.ts";
 
 const head = ["session.created", { title: "Quarterly brief", folderId: "f" }];
@@ -372,4 +372,16 @@ test("projects generation step.end label, bounded reasoning, outline, and failed
   assert.equal(task.steps[1].state, "active");
   assert.equal(task.steps[1].reasoning, "Pack error.");
   assert.equal(task.outline?.length, 2);
+});
+
+test("session.moved updates projected folderId and sessionFolderId", () => {
+  const events = toLog(
+    user,
+    start,
+    ["turn.end", { turnId: "t1", outcome: "completed" }],
+    ["session.moved", { folderId: "project-b" }],
+    ["session.moved", { folderId: "project-c" }],
+  );
+  assert.equal(sessionFolderId(events), "project-c");
+  assert.equal(projectUiTask(events).folderId, "project-c");
 });
