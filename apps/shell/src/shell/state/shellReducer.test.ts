@@ -23,6 +23,10 @@ import {
 
 const run = (state: ShellState, ...actions: ShellAction[]) => actions.reduce(shellReducer, state);
 
+it("opens MCPs as a top-level page", () => {
+  expect(run(initialShellState, { type: "go", page: "mcps" }).page).toBe("mcps");
+});
+
 const PLAN: ChatRef = { folderId: "launch", conversationId: "plan" };
 const SALES: ChatRef = { folderId: "launch", conversationId: "sales" };
 const NEW_CHAT: ChatRef = { folderId: "launch", conversationId: null };

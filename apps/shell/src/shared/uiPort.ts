@@ -984,9 +984,50 @@ export type McpServerConfig = { id: string; name: string; enabled: boolean } & (
   | { transport: "http"; url: string }
 );
 
+export type McpPolicy = "follow" | "auto" | "ask";
+export type McpConfig = { id: string; name: string; enabled: boolean; approvalPolicy: McpPolicy } & (
+  | { transport: "stdio"; command: string; args: string[]; cwd?: string; envKeys: string[]; envPassthrough: string[] }
+  | { transport: "http"; url: string; authMode: "none" | "headers" | "oauth"; headerKeys: string[] }
+  | { transport: "builtin"; builtIn: true; builtinKind: "google-drive"; customOAuthClientId?: string }
+);
+export interface McpSnapshot {
+  config: McpConfig;
+  status: "disabled" | "starting" | "ready" | "auth_required" | "failed";
+  startupMs: number | null;
+  memoryBytes: number | null;
+  toolCount: number;
+  fullSchemaTokens: number;
+  authenticated: boolean;
+  needsAuth: boolean;
+  hasCustomOAuthSecret: boolean;
+  lastError: string | null;
+  updatedAt: number;
+}
+export interface McpTool {
+  name: string;
+  description?: string;
+  readOnly: boolean;
+  estimatedTokens: number;
+  inputSchema: Record<string, unknown>;
+}
+export interface McpList {
+  servers: McpSnapshot[];
+  summary: { lazyIndexTokens: number; fullSchemaTokens: number; savedTokens: number };
+}
+export interface McpSecrets {
+  envUpdates?: Record<string, string | null>;
+  headerUpdates?: Record<string, string | null>;
+  customOAuthSecret?: string | null;
+}
 export interface McpPort {
   list(): Promise<McpServerConfig[]>;
-  save(config: McpServerConfig): Promise<void>;
+  snapshot(memory?: boolean): Promise<McpList>;
+  tools(id: string): Promise<McpTool[]>;
+  reconnect(id: string): Promise<McpSnapshot>;
+  authenticate(id: string): Promise<{ status: "started"; authorizeUrl: string }>;
+  logout(id: string): Promise<McpSnapshot>;
+  importJson(json: string): Promise<{ imported: string[]; skipped: { name: string; reason: string }[] }>;
+  save(config: McpServerConfig | (McpConfig & McpSecrets)): Promise<void>;
   remove(id: string): Promise<void>;
 }
 
