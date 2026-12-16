@@ -1,4 +1,4 @@
-import { chooseWorkspaceValue } from "../support/workspace-choice";
+import { previewWorkspaceTheme } from "../support/workspace-choice";
 import { expect, test, type Page } from "@playwright/test";
 import { acknowledgeUsageNotice, COMBINATIONS, capture, open, withAuditPage } from "../ui-audit-helpers";
 
@@ -24,7 +24,8 @@ for (const width of widths) {
     for (const theme of ["light", "dark"] as const) {
       for (const combo of ["C1", "C2", "C4", "C9"] as const) {
         await withAuditPage(browser, `${combo} ${width}px ${theme}`, async (page) => {
-          await open(page, combo, { ...session, params: { theme } });
+          await open(page, combo, session);
+          await previewWorkspaceTheme(page, theme);
           await fit(page);
           await capture(page, combo, `${width}-${theme}`, session);
         }, { viewport: { width, height: 820 }, colorScheme: theme });
@@ -32,13 +33,14 @@ for (const width of widths) {
     }
   });
 }
-test("the theme switch changes the rendered workspace colour", async ({ page }) => {
-  await open(page, "C10", session);
+test("a dark preference stays light with the theme switch hidden", async ({ page }) => {
+  await open(page, "C10", { ...session, params: { theme: "dark" } });
+  await expect(page.locator('[data-pref="language"]')).toBeVisible();
+  await expect(page.locator('[data-pref="theme"]')).toHaveCount(0);
+  await expect(page.locator("#shell")).toHaveAttribute("data-theme", "light");
   const colour = () => page.locator("#dx-content").evaluate(el => getComputedStyle(el).backgroundColor);
-  await chooseWorkspaceValue(page.locator('[data-pref="theme"]'), "light");
   const light = await colour();
-  await chooseWorkspaceValue(page.locator('[data-pref="theme"]'), "dark");
-  await expect(page.locator("#shell")).toHaveAttribute("data-theme", "dark");
+  await previewWorkspaceTheme(page, "dark");
   await expect.poll(colour).not.toBe(light);
 });
 test("long, empty and crowded workspaces stay within the viewport", async ({ page }) => {

@@ -5,6 +5,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./uiPort": "./src/uiPort.ts",
+    "./workspaceTheme": "./src/workspaceTheme.ts",
     "./approval": "./src/approval.ts",
     "./canvasContract": "./src/canvasContract.ts",
     "./fileFailure": "./src/fileFailure.ts",

@@ -1,4 +1,4 @@
-import { chooseWorkspaceValue } from "../support/workspace-choice";
+import { previewWorkspaceTheme } from "../support/workspace-choice";
 import { expect, test, type Page } from "@playwright/test";
 import { acknowledgeUsageNotice, open, expectNoClip } from "../ui-audit-helpers";
 
@@ -118,11 +118,11 @@ test("the model dialog resolves the shell font and uses a visible text colour", 
 
 test("a model dialog fits the minimum desktop viewport in both themes", async ({ page }) => {
   await page.setViewportSize({ width: 1024, height: 700 });
-  for (const theme of ["light", "dark"]) {
+  for (const theme of ["light", "dark"] as const) {
     await modelDialog(page);
     await page.keyboard.press("Escape");
     await nav(page, "general").click();
-    await chooseWorkspaceValue(page.locator('[data-pref="theme"]'), theme);
+    await previewWorkspaceTheme(page, theme);
     await nav(page, "models").click();
     await page.locator('[data-act="add-model"]').click();
     await expectNoClip(page, '[role="dialog"], dialog[open]');

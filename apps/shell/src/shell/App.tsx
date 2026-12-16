@@ -1,6 +1,7 @@
 import { SetupHost } from "./onboarding/SetupHost";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
+import { workspaceTheme } from "@officedex/contracts/workspaceTheme";
 import { ToastHost } from "@officedex/ui-shared/ui";
 import { AccountPage } from "./account/AccountPage";
 import { useAccount } from "./account/useAccount";
@@ -191,7 +192,8 @@ function Workspace({ hostConnection }: { hostConnection?: () => Promise<HostConn
   /* ---- one-time mounts ---------------------------------------------------- */
   useEffect(() => (shell.current ? mountTooltips(shell.current) : undefined), []);
   useEffect(() => dexFaceSettings({ paused: reduceMotion }), [reduceMotion]);
-  useEffect(() => port.window.setTheme?.(state.theme), [port, state.theme]);
+  const theme = workspaceTheme(state.theme);
+  useEffect(() => port.window.setTheme?.(theme), [port, theme]);
 
   /* ---- a selection made beside a conversation goes to its composer (§19) --- */
   useEffect(() => {
@@ -354,7 +356,7 @@ function Workspace({ hostConnection }: { hostConnection?: () => Promise<HostConn
       ]
         .filter(Boolean)
         .join(" ")}
-      data-theme={state.theme}
+      data-theme={theme}
       data-page={state.page}
       data-loaded={String(loaded)}
       style={{ "--dx-chat": `${state.chatWidth}px` } as React.CSSProperties}
