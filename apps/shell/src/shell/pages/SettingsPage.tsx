@@ -940,7 +940,7 @@ function AboutBody({
   return (
     <>
       <h2>{t("dx.settings.section.about")}</h2>
-      <div className="dx-row">
+      <div className="dx-row dx-about-product">
         <DexFace />
         <strong>{t("settings.about.productName")}</strong>
         <span className="dx-pill">{t("dx.settings.version", { version: version || status.currentVersion })}</span>
@@ -976,11 +976,6 @@ function AboutBody({
       <Row title={t("dx.settings.diagnostics")} desc={t("dx.settings.diagnosticsDesc")}>
         <button type="button" className="dx-btn" data-act="diagnostics" onClick={() => openDiagnostics(t)}>
           {t("dx.settings.prepareDiagnostics")}
-        </button>
-      </Row>
-      <Row title={t("dx.settings.shortcuts")}>
-        <button type="button" className="dx-btn" data-act="shortcuts" onClick={() => openShortcuts(t)}>
-          {t("dx.settings.viewShortcuts")}
         </button>
       </Row>
       <Row title={t("dx.settings.privacy")} desc={t("settings.row.usageAnalytics.desc")}>

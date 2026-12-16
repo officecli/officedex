@@ -458,7 +458,7 @@ describe("colour and size come from the token table", () => {
     expect(propOf(composerCss, ".shell-cx--home .shell-cx-input", "font-size")).toBe("var(--shell-text-lg)");
   });
 
-  it("keeps conversation and Dex typography on the compact 13/20 scale while leaving Home and Settings at 14/22", () => {
+  it("keeps compact chat, Home body and distinct settings title, label and control roles", () => {
     const tokensCss = parseCss("src/shell/tokens.css");
     const typeCss = parseCss("src/shell/styles/typography.css");
     const productCss = parseCss("src/shell/styles/product.css");
@@ -467,6 +467,10 @@ describe("colour and size come from the token table", () => {
 
     expect(propOf(tokensCss, "#shell", "--dx-type-chat")).toBe("400 13px/20px var(--dx-font)");
     expect(propOf(tokensCss, "#shell", "--dx-type-body")).toBe("400 14px/22px var(--dx-font)");
+    expect(propOf(typeCss, "#dx-workspace .dx-settings-content .dx-setting-row", "font")).toBe("var(--dx-type-label)");
+    expect(propOf(typeCss, "#dx-workspace .dx-setting-row .dx-grow p", "font")).toBe("var(--dx-type-ui)");
+    expect(propOf(typeCss, "#shell #dx-modal .dx-modal-head h2", "font")).toBe("var(--dx-type-section)");
+    expect(propOf(productCss, "#shell .dx-setting-select .dx-select-trigger", "font")).toBe("var(--dx-type-ui)");
     expect(
       propOf(
         typeCss,

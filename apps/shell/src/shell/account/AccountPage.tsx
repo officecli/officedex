@@ -242,7 +242,7 @@ export function AccountPage({
   const identifier = whoami?.email ?? whoami?.userId ?? null;
 
   return (
-    <dialog ref={dialogRef} className="shell-account" tabIndex={-1} aria-modal="true" aria-label={t("shell.account.openHint")}
+    <dialog ref={dialogRef} className="shell-account" data-ui-scope="officedex" tabIndex={-1} aria-modal="true" aria-label={t("shell.account.openHint")}
       onCancel={event => { event.preventDefault(); onClose(); }}
       onKeyDown={event => {
         if (event.key === "Escape") {

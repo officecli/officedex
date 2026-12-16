@@ -279,9 +279,11 @@ export function useFileActions() {
             <>
               <p>{t("dx.share.cloudBody1")}</p>
               <p>{t("dx.share.cloudBody2")}</p>
-              <button type="button" className="dx-btn dx-primary" data-act="modal-close" onClick={close}>
-                {t("dx.action.close")}
-              </button>
+              <div className="dx-form-actions">
+                <button type="button" className="dx-btn dx-primary" data-act="modal-close" onClick={close}>
+                  {t("dx.action.close")}
+                </button>
+              </div>
             </>
           ),
         });
@@ -290,7 +292,10 @@ export function useFileActions() {
         render: () => (
           <>
             <p>{t("dx.share.body1")}</p>
-            <div className="dx-actions">
+            <div className="dx-form-actions">
+              <button type="button" className="dx-btn" data-act="cloud-links" onClick={aboutLinks}>
+                {t("dx.share.cloudLinks")}
+              </button>
               <button
                 type="button"
                 className="dx-btn dx-primary"
@@ -302,9 +307,6 @@ export function useFileActions() {
                 }}
               >
                 {t("dx.share.export")}
-              </button>
-              <button type="button" className="dx-btn" data-act="cloud-links" onClick={aboutLinks}>
-                {t("dx.share.cloudLinks")}
               </button>
             </div>
           </>

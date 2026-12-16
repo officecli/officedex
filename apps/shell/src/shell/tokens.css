@@ -212,6 +212,7 @@
   --dx-z-agent-effects: 110;
   --dx-z-flight: 120; /* the features panel folding into its gift button */
   --dx-z-notice: 200;
+  --dx-z-account: var(--shell-z-gate); /* Full-screen account dialog, same rung as setup. */
 
   /* ==== Names the pre-r10 surfaces still read ============================ */
   /*

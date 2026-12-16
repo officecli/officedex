@@ -1,193 +1,111 @@
-import { Button, Form, Modal, toast as message } from "@officedex/ui-shared/ui";
-import { CopyOutlined } from "../ui/icons";
-import { useEffect, useState } from "react";
-import { usePort } from "../../shell/port/PortContext";
+import { useEffect, useState, type FormEvent } from "react";
+import { Copy } from "lucide-react";
 import type { SupportPort } from "@officedex/contracts/services";
 import { useT } from "@officedex/ui-shared/i18n";
-import { ImeInput, ImeTextArea } from "@officedex/ui-shared/ime";
-
-interface ReportIssueDialogProps {
-  open: boolean;
-  taskId?: string;
-  onClose: () => void;
-}
-
-interface FormValues {
-  description: string;
-  contactEmail?: string;
-}
+import { beginModalSubmission, notice } from "../../shell/kit/layers";
+import { usePort } from "../../shell/port/PortContext";
 
 const SUPPORT_EMAIL = "support@officedex.ai";
 const SUPPORT_EMAIL_URL = `mailto:${SUPPORT_EMAIL}`;
 
-export function ReportIssueDialog({ open, taskId, onClose }: ReportIssueDialogProps) {
+/** The shell owns the single dialog and its focus return target. */
+export function ReportIssueDialog({ taskId, onCancel }: { taskId?: string; onCancel: () => void }) {
   const { support, system } = usePort();
-  const [form] = Form.useForm<FormValues>();
   const t = useT();
   const [submitting, setSubmitting] = useState(false);
+  const [description, setDescription] = useState("");
+  const [email, setEmail] = useState("");
+  const [error, setError] = useState("");
+  const [invalid, setInvalid] = useState("");
   const [submissionId, setSubmissionId] = useState("");
   const [context, setContext] = useState<Awaited<ReturnType<SupportPort["context"]>> | null>(null);
+  const requestId = submissionId || context?.requestId;
 
   useEffect(() => {
-    setSubmissionId("");
-    if (!open || !taskId) {
-      setContext(null);
-      return;
-    }
+    if (!taskId) return;
     let cancelled = false;
-    support.context(taskId).then((result) => {
+    support.context(taskId).then(result => {
       if (!cancelled) setContext(result);
-    }).catch(() => {
-      if (!cancelled) setContext(null);
-    });
+    }).catch(() => undefined);
     return () => { cancelled = true; };
-  }, [open, taskId, support]);
+  }, [taskId, support]);
 
-  async function handleCopyRequestId() {
-    const requestId = submissionId || context?.requestId;
-    if (!requestId) return;
+  async function copy(id: string) {
     try {
-      await navigator.clipboard.writeText(requestId);
-      void message.success(t("report.toast.copiedRequestId"));
+      await navigator.clipboard.writeText(id);
+      notice(t("report.toast.copiedRequestId"));
     } catch {
-      void message.error(t("report.toast.copyFailed"));
+      notice(t("report.toast.copyFailed"));
     }
   }
 
-  async function handleSubmit(values: FormValues) {
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const reject = (name: string, message: string) => {
+      setInvalid(name);
+      setError(message);
+      (form.elements.namedItem(name) as HTMLElement).focus();
+    };
+    if (!description.trim()) return reject("description", t("report.dialog.description.required"));
+    if (description.trim().length < 10) return reject("description", t("report.dialog.description.minLength"));
+    if (!form.querySelector<HTMLInputElement>("input[type=email]")!.validity.valid) {
+      return reject("contactEmail", t("report.dialog.email.invalid"));
+    }
+    const finish = beginModalSubmission();
+    if (!finish) return;
     setSubmitting(true);
+    setInvalid("");
+    setError("");
     try {
-      const result = await support.report({
-        taskId,
-        message: values.description,
-        contactEmail: values.contactEmail || undefined,
-      });
+      const result = await support.report({ taskId, message: description, contactEmail: email.trim() || undefined });
       if (!result.ok) {
-        setSubmissionId(result.requestId ?? "");
+        if (result.requestId) setSubmissionId(result.requestId);
         throw new Error(result.reason || t("report.toast.error"));
       }
-      const requestId = result.requestId || context?.requestId || "";
-      void message.success({
-        content: (
-          <span>
-            {t("report.toast.submitted", { ticketId: result.ref ?? "" })}
-            {requestId ? (
-              <>
-                {" "}
-                <Button
-                  type="link"
-                  size="small"
-                  icon={<CopyOutlined />}
-                  onClick={() => {
-                    void navigator.clipboard.writeText(requestId);
-                    void message.success(t("report.toast.copiedRequestId"));
-                  }}
-                >
-                  {t("report.toast.copyRequestId")}
-                </Button>
-              </>
-            ) : null}
-          </span>
-        ),
-        duration: 6,
-      });
-      onClose();
-      form.resetFields();
-    } catch (error) {
-      void message.error(
-        error instanceof Error ? error.message : t("report.toast.error"),
-      );
-    } finally {
+      const id = result.requestId || context?.requestId;
+      finish(true);
+      notice(t("report.toast.submitted", { ticketId: result.ref ?? "" }), id ? {
+        key: "report-copy", label: t("report.toast.copyRequestId"), onClick: () => void copy(id),
+      } : undefined);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : t("report.toast.error"));
       setSubmitting(false);
+      finish(false);
     }
   }
 
-  return (
-    <Modal
-      title={t("report.dialog.title")}
-      open={open}
-      onCancel={submitting ? undefined : onClose}
-      keyboard={!submitting}
-      maskClosable={!submitting}
-      footer={null}
-      destroyOnHidden
-    >
-      {(submissionId || context?.requestId || context?.errorCode) ? (
-        <div className="report-context-bar">
-          {taskId ? <span className="report-context-item">{t("report.dialog.contextBar.task", { taskId })}</span> : null}
-          {submissionId || context?.requestId ? <span className="report-context-item">{t("report.dialog.contextBar.request", { requestId: submissionId || context!.requestId })}</span> : null}
-          {context?.errorCode ? <span className="report-context-item">{t("report.dialog.contextBar.error", { errorCode: context.errorCode })}</span> : null}
-        </div>
-      ) : null}
-
-      {submissionId || context?.requestId ? (
-        <Button
-          icon={<CopyOutlined />}
-          onClick={handleCopyRequestId}
-          style={{ marginBottom: 16, borderRadius: 8 }}
-        >
-          {t("report.dialog.copyRequestId")}
-        </Button>
-      ) : null}
-
-      <Form
-        form={form}
-        layout="vertical"
-        initialValues={{ description: "", contactEmail: "" }}
-        onFinish={handleSubmit}
-      >
-        <Form.Item
-          name="description"
-          label={t("report.dialog.description.label")}
-          rules={[
-            { required: true, message: t("report.dialog.description.required") },
-            { min: 10, message: t("report.dialog.description.minLength") },
-            { max: 500 },
-          ]}
-        >
-          <ImeTextArea
-            rows={4}
-            placeholder={t("report.dialog.description.placeholder")}
-            showCount
-            maxLength={500}
-          />
-        </Form.Item>
-
-        <Form.Item
-          name="contactEmail"
-          label={t("report.dialog.email.label")}
-          rules={[
-            { type: "email", message: t("report.dialog.email.invalid") },
-          ]}
-        >
-          <ImeInput placeholder={t("report.dialog.email.placeholder")} />
-        </Form.Item>
-
-        <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
-          <Button disabled={submitting} onClick={onClose}>{t("report.dialog.cancel")}</Button>
-          <Button
-            type="primary"
-            htmlType="submit"
-            loading={submitting}
-            style={{ borderRadius: 8 }}
-          >
-            {t("report.dialog.submit")}
-          </Button>
-        </div>
-        <p style={{ margin: "12px 0 0", fontSize: 12, opacity: 0.78 }}>
-          {t("report.dialog.supportHint")}{" "}
-          <a
-            href={SUPPORT_EMAIL_URL}
-            onClick={(event) => {
-              if (!system?.openExternal) return;
-              event.preventDefault();
-              void system.openExternal(SUPPORT_EMAIL_URL).catch(() => undefined);
-            }}
-          >
-            {SUPPORT_EMAIL}
-          </a>
-        </p>
-      </Form>
-    </Modal>
-  );
+  return <form data-form="report-issue" noValidate onSubmit={submit}>
+    {(requestId || context?.errorCode) && <div className="dx-report-context">
+      {taskId && <span className="dx-pill">{t("report.dialog.contextBar.task", { taskId })}</span>}
+      {requestId && <span className="dx-pill">{t("report.dialog.contextBar.request", { requestId })}</span>}
+      {context?.errorCode && <span className="dx-pill">{t("report.dialog.contextBar.error", { errorCode: context.errorCode })}</span>}
+      {requestId && <button type="button" className="dx-btn" onClick={() => void copy(requestId)}>
+        <Copy size={14} />{t("report.dialog.copyRequestId")}
+      </button>}
+    </div>}
+    <div className="dx-form-field">
+      <label htmlFor="dx-report-description">{t("report.dialog.description.label")}</label>
+      <textarea id="dx-report-description" name="description" required rows={4} maxLength={500}
+        aria-invalid={invalid === "description"} placeholder={t("report.dialog.description.placeholder")}
+        value={description} onChange={event => setDescription(event.target.value)} />
+      <small className="dx-metadata">{description.length}/500</small>
+    </div>
+    <label className="dx-form-field">
+      <span>{t("report.dialog.email.label")}</span>
+      <input name="contactEmail" type="email" aria-invalid={invalid === "contactEmail"}
+        placeholder={t("report.dialog.email.placeholder")} value={email} onChange={event => setEmail(event.target.value)} />
+    </label>
+    <p className="dx-helper">{t("report.dialog.supportHint")}{" "}
+      <a href={SUPPORT_EMAIL_URL} onClick={event => {
+        event.preventDefault();
+        void system.openExternal(SUPPORT_EMAIL_URL).catch(() => undefined);
+      }}>{SUPPORT_EMAIL}</a>
+    </p>
+    {error && <p className="dx-error" role="alert">{error}</p>}
+    <div className="dx-form-actions">
+      <button type="button" className="dx-btn" disabled={submitting} onClick={onCancel}>{t("report.dialog.cancel")}</button>
+      <button type="submit" className="dx-btn dx-primary" disabled={submitting}>{t("report.dialog.submit")}</button>
+    </div>
+  </form>;
 }

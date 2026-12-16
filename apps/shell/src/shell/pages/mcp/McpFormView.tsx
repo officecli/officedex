@@ -217,7 +217,7 @@ export function McpFormView({ initial, editing, port, back }: {
         <label className="dx-form-field"><span>{t("mcp.cwd")}</span><input value={cwd} onChange={e => setCwd(e.target.value)} /></label>
       </> : <>
         <label className="dx-form-field"><span>{t("mcp.url")}</span><input required value={url} onChange={e => setUrl(e.target.value)} /></label>
-        <div className="dx-mcp-line"><span>{t("mcp.authMode")}</span>
+        <div className="dx-mcp-line"><span className="dx-field-label">{t("mcp.authMode")}</span>
           <div className="dx-filters">
             {(["oauth", "headers", "none"] as const).map(key => <button key={key} type="button" data-act="mcp-auth-mode"
               className="dx-filter" aria-pressed={key === authMode} onClick={() => setAuth(key)}>
@@ -227,8 +227,8 @@ export function McpFormView({ initial, editing, port, back }: {
         {authMode === "headers" && <Secrets label={t("mcp.headers")} rows={headers} change={setHeaders} />}
       </>}
     </>}
-    <div className="dx-mcp-line"><span>{t("mcp.policy")}</span><Policy value={approvalPolicy} change={setPolicy} />
-      <span>{t("mcp.enabled")}</span><Toggle id={initial.id} label={t("mcp.enabled")} checked={enabled} onChange={setEnabled} /></div>
+    <div className="dx-mcp-line"><span className="dx-field-label">{t("mcp.policy")}</span><Policy value={approvalPolicy} change={setPolicy} />
+      <span className="dx-field-label">{t("mcp.enabled")}</span><Toggle id={initial.id} label={t("mcp.enabled")} checked={enabled} onChange={setEnabled} /></div>
     {error && <div className="dx-banner dx-error" role="alert">{error}</div>}
     <footer className="dx-mcp-line">
       {editing && transport !== "builtin" && <button type="button" className="dx-btn" data-act="mcp-remove" onClick={remove}>{t("mcp.remove")}</button>}
