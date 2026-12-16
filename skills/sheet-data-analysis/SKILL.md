@@ -1,0 +1,13 @@
+---
+name: sheet-data-analysis
+description: Audit spreadsheet data and build a formatted Excel analysis with formulas, KPIs and charts.
+---
+
+Respond and author all output in the language of the user's request.
+
+1. Inspect before editing. Use `workbook_snapshot` for sheet names, IDs and displayed data, `sheet_snapshot` for ranges and formulas, and `workbook_read_selection` or `sheet_readSelection` for a referenced selection. For supplied data, read references, pasted rows or accessible project text with `fs_read`. Check truncation. For large CSV or JSON only when needed and offered, use `script_run` with Python's standard library (`csv`, `json`) in the macOS sandbox. Otherwise read in chunks; never infer totals from a sample.
+2. Establish row grain, units, date range, duplicates, missing values, outliers, formula errors and reconciliation totals. Distinguish blanks from zero and identifiers from numbers. If dimensions, KPI denominator, period or output layout are genuinely ambiguous, use `ask_question` before editing with the recommended option first (`recommended: true`). Otherwise proceed directly.
+3. Keep raw sheets intact unless the user explicitly requests in-place cleanup. For an authorized workbook edit, add a uniquely named summary sheet with `sheet_addWorksheet`. Recheck the active sheet before any active-sheet operation; stop if it is not the intended target. For an explicit request to append a worksheet, `office_create_document` with `documentType: "xlsx"` and the verified `appendFileId` is another route. For read-only audits, report findings without writing.
+4. Use zero-based coordinates. Write typed literals with `workbook_write_cells` and real formulas via `sheet_setData` cell patches, e.g. `{"row":1,"column":1,"data":[[{"formula":"=SUM('Raw Data'!B2:B101)"}]]}`. Substitute the actual sheet and bounds. Use `AVERAGE`, `SUMIF`, `COUNTIF` and growth ratios with explicit zero-denominator handling where appropriate. Never freeze computed KPIs as constants.
+5. Use `workbook_format_cells` for header hierarchy, light borders and number, percent or currency formats. Fit widths with `sheet_setColumnsWidth`, freeze the header with `sheet_setFrozenRowCount` and use `workbook_add_chart` on a labeled summary range for meaningful trends or comparisons.
+6. Without an open workbook, or for a requested copy, create a polished `.xlsx` with `office_create_document` (`documentType: "xlsx"`, no `appendFileId`). Supply a self-contained `prompt` with actual data, raw and analysis sheet layouts, formulas, formats and charts. Do not point the engine at paths or silently omit rows. Check receipts and, when accessible, reread results to reconcile totals and surface errors or skipped cells.

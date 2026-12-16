@@ -8,10 +8,73 @@ import { WebSocket } from "ws";
 import { createGeneralCapabilities } from "../src/general-capabilities.mjs";
 import { startGateway } from "../src/gateway.mjs";
 import { createSessions } from "../src/sessions.mjs";
+import { questionGate } from "../src/ask-question.mjs";
 
 const token = "a".repeat(64);
 const file = { id: "file", folderId: "local", name: "Notes.docx", type: "doc" };
 const replacement = { callId: "provider-call", name: "word_replaceSelection", args: { text: "Updated" } };
+
+test("ask_question rejects invalid calls before opening gates", () => {
+  const valid = { question: "Scope?", options: ["Local", "Global"] };
+  for (const questions of [[], Array(7).fill(valid), [{ ...valid, question: " " }], [{ ...valid, options: ["A"] }],
+    [{ ...valid, is_multi_select: 1 }], [{ ...valid, options: ["A", { label: "B", recommended: "yes" }] }],
+    [{ ...valid, options: ["A", " A"] }], [{ ...valid, options: ["A", "B".repeat(201)] }]]) {
+    assert.throws(() => questionGate({ questions }));
+  }
+});
+
+test("ask_question opens sequential gates and returns validated answers once in a read-only chat", { timeout: 5000 }, async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), "officedex-questions-"));
+  const events = [], requests = [];
+  const gates = [Promise.withResolvers(), Promise.withResolvers()];
+  const end = Promise.withResolvers();
+  const audience = { question: "Audience?", options: [{ label: "Board", recommended: true, description: "Short" }, "Team"] };
+  const sessions = createSessions(dir, {
+    onEvent(event) {
+      if (event.type === "gate.requested") gates[events.filter(e => e.type === event.type).length].resolve(event.payload);
+      if (event.type === "turn.end") end.resolve(event.payload);
+      events.push(event);
+    },
+    async complete(request) {
+      requests.push(request);
+      return requests.length === 1 ? { text: "", calls: [
+        { callId: "one", name: "ask_question", args: { questions: [audience] } },
+        { callId: "two", name: "ask_question", args: { questions: [
+          { question: "Metrics?", options: ["Sales", "Cost"], is_multi_select: true }, audience,
+        ] } },
+      ] } : { text: "Aligned." };
+    },
+  });
+  t.after(async () => { await sessions.close(); await rm(dir, { recursive: true, force: true }); });
+  const post = (suffix, body) => sessions.route({ method: "POST", pathname: `/v1/sessions${suffix}`, body });
+  const { body: { id } } = await post("", { title: "Scope", folderId: "local" });
+  const answer = (gate, data) => post(`/${id}/gates/${encodeURIComponent(gate.gateId)}/resolve`, { messageId: gate.gateId, ...data });
+  await post(`/${id}/turns`, { messageId: "user", text: "Read only, do not edit. Discuss the report." });
+  const first = await gates[0].promise;
+  assert.equal(first.kind, "question");
+  assert.equal(first.question.options[0].recommended, true);
+  assert.equal(requests[0].tools.find(tool => tool.name === "ask_question").parameters.properties.questions.maxItems, 6);
+  assert.equal(events.filter(e => e.type === "gate.requested").length, 1);
+  await answer(first, { optionId: first.question.options[0].id });
+  const second = await gates[1].promise;
+  const [metrics, audienceItem] = second.question.items;
+  assert.equal(metrics.multiSelect, true);
+  const rows = [{ id: metrics.id, optionIds: metrics.options.map(o => o.id), text: "Margin" },
+    { id: audienceItem.id, optionIds: [], text: "A".repeat(500) }];
+  for (const invalid of ["plain", "[]", JSON.stringify([rows[0], { ...rows[1], optionIds: ["unknown"], text: "" }])]) {
+    await assert.rejects(answer(second, { text: invalid }), { status: 400 });
+  }
+  assert.equal(events.filter(e => e.type === "gate.resolved").length, 1);
+  await answer(second, { text: JSON.stringify(rows) });
+  assert.equal((await end.promise).outcome, "completed");
+  assert.equal(events.filter(e => e.type === "gate.resolved").length, 2);
+  assert.equal(requests[1].messages.filter(m => m.role === "user").length, 1);
+  assert.deepEqual(requests[1].messages.filter(m => m.role === "tool").map(m => JSON.parse(m.content).answers), [
+    [{ question: "Audience?", selected: ["Board"] }],
+    [{ question: "Metrics?", selected: ["Sales", "Cost"], text: "Margin" },
+      { question: "Audience?", selected: [], text: rows[1].text }],
+  ]);
+});
 
 test("a Word turn publishes a disclaimed draft when all web sources are unavailable", { timeout: 5_000 }, async t => {
   const userData = await mkdtemp(path.join(tmpdir(), "officedex-unverified-draft-"));
@@ -137,7 +200,8 @@ test("office_create_document publishes all formats in one batch and returns rece
   assert.equal(tool.parameters.additionalProperties, false);
   assert.deepEqual(tool.parameters.properties.documentType.enum, ["xlsx", "docx", "pptx"]);
   assert.match(initial.messages[0].content, /office_create_document.*cannot access chat history/);
-  assert.match(initial.messages[0].content, /aippt-jssdk-\*.*not the document generation entry point.*skill_read/);
+  assert.doesNotMatch(initial.messages[0].content, /aippt-jssdk-/);
+  assert.match(initial.messages[0].content, /ask_question.*recommended: true/);
   assert.equal(run.generations.length, calls.length);
   for (const [i, { prompt, ...fields }] of calls.entries()) {
     const request = run.generations[i];
@@ -398,7 +462,7 @@ test("editing after cross-format generation still targets the current turn's exp
   const lookups = [];
   let calls = 0;
   const host = await start(t, async ({ tools }) => {
-    assert.deepEqual(tools.map(tool => tool.name), ["word_readSelection", "word_readContext", "word_replaceSelection", "word_replaceExact", "office_create_document"]);
+    assert.deepEqual(tools.map(tool => tool.name), ["word_readSelection", "word_readContext", "word_replaceSelection", "word_replaceExact", "ask_question", "office_create_document"]);
     return ++calls === 1 ? { text: "Proposed replacement", calls: [replacement] } : { text: "Completed" };
   }, {
     async generate({ options }) {
@@ -455,7 +519,7 @@ for (const [label, outcome, projected] of [
       reference: { fileId: "file", label: "Selection", text: "Original" } };
     await host.request(`/${id}/turns`, input);
     const { payload: gate } = await editor.event("gate.requested");
-    assert.deepEqual(requests[0].tools.map(tool => tool.name), ["word_readSelection", "word_readContext", "word_replaceSelection", "word_replaceExact"]);
+    assert.deepEqual(requests[0].tools.map(tool => tool.name), ["word_readSelection", "word_readContext", "word_replaceSelection", "word_replaceExact", "ask_question"]);
     assert.ok(requests[0].messages.at(-1).content.includes("Original"));
     assert.equal(gate.kind, "edit_review");
     assert.deepEqual(gate.question.changes, [{ before: "Original", after: "Updated" }]);
@@ -553,7 +617,7 @@ test("Stop closes a parked approval and refuses a late Apply", { timeout: 5_000 
 for (const text of ["Inspect this document read-only", "Save a modified copy and preserve the original"]) {
   test(`source write calls are refused for: ${text}`, { timeout: 5_000 }, async t => {
     const host = await start(t, async request => {
-      assert.deepEqual(request.tools.map(tool => tool.name), ["word_readSelection", "word_readContext"]);
+      assert.deepEqual(request.tools.map(tool => tool.name), ["word_readSelection", "word_readContext", "ask_question"]);
       return { text: "", calls: [replacement] };
     });
     const { id } = await host.request("", { title: "Notes", folderId: "local", documentType: "docx" });

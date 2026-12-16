@@ -22,6 +22,10 @@ const usage = "Usage: node scripts/stage-v2-resources.mjs --out <new-dir> --plat
   "--arch <arm64|x64> --kit <dir> --editor <dir> --officecli <dir> --presentation <dir> " +
   "[--skills <dir>] [--licenses <dir>]";
 const skillsToShip = {
+  "grill-me": ["SKILL.md"],
+  "sheet-data-analysis": ["SKILL.md"],
+  "research-report": ["SKILL.md"],
+  "doc-to-deck": ["SKILL.md"],
   "aippt-jssdk-design": ["SKILL.md", "policy.json", "registry.json", "snapshot.json", "availability.json"],
   "aippt-jssdk-video": ["SKILL.md"],
   "aippt-jssdk-animation": ["SKILL.md", "registry.json", "snapshot.json", "scripts/validate-animation.mjs"],

@@ -435,7 +435,7 @@ export function MenuLayer({ request, dismiss = closeMenu, id }: {
             ) : item.description ? (
               <span className="dx-menu-item-body">
                 <span className="dx-menu-item-label dx-ellipsis">{item.label}</span>
-                <small className="dx-menu-description">{item.description}</small>
+                <small className="dx-menu-description" title={item.description}>{item.description}</small>
               </span>
             ) : item.leading ? (
               <span className="dx-ellipsis">{item.label}</span>

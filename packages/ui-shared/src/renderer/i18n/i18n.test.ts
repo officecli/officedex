@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { en } from "./en";
 import { zh } from "./zh";
+import { translate } from "./index";
 
 const PROPER_NOUNS = ["OfficeDex", "OfficeCLI", "Bridge", "JWT", "API", "Credits", "PROMO2026", "Anthropic", "OpenAI", "GitHub", "Liquipedia", "中文", "English"];
 const ASCII_TECHNICAL = /^[\x20-\x7E]+$/;
@@ -11,6 +12,15 @@ function isZhOnlyKey(key: string): boolean {
 }
 
 describe("i18n dictionaries", () => {
+  it("localizes the skill menu and decision controls in all six languages", () => {
+    for (const key of ["dx.skill.grill-me", "dx.skill.sheet-data-analysis", "dx.skill.research-report",
+      "dx.skill.doc-to-deck", "dx.run.tool.ask_question", "dx.run.recommended", "dx.run.multiSelect"]) {
+      const labels = (["en", "zh", "de", "ja", "es", "fr"] as const).map(locale => translate(key, undefined, locale));
+      expect(labels.every(label => label.trim() && label !== key), key).toBe(true);
+      expect(new Set(labels).size, key).toBe(6);
+    }
+  });
+
   it("zh has every key in en", () => {
     for (const key of Object.keys(en)) {
       expect(zh[key], `missing key in zh: ${key}`).toBeDefined();

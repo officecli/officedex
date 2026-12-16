@@ -1,4 +1,4 @@
-import { ArrowUp, Hand, ShieldAlert, ShieldCheck, Square } from "lucide-react";
+import { ArrowUp, ShieldAlert, ShieldCheck, ShieldQuestionMark, Square } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
 
 import { toast } from "@officedex/ui-shared/ui";
@@ -350,7 +350,7 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
     modeChanges.dispatchEvent(new Event("change"));
   }
   const approvalOptions = [
-    { value: "ask", icon: Hand, label: t("dx.composer.approvalAsk"), detail: t("dx.composer.approvalAskDesc") },
+    { value: "ask", icon: ShieldQuestionMark, label: t("dx.composer.approvalAsk"), detail: t("dx.composer.approvalAskDesc") },
     { value: "auto", icon: ShieldCheck, label: t("dx.composer.approvalAuto"), detail: t("dx.composer.approvalAutoDesc") },
     { value: "full", icon: ShieldAlert, label: t("dx.composer.approvalFull"), detail: t("dx.composer.approvalFullDesc") },
   ] as const;

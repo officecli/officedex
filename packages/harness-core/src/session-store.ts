@@ -39,6 +39,18 @@ function call(value: unknown) {
   return object(value) && typeof value.callId === "string" && typeof value.name === "string" && object(value.args);
 }
 
+function questionOptions(value: unknown) {
+  return Array.isArray(value) && value.every(option => object(option) &&
+    typeof option.id === "string" && typeof option.label === "string");
+}
+
+function questionItems(value: unknown) {
+  return value === undefined || (Array.isArray(value) && value.every(item => object(item) &&
+    typeof item.id === "string" && typeof item.text === "string" && questionOptions(item.options) &&
+    (item.multiSelect === undefined || typeof item.multiSelect === "boolean") &&
+    (item.allowFreeform === undefined || typeof item.allowFreeform === "boolean")));
+}
+
 function outline(value: unknown) {
   return value === undefined || (Array.isArray(value) && value.every(page =>
     object(page) && Number.isSafeInteger(page.slide) && Number(page.slide) > 0 && typeof page.title === "string" &&
@@ -128,8 +140,8 @@ function validDetails(input: SessionInput, seq: number): boolean {
       return ["pptx_brief", "pptx_outline_gate", "edit_review", "sandbox_escalation", "mcp_approval", "question"]
         .includes(input.payload.kind) && outline(input.payload.outline) && object(input.payload.question) &&
         typeof input.payload.question.id === "string" && typeof input.payload.question.text === "string" &&
-        typeof input.payload.question.allowFreeform === "boolean" && Array.isArray(input.payload.question.options) &&
-        input.payload.question.options.every(option => object(option) && typeof option.id === "string" && typeof option.label === "string");
+        typeof input.payload.question.allowFreeform === "boolean" && questionOptions(input.payload.question.options) &&
+        questionItems(input.payload.question.items);
     case "compaction.applied":
       return Number.isSafeInteger(input.payload.throughSeq) && input.payload.throughSeq > 0 && input.payload.throughSeq < seq;
     case "user.message": {

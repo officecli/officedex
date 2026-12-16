@@ -15,6 +15,9 @@ import { verifyPresentationRuntime } from "./presentation-runtime.mjs";
  * What a shippable package must contain, expressed against the resource root.
  */
 export const REQUIRED_RESOURCES = Object.freeze([
+  ...["grill-me", "sheet-data-analysis", "research-report", "doc-to-deck"].map(name => ({
+    kind: "directory", at: `skills/${name}`, label: `Built-in skill ${name}`, contains: ["SKILL.md"],
+  })),
   Object.freeze({
     kind: "directory", at: "skills/aippt-jssdk-animation", label: "Native animation PPT Skill",
     contains: ["SKILL.md", "registry.json", "snapshot.json", "scripts/validate-animation.mjs"],

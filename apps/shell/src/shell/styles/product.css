@@ -642,6 +642,55 @@
   color: var(--dx-text);
 }
 
+.dx-question-item {
+  border: 0;
+  padding: 0;
+  margin: 0 0 14px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.dx-question-item legend {
+  font-weight: 500;
+  margin-bottom: 6px;
+  max-width: 100%;
+}
+
+.dx-question-item input {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.dx-agent-question .dx-agent-answer-options button {
+  border-radius: 6px;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: start;
+  height: auto;
+}
+
+.dx-agent-answer-options button[aria-pressed=true] {
+  box-shadow: inset 0 0 0 1px var(--dx-focus);
+}
+
+.dx-answer-recommended {
+  display: inline-block;
+  margin-inline-start: 6px;
+  color: var(--dx-success);
+  font-weight: 500;
+}
+
+.dx-answer-description {
+  display: block;
+  color: var(--dx-muted);
+  font: var(--dx-type-meta);
+}
+
+.dx-question-item > .dx-answer-description {
+  margin-bottom: 6px;
+}
+
 /* What a confirmation is about (UX30-05): each brief row keeps its label beside its value. */
 .dx-agent-question-details {
   grid-template-columns: 1fr;
@@ -2862,13 +2911,43 @@
   user-select: none;
 }
 
-#dx-layers .dx-menu.dx-approval-menu {
-  min-width: 340px;
-  max-width: min(460px, calc(100vw - 32px));
+#shell #dx-layers .dx-menu.dx-approval-menu {
+  width: max-content;
+  min-width: 280px;
+  max-width: min(410px, calc(100vw - 32px));
+  padding: 4px;
 }
 
-#dx-layers .dx-menu.dx-approval-menu .dx-menu-heading {
-  padding: 6px 10px 4px;
+#shell #dx-layers .dx-menu.dx-approval-menu .dx-menu-heading {
+  padding: 4px 8px 3px;
+  line-height: 16px;
+}
+
+#shell #dx-layers .dx-menu:not(.dx-skill-command-menu) button:has(.dx-menu-description) {
+  align-items: center;
+  padding: 5px 8px;
+  gap: 8px;
+}
+
+#shell #dx-layers .dx-menu:not(.dx-skill-command-menu) button:has(.dx-menu-description) .dx-menu-leading {
+  align-self: flex-start;
+  margin-top: 1px;
+}
+
+#shell #dx-layers .dx-menu:not(.dx-skill-command-menu) button:has(.dx-menu-description) .dx-menu-item-label {
+  line-height: 17px;
+}
+
+#shell #dx-layers .dx-menu:not(.dx-skill-command-menu) button:has(.dx-menu-description) .dx-menu-description {
+  margin-top: 1px;
+  line-height: 15px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#shell #dx-layers .dx-menu:not(.dx-skill-command-menu) button:has(.dx-menu-description) .dx-selection-mark {
+  align-self: center;
 }
 
 #dx-layers .dx-skill-command-menu [aria-selected="true"] {

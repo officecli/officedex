@@ -384,12 +384,15 @@ export function useAgentTask() {
         ? (files.find((file) => file.id === submission.activeFileId) ?? null)
         : null;
       const route = inferHomeTaskRoute({ prompt: taskText, documentType: submission.documentType });
-      const appendFile = target?.type === "sheet" && !submission.documentType && !explicitTargets &&
+      // Inline skill names can contain "analysis", "report" or "deck". In Auto mode
+      // let the workflow inspect sources and ask questions before choosing a file tool.
+      const workflow = Boolean(submission.skillNames?.length && !submission.documentType);
+      const appendFile = !workflow && target?.type === "sheet" && !submission.documentType && !explicitTargets &&
         /(?:新增|添加|加|插入|新建).{0,24}(?:工作表|子表|[一张个](?:.{0,10})表|sheet)|\b(?:add|insert|create)\b.{0,40}\b(?:worksheet|sheet|tab)\b/iu.test(submission.text) ? target : undefined;
-      const newFile = Boolean(submission.documentType || appendFile) ||
+      const newFile = !workflow && (Boolean(submission.documentType || appendFile) ||
         requestsNewFile(taskText) ||
         (!target && !explicitTargets && requestsDeliverableWithoutOpenFile(taskText)) ||
-        route.kind === "unsupported_format";
+        route.kind === "unsupported_format");
       const outputType = appendFile ? "xlsx" : submission.documentType ?? (route.kind === "generate" ? route.documentType : undefined);
       const media = hostEditor && !contextFiles.length && route.kind !== "unsupported_format" && mediaOutput(submission);
       if (hostEditor && media) {

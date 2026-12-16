@@ -237,6 +237,31 @@ test("web_fetch reports remote DNS and network errors as unavailable", async () 
   }
 });
 
+test("catalog exposes shipped workflows and user skills but not OfficeCLI rendering resources", async t => {
+  const root = fs.mkdtempSync(path.join(tmpdir(), "officedex-user-skills-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  for (const name of ["custom", "aippt-jssdk-personal"]) {
+    fs.mkdirSync(path.join(root, name));
+    fs.writeFileSync(path.join(root, name, "SKILL.md"), `---\nname: ${name}\ndescription: User description\n---\nUser instructions`);
+  }
+  const skills = createSkillTools({ skillRoots: [path.resolve(import.meta.dirname, "../../../skills")], userSkillRoots: [root] });
+  const list = await skills.list();
+  assert.deepEqual(list.map(s => s.name).sort(), ["aippt-jssdk-personal", "custom", "doc-to-deck", "grill-me", "research-report", "sheet-data-analysis"]);
+  assert.deepEqual(JSON.parse((await skills.tools.get("skill_list").execute({})).text).skills, list);
+  const summary = await skills.summary();
+  for (const { name, description } of list) {
+    assert.ok(summary.includes(`${name}: ${description}`));
+    const read = await skills.tools.get("skill_read").execute({ args: { name } });
+    const [selected] = await skills.selectedInstructions([name]);
+    assert.equal(JSON.parse(read.text).instructions, selected.instructions);
+  }
+  for (const name of ["aippt-jssdk-design", "aippt-jssdk-animation", "aippt-jssdk-video"]) {
+    assert.ok(!summary.includes(name));
+    assert.equal((await skills.tools.get("skill_read").execute({ args: { name } })).failed, true);
+    await assert.rejects(skills.selectedInstructions([name]), /unavailable/);
+  }
+});
+
 test("skill tools discover SKILL.md frontmatter progressively and reject traversal", async t => {
   const root = fs.mkdtempSync(path.join(tmpdir(), "officedex-skills-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));

@@ -115,6 +115,16 @@ test("automatic verification cannot fall back to a legacy executable-only tree",
   await assert.rejects(verifyPackagedRuntime(bin, { platform: "win32" }), /Offline editor/);
 });
 
+test("requires each built-in workflow entrypoint", async t => {
+  const { bin, resources, options } = await v2Package(t);
+  for (const name of ["doc-to-deck", "grill-me", "research-report", "sheet-data-analysis"]) {
+    const file = path.join(resources, "skills", name, "SKILL.md");
+    await rm(file);
+    await assert.rejects(verifyPackagedRuntime(bin, options), error => error.message.includes(name));
+    await writeFile(file, "fixture");
+  }
+});
+
 test("rejects missing generation payloads and empty Offline Kit payloads", async t => {
   const { bin, resources, options } = await v2Package(t);
   await writeFile(path.join(resources, "offline-kit", "modoc.js"), "");

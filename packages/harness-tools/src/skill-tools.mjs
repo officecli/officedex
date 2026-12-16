@@ -57,9 +57,10 @@ function isInsideRoot(rootReal, candidateReal) {
   return rel === "" || (!path.isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${path.sep}`));
 }
 
-export async function discoverSkills(skillRoots = []) {
+export async function discoverSkills(skillRoots = [], userSkillRoots = []) {
   const discovered = new Map();
-  for (const root of skillRoots) {
+  for (const root of [...skillRoots, ...userSkillRoots]) {
+    const internal = name => !userSkillRoots.includes(root) && name.startsWith("aippt-jssdk-");
     if (typeof root !== "string" || !root) continue;
     let rootReal;
     try {
@@ -74,7 +75,7 @@ export async function discoverSkills(skillRoots = []) {
       continue;
     }
     for (const entry of entries) {
-      if (!entry.isDirectory() || !SKILL_NAME_RE.test(entry.name)) continue;
+      if (!entry.isDirectory() || !SKILL_NAME_RE.test(entry.name) || internal(entry.name)) continue;
       const skillFile = path.join(rootReal, entry.name, "SKILL.md");
       try {
         const stat = await lstat(skillFile);
@@ -83,7 +84,7 @@ export async function discoverSkills(skillRoots = []) {
         if (!isInsideRoot(rootReal, fileReal)) continue;
         const raw = await readFile(fileReal, "utf8");
         const parsed = parseFrontmatter(raw.slice(0, MAX_SKILL_BYTES), entry.name);
-        if (SKILL_NAME_RE.test(parsed.name) && !discovered.has(parsed.name)) {
+        if (SKILL_NAME_RE.test(parsed.name) && !internal(parsed.name) && !discovered.has(parsed.name)) {
           discovered.set(parsed.name, {
             name: parsed.name,
             description: parsed.description,
@@ -99,10 +100,10 @@ export async function discoverSkills(skillRoots = []) {
   return discovered;
 }
 
-export function createSkillTools({ skillRoots = [] } = {}) {
+export function createSkillTools({ skillRoots = [], userSkillRoots = [] } = {}) {
   let cache;
   async function catalog(refresh = false) {
-    if (!cache || refresh) cache = discoverSkills(skillRoots);
+    if (!cache || refresh) cache = discoverSkills(skillRoots, userSkillRoots);
     return cache;
   }
 

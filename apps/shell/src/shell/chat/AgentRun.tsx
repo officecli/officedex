@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from "react";
 
 import { useLocale, useT } from "@officedex/ui-shared/i18n";
+import type { AgentQuestionItem, AgentQuestionOption } from "../../shared/uiPort";
 import type { Agent } from "../agent/AgentContext";
 import { wasConfirmedByUser } from "../agent/confirmedSuggestions";
 import { formatDateTime, formatElapsed } from "../kit/format";
@@ -1553,6 +1554,70 @@ const pageAria = (page: AgentOutlinePage) =>
             ? "shell.task.pageStopped"
             : "shell.task.pageQueued";
 
+function AnswerLabel({ option }: { option: AgentQuestionOption }) {
+  const t = useT();
+  return <>
+    {option.label}
+    {option.recommended && <span className="dx-answer-recommended">{t("dx.run.recommended")}</span>}
+    {option.description && <span className="dx-answer-description">{option.description}</span>}
+  </>;
+}
+
+function QuestionForm({ items, taskId, agent }: { items: readonly AgentQuestionItem[]; taskId: string; agent: Agent }) {
+  const t = useT();
+  const [rows, setRows] = useState(() => items.map(({ id }) => ({ id, optionIds: [] as string[], text: "" })));
+  const [pending, setPending] = useState(false);
+  const submitting = useRef(false);
+  const complete = rows.every(row => row.optionIds.length || row.text.trim());
+  function update(index: number, optionIds: string[], text: string) {
+    setRows(current => current.map((row, i) => i === index ? { ...row, optionIds, text } : row));
+  }
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (!complete || submitting.current) return;
+    submitting.current = true;
+    setPending(true);
+    try {
+      await agent.answer({ text: JSON.stringify(rows.map(row => ({ ...row, text: row.text.trim() }))) });
+    } finally {
+      submitting.current = false;
+      setPending(false);
+    }
+  }
+  return <form className="dx-agent-question" data-form="task-input" data-id={taskId} aria-busy={pending}
+    onSubmit={event => void submit(event)}>
+    {items.map((item, i) => {
+      const { optionIds, text } = rows[i];
+      return <fieldset className="dx-question-item" key={item.id} disabled={pending}>
+        <legend>{items.length > 1 && `${i + 1}. `}{item.text}</legend>
+        {item.multiSelect && <span className="dx-answer-description">{t("dx.run.multiSelect")}</span>}
+        <div className="dx-agent-answer-options">
+          {item.options.map(option => {
+            const selected = optionIds.includes(option.id);
+            return <button type="button" key={option.id} data-act="agent-answer" data-option-id={option.id}
+              aria-pressed={selected} onClick={() => {
+                const next = selected ? optionIds.filter(id => id !== option.id)
+                  : item.multiSelect ? [...optionIds, option.id] : [option.id];
+                update(i, next, item.multiSelect ? text : "");
+              }}>
+              {selected && <Icon name="Check" size={14} />}
+              <AnswerLabel option={option} />
+            </button>;
+          })}
+        </div>
+        {item.allowFreeform !== false && <input name={item.id} aria-label={`${item.text} ${t("dx.run.answerPlaceholderOr")}`}
+          placeholder={t("dx.run.answerPlaceholderOr")} maxLength={500} value={text} onChange={event => {
+            const value = event.target.value;
+            update(i, !item.multiSelect && value.trim() ? [] : optionIds, value);
+          }} />}
+      </fieldset>;
+    })}
+    <div className="dx-actions">
+      <button type="submit" className="dx-btn dx-primary" disabled={pending || !complete}>{t("dx.run.continue")}</button>
+    </div>
+  </form>;
+}
+
 /**
  * Needs input — AGENT-STATE-STANDARD §06.
  *
@@ -1620,6 +1685,10 @@ function Question({ task, agent }: { task: AgentTask; agent: Agent }) {
     </section>;
   }
 
+  const { items } = question;
+  if (items && (items.length > 1 || items[0]?.multiSelect)) {
+    return <QuestionForm key={question.id} items={items} taskId={task.id} agent={agent} />;
+  }
   const hasRecommended = question.options.some((option) => option.recommended);
 
   return (
@@ -1658,7 +1727,7 @@ function Question({ task, agent }: { task: AgentTask; agent: Agent }) {
                 title={option.description ?? option.label}
                 onClick={() => void submitOption(option.id)}
               >
-                {option.label}
+                {question.allowFreeform ? <AnswerLabel option={option} /> : option.label}
               </button>
             );
           })}

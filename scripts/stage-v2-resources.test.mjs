@@ -76,7 +76,8 @@ async function fixture(t, platform = "darwin", arch = "arm64") {
   await put("presentation", `tools/bin/${executable("mop-convert")}`, binary);
   await put("presentation", "node_modules/@esbuild/foreign/esbuild.exe", fakePortableExecutable({ machine: 0xaa64 }));
   await put("presentation", "node_modules/vite/node_modules/.bin/rolldown", "/local/build/path");
-  for (const name of ["aippt-jssdk-design/SKILL.md", "aippt-jssdk-design/policy.json", "aippt-jssdk-design/registry.json",
+  for (const name of ["doc-to-deck/SKILL.md", "grill-me/SKILL.md", "research-report/SKILL.md", "sheet-data-analysis/SKILL.md",
+    "aippt-jssdk-design/SKILL.md", "aippt-jssdk-design/policy.json", "aippt-jssdk-design/registry.json",
     "aippt-jssdk-design/snapshot.json", "aippt-jssdk-design/availability.json", "aippt-jssdk-video/SKILL.md",
     "aippt-jssdk-animation/SKILL.md", "aippt-jssdk-animation/registry.json", "aippt-jssdk-animation/snapshot.json",
     "aippt-jssdk-animation/scripts/validate-animation.mjs", "retired/SKILL.md"]) await put("skills", name);
@@ -103,7 +104,8 @@ test("CLI stages exactly the macOS resource roots from explicit artifacts", asyn
   assert.deepEqual(await readFile(path.join(out, "offline-editor/resources/shared/font.woff2"), "utf8"), "font");
   assert.deepEqual((await readdir(path.join(out, "licenses"))).sort(), [...releaseLicenses, "OfflineKit-LICENSE.md"].sort());
   assert.deepEqual((await readdir(path.join(out, "skills"))).sort(),
-    ["aippt-jssdk-animation", "aippt-jssdk-design", "aippt-jssdk-video"]);
+    ["aippt-jssdk-animation", "aippt-jssdk-design", "aippt-jssdk-video",
+      "doc-to-deck", "grill-me", "research-report", "sheet-data-analysis"]);
   const presentation = path.join(out, "presentation");
   await assert.rejects(access(path.join(presentation, "dist")), { code: "ENOENT" });
   await assert.rejects(access(path.join(presentation, "dist-ssr/engine.js.map")), { code: "ENOENT" });
