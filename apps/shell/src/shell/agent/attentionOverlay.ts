@@ -119,7 +119,7 @@ function perimeterPoint(box: Box, phase: number, radiusPx: number): [number, num
     line(vertical, x + width, y + radius, x + width, y + height - radius) ??
     turn(x + width - radius, y + height - radius, 0) ??
     line(horizontal, x + width - radius, y + height, x + radius, y + height) ??
-    turn(x + radius, y + height - radius, Math.PI) ??
+    turn(x + radius, y + height - radius, Math.PI / 2) ??
     line(vertical, x, y + height - radius, x, y + radius) ??
     turn(x + radius, y + radius, Math.PI) ?? [x + radius, y]
   );
