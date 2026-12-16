@@ -26,6 +26,20 @@ async function openPanel(page: Page) {
   await contained(panel(page), page.locator("#dx-content"));
 }
 
+async function openWorkbookReferencePanel(page: Page) {
+  const sheet = page.frameLocator('iframe[title="sample.xlsx"]');
+  const nameBox = sheet.locator(".sm-quick-jump input");
+  // Mounting the workbook does not guarantee a selection-change event.
+  await nameBox.click();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.type("B2");
+  await page.keyboard.press("Enter");
+  await expect(panel(page)).toHaveAttribute("data-size", "reference");
+  await expect(bubble(page)).toHaveAttribute("aria-expanded", "true");
+  await expect(panel(page).locator(".dx-dex-reference")).toContainText("B2");
+  await openPanel(page);
+}
+
 async function drag(page: Page, handle: Locator, dx: number, dy: number) {
   const box = await bounds(handle);
   const x = box.x + box.width / 2;
@@ -123,8 +137,10 @@ test("document tabs scroll only horizontally", async ({ desktop: { page, open } 
 });
 
 test("document pane controls share a centerline and right inset", async ({ desktop: { page } }, info) => {
-  await page.keyboard.press("ControlOrMeta+Backslash");
   const actions = page.locator(".dx-source-action-icons");
+  // Target the shell shortcut explicitly: Writer may own keyboard focus after opening.
+  await actions.locator('[data-act="save"]').press("ControlOrMeta+Backslash");
+  await expect(page.locator("#dx-workspace")).toHaveClass(/dx-focus/);
   const buttons = actions.getByRole("button");
   await expect(actions.locator('[data-id="fullscreen"]')).toHaveCount(0);
   await expect(buttons).toHaveCount(5);
@@ -139,7 +155,14 @@ test("document pane controls share a centerline and right inset", async ({ deskt
     if (index) expect(box.x - boxes[index - 1].x - boxes[index - 1].width).toBe(gap);
   }
   const strip = await bounds(page.locator(".dx-tabs-strip"));
-  expect(strip.x + strip.width - last.x - last.width).toBe(8);
+  // Windows reserves 46px before the native caption buttons, outside the usable title bar.
+  const rightInset = process.platform === "win32" ? await page.evaluate(() => {
+    const overlay = (navigator as Navigator & {
+      windowControlsOverlay: { getTitlebarAreaRect(): DOMRect };
+    }).windowControlsOverlay;
+    return innerWidth - overlay.getTitlebarAreaRect().width + 46;
+  }) : 8;
+  expect(strip.x + strip.width - last.x - last.width).toBe(rightInset);
   await info.attach("document-toolbar", { body: await page.screenshot({ clip: {
     x: boxes[0].x - 4, y: strip.y, width: strip.x + strip.width - boxes[0].x + 4, height: strip.height,
   } }), contentType: "image/png" });
@@ -209,11 +232,7 @@ test("scrolling the Writer viewport leaves the floating panel anchored", async (
 test("the workbook retains the bottom strip beneath Dex", async ({ desktop }) => {
   await desktop.open("xlsx");
   const { page } = desktop;
-  // The initial sheet selection opens Dex asynchronously. A click during
-  // that transition would close the panel instead of opening it.
-  await expect(panel(page)).toHaveAttribute("data-size", "reference");
-  await expect(bubble(page)).toHaveAttribute("aria-expanded", "true");
-  await openPanel(page);
+  await openWorkbookReferencePanel(page);
   const [p, c] = await Promise.all([bounds(panel(page)), bounds(page.locator('iframe[title="sample.xlsx"]'))]);
   expect(c.y + c.height - p.y - p.height).toBeGreaterThanOrEqual(32);
 });
@@ -310,8 +329,8 @@ for (const kind of Object.keys(kinds) as Kind[]) {
   test(`floating Dex over ${kind} accepts input and returns focus`, async ({ desktop }) => {
     const { page } = desktop;
     await desktop.open(kind);
-    if (kind === "xlsx") await expect(panel(page)).toHaveAttribute("data-size", "reference");
-    await openPanel(page);
+    if (kind === "xlsx") await openWorkbookReferencePanel(page);
+    else await openPanel(page);
     const draft = panel(page).locator("textarea");
     await draft.fill(`a draft for ${kind}`);
     await page.keyboard.press("Escape");
