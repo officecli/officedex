@@ -182,6 +182,8 @@ export interface AgentStepCall {
   callId: string;
   name: string;
   target?: string;
+  serverId?: string;
+  toolName?: string;
   status: "running" | "done" | "failed" | "skipped";
   sourceLookup?: "found" | "empty" | "unavailable";
   summary?: string;
@@ -440,7 +442,18 @@ export interface AgentTask {
   wordDraft?: import("../../../../packages/contracts/src/word-draft").WordDraft;
   networkDeclined?: boolean;
   sourceLookup?: AgentStepCall["sourceLookup"];
-  toolResults?: Array<{ callId: string; kind: "script" | "mcp"; name?: string; purpose?: string; text: string; failed?: boolean; truncated?: boolean }>;
+  toolResults?: Array<{
+    callId: string;
+    kind: "script" | "mcp";
+    name?: string;
+    serverId?: string;
+    toolName?: string;
+    arguments?: Record<string, unknown>;
+    purpose?: string;
+    text: string;
+    failed?: boolean;
+    truncated?: boolean;
+  }>;
   /** Worker artifact, independent of whether the current library page lists it. */
   artifact?: { path: string; name?: string; fileId?: string } | null;
   /** Earlier result cards in this conversation, retaining task-specific recovery actions. */

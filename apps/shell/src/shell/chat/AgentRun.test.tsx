@@ -485,6 +485,75 @@ describe("reviewed tools in the conversation", () => {
     expect(preview).not.toHaveTextContent("Annual report");
   });
 
+  it("formats mcp_call_tool rows as Server · tool: target and renders structured Arguments and Result", async () => {
+    const run = await stage("complete", task => ({
+      ...task,
+      id: "mcp-lazy-timeline",
+      steps: [
+        {
+          id: "s1",
+          label: "Model request",
+          state: "done",
+          calls: [
+            {
+              callId: "c-drive",
+              name: "mcp_call_tool",
+              serverId: "builtin-google-drive",
+              toolName: "gdrive_export_to_workspace",
+              target: "Budget.docx",
+              status: "done",
+              durationMs: 1200,
+            },
+            {
+              callId: "c-notion",
+              name: "mcp_call_tool",
+              serverId: "mcp-notion",
+              toolName: "notion-search",
+              target: "Q3 roadmap",
+              status: "done",
+              durationMs: 2300,
+            },
+          ],
+        },
+      ],
+      toolResults: [
+        {
+          callId: "c-drive",
+          kind: "mcp",
+          name: "mcp_call_tool",
+          serverId: "builtin-google-drive",
+          toolName: "gdrive_export_to_workspace",
+          arguments: { fileId: "doc-1", fileName: "Budget.docx", targetFormat: "docx" },
+          text: JSON.stringify([{ type: "text", text: "Exported Budget.docx" }]),
+        },
+        {
+          callId: "c-notion",
+          kind: "mcp",
+          name: "mcp_call_tool",
+          serverId: "mcp-notion",
+          toolName: "notion-search",
+          arguments: { query: "Q3 roadmap" },
+          text: JSON.stringify([{ type: "text", text: "Found Q3 roadmap page" }]),
+        },
+      ],
+    }));
+    const [drive, notion] = run.card().querySelectorAll<HTMLDetailsElement>('[data-tool-result="mcp"]');
+    expect(drive.querySelector("summary")).toHaveTextContent("Google Drive · export_to_workspace: Budget.docx");
+    expect(drive.querySelector("summary")?.textContent).not.toContain("call_tool");
+    expect(drive).toHaveTextContent("Arguments");
+    expect(drive).toHaveTextContent("Result");
+    expect([...drive.querySelectorAll("pre")].map(el => el.textContent)).toEqual([
+      JSON.stringify({ fileId: "doc-1", fileName: "Budget.docx", targetFormat: "docx" }, null, 2),
+      "Exported Budget.docx",
+    ]);
+    expect(notion.querySelector("summary")).toHaveTextContent("Notion · search: Q3 roadmap");
+    expect(notion.querySelector("summary")?.textContent).not.toContain("call_tool");
+    expect([...notion.querySelectorAll("pre")].map(el => el.textContent)).toEqual([
+      JSON.stringify({ query: "Q3 roadmap" }, null, 2),
+      "Found Q3 roadmap page",
+    ]);
+  });
+
   it("merges matched script tool results into their chronological step rows without duplicate helper cards", async () => {
     const scriptPayload = JSON.stringify({ code: 0, signal: null, stdout: "/usr/bin/python3\n", stderr: "" });
     const failedFilePayload = JSON.stringify({ code: 1, signal: null, stdout: "", stderr: "boom" });

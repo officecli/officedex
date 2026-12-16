@@ -5,12 +5,14 @@ import { Icon } from "../kit/Icon";
 import { usePort } from "../port/PortContext";
 
 const copy = {
-  de: { mcpResult: "Externes Werkzeug", failed: "Fehlgeschlagen", exit: "Exitcode", signal: "Signal", stdout: "Ausgabe", stderr: "Fehlerprotokoll", permissionRequired: "Zusätzliche Berechtigung erforderlich.", nonText: "Nichttextausgabe", noOutput: "Keine Ausgabe.", preview: "Ausgabevorschau", unverified: "Quelle konnte nicht verifiziert werden", certificate: "Zertifikatsprüfung fehlgeschlagen. Fügen Sie den Quelltext ein, um fortzufahren." },
-  es: { mcpResult: "Herramienta externa", failed: "Error", exit: "Código de salida", signal: "Señal", stdout: "Salida", stderr: "Registro de errores", permissionRequired: "Se requiere permiso adicional.", nonText: "Salida no textual", noOutput: "Sin salida.", preview: "Vista previa", unverified: "No se pudo verificar la fuente", certificate: "No se pudo verificar el certificado. Pega el texto de la fuente para continuar." },
-  fr: { mcpResult: "Outil externe", failed: "Échec", exit: "Code de sortie", signal: "Signal", stdout: "Sortie", stderr: "Journal des erreurs", permissionRequired: "Une autorisation supplémentaire est requise.", nonText: "Sortie non textuelle", noOutput: "Aucune sortie.", preview: "Aperçu de la sortie", unverified: "La source n’a pas pu être vérifiée", certificate: "Échec de la vérification du certificat. Collez le texte source pour continuer." },
-  ja: { mcpResult: "外部ツール", failed: "失敗", exit: "終了コード", signal: "シグナル", stdout: "出力", stderr: "エラーログ", permissionRequired: "追加の権限が必要です。", nonText: "テキスト以外の出力", noOutput: "出力なし", preview: "出力プレビュー", unverified: "出典を確認できませんでした", certificate: "証明書の検証に失敗しました。元のテキストを貼り付けて続行できます。" },
+  de: { mcpResult: "Externes Werkzeug", arguments: "Argumente", result: "Ergebnis", failed: "Fehlgeschlagen", exit: "Exitcode", signal: "Signal", stdout: "Ausgabe", stderr: "Fehlerprotokoll", permissionRequired: "Zusätzliche Berechtigung erforderlich.", nonText: "Nichttextausgabe", noOutput: "Keine Ausgabe.", preview: "Ausgabevorschau", unverified: "Quelle konnte nicht verifiziert werden", certificate: "Zertifikatsprüfung fehlgeschlagen. Fügen Sie den Quelltext ein, um fortzufahren." },
+  es: { mcpResult: "Herramienta externa", arguments: "Argumentos", result: "Resultado", failed: "Error", exit: "Código de salida", signal: "Señal", stdout: "Salida", stderr: "Registro de errores", permissionRequired: "Se requiere permiso adicional.", nonText: "Salida no textual", noOutput: "Sin salida.", preview: "Vista previa", unverified: "No se pudo verificar la fuente", certificate: "No se pudo verificar el certificado. Pega el texto de la fuente para continuar." },
+  fr: { mcpResult: "Outil externe", arguments: "Arguments", result: "Résultat", failed: "Échec", exit: "Code de sortie", signal: "Signal", stdout: "Sortie", stderr: "Journal des erreurs", permissionRequired: "Une autorisation supplémentaire est requise.", nonText: "Sortie non textuelle", noOutput: "Aucune sortie.", preview: "Aperçu de la sortie", unverified: "La source n’a pas pu être vérifiée", certificate: "Échec de la vérification du certificat. Collez le texte source pour continuer." },
+  ja: { mcpResult: "外部ツール", arguments: "引数", result: "結果", failed: "失敗", exit: "終了コード", signal: "シグナル", stdout: "出力", stderr: "エラーログ", permissionRequired: "追加の権限が必要です。", nonText: "テキスト以外の出力", noOutput: "出力なし", preview: "出力プレビュー", unverified: "出典を確認できませんでした", certificate: "証明書の検証に失敗しました。元のテキストを貼り付けて続行できます。" },
   en: {
     mcpResult: "External tool",
+    arguments: "Arguments",
+    result: "Result",
     failed: "Failed",
     exit: "Exit code",
     signal: "Signal",
@@ -25,6 +27,8 @@ const copy = {
   },
   zh: {
     mcpResult: "外部工具",
+    arguments: "参数",
+    result: "结果",
     failed: "失败",
     exit: "退出码",
     signal: "信号",
@@ -219,6 +223,10 @@ export function ToolResultDetail({ result }: { result: ToolResult }) {
   const script = result.kind === "script" ? scriptOutput(parsed) : undefined;
   const output = result.kind === "mcp" ? mcpOutput(parsed, text.nonText) ?? raw : raw;
   const certificateIssue = unverifiedSource(result);
+  const hasMcpArguments =
+    result.kind === "mcp" &&
+    Boolean(result.arguments && typeof result.arguments === "object" && Object.keys(result.arguments).length > 0);
+  const formattedArguments = hasMcpArguments ? JSON.stringify(result.arguments, null, 2) : "";
 
   return (
     <>
@@ -233,6 +241,13 @@ export function ToolResultDetail({ result }: { result: ToolResult }) {
           {script.stdout ? <><strong>{text.stdout}</strong><pre className="dx-tool-node-output">{script.stdout}</pre></> : null}
           {script.stderr ? <><strong>{text.stderr}</strong><pre className="dx-tool-node-output">{script.stderr}</pre></> : null}
           {!script.stdout && !script.stderr ? <p>{text.noOutput}</p> : null}
+        </>
+      ) : hasMcpArguments ? (
+        <>
+          <strong>{text.arguments}</strong>
+          <pre className="dx-tool-node-output">{formattedArguments}</pre>
+          <strong>{text.result}</strong>
+          {output ? <pre className="dx-tool-node-output">{output}</pre> : <p>{text.noOutput}</p>}
         </>
       ) : output ? <pre className="dx-tool-node-output">{output}</pre> : <p>{text.noOutput}</p>}
       {truncated ? <p>{text.preview}</p> : null}

@@ -39,6 +39,87 @@ type Translate = ReturnType<typeof useT>;
  */
 const progressChoice = new Map<string, boolean>();
 const stepChoice = new Map<string, boolean>();
+const mcpServerNameCache = new WeakMap<object, Map<string, string>>();
+
+function fallbackMcpServerName(serverId?: string): string {
+  if (!serverId) return "";
+  if (serverId === "builtin-google-drive") return "Google Drive";
+  const cleaned = serverId.replace(/^(?:builtin|mcp)[-_]/i, "");
+  // Avoid turning opaque UUIDs or long random hex IDs into fake server titles.
+  if (!cleaned || /^[0-9a-f-]{16,}$/i.test(cleaned)) return "";
+  return cleaned
+    .split(/[-_]+/)
+    .filter(Boolean)
+    .map(part => part[0]!.toUpperCase() + part.slice(1))
+    .join(" ");
+}
+
+function formatMcpToolAction(
+  meta: { serverId?: string; toolName?: string } | undefined,
+  serverNames?: ReadonlyMap<string, string>,
+): string | undefined {
+  const rawTool = meta?.toolName?.trim();
+  if (!rawTool) return undefined;
+  const serverName = (meta?.serverId ? serverNames?.get(meta.serverId) : undefined) || fallbackMcpServerName(meta?.serverId);
+  if (!serverName) return rawTool;
+  const normalizedServer = serverName.toLowerCase().replace(/[^a-z0-9]/g, "");
+  let shortTool = rawTool;
+  const prefixMatch = /^([a-z0-9]+)[-_](.+)$/i.exec(rawTool);
+  if (prefixMatch) {
+    const prefix = prefixMatch[1]!.toLowerCase();
+    if (
+      prefix === normalizedServer ||
+      (normalizedServer === "googledrive" && (prefix === "gdrive" || prefix === "drive"))
+    ) {
+      shortTool = prefixMatch[2]!;
+    }
+  }
+  return `${serverName} · ${shortTool}`;
+}
+
+function taskHasMcpServerIds(task: AgentTask): string[] {
+  const ids = new Set<string>();
+  for (const step of task.steps) {
+    for (const call of step.calls ?? []) {
+      if (call.serverId) ids.add(call.serverId);
+    }
+  }
+  for (const result of task.toolResults ?? []) {
+    if (result.serverId) ids.add(result.serverId);
+  }
+  return [...ids];
+}
+
+function useMcpServerNames(task: AgentTask): ReadonlyMap<string, string> {
+  const port = usePort();
+  const serverIds = taskHasMcpServerIds(task);
+  const key = serverIds.join(",");
+  const cached = port.mcp ? mcpServerNameCache.get(port.mcp) : undefined;
+  const [names, setNames] = useState<Map<string, string>>(() => cached ?? new Map());
+
+  useEffect(() => {
+    if (!port.mcp || !serverIds.length) return;
+    const existing = mcpServerNameCache.get(port.mcp);
+    if (existing && serverIds.every(id => existing.has(id))) {
+      setNames(existing);
+      return;
+    }
+    let active = true;
+    port.mcp.snapshot(false).then(({ servers }) => {
+      if (!active || !port.mcp) return;
+      const next = new Map<string, string>();
+      for (const server of servers) {
+        next.set(server.config.id, server.config.name);
+      }
+      mcpServerNameCache.set(port.mcp, next);
+      setNames(next);
+    }, () => undefined);
+    return () => { active = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [port.mcp, key]);
+
+  return names;
+}
 
 const STATUS_ICON: Record<RunState, IconName | "spinner"> = {
   queued: "Clock3",
@@ -195,10 +276,11 @@ export function AgentRun({ task, agent, isLatest = true, priorAttempt = false, a
     hadActivityRef.current = hasActivity;
   }, [hasActivity]);
 
+  const serverNames = useMcpServerNames(task);
   if (!state || !activity) return null;
 
   const icon = STATUS_ICON[state];
-  const activeGoal = running ? currentGoal(task, t) : "";
+  const activeGoal = running ? currentGoal(task, t, serverNames) : "";
   const statusLabel = t(source && state === "partial" ? "dx.run.sourcesNeeded" :
     task.noChanges ? "shell.edit.noChangesMade" :
     state === "input" && approvalKind ? "dx.run.approval" : RUN_TITLE_KEY[state]);
@@ -571,7 +653,14 @@ function RunNodes(props: RunNodeContext & { blocking: boolean }) {
   );
 }
 
-function resolveToolLabel(t: ReturnType<typeof useT>, name: string): string {
+function resolveToolLabel(
+  t: ReturnType<typeof useT>,
+  name: string,
+  meta?: { serverId?: string; toolName?: string },
+  serverNames?: ReadonlyMap<string, string>,
+): string {
+  const mcpAction = formatMcpToolAction(meta, serverNames);
+  if (mcpAction) return mcpAction;
   if (name.startsWith("mcp_")) return t("dx.run.tool.mcp", { name: name.slice(4) });
   const key = `dx.run.tool.${name}`;
   const translated = t(key);
@@ -589,16 +678,16 @@ function isGenericModelStep(t: Translate, step: AgentStep): boolean {
   return isModelRequestStep(step);
 }
 
-function resolveStepLabel(t: ReturnType<typeof useT>, step: AgentStep): string {
+function resolveStepLabel(t: ReturnType<typeof useT>, step: AgentStep, serverNames?: ReadonlyMap<string, string>): string {
   const translated = t(`shell.task.step.${step.id}`);
   if (translated !== `shell.task.step.${step.id}`) return translated;
   if (step.calls?.length) {
     if (step.calls.length === 1) {
       const [call] = step.calls;
-      const action = resolveToolLabel(t, call.name);
+      const action = resolveToolLabel(t, call.name, call, serverNames);
       return call.target ? t("dx.run.stepActionWithTarget", { action, target: call.target }) : action;
     }
-    const names = Array.from(new Set(step.calls.map(call => resolveToolLabel(t, call.name)))).join(", ");
+    const names = Array.from(new Set(step.calls.map(call => resolveToolLabel(t, call.name, call, serverNames)))).join(", ");
     return t("dx.run.stepMultiAction", { count: step.calls.length, names });
   }
   if (isModelRequestStep(step)) return t("dx.run.thinking");
@@ -609,7 +698,7 @@ function reasoningTextOf(step: AgentStep): string {
   return typeof step.reasoning === "string" ? step.reasoning.trim() : "";
 }
 
-function currentGoal(task: AgentTask, t: Translate): string {
+function currentGoal(task: AgentTask, t: Translate, serverNames?: ReadonlyMap<string, string>): string {
   const step = [...task.steps].reverse().find(step => step.state === "active");
   const lookup = step?.calls?.find(call => call.status === "running" &&
     ["web_search", "web_fetch", "script_run_with_network"].includes(call.name));
@@ -619,14 +708,14 @@ function currentGoal(task: AgentTask, t: Translate): string {
   if (task.updatedRequirement || task.wordDraft?.paragraphs.length) return "";
   const activeCall = step?.calls?.find(call => call.status === "running");
   if (activeCall) {
-    const action = resolveToolLabel(t, activeCall.name);
+    const action = resolveToolLabel(t, activeCall.name, activeCall, serverNames);
     return activeCall.target ? t("dx.run.stepActionWithTarget", { action, target: activeCall.target }) : action;
   }
   if (step && !isModelRequestStep(step)) {
     // Named stages own their labels in the timeline. Use the status header
     // for a distinct live detail, or the overall run state when there is none.
     const detail = step.detail?.trim();
-    return detail && detail !== resolveStepLabel(t, step) ? detail : "";
+    return detail && detail !== resolveStepLabel(t, step, serverNames) ? detail : "";
   }
   if (step?.detail?.trim()) return step.detail.trim();
   const page = task.outline?.find(page => page.state === "generating" || page.state === "repairing");
@@ -976,6 +1065,7 @@ function ActivityTimeline({
   liveLabel?: string;
 }) {
   const toolText = toolResultCopy(useLocale());
+  const serverNames = useMcpServerNames(task);
   const lookupKey = `${task.id}:web-lookups`;
   const toolResultsByCallId = new Map<string, ToolResult>();
   for (const result of task.toolResults ?? []) {
@@ -1041,7 +1131,7 @@ function ActivityTimeline({
                   ? "dx.run.aria.skipped"
                   : "dx.run.aria.stopped",
         );
-        const action = resolveToolLabel(t, call.name);
+        const action = resolveToolLabel(t, call.name, call, serverNames);
         const title = call.target ? t("dx.run.stepActionWithTarget", { action, target: call.target }) : action;
         if (running && call.status === "running" && title === liveLabel) continue;
         const duration = formatStepDuration(call.durationMs);
@@ -1093,7 +1183,7 @@ function ActivityTimeline({
 
     if (!generic) {
       const stepState = isDone ? "completed" : active ? (running ? "running" : state === "stopped" ? "stopped" : "failed") : "pending";
-      const label = resolveStepLabel(t, step);
+      const label = resolveStepLabel(t, step, serverNames);
       const detail = active && running ? step.detail?.trim() : undefined;
       const liveDetail = detail && detail !== label && detail !== liveLabel ? detail : "";
       const duration = formatStepDuration(step.durationMs);
@@ -1141,11 +1231,14 @@ function ActivityTimeline({
     const resultState = result.failed || certificateIssue ? "failed" : "completed";
     const resultStatusText = t(resultState === "failed" ? "dx.run.aria.attention" : "dx.run.aria.complete");
     const issueLabel = certificateIssue ? toolText.unverified : result.failed ? toolText.failed : "";
-    const baseAction = result.name
-      ? (result.kind === "mcp" && !result.name.startsWith("mcp_")
-        ? t("dx.run.tool.mcp", { name: result.name })
-        : resolveToolLabel(t, result.name))
-      : (result.kind === "mcp" ? toolText.mcpResult : t("dx.run.tool.script_run"));
+    const mcpAction = result.kind === "mcp" ? formatMcpToolAction(result, serverNames) : undefined;
+    const baseAction = mcpAction
+      ? mcpAction
+      : result.name
+        ? (result.kind === "mcp" && !result.name.startsWith("mcp_")
+          ? t("dx.run.tool.mcp", { name: result.name })
+          : resolveToolLabel(t, result.name, result, serverNames))
+        : (result.kind === "mcp" ? toolText.mcpResult : t("dx.run.tool.script_run"));
     const title = result.purpose
       ? t("dx.run.stepActionWithTarget", { action: baseAction, target: result.purpose })
       : baseAction;
