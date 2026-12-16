@@ -422,7 +422,10 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
     sessionId: string,
     seq: number,
     key: string,
-    command: Parameters<KitViewPort["command"]>[1],
+    command: Parameters<KitViewPort["command"]>[1] | {
+      id: string; method: "stage.applyDocBlock"; op: DocStreamBlock & { placeholderText?: string };
+      focus: boolean; camera?: { follow: boolean };
+    },
   ) {
     for (let attempt = 0; attempt <= 1; attempt += 1) {
       if (state.stop.signal.aborted || state.writeStop.signal.aborted) return;
@@ -1645,7 +1648,10 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
     sheetBuckets: Map<number, Array<{ sequence: number; region: SheetRegionV2 }>>;
     activeSheetBucket?: number;
     // Document-specific ordered queue.
-    docQueue: Array<{ sequence: number; op: DocStreamBlock }>;
+    docQueue: Array<{ sequence: number; op: DocStreamBlock; focus?: boolean }>;
+    deferredPartials: Map<string, { sequence: number; op: Extract<DocStreamBlock, { kind: "block" }> }>;
+    readySections: Set<number>;
+    sectionCount: number;
     docFingerprints: Map<string, string>;
   }
 
@@ -1902,6 +1908,9 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
       if (entry.key === undefined) state.enqueuedSeq = entry.sequence;
       if (entry.op.kind === "reset") {
         state.docFingerprints.clear();
+        state.deferredPartials.clear();
+        state.readySections.clear();
+        state.sectionCount = 0;
         state.docQueue.length = 0;
       } else {
         const id = entry.op.kind === "meta" ? "meta" : `block:${entry.op.blockId}`;
@@ -1912,7 +1921,28 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
           op.kind === "block" && id === `block:${op.blockId}`);
         if (pending !== -1) state.docQueue.splice(pending, 1);
       }
-      state.docQueue.push(entry);
+      if (entry.op.kind === "meta") state.sectionCount = entry.op.outline?.length ?? 0;
+      if (entry.op.kind === "block" && state.sectionCount) {
+        const op = entry.op;
+        const section = Math.floor(op.index / 1000);
+        const focus = () => {
+          let index = 0;
+          while (index < state.sectionCount - 1 && state.readySections.has(index)) index++;
+          return index;
+        };
+        state.deferredPartials.delete(op.blockId);
+        if (op.partial && section > focus()) {
+          state.deferredPartials.set(op.blockId, { sequence: entry.sequence, op });
+          continue;
+        }
+        state.docQueue.push({ ...entry, focus: section <= focus() });
+        if (!op.partial && op.index % 1000 !== 0) state.readySections.add(section);
+        for (const [id, pending] of state.deferredPartials) {
+          if (Math.floor(pending.op.index / 1000) > focus()) continue;
+          state.docQueue.push(pending);
+          state.deferredPartials.delete(id);
+        }
+      } else state.docQueue.push(entry);
       added = true;
     }
     if (added) state.wake?.();
@@ -2004,6 +2034,9 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
       sheetPriority: [],
       sheetBuckets: new Map(),
       docQueue: [],
+      deferredPartials: new Map(),
+      readySections: new Set(),
+      sectionCount: 0,
       docFingerprints: new Map(),
     };
     updateOfficeBanner(state, bannerOpts);
@@ -2060,13 +2093,16 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
               let cameraPosition: string | undefined;
               while (!stop.signal.aborted && !writeStop.signal.aborted) {
                 const camera = state.camera;
-                const target = camera?.mode === "paused" ? camera.inspectingSheet : camera?.sheet;
+                const target = kind === "doc"
+                  ? camera?.mode === "paused" && "inspectingSection" in camera && typeof camera.inspectingSection === "number"
+                    ? camera.inspectingSection : undefined
+                  : camera?.mode === "paused" ? camera.inspectingSheet : camera?.sheet;
                 const nextPosition = `${camera?.mode ?? ""}:${target ?? ""}`;
                 if (nextPosition !== cameraPosition && state.firstFrameWritten && (target !== undefined ||
                     (kind === "doc" && cameraPosition?.startsWith("paused:") && camera?.mode === "following"))) {
                   cameraPosition = nextPosition;
                   await editor.command(session.sessionId, { id: crypto.randomUUID(), method: "stage.camera",
-                    ...(target !== undefined && { sheet: target }) });
+                    ...(target !== undefined && (kind === "doc" ? { section: target } : { sheet: target })) });
                   if (stop.signal.aborted || writeStop.signal.aborted) break;
                 } else if (state.firstFrameWritten) cameraPosition = nextPosition;
                 if (kind === "sheet") {
@@ -2122,7 +2158,8 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
                     } : {
                     id: crypto.randomUUID(),
                     method: "stage.applyDocBlock",
-                    op: next.op,
+                    op: next.op.kind === "meta" ? { ...next.op, placeholderText: translate("shell.liveStage.placeholderText") } : next.op,
+                    focus: next.focus !== false,
                     ...(state.camera && { camera: { follow: state.camera.mode === "following" } }),
                   });
                   if (stop.signal.aborted || writeStop.signal.aborted) break;
@@ -2145,7 +2182,7 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
                     }
                   }
                   const remaining = state.docQueue.length;
-                  if (remaining > 0 && !isMotionReduced(stage)) {
+                  if (remaining > 0 && !isMotionReduced(stage) && !(next.op.kind === "block" && next.op.partial)) {
                     const pauseMs = Math.max(30, Math.min(120, Math.round(150 / Math.max(1, remaining))));
                     await new Promise<void>(resolve => setTimeout(resolve, pauseMs));
                   }
@@ -2402,6 +2439,16 @@ export function createKitCanvas(options: KitCanvasOptions): CanvasAdapter {
     showLiveStage,
     showLiveWorkbookStage,
     showLiveDocumentStage,
+    async scrollLiveDocumentStage(deltaY) {
+      const session = officeLiveStage;
+      if (!editor || session?.kind !== "doc" || !session.activeSessionId || !Number.isFinite(deltaY)) return;
+      type ScrollCommand = { id: string; method: "stage.scroll"; deltaY: number };
+      const documentPort = editor as KitViewPort & { command(id: string, command: ScrollCommand): Promise<unknown> };
+      const receipt = await documentPort.command(session.activeSessionId, { id: crypto.randomUUID(), method: "stage.scroll", deltaY });
+      if (session === officeLiveStage && isLiveStageEnvelope<{ scrollTop: number; atBottom: boolean }>(receipt) && receipt.ok) {
+        return receipt.result;
+      }
+    },
     ackLiveStageCover(ackId: string) {
       const state = liveStage;
       const sessionId = state?.activeSessionId;

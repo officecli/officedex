@@ -54,6 +54,19 @@ export function parseInlineRuns(raw) {
   return runs.length ? runs : [{ text }];
 }
 
+export function scrollDocumentViewport(viewport, deltaY) {
+  if (!viewport) return { scrollTop: 0, atBottom: true };
+  const max = Math.max(0, viewport.scrollHeight - viewport.clientHeight);
+  viewport.scrollTop = Math.min(max, Math.max(0, viewport.scrollTop + Math.max(-2400, Math.min(2400, deltaY))));
+  return { scrollTop: viewport.scrollTop, atBottom: max - viewport.scrollTop <= 24 };
+}
+
+function optionalStyle(target, key, value) {
+  try {
+    if (target && key in target && value !== undefined) target[key] = value;
+  } catch { /* Not all Writer versions expose the same formatting properties. */ }
+}
+
 function applyParagraphStyle(paragraph, style = {}) {
   if (!paragraph) return;
   // Scratch Writer has native lists but no named ListParagraph style.
@@ -63,11 +76,52 @@ function applyParagraphStyle(paragraph, style = {}) {
     if (style.italic !== undefined) paragraph.font.italic = style.italic;
     if (style.fontSizePt !== undefined) paragraph.font.size = style.fontSizePt;
     if (style.fontFamily !== undefined) paragraph.font.name = style.fontFamily;
+    optionalStyle(paragraph.font, "eastAsianName", style.eastAsiaFontFamily);
     if (style.color !== undefined) paragraph.font.color = style.color;
   }
   if (style.leftIndentPt !== undefined) paragraph.leftIndent = style.leftIndentPt;
   if (style.spaceBeforePt !== undefined) paragraph.spaceBefore = style.spaceBeforePt;
   if (style.spaceAfterPt !== undefined) paragraph.spaceAfter = style.spaceAfterPt;
+  if (style.lineSpacing) optionalStyle(paragraph, "lineSpacing", style.lineSpacing * (style.fontSizePt ?? 11));
+}
+
+function applyCode(font) {
+  if (!font) return;
+  font.name = "Consolas";
+  optionalStyle(font, "highlightColor", "#F1F5F9");
+}
+
+function decorateCallout(p, style) {
+  if (!style) return;
+  try {
+    optionalStyle(p.shading, "backgroundPatternColor", style.fill);
+    const left = p.getBorder?.("Left");
+    if (left) Object.assign(left, { color: style.barColor, type: "Single", width: 2.25 });
+  } catch { /* Older Kit builds only support paragraph indentation. */ }
+}
+
+async function decorateTable(table, style, rows, flush) {
+  if (!style || !table) return;
+  await flush();
+  for (const edge of ["Top", "Bottom", "Left", "Right", "InsideHorizontal", "InsideVertical"]) {
+    const border = table.getBorder?.(edge);
+    if (!border) continue;
+    Object.assign(border, { color: style.borderColor, type: "Single", width: style.borderWidthPt ?? 1 });
+    await flush();
+  }
+  for (const [r, row] of rows.entries()) {
+    if (r && (!style.zebraFill || r % 2 !== 0)) continue;
+    for (let c = 0; c < row.length; c++) {
+      const cell = table.getCell?.(r, c);
+      optionalStyle(cell, "shadingColor", r === 0 ? style.header.fill : r % 2 === 0 ? style.zebraFill : undefined);
+      if (!r && cell?.body?.font) {
+        cell.body.font.bold = true;
+        cell.body.font.color = style.header.text.color;
+      }
+      if (c % 2 === 1) await flush();
+    }
+    await flush();
+  }
 }
 
 function insertFormattedParagraph(body, rawText, location, baseStyle = {}) {
@@ -85,6 +139,7 @@ function insertFormattedParagraph(body, rawText, location, baseStyle = {}) {
     ...(first.bold ? { bold: true } : {}),
     ...(first.italic ? { italic: true } : {}),
   });
+  if (first.code) applyCode(p.font);
   for (let i = 1; i < runs.length; i++) {
     const seg = runs[i];
     if (!seg.text) continue;
@@ -95,7 +150,8 @@ function insertFormattedParagraph(body, rawText, location, baseStyle = {}) {
         if (baseStyle.fontFamily !== undefined) range.font.name = baseStyle.fontFamily;
         if (baseStyle.color !== undefined) range.font.color = baseStyle.color;
         range.font.bold = Boolean(seg.bold || baseStyle.bold);
-        range.font.italic = Boolean(seg.italic || baseStyle.italic);
+        if (seg.italic || first.italic || baseStyle.italic) range.font.italic = Boolean(seg.italic || baseStyle.italic);
+        if (seg.code) applyCode(range.font);
       }
     }
   }
@@ -111,6 +167,9 @@ export function createWordLiveStage() {
   let headingsCount = 0;
   let tablesCount = 0;
   let lastSection = "";
+  let tail = -Infinity;
+  let focusIndex;
+  let placeholders = 0;
 
   function resetState() {
     styles = undefined;
@@ -121,11 +180,14 @@ export function createWordLiveStage() {
     headingsCount = 0;
     tablesCount = 0;
     lastSection = "";
+    tail = -Infinity;
+    focusIndex = undefined;
+    placeholders = 0;
   }
 
   function getStats() {
     return {
-      blocks: appliedBlocks.size,
+      blocks: appliedBlocks.size - placeholders,
       headings: headingsCount,
       tables: tablesCount,
       metaApplied,
@@ -172,10 +234,15 @@ export function createWordLiveStage() {
     await word.run(async context => {
       const body = context.document.body;
       signal?.throwIfAborted();
-      let layout = await readAnchors(context, signal);
-      if (layout && leadingParagraphs === undefined) leadingParagraphs = layout.paragraphs.length;
-      const ordered = positions();
+      const append = !prior && index > tail;
+      const layout = !append || leadingParagraphs === undefined ? await readAnchors(context, signal) : undefined;
+      leadingParagraphs ??= layout?.paragraphs.length ?? 0;
+      const ordered = append ? [] : positions();
       const replaced = ordered.find(item => item.anchor === prior);
+      const next = ordered.find(item => item.anchor !== prior && item.anchor.index > index);
+      const before = next && layout && (next.anchor.textCount > 0
+        ? layout.paragraphs[next.paragraph] : layout.tables[next.table]);
+      if (next && !before) throw new Error("Writer could not resolve the next block anchor");
       if (replaced && !layout) throw new Error("Writer paragraph anchors are unavailable");
       if (replaced && layout) {
         const old = replaced.anchor;
@@ -186,18 +253,6 @@ export function createWordLiveStage() {
         ];
         for (const at of paragraphIndices.reverse()) layout.paragraphs[at].delete();
         if (old.tableCount) layout.tables[replaced.table].delete();
-        await syncWrite(context, signal);
-        layout = await readAnchors(context, signal);
-      }
-      const next = ordered.find(item => item.anchor !== prior && item.anchor.index > index);
-      let before;
-      if (next && layout) {
-        const shift = replaced && replaced.paragraph < next.paragraph ? replaced.anchor.span : 0;
-        const tableShift = replaced && replaced.paragraph < next.paragraph ? replaced.anchor.tableCount : 0;
-        before = next.anchor.textCount > 0
-          ? layout.paragraphs[next.paragraph - shift]
-          : layout.tables[next.table - tableShift];
-        if (!before) throw new Error("Writer could not resolve the next block anchor");
       }
       let textCount = 0;
       let tableCount = 0;
@@ -216,8 +271,8 @@ export function createWordLiveStage() {
       };
       await render(sink, context);
       await syncWrite(context, signal);
-      const after = layout ? await readAnchors(context, signal) : undefined;
-      const span = layout && after ? after.paragraphs.length - layout.paragraphs.length : textCount + tableCells;
+      const span = textCount + tableCells;
+      tail = Math.max(tail, index);
       written = { index, span, textCount, tableCount, tableCells };
     });
     return written;
@@ -226,9 +281,12 @@ export function createWordLiveStage() {
   async function replacePlainParagraph(word, prior, text, signal) {
     let replaced = false;
     await word.run(async context => {
-      const layout = await readAnchors(context, signal);
+      const paragraphs = context.document.body.paragraphs;
+      if (!paragraphs) return;
+      paragraphs.load("items");
+      await syncWrite(context, signal);
       const position = positions().find(item => item.anchor === prior);
-      const paragraph = position && layout?.paragraphs[position.paragraph];
+      const paragraph = position && paragraphs.items[position.paragraph];
       const range = paragraph?.getRange?.("Content");
       if (typeof range?.insertText !== "function") return;
       range.insertText(text, "Replace");
@@ -260,20 +318,34 @@ export function createWordLiveStage() {
 
     if (op.kind === "meta") {
       if (op.styleTokens) styles = op.styleTokens;
-      const fingerprint = JSON.stringify(op);
+      const fingerprint = JSON.stringify([op.title, op.subtitle, styles]);
       if (metaAnchor?.fingerprint !== fingerprint && (op.title || op.subtitle || metaAnchor)) {
         const anchor = await writeAtAnchor(word, metaAnchor, -1, body => {
           if (op.title) {
-            const titleP = body.insertParagraph(op.title, "End");
-            applyParagraphStyle(titleP, styles?.title ?? { styleName: "Title", bold: true });
+            insertFormattedParagraph(body, op.title, "End", styles?.title ?? { styleName: "Title", bold: true });
           }
           if (op.subtitle) {
-            applyParagraphStyle(body.insertParagraph(op.subtitle, "End"), styles?.subtitle ?? { styleName: "Subtitle" });
+            insertFormattedParagraph(body, op.subtitle, "End", styles?.subtitle ?? { styleName: "Subtitle" });
           }
         }, signal);
         metaAnchor = anchor.span > 0 ? { ...anchor, fingerprint } : undefined;
         metaApplied = Boolean(metaAnchor);
         if (camera?.follow) camera.scroll?.();
+      }
+      for (const [i, heading] of (op.outline ?? []).entries()) {
+        const id = `placeholder:s${i}`;
+        const index = i * 1000;
+        if ([...appliedBlocks.values()].some(a => !a.placeholder && Math.floor(a.index / 1000) === i)) continue;
+        const prior = appliedBlocks.get(id);
+        const key = JSON.stringify([heading, op.placeholderText, styles]);
+        if (prior?.fingerprint === key) continue;
+        const anchor = await writeAtAnchor(word, prior, index, body => {
+          insertFormattedParagraph(body, heading, "End", styles?.heading[1] ?? { styleName: "Heading1" });
+          const pending = body.insertParagraph(op.placeholderText ?? "", "End");
+          if (op.placeholderText) applyParagraphStyle(pending, { ...styles?.source, italic: true });
+        }, signal);
+        if (!prior) placeholders++;
+        appliedBlocks.set(id, { ...anchor, placeholder: true, fingerprint: key });
       }
       publishStats();
       return { ok: true, kind: "meta", ...getStats() };
@@ -281,13 +353,14 @@ export function createWordLiveStage() {
 
     if (op.kind === "block") {
       const fingerprint = JSON.stringify([op.index, op.block, styles]);
-      const prior = appliedBlocks.get(op.blockId);
+      const placeholder = `placeholder:s${Math.floor(op.index / 1000)}`;
+      const prior = appliedBlocks.get(op.blockId) ?? appliedBlocks.get(placeholder);
       if (prior?.fingerprint === fingerprint) {
         prior.partial = op.partial === true;
         return { ok: true, kind: "block", skipped: true, ...getStats() };
       }
-      const plain = op.block.type === "paragraph" && !op.block.source && !/[\r\n*_`]/.test(op.block.text);
-      const inPlace = prior?.partial && prior.plain && plain && prior.index === op.index &&
+      const plain = ["paragraph", "heading"].includes(op.block.type) && !op.block.source && !/[\r\n*`]/.test(op.block.text);
+      const inPlace = prior?.partial && prior.type === op.block.type && prior.plain && plain && prior.index === op.index &&
         prior.span === 1 && await replacePlainParagraph(word, prior, op.block.text, signal);
       const anchor = inPlace ? prior : await writeAtAnchor(word, prior, op.index, async (body, context) => {
         switch (op.block.type) {
@@ -324,9 +397,9 @@ export function createWordLiveStage() {
           case "callout": {
             const style = styles?.callout[op.block.tone] ?? styles?.callout.info;
             if (op.block.title) {
-              insertFormattedParagraph(body, op.block.title, "End", style?.title);
+              decorateCallout(insertFormattedParagraph(body, op.block.title, "End", style?.title), style);
             }
-            insertFormattedParagraph(body, op.block.text, "End", style?.text);
+            decorateCallout(insertFormattedParagraph(body, op.block.text, "End", style?.text), style);
             break;
           }
           case "table": {
@@ -338,14 +411,17 @@ export function createWordLiveStage() {
               op.block.columns,
               ...op.block.rows.map(r => op.block.columns.map((_, i) => r[i] ?? "")),
             ];
-            body.insertTable(values.length, op.block.columns.length, "End", values);
+            const clean = values.map(row => row.map(value => parseInlineRuns(value).map(run => run.text).join("")));
+            const table = body.insertTable(values.length, op.block.columns.length, "End", clean);
+            await decorateTable(table, styles?.table, clean, () => syncWrite(context, signal));
             break;
           }
         }
       }, signal);
-      if (camera?.follow) camera.scroll?.();
-
+      if (appliedBlocks.delete(placeholder)) placeholders--;
       appliedBlocks.set(op.blockId, { ...anchor, fingerprint, type: op.block.type, plain, partial: op.partial === true });
+      if (camera?.focus !== false) focusIndex = op.index;
+      if (camera?.follow && camera.focus !== false) camera.scroll?.();
       headingsCount += Number(op.block.type === "heading") - Number(prior?.type === "heading");
       tablesCount += Number(op.block.type === "table") - Number(prior?.type === "table");
       if (op.section) lastSection = op.section;
@@ -358,5 +434,22 @@ export function createWordLiveStage() {
     return { ok: true, ...getStats() };
   }
 
-  return { applyBlock, reset: resetState, getStats };
+  function getSectionParagraphIndex(section) {
+    const ordered = positions();
+    const target = ordered.find(({ anchor }) => section === undefined
+      ? anchor.index === focusIndex : Math.floor(anchor.index / 1000) === section);
+    return target?.paragraph;
+  }
+
+  function getHandoffParagraphIndex() {
+    if (focusIndex === undefined) return undefined;
+    let index = metaAnchor?.span ?? 0;
+    for (const anchor of appliedBlocks.values()) {
+      if (!anchor.placeholder && anchor.index < focusIndex) index += anchor.span;
+    }
+    return index;
+  }
+
+  return { applyBlock, reset: resetState, getStats, getSectionParagraphIndex, getHandoffParagraphIndex,
+    paragraphCount: () => positions().reduce((n, { anchor }) => n + anchor.span, leadingParagraphs ?? 0) };
 }

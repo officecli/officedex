@@ -1,6 +1,6 @@
 import { executeWorkbookTool } from "./sheet-workbook-executor.mjs";
 import { createSheetLiveStage } from "./sheet-live-stage.mjs";
-import { createWordLiveStage } from "./word-live-stage.mjs";
+import { createWordLiveStage, scrollDocumentViewport } from "./word-live-stage.mjs";
 import {
   clearLivePresentationSlide,
   drawLivePresentationSlide,
@@ -803,18 +803,28 @@ export class EditorAgentBridge {
 
   observe() {
     const editor = this.#editor;
-    this.#release.push(editor.on("selectionChange", () => {
+    const selectionChanged = () => {
       const revision = ++this.#selectionRevision;
       this.selection(false).then(({ summary, hasSelection }) => {
         if (revision === this.#selectionRevision) return this.#send("reportSelection", { summary, hasSelection, revision });
       }).catch(this.#onFault);
-    }));
+    };
+    try {
+      this.#release.push(editor.on("selectionChange", selectionChanged));
+    } catch {
+      // rc.45 exposes undo/redo but not the page-level selection event.
+      const root = globalThis.document?.getElementById("canvas");
+      for (const name of ["pointerup", "keyup"]) {
+        root?.addEventListener(name, selectionChanged, true);
+        this.#release.push(() => root?.removeEventListener(name, selectionChanged, true));
+      }
+    }
     if (editor.suite === "presentation") {
       this.#release.push(editor.api.presentation.editorInternals().on("state-change", () => this.reportState()));
     } else {
       this.#release.push(editor.on("undoRedoStateChange", () => this.reportState()));
     }
-    if (editor.suite === "sheet") this.#release.push(editor.onZoomChange(() => this.reportState()));
+    if (editor.suite === "sheet" && editor.onZoomChange) this.#release.push(editor.onZoomChange(() => this.reportState()));
     this.reportState();
   }
 
@@ -825,7 +835,7 @@ export class EditorAgentBridge {
       const { canUndo, canRedo } = this.#editor.suite === "presentation"
       ? this.#editor.api.presentation.editorInternals().getDocument() : this.#editor.getUndoRedoState();
       const state = { dirty, undoable: canUndo, redoable: canRedo };
-      if (this.#editor.suite === "sheet") state.zoom = this.#editor.getZoom();
+      if (this.#editor.suite === "sheet" && this.#editor.getZoom) state.zoom = this.#editor.getZoom();
       this.#send("reportState", state).catch(this.#onFault);
     } catch (error) { this.#onFault(error); }
   }
@@ -859,6 +869,7 @@ export class EditorAgentBridge {
       case "setZoom":
         if (editor.suite !== "sheet") throw new Error("Native zoom unavailable for this suite");
         if (!Number.isFinite(command.zoom) || command.zoom <= 0) throw new Error("Invalid zoom");
+        if (!editor.setZoom) throw new Error("Native zoom unavailable for this suite");
         return editor.setZoom(command.zoom);
       case "agent.exec": break;
       default: throw new Error("Unknown editor command");
@@ -1118,8 +1129,6 @@ globalThis.window?.addEventListener("message", async function connect(e) {
     }
   }
   let liveStageScrollFrame;
-  let followedParagraph;
-  let liveTitleParagraphs = 0;
   function visibleSheetCorner(sheet, row, column) {
     const visible = (row, column) => Boolean(
       sheet.getRange({ type: "cells", row, column, rowCount: 1, columnCount: 1 })?.getBounding?.(),
@@ -1148,12 +1157,22 @@ globalThis.window?.addEventListener("message", async function connect(e) {
       /^(auto|scroll)$/.test(getComputedStyle(node).overflowY))
       .sort((a, b) => b.clientHeight * b.clientWidth - a.clientHeight * a.clientWidth)[0];
   }
-  function scrollLiveDocument() {
-    if (liveStageScrollFrame !== undefined) return;
+  function scrollLiveDocument(section) {
+    if (liveStageScrollFrame !== undefined) cancelAnimationFrame(liveStageScrollFrame);
     liveStageScrollFrame = requestAnimationFrame(() => {
       liveStageScrollFrame = undefined;
       const viewport = documentViewport();
-      viewport?.scrollTo({ top: viewport.scrollHeight, behavior: "instant" });
+      const paragraph = wordLiveStage.getSectionParagraphIndex(section);
+      if (!viewport || paragraph === undefined) return;
+      const count = wordLiveStage.paragraphCount();
+      const nodes = viewport.querySelectorAll("[data-paragraph-index], p");
+      const target = nodes.length >= count ? nodes[paragraph] : undefined;
+      const offset = target
+        ? target.getBoundingClientRect().top - viewport.getBoundingClientRect().top + viewport.scrollTop
+        : viewport.scrollHeight * paragraph / Math.max(1, count);
+      const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches || document.querySelector(".dx-reduced");
+      const top = Math.max(0, offset - (section === undefined ? viewport.clientHeight * 0.65 : 12));
+      viewport.scrollTo({ top, behavior: reduced ? "instant" : "smooth" });
     });
   }
   function stopLiveStageAttentionKeepAlive() {
@@ -1254,15 +1273,8 @@ globalThis.window?.addEventListener("message", async function connect(e) {
         return { ok: true, canceled: true };
       }
       return runLiveWrite(signal => wordLiveStage.applyBlock(activeEditor.api.writer, data.op, {
-        follow: data.camera?.follow ?? true, scroll: () => {
-          if (data.op.kind === "block") followedParagraph = data.op.index;
-          scrollLiveDocument();
-        },
-      }, signal).then(result => {
-        if (data.op.kind === "meta") liveTitleParagraphs = Number(Boolean(data.op.title)) + Number(Boolean(data.op.subtitle));
-        if (data.op.kind === "reset") { followedParagraph = undefined; liveTitleParagraphs = 0; }
-        return result;
-      }));
+        follow: data.camera?.follow ?? true, focus: data.focus, scroll: scrollLiveDocument,
+      }, signal));
     }
     if (data.method === "stage.reset") {
       if (!liveStage || mode !== "edit" || data.suite !== activeEditor.suite) throw new Error("No matching live stage");
@@ -1278,8 +1290,6 @@ globalThis.window?.addEventListener("message", async function connect(e) {
           delete document.documentElement.dataset.liveStageSheetStats;
         } else if (data.suite === "document") {
           await wordLiveStage.applyBlock(activeEditor.api.writer, { kind: "reset" }, undefined, signal);
-          followedParagraph = undefined;
-          liveTitleParagraphs = 0;
         } else {
           stopLiveStageAttentionKeepAlive();
           await resetLivePresentation(activeEditor.api.presentation, signal);
@@ -1308,7 +1318,7 @@ globalThis.window?.addEventListener("message", async function connect(e) {
       if (suite === "document") {
         const viewport = documentViewport();
         const remaining = viewport ? viewport.scrollHeight - viewport.clientHeight : 0;
-        return { suite, paragraph: followedParagraph === undefined ? undefined : followedParagraph + liveTitleParagraphs,
+        return { suite, paragraph: wordLiveStage.getHandoffParagraphIndex(),
           scroll: remaining > 0 ? Math.min(1, Math.max(0, viewport.scrollTop / remaining)) : 0 };
       }
       return null;
@@ -1386,12 +1396,20 @@ globalThis.window?.addEventListener("message", async function connect(e) {
         return result;
       });
     }
+    if (data.method === "stage.scroll") {
+      if (!liveStage || mode !== "edit" || activeEditor.suite !== "document" || !Number.isFinite(data.deltaY)) {
+        throw new Error("Invalid live document scroll");
+      }
+      if (liveStageScrollFrame !== undefined) cancelAnimationFrame(liveStageScrollFrame);
+      liveStageScrollFrame = undefined;
+      return scrollDocumentViewport(documentViewport(), data.deltaY);
+    }
     if (data.method === "stage.camera") {
       if (!liveStage || mode !== "edit") throw new Error("No live stage session");
       if (activeEditor.suite === "sheet") {
         return runLiveWrite(signal => sheetLiveStage.focusSheet(activeEditor.api.sheet, data.sheet, signal));
       }
-      if (activeEditor.suite === "document") { scrollLiveDocument(); return true; }
+      if (activeEditor.suite === "document") { scrollLiveDocument(data.section); return true; }
       if (activeEditor.suite === "presentation") {
         if (!liveStageSlideStats[String(data.slide)] && !liveStagePlaceholderSlides.has(data.slide)) return false;
         await activeEditor.api.presentation.getJsApi().PowerPoint.run(async context => {
@@ -1852,7 +1870,7 @@ globalThis.window?.addEventListener("message", async function connect(e) {
     });
     try {
       await editor.start();
-      if (suite === "sheet" && Number.isFinite(zoom)) await editor.setZoom(zoom);
+      if (suite === "sheet" && Number.isFinite(zoom)) await editor.setZoom?.(zoom);
       resetSignal?.throwIfAborted();
     } catch (error) {
       await editor.destroy();

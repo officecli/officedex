@@ -892,6 +892,7 @@ async function start() {
         command?.method === "stage.applySheetRegion" ||
         command?.method === "stage.applyDocBlock" ||
         command?.method === "stage.camera" ||
+        command?.method === "stage.scroll" ||
         command?.method === "stage.snapshot"
       ) {
         return { ok: false, error: { code: liveStageErrorCodes.sessionClosed, message: "Live stage session is closed" } };
@@ -916,18 +917,31 @@ async function start() {
           return { ok: true, result };
         } catch (error) { return serializeLiveStageError(error); }
       }
+      if (command?.method === "stage.scroll") {
+        if (doc.opened.suite !== "document" || !Number.isFinite(command.deltaY)) {
+          return { ok: false, error: { code: liveStageErrorCodes.slideError, message: "Invalid document scroll" } };
+        }
+        try {
+          const result = await editorCommand(ports.get(id), {
+            method: "stage.scroll", deltaY: Math.max(-2400, Math.min(2400, command.deltaY)),
+          }, 2_000);
+          return { ok: true, result };
+        } catch (error) { return serializeLiveStageError(error); }
+      }
       if (command?.method === "stage.camera") {
         const suite = doc.opened.suite;
         const sheet = command.sheet;
         const slide = command.slide;
         const validIndex = (index, min) => Number.isSafeInteger(index) && index >= min && index <= 200;
         if (!(suite === "sheet" && validIndex(sheet, 0)) &&
-            !(suite === "presentation" && validIndex(slide, 1)) && suite !== "document") {
+            !(suite === "presentation" && validIndex(slide, 1)) &&
+            !(suite === "document" && (command.section === undefined || (validIndex(command.section, 0) && command.section < 40)))) {
           return { ok: false, error: { code: liveStageErrorCodes.slideError, message: "Invalid camera position" } };
         }
         try {
           const result = await editorCommand(ports.get(id), {
             method: "stage.camera", ...(suite === "sheet" && { sheet }),
+            ...(suite === "document" && { section: command.section }),
             ...(suite === "presentation" && { slide }),
           }, 2_000);
           return { ok: true, result: { positioned: result === true } };
@@ -998,11 +1012,14 @@ async function start() {
       }
       const docCmd = parseLiveStageDocApplyCommand(command);
       if (docCmd) {
+        if (docCmd.op.kind === "meta" && typeof command.op?.placeholderText === "string") {
+          docCmd.op = { ...docCmd.op, placeholderText: command.op.placeholderText.slice(0, 80) };
+        }
         const approxBytes = Buffer.byteLength(JSON.stringify(docCmd.op));
         try {
           const result = await liveStageController.runDraw(
             id,
-            generation => editorCommand(ports.get(id), { ...docCmd, generation }),
+            generation => editorCommand(ports.get(id), { ...docCmd, generation, focus: command.focus !== false }),
             docCmd.op.kind === "reset" ? { reset: true } : {
               key: docCmd.op.kind === "block" ? `block:id:${docCmd.op.blockId}` : "block:metadata", approxBytes, pace: true,
             },

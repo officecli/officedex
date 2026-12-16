@@ -62,6 +62,62 @@ function makeFakeSheetApi() {
   };
 }
 
+test("Kit without selection and zoom events still reports a usable stage", async () => {
+  const { EditorAgentBridge } = await import("../mount.mjs");
+  for (const suite of ["document", "sheet"]) {
+    const events = new Map();
+    const reports = [];
+    const editor = { suite, getUndoRedoState: () => ({ canUndo: true, canRedo: false }),
+      on(name, fn) {
+        if (name !== "undoRedoStateChange") throw new TypeError("Unsupported event");
+        events.set(name, fn);
+        return () => events.delete(name);
+      } };
+    const bridge = new EditorAgentBridge(editor, async (name, data) => reports.push({ name, data }), assert.fail);
+    bridge.observe();
+    events.get("undoRedoStateChange")();
+    assert.equal(reports.length, 2);
+    assert.equal(reports[0].data.undoable, true);
+    bridge.dispose();
+    assert.equal(events.size, 0);
+  }
+});
+
+test("append-only Word blocks load collections once", async () => {
+  let scans = 0;
+  const body = { paragraphs: { load() { scans++; }, items: [] }, tables: { load() {}, items: [] },
+    insertParagraph() { return { font: {} }; } };
+  const api = { Word: { run: fn => fn({ document: { body }, async sync() {} }) } };
+  const stage = createWordLiveStage();
+  for (let i = 0; i < 50; i++) await stage.applyBlock(api, {
+    kind: "block", index: i, blockId: `b${i}`, block: { type: "paragraph", text: `line ${i}` },
+  });
+  assert.equal(scans, 1);
+  const outline = createWordLiveStage();
+  await outline.applyBlock(api, { kind: "meta", title: "Overview", outline: ["North", "South"] });
+  assert.equal(outline.getStats().blocks, 0, "placeholders are not completed blocks");
+});
+
+test("handoff omits the scratch leading paragraph but keeps the generated title", async () => {
+  const body = { paragraphs: { load() {}, items: [{}] }, tables: { load() {}, items: [] },
+    insertParagraph() { return { font: {} }; } };
+  const api = { Word: { run: fn => fn({ document: { body }, async sync() {} }) } };
+  const stage = createWordLiveStage();
+  await stage.applyBlock(api, { kind: "meta", title: "Report" });
+  for (let i = 0; i < 5; i++) await stage.applyBlock(api, {
+    kind: "block", index: i, blockId: `b${i}`, block: { type: "paragraph", text: `line ${i}` },
+  });
+  assert.equal(stage.getSectionParagraphIndex(), 6);
+  assert.equal(stage.getHandoffParagraphIndex(), 5);
+});
+
+test("read-only document scroll clamps deltas and reports bottom proximity", async () => {
+  const { scrollDocumentViewport } = await import("../word-live-stage.mjs");
+  const viewport = { scrollTop: 3500, scrollHeight: 4000, clientHeight: 500 };
+  assert.deepEqual(scrollDocumentViewport(viewport, -3000), { scrollTop: 1100, atBottom: false });
+  assert.deepEqual(scrollDocumentViewport(viewport, 2390), { scrollTop: 3490, atBottom: true });
+});
+
 test("sheet-live-stage applies workbook_meta, rich header with KPI summary, formatted rows, and native chart", async () => {
   const api = makeFakeSheetApi();
   const stage = createSheetLiveStage();
