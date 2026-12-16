@@ -4,7 +4,8 @@ import { createScriptTools, scriptToolDefinitions } from "../../packages/harness
 import { createMcpClient } from "../../packages/harness-tools/src/mcp-client.mjs";
 import { migrateLegacy } from "../../packages/legacy-migration/src/migrate.mjs";
 import { importArchives } from "../../packages/legacy-migration/src/archives.mjs";
-import { createMcpServers } from "./src/mcp-servers.mjs";
+import { createMcpServers, mcpVault } from "./src/mcp-servers.mjs";
+import { desktopCredentialClient } from "../../packages/harness-llm/src/byok-runtime.mjs";
 import { createAgentMcp } from "./src/agent-mcp.mjs";
 import { createAgentFiles } from "./src/agent-files.mjs";
 import { createAgentScripts } from "./src/agent-scripts.mjs";
@@ -63,12 +64,15 @@ process.once("message", async boot => {
     resources.push(templates);
     const officeCliUpdates = createOfficeCliUpdateRoutes(process, { supported: boot.officeCliUpdates === true });
     resources.push(officeCliUpdates);
-    const mcpServers = createMcpServers(boot.userData, { createClient: createMcpClient });
-    resources.push(mcpServers);
     const auth = createHostAuth();
     resources.push(auth);
     const system = createHostSystem(process);
     resources.push(system);
+    const credentials = desktopCredentialClient(process);
+    resources.push(credentials);
+    const mcpServers = createMcpServers(boot.userData, { createClient: createMcpClient, vault: mcpVault(credentials),
+      workspaceBridge: library.workspaceBridge, openExternal: system.openExternal });
+    resources.push(mcpServers);
     const publish = message => gateway.publish(message);
     const generate = createGeneration({ library, templates, openRunner, publish });
     const hostedComplete = async request => {
@@ -120,6 +124,7 @@ process.once("message", async boot => {
       readEvents: sessions.readEvents, onToolResult: sessions.receiveToolResult });
     if (closing) { await gateway.close(); return; }
     process.send({ type: "host:ready", port: gateway.port });
+    void mcpServers.startBackground();
   } catch {
     process.exitCode = 1;
     await close();
