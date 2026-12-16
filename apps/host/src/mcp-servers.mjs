@@ -1,4 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
+import { execFile } from "node:child_process";
+import { createGoogleDriveMcp } from "../../../packages/harness-tools/src/mcp-gdrive.mjs";
+import { createMcpOAuth, secretKey, tokenKey } from "./mcp-oauth.mjs";
 import {
   closeSync, constants, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readSync,
   realpathSync, renameSync, unlinkSync, writeFileSync,
@@ -6,7 +9,9 @@ import {
 import { isAbsolute, join } from "node:path";
 
 const collection = "/v1/mcp/servers";
-const maxServers = 32;
+const maxServers = 33;
+const driveId = "builtin-google-drive";
+const drive = { id: driveId, name: "Google Drive", transport: "builtin", enabled: true, builtIn: true, builtinKind: "google-drive" };
 const maxConfigBytes = 8192;
 const maxStoreBytes = maxServers * (maxConfigBytes + 128) + 1024;
 const idPattern = /^[a-z0-9][a-z0-9_-]{0,63}$/;
@@ -69,22 +74,57 @@ function argument(value) {
   return arg;
 }
 
+export function mcpVault(client) {
+  const key = name => `mcp_${createHash("sha256").update(name).digest("hex")}`;
+  async function change(name, value) {
+    const id = key(name);
+    const current = await client.get(id);
+    if (value == null) {
+      if (current.value != null) await client.delete(id, current.revision);
+    } else await client.set(id, JSON.stringify(value), current.revision);
+  }
+  return { get: async name => JSON.parse((await client.get(key(name))).value || "null"), set: change, delete: name => change(name) };
+}
+
+const envName = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
+const headerName = /^(?!(?:host|connection|transfer-encoding|content-length|cookie|mcp-session-id)$)[a-z0-9_-]{1,128}$/i;
+function names(items = [], pattern = envName) {
+  if (!Array.isArray(items) || items.length > 64 || items.some(key => typeof key !== "string" || !pattern.test(key)) ||
+    new Set(items.map(key => pattern === headerName ? key.toLowerCase() : key)).size !== items.length) {
+    throw failure(400, "Invalid MCP key list");
+  }
+  return Object.freeze([...items]);
+}
+
 function configOf(id, value) {
-  const common = ["id", "name", "enabled", "transport"];
+  const common = ["id", "name", "enabled", "transport", "approvalPolicy"];
   const transport = value?.transport;
-  const keys = transport === "stdio" ? [...common, "command", "args"] :
-    transport === "http" ? [...common, "url"] : [];
+  const keys = id === driveId ? [...common, "builtIn", "builtinKind", "customOAuthClientId"] :
+    transport === "stdio" ? [...common, "command", "args", "cwd", "envKeys", "envPassthrough"] :
+    transport === "http" ? [...common, "url", "headerKeys", "authMode"] : [];
   if (!keys.length || !onlyKeys(value, keys) || (Object.hasOwn(value, "id") && value.id !== id) ||
       typeof value.enabled !== "boolean") {
     throw failure(400, "Invalid MCP server configuration");
   }
   const config = { id, name: text(value.name, 128, "name").trim(), enabled: value.enabled, transport };
+  config.approvalPolicy = value.approvalPolicy ?? "follow";
+  if (!["follow", "auto", "ask"].includes(config.approvalPolicy)) throw failure(400, "Invalid MCP policy");
+  if (id === driveId && transport !== "builtin") throw failure(400, "Reserved server");
   if (transport === "stdio") {
     config.command = executable(value.command);
     if (!Array.isArray(value.args) || value.args.length > 32) throw failure(400, "Invalid MCP argument list");
     config.args = Object.freeze(Array.from(value.args, argument));
-  } else {
+    config.envKeys = names(value.envKeys);
+    config.envPassthrough = names(value.envPassthrough);
+    if (value.cwd !== undefined) config.cwd = text(value.cwd, 2048, "cwd");
+  } else if (transport === "http") {
     config.url = endpoint(value.url);
+    config.authMode = value.authMode ?? "none";
+    if (!["none", "headers", "oauth"].includes(config.authMode)) throw failure(400, "Invalid MCP auth");
+    config.headerKeys = names(value.headerKeys, headerName);
+  } else {
+    Object.assign(config, drive, { enabled: value.enabled });
+    if (value.customOAuthClientId) config.customOAuthClientId = text(value.customOAuthClientId, 512, "client ID");
   }
   if (Buffer.byteLength(JSON.stringify(config)) > maxConfigBytes) throw failure(400, "MCP configuration is too large");
   return Object.freeze(config);
@@ -119,7 +159,7 @@ function readCatalog(path) {
     } finally {
       closeSync(file);
     }
-    if (!onlyKeys(data, ["version", "servers"]) || data.version !== 1 ||
+    if (!onlyKeys(data, ["version", "servers"]) || ![1, 2].includes(data.version) ||
         !Array.isArray(data.servers) || data.servers.length > maxServers) throw new Error();
     for (const record of data.servers) {
       const id = record?.config?.id;
@@ -134,7 +174,7 @@ function readCatalog(path) {
 }
 
 /** createClient is a synchronous factory for a lazy client with close(). */
-export function createMcpServers(userData, { createClient } = {}) {
+export function createMcpServers(userData, { createClient, vault, workspaceBridge, openExternal } = {}) {
   if (typeof userData !== "string" || !isAbsolute(userData)) throw new Error("Expected an absolute user data directory");
   if (typeof createClient !== "function") throw new Error("Expected an MCP client factory");
   mkdirSync(userData, { recursive: true, mode: 0o700 });
@@ -143,7 +183,8 @@ export function createMcpServers(userData, { createClient } = {}) {
   const originalDirectory = lstatSync(directory);
   if (!originalDirectory.isDirectory()) throw failure(500, "Invalid MCP settings directory");
   const path = join(directory, "mcp-servers.json");
-  let records = readCatalog(path);
+  const catalog = readCatalog(path);
+  let records = new Map([[driveId, { config: configOf(driveId, drive), revision: randomUUID() }], ...catalog]);
   const clients = new Map();
   const pendingDisposals = new Set();
   let closed = false;
@@ -171,7 +212,7 @@ export function createMcpServers(userData, { createClient } = {}) {
       const file = openSync(staging, "wx", 0o600);
       staged = true;
       try {
-        writeFileSync(file, `${JSON.stringify({ version: 1, servers: [...next.values()] })}\n`);
+        writeFileSync(file, `${JSON.stringify({ version: 2, servers: [...next.values()] })}\n`);
         fsyncSync(file);
       } finally {
         closeSync(file);
@@ -190,53 +231,253 @@ export function createMcpServers(userData, { createClient } = {}) {
   }
 
   const configured = () => [...records.values()].map(({ config }) => config);
+  const runtime = new Map();
+  const usesOAuth = config => config?.transport === "builtin" || config?.authMode === "oauth";
+  const oauth = createMcpOAuth({ vault, openExternal, onSuccess: id => { void connect(id); },
+    onFailure: id => { if (runtime.has(id)) runtime.get(id).lastError = "OAuth authorization failed"; } });
+  function initial(config) {
+    return { config, tools: [], startupMs: null, lastError: null, updatedAt: Date.now(),
+      status: !config.enabled ? "disabled" : usesOAuth(config) ? "auth_required" : "starting" };
+  }
+  for (const config of configured()) runtime.set(config.id, initial(config));
+
+  async function snapshot(state, memory = false) {
+    const { config, status, startupMs, lastError, updatedAt, tools } = state;
+    return { config, status, startupMs, lastError, updatedAt, toolCount: tools.length,
+      fullSchemaTokens: tools.reduce((sum, tool) => sum + tool.estimatedTokens, 0),
+      authenticated: !!state.authenticated, hasCustomOAuthSecret: !!state.hasCustomOAuthSecret,
+      needsAuth: status === "auth_required", memoryBytes: memory ? await sampleMemoryBytes(clients.get(config.id)?.pid?.()) : null };
+  }
+
+  const ready = () => [...runtime.values()].filter(state => state.status === "ready" && state.tools.length);
+  function promptContext() {
+    const lines = ready().map(({ config, tools }) =>
+      `- ${config.id} (${JSON.stringify(config.name)}): ${tools.map(t => JSON.stringify(t.name)).join(", ")}`);
+    return lines.length ? ["Available MCP servers (use mcp_describe_tool before mcp_call_tool):", ...lines].join("\n") : "";
+  }
+  async function values(keys, prefix) {
+    return Object.fromEntries(await Promise.all(keys.map(async key => {
+      const value = await vault.get(`${prefix}:${key}`);
+      if (value == null) throw new Error("Missing MCP credential");
+      return [key, value];
+    })));
+  }
+
+  async function connect(id) {
+    const config = records.get(id)?.config;
+    if (closed || !config) return;
+    const state = initial(config);
+    runtime.set(id, state);
+    dispose(id);
+    const started = Date.now();
+    const active = () => !closed && runtime.get(id) === state;
+    function fail(error) {
+      if (!active()) return;
+      const auth = error.code === "MCP_AUTH_REQUIRED";
+      Object.assign(state, { status: auth ? "auth_required" : "failed", authenticated: false, tools: [],
+        challenge: error.wwwAuthenticate, updatedAt: Date.now(),
+        lastError: auth ? null : /^MCP /.test(error.message) ? error.message.slice(0, 1100) : "MCP connection failed" });
+      dispose(id);
+    }
+    try {
+      if (id === driveId && config.customOAuthClientId) state.hasCustomOAuthSecret = !!await vault.get(secretKey(id));
+      if (!config.enabled) return state;
+      if (id === driveId && !config.customOAuthClientId && !process.env.OFFICEDEX_GDRIVE_CLIENT_ID) return state;
+      const getAccessToken = () => oauth.token(config);
+      if (usesOAuth(config)) {
+        await getAccessToken();
+        state.authenticated = true;
+      }
+      const env = config.envKeys?.length ? await values(config.envKeys, `mcp:env:${id}`) : {};
+      if (!active()) return state;
+      const resolveHeaders = async () => {
+        if (!active()) throw new Error("MCP connection replaced");
+        if (config.authMode === "oauth") return { Authorization: `Bearer ${await getAccessToken()}` };
+        if (config.authMode === "headers") return values(config.headerKeys, `mcp:hdr:${id}`);
+        return {};
+      };
+      const client = id === driveId ? createGoogleDriveMcp({ workspaceBridge, getAccessToken }) :
+        createClient({ ...config, env, resolveHeaders, onDisconnect: fail });
+      clients.set(id, client);
+      const list = await client.listTools();
+      if (active() && clients.get(id) === client) {
+        state.tools = list.map(tool => ({ ...tool, readOnly: tool.annotations?.readOnlyHint === true,
+          estimatedTokens: tool.estimatedTokens ?? Math.ceil(Buffer.byteLength(JSON.stringify(tool)) / 4) }));
+        Object.assign(state, { status: "ready", startupMs: Date.now() - started, updatedAt: Date.now() });
+      }
+    } catch (error) { fail(error); }
+    return state;
+  }
+
+  async function mutate(id, body) {
+    const previous = records.get(id)?.config;
+    if (!previous && records.size >= maxServers) throw failure(409, "The MCP server limit was reached");
+    const changes = new Map();
+    const next = new Map(records);
+    let config;
+    if (body !== undefined) {
+      if (!object(body)) throw failure(400, "Invalid MCP configuration");
+      const { envUpdates, headerUpdates, customOAuthSecret, ...input } = body;
+      for (const [field, prefix, updates, allowed, pattern] of [
+        ["envKeys", "env", envUpdates, input.transport === "stdio", envName],
+        ["headerKeys", "hdr", headerUpdates, input.transport === "http" && input.authMode === "headers", headerName],
+      ]) {
+        if (updates !== undefined && (!allowed || !object(updates))) throw failure(400, "Invalid MCP secrets");
+        if (!allowed) continue;
+        const keys = new Set(previous?.[field] ?? []);
+        for (const key of names(Object.keys(updates ?? {}), pattern)) {
+          const value = updates[key];
+          if (value === null) keys.delete(key);
+          else {
+            text(value, 8192, "secret", true);
+            keys.add(key);
+            changes.set(`mcp:${prefix}:${id}:${key}`, value);
+          }
+        }
+        input[field] = [...keys];
+      }
+      if (input.transport === "http" && input.authMode !== "headers") input.headerKeys = [];
+      config = configOf(id, input);
+      if (customOAuthSecret !== undefined) {
+        if (id !== driveId) throw failure(400, "Invalid client secret");
+        changes.set(secretKey(id), customOAuthSecret === null ? null : text(customOAuthSecret, 4096, "client secret"));
+      } else if (previous?.customOAuthClientId !== config.customOAuthClientId) changes.set(secretKey(id), null);
+      next.set(id, { config, revision: randomUUID() });
+    } else next.delete(id);
+    for (const [field, prefix] of [["envKeys", "env"], ["headerKeys", "hdr"]]) {
+      for (const key of previous?.[field] ?? []) {
+        if (!config?.[field]?.includes(key)) changes.set(`mcp:${prefix}:${id}:${key}`, null);
+      }
+    }
+    if (usesOAuth(previous) && (!usesOAuth(config) || previous.url !== config.url ||
+        previous.customOAuthClientId !== config.customOAuthClientId || changes.has(secretKey(id)))) changes.set(tokenKey(id), null);
+    oauth.cancel(id);
+    const rollback = [];
+    const write = (key, value) => value == null ? vault.delete(key) : vault.set(key, value);
+    try {
+      for (const [key, value] of changes) {
+        const old = await vault.get(key);
+        await write(key, value);
+        rollback.push([key, old]);
+      }
+      save(next, id);
+    } catch (error) {
+      for (const [key, value] of rollback.reverse()) await write(key, value);
+      throw error;
+    }
+    if (!config) runtime.delete(id);
+    else void connect(id);
+  }
+
+  async function importServers(body) {
+    let servers;
+    try { servers = (body?.json ? JSON.parse(body.json) : body)?.mcpServers; } catch {}
+    if (!object(servers)) throw failure(400, "Invalid mcpServers");
+    const imported = [], skipped = [];
+    for (const [name, spec] of Object.entries(servers)) {
+      const id = name.toLowerCase().replace(/[^a-z0-9_-]+/g, "-");
+      if (records.has(id)) { skipped.push({ name, reason: "duplicate" }); continue; }
+      try {
+        if (!idPattern.test(id) || !object(spec)) throw failure(400, "Invalid MCP server");
+        const url = spec.url ?? spec.serverUrl;
+        await mutate(id, { name, enabled: spec.disabled !== true && spec.enabled !== false, ...(url ?
+          { transport: "http", url, authMode: spec.headers ? "headers" : "none", headerUpdates: spec.headers } :
+          { transport: "stdio", command: spec.command, args: spec.args ?? [], cwd: spec.cwd,
+            envUpdates: spec.env, envPassthrough: spec.envPassthrough }) });
+        imported.push(id);
+      } catch (error) { skipped.push({ name, reason: error.status === 400 ? "invalid" : "unavailable" }); }
+    }
+    return { imported, skipped };
+  }
+
+  async function handle({ method, pathname, body, searchParams }) {
+    if (closed) throw failure(503, "MCP server settings are closed");
+    const ok = body => ({ status: 200, body });
+    if (pathname === "/v1/mcp/import" && method === "POST") return ok(await importServers(body));
+    if (pathname === collection) {
+      if (method !== "GET") throw failure(405, "Unsupported MCP server operation");
+      const servers = await Promise.all([...runtime.values()].map(state => snapshot(state, searchParams?.get("includeMemory") === "1")));
+      const lazyIndexTokens = Math.ceil(Buffer.byteLength(promptContext()) / 4);
+      const fullSchemaTokens = servers.reduce((sum, item) => sum + item.fullSchemaTokens, 0);
+      return ok({ servers, summary: { lazyIndexTokens, fullSchemaTokens, savedTokens: Math.max(0, fullSchemaTokens - lazyIndexTokens) } });
+    }
+    const [id, ...rest] = pathname.slice(collection.length + 1).split("/");
+    const action = rest.join("/");
+    if (!idPattern.test(id) || (rest.length && !["tools", "reconnect", "auth/start", "auth/logout"].includes(action))) {
+      throw failure(400, "Invalid MCP server ID");
+    }
+    if (!action && method === "PUT") {
+      if (!object(body)) throw failure(400, "Invalid configuration");
+      await mutate(id, body);
+      return ok(await snapshot(runtime.get(id)));
+    }
+    const state = runtime.get(id);
+    if (!state) throw failure(404, "Unknown MCP server");
+    if (!action && method === "DELETE") {
+      if (id === driveId) throw failure(403, "Built-in MCP server");
+      await mutate(id);
+      return { status: 204 };
+    }
+    if (method === "GET" && action === "tools") return ok({ tools: state.tools });
+    if (method === "POST") {
+      if (action === "reconnect") return ok(await snapshot(await connect(id), true));
+      if (!usesOAuth(state.config)) throw failure(400, "Select OAuth first");
+      if (action === "auth/start") {
+        try { return ok(await oauth.start(state.config, state.challenge)); }
+        catch (error) {
+          state.lastError = error.message;
+          return { status: 400, body: { error: error.message } };
+        }
+      }
+      if (action === "auth/logout") {
+        await oauth.logout(id);
+        return ok(await snapshot(await connect(id)));
+      }
+    }
+    throw failure(405, "Unsupported MCP server operation");
+  }
+
+  let writes = Promise.resolve();
   return {
-    configured,
+    configured, ready, promptContext, directory,
+    startBackground: () => Promise.all(configured().map(config => connect(config.id))),
     revision(id) {
       const record = records.get(id);
       if (record) return createHash("sha256").update(JSON.stringify(record)).digest("hex");
     },
-    client(id) {
-      const config = records.get(id)?.config;
-      if (closed || !config?.enabled) return;
-      if (clients.has(id)) return clients.get(id);
-      const connection = createClient(config);
-      if (typeof connection?.close !== "function") throw new Error("Invalid MCP client");
-      clients.set(id, connection);
-      return connection;
+    client: id => clients.get(id),
+    async call(id, name, args, context) {
+      const client = clients.get(id);
+      try { return await client.callTool(name, args, context); }
+      catch (error) {
+        if (error.code === "MCP_AUTH_REQUIRED" && client === clients.get(id)) {
+          dispose(id);
+          runtime.set(id, initial(records.get(id).config));
+        }
+        throw error;
+      }
     },
     close() {
       if (closed) return closing;
       closed = true;
+      oauth.close();
       for (const id of clients.keys()) dispose(id);
       closing = Promise.all(pendingDisposals).then(() => undefined);
       return closing;
     },
-    route({ method, pathname, body }) {
-      const list = pathname === collection;
-      if (!list && !pathname.startsWith(`${collection}/`)) return;
-      if (closed) throw failure(503, "MCP server settings are closed");
-      if (list) {
-        if (method !== "GET") throw failure(405, "Unsupported MCP server operation");
-        return { status: 200, body: { servers: configured() } };
-      }
-      const id = pathname.slice(collection.length + 1);
-      if (!idPattern.test(id)) throw failure(400, "Invalid MCP server ID");
-      if (method === "PUT") {
-        const config = configOf(id, body);
-        if (!records.has(id) && records.size >= maxServers) throw failure(409, "The MCP server limit was reached");
-        const next = new Map(records).set(id, { config, revision: randomUUID() });
-        save(next, id);
-        return { status: 200, body: config };
-      }
-      if (method === "DELETE") {
-        if (!records.has(id)) throw failure(404, "Unknown MCP server");
-        const next = new Map(records);
-        next.delete(id);
-        save(next, id);
-        return { status: 204 };
-      }
-      throw failure(405, "Unsupported MCP server operation");
+    route(request) {
+      const { pathname, method } = request;
+      if (pathname !== "/v1/mcp/import" && pathname !== collection && !pathname.startsWith(`${collection}/`)) return;
+      if (method === "GET") return handle(request);
+      const task = writes.then(() => handle(request));
+      writes = task.catch(() => {});
+      return task;
     },
   };
+}
+
+function sampleMemoryBytes(pid) {
+  if (!Number.isSafeInteger(pid) || pid <= 0 || process.platform === "win32") return null;
+  return new Promise(resolve => execFile("ps", ["-o", "rss=", "-p", String(pid)], { timeout: 1000 },
+    (error, stdout) => resolve(error ? null : Number(stdout.trim()) * 1024 || null)));
 }

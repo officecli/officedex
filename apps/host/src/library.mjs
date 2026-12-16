@@ -233,6 +233,9 @@ export function createLibrary(root, { authorizeSource = () => false, pickSource 
       CREATE TABLE IF NOT EXISTS folders (
         id TEXT PRIMARY KEY, name TEXT NOT NULL, path TEXT NOT NULL UNIQUE, fs_identity TEXT
       ) STRICT;
+      CREATE TABLE IF NOT EXISTS drive_assets (
+        id TEXT PRIMARY KEY, name TEXT NOT NULL, path TEXT NOT NULL UNIQUE, folder_id TEXT NOT NULL
+      ) STRICT;
       CREATE TABLE IF NOT EXISTS retired_project_paths (
         path TEXT PRIMARY KEY, fs_identity TEXT
       ) STRICT;
@@ -597,6 +600,11 @@ export function createLibrary(root, { authorizeSource = () => false, pickSource 
         created = candidate;
         try { write(descriptor); }
         finally { closeSync(descriptor); }
+        if (type === "pdf") {
+          const id = randomUUID();
+          db.prepare("INSERT INTO drive_assets VALUES (?, ?, ?, ?)").run(id, path.basename(candidate), candidate, folderId);
+          return { id, name: path.basename(candidate), path: candidate, folderId };
+        }
         return registerFile(realpathSync(candidate), type, folderId, false, external, false, artifactTaskId);
       }
       throw failure(409, "No free document name");
@@ -826,6 +834,27 @@ export function createLibrary(root, { authorizeSource = () => false, pickSource 
     stageGeneration,
     baseImageTaskId,
     resolveFsGrant,
+    workspaceBridge: {
+      saveExportedFile({ fileName, buffer, folderId = defaultId }) {
+        const name = safeName(fileName);
+        const type = path.extname(name).toLowerCase() === ".pdf" ? "pdf" : extensionType(name, true);
+        const saved = createFile(() => ({ name, type, unique: true, folderId: folder(folderId).id,
+          directory: resolveFsGrant(folderId).root, write: fd => writeFileSync(fd, buffer) }));
+        return { fileId: saved.id, name: saved.name, folderId: saved.folderId, path: saved.path };
+      },
+      readWorkspaceFile(id, folderId = defaultId) {
+        const row = db.prepare("SELECT * FROM drive_assets WHERE id = ?").get(documentId(id)) ?? file(id);
+        const grant = resolveFsGrant(folderId);
+        if (row.external || row.folder_id !== folder(folderId).id || outsideDirectory(path.relative(grant.root, row.path)) ||
+            grant.excludedPaths.some(p => !outsideDirectory(path.relative(p, row.path)))) throw failure(403, "Invalid workspace asset");
+        const fd = openSync(indexedPath(row), constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+        try {
+          const info = fstatSync(fd);
+          if (!info.isFile() || info.nlink !== 1 || info.size > 64 * 1024 * 1024) throw failure(400, "Invalid workspace file");
+          return { name: row.name, buffer: readFileSync(fd) };
+        } finally { closeSync(fd); }
+      },
+    },
     resolveScriptFile,
     async route({ method, pathname, body, searchParams }) {
       const drafts = /^\/v1\/files\/drafts(?:\/([^/]+)\/restore)?\/?$/.exec(pathname);
