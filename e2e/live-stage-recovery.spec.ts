@@ -89,7 +89,10 @@ test("live-stage freezes a disconnected workbook and replays once", async ({ use
 
 test("live-stage retries an individual failed row and carries on", async ({ userData }) => {
   const scenario = await createLiveStageScenario(userData, { steps: [
-    rowsFrame(1, "First row"), rowsFrame(2, "Deliberate failure"), rowsFrame(3, "Later row"),
+    // Keep the deliberately rejected write separate from adjacent coalescible batches.
+    rowsFrame(1, "First row"), { kind: "checkpoint", payload: { name: "first-painted" } },
+    rowsFrame(2, "Deliberate failure"), { kind: "checkpoint", payload: { name: "retry-finished" } },
+    rowsFrame(3, "Later row"),
     { kind: "checkpoint", payload: { name: "after-failure" } },
     { kind: "output" }, { kind: "completed" },
   ] });
@@ -103,6 +106,13 @@ test("live-stage retries an individual failed row and carries on", async ({ user
       model: "fixture", apiKey: "fixture" });
     await host("PUT", "/v1/models/selection", { id: "custom" });
     const session = await submitOffice(page, "xlsx", `Create an Excel workbook ${scenario.promptFlag}`, { explicit: true });
+    const stageRoot = page.getByTestId("shell-live-sheet").locator("iframe").contentFrame().locator("html");
+    await scenario.atCheckpoint("first-painted", async () => {
+      await expect(stageRoot).toHaveAttribute("data-live-stage-sheet-stats", /"rows":1\b/);
+    });
+    await scenario.atCheckpoint("retry-finished", async () => {
+      await expect(stageRoot).toHaveAttribute("data-fixture-failed-writes", "2", { timeout: 12_000 });
+    });
     await scenario.atCheckpoint("after-failure", async () => {
       const root = page.getByTestId("shell-live-sheet").locator("iframe").contentFrame().locator("html");
       await expect(root).toHaveAttribute("data-fixture-failed-writes", "2", { timeout: 12_000 });

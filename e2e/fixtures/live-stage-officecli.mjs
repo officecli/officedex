@@ -366,6 +366,10 @@ async function runScenario(id, filename, out, suite) {
       return { file_path: outputPath, document_type: suite, document_name: artifactName };
     },
     async checkpoint(name) {
+      if (name === "fixture-failure") {
+        writeFileSync(`${filename}.attempts`, "failure\n", { flag: "a" });
+        throw new Error("Scripted live-stage failure");
+      }
       const base = `${filename}.${name}`;
       writeFileSync(`${base}.ready`, "");
       const deadline = Date.now() + 60_000;
