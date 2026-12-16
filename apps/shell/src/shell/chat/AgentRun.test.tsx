@@ -62,7 +62,7 @@ async function stage(key: string, patch: (task: AgentTask) => AgentTask = (task)
       ),
     actionsRow: () => card()!.querySelector(".dx-agent-run-actions"),
     action: (act: string) => card()!.querySelector<HTMLButtonElement>(`[data-act=${act}]`),
-    composer: () => shell.view.container.querySelector<HTMLTextAreaElement>("#dx-conversation textarea[data-draft]")!,
+    composer: () => shell.view.container.querySelector<HTMLElement & { value: string }>("#dx-conversation [data-draft]")!,
     stopButtons: () => shell.view.container.querySelectorAll<HTMLButtonElement>('#dx-conversation [data-act="task-stop"]'),
   };
 }

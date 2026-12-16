@@ -160,7 +160,7 @@ test.describe("issue #81: flush editor-edge attention border on real opened file
       if (await assetsToggle.getAttribute("aria-pressed") === "true") {
         await assetsToggle.click();
       }
-      const dockedComposer = conversation.locator('textarea[data-draft="chat"]');
+      const dockedComposer = conversation.locator('[data-draft="chat"]');
       await expect(dockedComposer).toBeVisible({ timeout: 10_000 });
       await dockedComposer.fill("Check slide details while docked.");
       await dockedComposer.press("Enter");

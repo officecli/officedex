@@ -121,7 +121,7 @@ for (const placement of ["floating", "home"] as const) {
   test(`mention options are visible and selectable in the ${placement} composer`, async ({ page }) => {
     if (placement === "floating") await dex(page);
     else await open(page, "C1", session);
-    const draft = page.locator("textarea[data-draft]:visible");
+    const draft = page.locator("[data-draft]:visible");
     await draft.pressSequentially("@");
     const list = page.getByRole("listbox");
     await expect(list).toBeVisible();

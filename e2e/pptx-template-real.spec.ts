@@ -63,7 +63,7 @@ test("real template learning, and generation from a / reference", async ({ app, 
     layout.sourceSlides.every(index => facts.slides.some((slide: { index: number }) => slide.index === index)))).toBe(true);
 
   await page.getByRole("button", { name: "OfficeDex Home", exact: true }).click();
-  const input = page.locator(".dx-home-composer textarea[data-draft]");
+  const input = page.locator(".dx-home-composer [data-draft]");
   await input.click();
   await input.pressSequentially("/");
   await page.locator("#dx-layers .dx-skill-command-menu [data-act=skill-select]").first().click();

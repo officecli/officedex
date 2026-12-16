@@ -2,7 +2,7 @@ import { expect, type Locator, type Page } from "@playwright/test";
 
 /** Home's composer: the one that starts new work (`pages/Home.tsx`). */
 export function homeComposer(page: Page): Locator {
-  return page.locator(".dx-home-composer textarea[data-draft=home]");
+  return page.locator(".dx-home-composer [data-draft=home]");
 }
 
 /**
@@ -16,7 +16,7 @@ export function homeComposer(page: Page): Locator {
  * is exactly when these specs use it.
  */
 export async function dexComposer(page: Page): Promise<Locator> {
-  const composer = page.locator(".dx-dex-panel textarea[data-draft=dex]");
+  const composer = page.locator(".dx-dex-panel [data-draft=dex]");
   if (!(await composer.isVisible().catch(() => false))) {
     await page.locator("button.dx-dex[data-act=dex]").click();
   }

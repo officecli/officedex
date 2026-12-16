@@ -57,7 +57,7 @@ test.describe("Shell with the real Electron Host", () => {
     expect(await hostRequest("GET", "/v1/files")).toEqual([]);
 
     await expect(page.locator("#shell")).toHaveAttribute("data-page", "home");
-    await expect(page.locator(".dx-home-composer textarea[data-draft=home]")).toBeVisible();
+    await expect(page.locator(".dx-home-composer [data-draft=home]")).toBeVisible();
     await expect(page.locator(".dx-quick-start [data-act=create-local]").first()).toBeVisible();
     await expect(page.getByRole("tab")).toHaveCount(0);
 

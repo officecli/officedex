@@ -17,7 +17,7 @@ test("clicking outside slash skills dismisses the menu and preserves the draft",
   await expect(menu).toBeVisible();
   await input.click();
   await expect(menu).toBeHidden();
-  await expect(input).toHaveValue("/");
+  await expect(input).toHaveText("/");
 
   await input.press("End");
   await input.pressSequentially("aippt");
@@ -25,7 +25,7 @@ test("clicking outside slash skills dismisses the menu and preserves the draft",
   const editor = page.frameLocator(`iframe[title="${file.name}"]`);
   await editor.locator('html[data-ready="document"]').click();
   await expect(menu).toBeHidden();
-  await expect(input).toHaveValue("/aippt");
+  await expect(input).toHaveText("/aippt");
 });
 
 test("slash skills are selectable together and reach the model only on send", async ({ page, userData, hostRequest, openFixture }) => {
@@ -49,19 +49,23 @@ test("slash skills are selectable together and reach the model only on send", as
     await mkdir(dir, { recursive: true });
     await writeFile(path.join(dir, "SKILL.md"), "---\nname: review-demo\ndescription: Review a document\n---\nRead the document and return marker review-77421.");
     const home = page.locator(".dx-home-composer");
-    const input = home.locator("textarea[data-draft]");
+    const input = home.locator("[data-draft]");
     const pick = async (name: string) => {
-      await input.fill(`/${name}`);
+      await input.click();
+      await input.press("End");
+      await input.pressSequentially(`/${name}`);
       await page.locator(`[data-act="agent-skill-select"][data-id="${name}"]`).click();
       await expect(home.locator(`[data-skill="${name}"]`)).toBeVisible();
     };
     await pick("review-demo");
     await pick("aippt-jssdk-design");
-    await home.locator('[data-skill="review-demo"] button').click();
+    await home.locator('[data-skill="review-demo"]').click();
+    await input.press("Backspace");
     await expect(home.locator('[data-skill="review-demo"]')).toHaveCount(0);
     await pick("review-demo");
     expect(messages).toEqual([]);
-    await expect(input).toHaveValue("");
+    await expect(home.locator('[data-skill="aippt-jssdk-design"]')).toBeVisible();
+    await expect(home.locator('[data-skill="review-demo"]')).toBeVisible();
     const posted = page.waitForRequest(req => req.method() === "POST" && /\/turns$/.test(req.url()));
     await home.locator("[data-act=send]").click();
     expect((await posted).postDataJSON().skillNames).toEqual(["aippt-jssdk-design", "review-demo"]);
@@ -89,7 +93,7 @@ test("a PPT template and two skills travel in the same desktop generation reques
   await writeFile(path.join(directory, "template.json"), JSON.stringify({ id, name: "Quarterly review",
     status: "ready", version: 1, pageCount: 3, createdAt: new Date().toISOString(), warnings: [] }));
   await page.reload();
-  const input = page.locator(".dx-home-composer textarea[data-draft]");
+  const input = page.locator(".dx-home-composer [data-draft]");
   await input.fill("/Quarter");
   await page.getByRole("option", { name: /Quarterly review/ }).click();
   for (const skill of ["aippt-jssdk-design", "aippt-jssdk-animation"]) {
@@ -100,8 +104,11 @@ test("a PPT template and two skills travel in the same desktop generation reques
   await input.pressSequentially("Create a quarterly deck");
   const posted = page.waitForRequest(req => req.method() === "POST" && /\/turns$/.test(req.url()));
   await input.press("Enter");
-  expect((await posted).postDataJSON()).toMatchObject({ text: "Create a quarterly deck",
-    generation: { kind: "pptx", templateId: id }, skillNames: ["aippt-jssdk-design", "aippt-jssdk-animation"] });
+  expect((await posted).postDataJSON()).toMatchObject({
+    text: "/aippt-jssdk-design /aippt-jssdk-animation Create a quarterly deck",
+    generation: { kind: "pptx", templateId: id },
+    skillNames: ["aippt-jssdk-design", "aippt-jssdk-animation"],
+  });
 });
 
 test("a real model asks for the missing document when sent only a review skill", async ({ page, userData, hostRequest }) => {
@@ -112,7 +119,7 @@ test("a real model asks for the missing document when sent only a review skill",
   await writeFile(path.join(dir, "SKILL.md"), "---\nname: review-document\ndescription: Review the supplied document\n---\nReview the document for inconsistencies. When no document was provided, ask exactly: Which document should I review?");
   await page.reload();
   const home = page.locator(".dx-home-composer");
-  const input = home.locator("textarea[data-draft]");
+  const input = home.locator("[data-draft]");
   await input.fill("/review-document");
   await page.getByRole("option", { name: /review-document/ }).click();
   const posted = page.waitForRequest(req => req.method() === "POST" && /\/turns$/.test(req.url()));

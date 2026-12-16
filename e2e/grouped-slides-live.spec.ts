@@ -138,7 +138,7 @@ test("live model reviews a grouped Dota 2 presentation without modifying it", as
   if (!session && !await page.locator(".dx-dex-panel textarea").isVisible()) {
     await page.locator('button.dx-dex[data-act="dex"]').click();
   }
-  const composer = page.locator(session ? '#dx-conversation textarea[data-draft="chat"]:visible' : ".dx-dex-panel textarea:visible");
+  const composer = page.locator(session ? '#dx-conversation [data-draft="chat"]:visible' : ".dx-dex-panel [data-draft]:visible");
   await composer.fill("是不是缺少了具体的更新内容");
   const [followUp] = await Promise.all([captureTurn(page), composer.press("Enter")]);
   if (session) expect(followUp).toBe(session);

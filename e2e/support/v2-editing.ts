@@ -68,7 +68,7 @@ export async function sendEditorPrompt(
   const composer = panel.locator("textarea");
   await composer.fill(prompt);
   await composer.press("Enter");
-  await expect(composer).toHaveValue("");
+  await expect(composer).toHaveText("");
 }
 
 export async function applyReview(page: Page, file: string, verify: () => Promise<void>) {

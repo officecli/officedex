@@ -74,7 +74,7 @@ async function pictureConversation() {
 }
 
 async function type(text: string) {
-  const box = document.querySelector<HTMLTextAreaElement>("#dx-conversation textarea")!;
+  const box = document.querySelector<HTMLElement & { value: string }>("#dx-conversation :is(textarea, [data-draft])")!;
   await act(async () => {
     fireEvent.change(box, { target: { value: text } });
   });

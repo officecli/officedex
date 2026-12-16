@@ -10,6 +10,12 @@
     "react-dom": "^19.0.0",
     "lucide-react": "^0.546.0",
     "fflate": "^0.8.3",
+    "prosemirror-commands": "^1.7.2",
+    "prosemirror-history": "^1.5.3",
+    "prosemirror-keymap": "^1.2.3",
+    "prosemirror-model": "^1.25.13",
+    "prosemirror-state": "^1.4.4",
+    "prosemirror-view": "^1.44.4",
     "@shimo/editor-sdk-core": "file:../../vendor/editor-sdk-core.tgz",
     "@shimo/sdk-sheet": "file:../../vendor/sdk-sheet.tgz",
     "@shimo/simple-i18n": "file:../../vendor/simple-i18n.tgz"

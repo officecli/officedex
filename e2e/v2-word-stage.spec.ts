@@ -61,7 +61,7 @@ test.describe("E2E-T2-W: unified native Kit Writer live stage", () => {
         baseUrl: `http://127.0.0.1:${port}/v1`, apiKey: randomUUID(),
       });
 
-      const composer = page.locator("textarea[data-draft]:visible").first();
+      const composer = page.locator("[data-draft]:visible").first();
       await composer.fill("生成一份名为《俄乌战争现状总结》的 Word 文档。");
       await composer.press("Enter");
 
@@ -178,7 +178,7 @@ test.describe("E2E-T2-W: unified native Kit Writer live stage", () => {
         baseUrl: `http://127.0.0.1:${port}/v1`, apiKey: randomUUID(),
       });
 
-      const composer = page.locator("textarea[data-draft]:visible").first();
+      const composer = page.locator("[data-draft]:visible").first();
       await composer.fill("Create a Word document for incident report.");
       await composer.press("Enter");
 

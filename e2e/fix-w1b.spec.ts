@@ -119,7 +119,7 @@ test.describe("docked Dex parking", () => {
 test.describe("focus editing", () => {
   const launcher = ".dx-focus-launcher";
   const panel = "#dx-focus-panel";
-  const input = `${panel} textarea[data-draft]`;
+  const input = `${panel} [data-draft]`;
 
   test("the launcher exposes the open panel and removes the association when collapsed", async ({ page }) => {
     await open(page, "C7");
@@ -150,7 +150,7 @@ test.describe("focus editing", () => {
     await page.keyboard.press("Escape");
     await expect(page.locator(panel)).toHaveCount(0);
     await page.locator(launcher).click();
-    await expect(page.locator(input)).toHaveValue("Keep this question");
+    await expect(page.locator(input)).toHaveText("Keep this question");
   });
 
   test("expanding the compact chat transfers the draft to the dock", async ({ page }) => {
@@ -158,7 +158,7 @@ test.describe("focus editing", () => {
     await page.locator(launcher).click();
     await page.locator(input).fill("Review this document");
     await page.locator('[data-act="expand-focus"]').click();
-    await expect(page.locator("#dx-conversation textarea[data-draft]")).toHaveValue("Review this document");
+    await expect(page.locator("#dx-conversation [data-draft]")).toHaveText("Review this document");
     await expect(page.locator(launcher)).toHaveCount(0);
   });
 

@@ -139,7 +139,7 @@ function PendingApproval({ agent, panel, question, kind, description, escapeReje
             {t(expanded ? "dx.approval.hideDetails" : "dx.approval.showTechnical")}
           </button> : null}
           {reject ? <button type="button" className="dx-approval-link dx-approval-hint" data-act="approval-type"
-            disabled={pending} onClick={() => dock.current?.parentElement?.querySelector<HTMLTextAreaElement>("textarea[data-draft]")?.focus()}>
+            disabled={pending} onClick={() => dock.current?.parentElement?.querySelector<HTMLElement>("[data-draft]")?.focus()}>
             {t("dx.approval.typedHint")}
           </button> : null}
         </div>

@@ -149,7 +149,7 @@ async function approveEdit(page: Page, request: HostRequest, file: HostFile, pro
   const submitted = captureTurn(page);
   await composer.press("Enter");
   const id = await submitted;
-  await expect(composer).toHaveValue("");
+  await expect(composer).toHaveText("");
   const waiting = await waitForRun(page, request, id, async task => Boolean(task.question), { answerQuestions: false });
   expect(waiting.question?.text).toBe(`Apply this edit to ${file.name}?`);
   const gate = page.locator('.dx-dex-panel [data-approval="editApproval"]').filter({ hasText: waiting.question!.text });

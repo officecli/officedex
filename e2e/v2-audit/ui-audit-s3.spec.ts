@@ -5,7 +5,7 @@ import { open } from "../ui-audit-helpers";
 const session = { session: "S3" };
 const act = (page: Page, name: string, id?: string) =>
   page.locator(`[data-act="${name}"]${id === undefined ? "" : `[data-id="${id}"]`}`);
-const draft = (page: Page) => page.locator(".dx-home textarea[data-draft]");
+const draft = (page: Page) => page.locator(".dx-home [data-draft]");
 const rows = (page: Page) => page.locator("#dx-local-results [data-act=open-local]");
 test.afterEach(async ({ page }, info) => {
   await info.attach("workspace", { body: await page.screenshot(), contentType: "image/png" });
@@ -64,7 +64,7 @@ test("quick start creates a local document while retaining the home draft", asyn
   await act(page, "create-local", "docx").click();
   await expect(page.locator("#shell")).toHaveAttribute("data-page", "editor");
   await act(page, "home").click();
-  await expect(draft(page)).toHaveValue("an unsent brief");
+  await expect(draft(page)).toHaveText("an unsent brief");
 });
 test("multiline drafts stay editable at narrow and wide widths", async ({ page }) => {
   await open(page, "C2", session);
@@ -72,7 +72,7 @@ test("multiline drafts stay editable at narrow and wide widths", async ({ page }
   for (const width of [1024, 1440]) {
     await page.setViewportSize({ width, height: 800 });
     await draft(page).fill(message);
-    await expect(draft(page)).toHaveValue(message);
+    await expect(draft(page)).toHaveText(message);
     const box = await draft(page).boundingBox();
     expect(box!.height).toBeLessThan(400);
     expect(box!.x + box!.width).toBeLessThanOrEqual(width);
@@ -90,7 +90,7 @@ test("a long project selection retains its full name and its own draft", async (
   await expect(draft(page)).toBeEmpty();
   await picker.click();
   await page.getByRole("menuitemradio", { name: /二〇二六/ }).click();
-  await expect(draft(page)).toHaveValue("project draft");
+  await expect(draft(page)).toHaveText("project draft");
 });
 test("the model picker and task context belong to the active composer", async ({ page }) => {
   await open(page, "C1", session);

@@ -338,6 +338,6 @@ for (const kind of Object.keys(kinds) as Kind[]) {
     await expect(bubble(page)).toBeFocused();
     await bubble(page).press("Enter");
     await expect(panel(page)).toBeVisible();
-    await expect(draft).toHaveValue(`a draft for ${kind}`);
+    await expect(draft).toHaveText(`a draft for ${kind}`);
   });
 }

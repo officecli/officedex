@@ -109,8 +109,8 @@ describe("the PPT Templates page", () => {
     expect(dialog.textContent).not.toContain("Type /");
     await press(use);
     expect(screen.queryByRole("dialog")).toBeNull();
-    await waitFor(() => expect(view.find<HTMLTextAreaElement>(".dx-home-composer textarea[data-draft]")?.value)
-      .toBe("/Quarterly review "));
+    await waitFor(() => expect(view.find<HTMLElement>(".dx-home-composer [data-template='tpl-quarterly']")?.textContent)
+      .toBe("Quarterly review"));
   });
 
   it("keeps warnings and only the close action for a template that is not ready", async () => {
@@ -208,9 +208,9 @@ describe("the PPT Templates page", () => {
 
 describe("a template referenced with /", () => {
   const homeInput = (view: Awaited<ReturnType<typeof shell>>) =>
-    view.find<HTMLTextAreaElement>(".dx-home-composer textarea[data-draft]")!;
+    view.find<HTMLElement & { value: string }>(".dx-home-composer [data-draft]")!;
 
-  async function typeAt(input: HTMLTextAreaElement, value: string) {
+  async function typeAt(input: HTMLElement & { value: string }, value: string) {
     await act(async () => {
       input.focus();
       fireEvent.change(input, { target: { value, selectionStart: value.length, selectionEnd: value.length } });
@@ -226,10 +226,17 @@ describe("a template referenced with /", () => {
     await typeAt(input, "Make a deck /quar");
     const menu = await screen.findByRole("listbox", { name: "Skills and PPT templates" });
     await press(within(menu).getByRole("option", { name: /Quarterly review/ }));
-    expect(input.value).toBe("Make a deck /Quarterly review ");
-    expect(view.find(".dx-skill-inline-mirror mark")!.textContent).toBe("/Quarterly review");
+    expect(input.value).toBe("Make a deck /Quarterly review");
+    const pill = view.find(".dx-inline-token[data-template='tpl-quarterly']")!;
+    expect(pill.textContent).toBe("Quarterly review");
+    expect(pill.querySelector("button")).toBeNull();
 
-    await typeAt(input, "Make a deck /Quarterly review about Q3 results");
+    await act(async () => {
+      const p = input.querySelector("p")!;
+      p.appendChild(document.createTextNode(" about Q3 results"));
+      fireEvent.input(input);
+    });
+    await waitFor(() => expect(input.value).toBe("Make a deck /Quarterly review about Q3 results"));
     await press(view.find(".dx-home-composer [data-act=send]"));
     await waitFor(() =>
       expect(send).toHaveBeenCalledWith(
@@ -250,14 +257,17 @@ describe("a template referenced with /", () => {
     expect(view.find<HTMLButtonElement>(".dx-home-composer [data-act=send]")!.disabled).toBe(true);
   });
 
-  it("drops the reference when the token is edited, and keeps the words", async () => {
+  it("deletes the atomic template pill in one Backspace press", async () => {
     const view = await shell(createFakePptxTemplates([quarterly]));
     const input = homeInput(view);
     await typeAt(input, "/");
     await press(within(await screen.findByRole("listbox", { name: "Skills and PPT templates" })).getByRole("option", { name: /Quarterly review/ }));
-    await typeAt(input, "/Quarterly revie and more");
-    expect(view.find(".dx-skill-inline-mirror mark")).toBeNull();
-    expect(input.value).toBe("/Quarterly revie and more");
+    expect(view.find(".dx-inline-token[data-template='tpl-quarterly']")).not.toBeNull();
+    await act(async () => {
+      fireEvent.keyDown(input, { key: "Backspace" });
+    });
+    expect(view.find(".dx-inline-token[data-template='tpl-quarterly']")).toBeNull();
+    expect(input.value).toBe("");
   });
 
   it("offers only Ready templates, and a way to Skills", async () => {
@@ -275,7 +285,7 @@ describe("a template referenced with /", () => {
     await waitFor(() => expect(view.find("[data-act=skill-use]")).not.toBeNull());
     await press(view.find("[data-act=skill-use]"));
     expect(view.state().page).toBe("home");
-    await waitFor(() => expect(homeInput(view).value).toBe("/Quarterly review "));
+    await waitFor(() => expect(view.find(".dx-home-composer [data-template='tpl-quarterly']")?.textContent).toBe("Quarterly review"));
   });
 
   it("renders leading icons on every template card menu item", async () => {

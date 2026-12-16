@@ -63,7 +63,7 @@ test.describe("spinner reduced-motion, Responses CoT UX, and natural-language do
         apiKey: randomUUID(),
       });
 
-      const composer = page.locator("textarea[data-draft]:visible").first();
+      const composer = page.locator("[data-draft]:visible").first();
       await composer.fill("Explain how OfficeDex streaming works in 2 sentences.");
       await composer.press("Enter");
 
@@ -147,7 +147,7 @@ test.describe("spinner reduced-motion, Responses CoT UX, and natural-language do
       const notice = page.getByRole("button", { name: "Got it", exact: true });
       if (await notice.isVisible()) await notice.click();
 
-      const composer = page.locator("textarea[data-draft]:visible").first();
+      const composer = page.locator("[data-draft]:visible").first();
       await composer.fill("2 总结一下俄乌战争最新进展的 word 文档，2页左右。");
       await composer.press("Enter");
 

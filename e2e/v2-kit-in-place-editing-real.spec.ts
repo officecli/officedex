@@ -261,13 +261,13 @@ test("P2-08 delivers a live slide, opens the registered deck and protects unsave
     await ready.waitFor({ state: "attached", timeout: 30_000 });
     await expect(page.locator(`[data-tab="${artifact.id}"] button[role="tab"]`)).toHaveAttribute("aria-selected", "true");
     const chat = page.locator("#dx-conversation");
-    const composer = chat.locator("textarea[data-draft]");
+    const composer = chat.locator("[data-draft]");
     await composer.fill("Unsent follow-up to the generated deck.");
     await page.locator(`[data-tab="${artifact.id}"] [data-act="close-file"]`).click();
     await chat.locator(`.dx-agent-results [data-act="open-file"][data-id="${artifact.id}"]`).click();
     await expect(owner).toBeVisible();
     await expect(chat).toContainText("Create a new PowerPoint presentation about quarterly results without images.");
-    await expect(composer).toHaveValue("Unsent follow-up to the generated deck.");
+    await expect(composer).toHaveText("Unsent follow-up to the generated deck.");
     const session = await ready.evaluate(() => new URL(location.href).searchParams.get("session"));
     const editorCommand = (operation: EditorClientTool) => page.evaluate(({ session, operation }) => {
       const preload = (window as Window & { documents?: {
@@ -919,7 +919,7 @@ test("a saved document opens in a read-only preview window without moving the co
     const source = await open(names.target);
     const assets = page.locator('[data-act="toggle-assets"]');
     if (await assets.getAttribute("aria-pressed") === "true") await assets.click();
-    const composer = page.locator("#dx-conversation textarea[data-draft]");
+    const composer = page.locator("#dx-conversation [data-draft]");
     await composer.fill("Unsent follow-up while I preview this document.");
     const previewPromise = app.waitForEvent("window");
     await page.getByRole("button", { name: "Open saved preview in new window" }).click();
@@ -934,7 +934,7 @@ test("a saved document opens in a read-only preview window without moving the co
     await preview.close();
     await expect(source.frame.owner()).toBeVisible();
     await expect(page.locator("#dx-conversation")).toBeVisible();
-    await expect(composer).toHaveValue("Unsent follow-up while I preview this document.");
+    await expect(composer).toHaveText("Unsent follow-up while I preview this document.");
   });
 });
 

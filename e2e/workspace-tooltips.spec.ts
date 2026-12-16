@@ -58,7 +58,7 @@ test("New chat shortcut and tooltip follow the current conversation and Home dra
   const tree = sidebar.locator(`[data-project="${project.id}"]`);
   const projectNew = tree.locator("[data-act=new-chat]");
   const picker = page.locator("[data-act=home-project-picker]");
-  const input = page.locator(".dx-home-composer textarea[data-draft]");
+  const input = page.locator(".dx-home-composer [data-draft]");
   const keycap = page.getByRole("tooltip").locator("kbd");
   const shortcut = process.platform === "darwin" ? "Meta+n" : "Control+n";
   const label = process.platform === "darwin" ? "⌘N" : "Ctrl+N";
@@ -76,11 +76,11 @@ test("New chat shortcut and tooltip follow the current conversation and Home dra
   await input.fill("Keep this draft");
   await input.press(shortcut);
   await expect(input).toBeFocused();
-  await expect(input).toHaveValue("");
+  await expect(input).toHaveText("");
   await expect(picker).toContainText("Reports");
   await expect(tree.locator("[data-status=draft]")).toHaveCount(2);
   await tree.locator("[data-act=open-chat]").filter({ hasText: "Draft" }).last().click();
-  await expect(input).toHaveValue("Keep this draft");
+  await expect(input).toHaveText("Keep this draft");
 
   await globalNew.click();
   await expect(picker).toContainText("Choose project");

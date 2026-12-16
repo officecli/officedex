@@ -52,12 +52,12 @@ test("turning off Enter to send allows a multiline draft in the home composer", 
   await pref(page, "enterSends").click();
   await expect(pref(page, "enterSends")).not.toBeChecked();
   await page.locator('[data-act="home"]').click();
-  const draft = page.locator("textarea[data-draft]:visible");
+  const draft = page.locator("[data-draft]:visible");
   await draft.fill("first");
   await draft.press("End");
   await draft.press("Enter");
   await draft.pressSequentially("second");
-  await expect(draft).toHaveValue("first\nsecond");
+  await expect(draft).toHaveJSProperty("value", "first\nsecond");
 });
 
 test("the model configuration dialog is readable and retains keyboard focus", async ({ page }) => {
