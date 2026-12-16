@@ -7,6 +7,10 @@ import { createMcpClient } from "@officedex/harness-tools/mcp-client";
 
 const inputSchema = { type: "object", properties: { value: { type: "string" } } };
 const tool = name => ({ name, description: `${name} fixture`, inputSchema });
+function estimated(name) {
+  const item = tool(name);
+  return { ...item, estimatedTokens: Math.ceil(Buffer.byteLength(JSON.stringify(item)) / 4) };
+}
 const result = value => ({ content: [{ type: "text", text: JSON.stringify(value) }] });
 const payload = reply => JSON.parse(reply.content[0].text);
 const rpc = (id, value) => ({ jsonrpc: "2.0", id, result: value });
@@ -21,6 +25,7 @@ const result = ${result};
 const initialize = ${initialize};
 const tool = name => ({ name, description: name + " fixture", inputSchema: ${JSON.stringify(inputSchema)}, title: "Skipped" });
 const mode = process.argv[1];
+if (mode === "fail") { console.error("bad configuration", process.env.MCP_VALUE); process.exit(1); }
 const input = createInterface({ input: process.stdin });
 let cancelled = 0;
 let pages = 0;
@@ -53,16 +58,16 @@ for await (const line of input) {
       continue;
     }
     output = params.name === "state" ? result({ cancelled, pages, pid: process.pid,
-      env: process.env.MCP_PRIVATE_FIXTURE, arg: mode }) :
+      env: process.env.MCP_PRIVATE_FIXTURE, arg: mode, value: process.env.MCP_VALUE, cwd: process.cwd() }) :
       params.name === "toolError" ? { ...result("tool failure"), isError: true } : result(params.arguments);
   }
   console.log(JSON.stringify(rpc(id, output)));
 }
 `;
 
-function stdio(t, mode = "normal") {
+function stdio(t, mode = "normal", options = {}) {
   const client = createMcpClient({ id: "local", name: "Local fixture", transport: "stdio",
-    command: process.execPath, args: ["--input-type=module", "--eval", fixture, "--", mode] });
+    command: process.execPath, args: ["--input-type=module", "--eval", fixture, "--", mode], ...options });
   t.after(() => client.close());
   return client;
 }
@@ -91,10 +96,10 @@ async function listen(t, route) {
   return server.address().port;
 }
 
-async function http(t, route) {
+async function http(t, route, resolveHeaders) {
   const port = await listen(t, route);
   const client = createMcpClient({ id: "http", name: "HTTP fixture", transport: "http",
-    url: `http://127.0.0.1:${port}/mcp` });
+    url: `http://127.0.0.1:${port}/mcp`, resolveHeaders });
   t.after(() => client.close());
   return client;
 }
@@ -110,11 +115,38 @@ function latch() {
   return { promise, resolve };
 }
 
+test("runtime metrics, cwd, environment priority and redacted stderr", async t => {
+  process.env.MCP_VALUE = "parent";
+  process.env.MCP_PRIVATE_FIXTURE = "passed";
+  t.after(() => { delete process.env.MCP_VALUE; delete process.env.MCP_PRIVATE_FIXTURE; });
+  const options = { cwd: "~", envPassthrough: ["MCP_VALUE", "MCP_PRIVATE_FIXTURE"], env: { MCP_VALUE: "override" } };
+  const client = stdio(t, "normal", options);
+  const state = payload(await client.callTool("state"));
+  assert.equal(state.value, "override");
+  assert.equal(state.env, "passed");
+  assert.equal(state.cwd, (await import("node:os")).homedir());
+  assert.equal(state.pid, client.pid());
+  assert.ok(client.isConnected() && client.startupMs() >= 0);
+  await client.close();
+  assert.equal(client.isConnected(), false);
+  await assert.rejects(stdio(t, "fail", options).listTools(), e => /bad configuration/.test(e.message) && !/override/.test(e.message));
+  assert.throws(() => stdio(t, "normal", { cwd: "\n" }));
+  assert.throws(() => stdio(t, "normal", { envPassthrough: ["BAD KEY"] }));
+});
+
+test("async headers and authentication challenge", async t => {
+  const client = await http(t, (req, res) => {
+    assert.equal(req.headers.authorization, "Bearer fixture");
+    res.writeHead(401, { "WWW-Authenticate": "Bearer" }).end();
+  }, async () => ({ Authorization: "Bearer fixture" }));
+  await assert.rejects(client.listTools(), { code: "MCP_AUTH_REQUIRED", wwwAuthenticate: "Bearer" });
+});
+
 test("stdio lists paginated schemas and passes literal arguments with a minimal environment", async t => {
   process.env.MCP_PRIVATE_FIXTURE = "fixture-value";
   t.after(() => { delete process.env.MCP_PRIVATE_FIXTURE; });
   const client = stdio(t, "$HOME; $(echo expanded)");
-  assert.deepEqual(await client.listTools(), [tool("echo"), tool("state")]);
+  assert.deepEqual(await client.listTools(), [estimated("echo"), estimated("state")]);
   assert.deepEqual(payload(await client.callTool("echo", { value: "hello", nested: [1, null, false] })),
     { value: "hello", nested: [1, null, false] });
   const state = payload(await client.callTool("state", {}));
@@ -145,7 +177,7 @@ test("stdio cancellation preserves peers and a disconnected server reconnects on
   assert.equal(payload(await other.callTool("state")).pid, otherState.pid);
   assert.notEqual(payload(await client.callTool("state")).pid, first.pid);
   await assert.rejects(client.callTool("overflow"), /size limit/);
-  assert.deepEqual(await client.listTools(), [tool("echo"), tool("state")]);
+  assert.deepEqual(await client.listTools(), [estimated("echo"), estimated("state")]);
 });
 
 test("tool discovery rejects repeated cursors and caps pages, tools and accumulated bytes", async t => {
@@ -212,15 +244,15 @@ test("Streamable HTTP supports SSE results, session expiration and bounded respo
     res.writeHead(200, { "Content-Type": "text/event-stream" });
     res.end(`data: ${JSON.stringify(rpc(id, result(params.arguments)))}\n\n`);
   });
-  assert.deepEqual(await client.listTools(), [tool("echo")]);
+  assert.deepEqual(await client.listTools(), [estimated("echo")]);
   assert.deepEqual(payload(await client.callTool("echo", { value: "via SSE" })), { value: "via SSE" });
   await assert.rejects(client.callTool("mutate"), /disconnected/);
   assert.equal(mutations, 1);
   assert.equal(session, 1);
-  assert.deepEqual(await client.listTools(), [tool("echo")]);
+  assert.deepEqual(await client.listTools(), [estimated("echo")]);
   assert.equal(session, 2);
   await assert.rejects(client.callTool("overflow"), /size limit/);
-  assert.deepEqual(await client.listTools(), [tool("echo")]);
+  assert.deepEqual(await client.listTools(), [estimated("echo")]);
   assert.equal(session, 3);
   await client.close();
   assert.equal(deleted, 1);
@@ -246,7 +278,7 @@ test("HTTP checks each SDK destination against the configured origin", async t =
     if (message.method === "notifications/initialized") return res.writeHead(202).end();
     json(res, message.id, { tools: [tool("echo")] });
   });
-  assert.deepEqual(await client.listTools(), [tool("echo")]);
+  assert.deepEqual(await client.listTools(), [estimated("echo")]);
   await assert.rejects(client.callTool("echo"), /configured server origin/);
   assert.equal(offOriginRequests, 0);
 });
@@ -321,7 +353,7 @@ test("an aborted initialization is torn down when its last caller leaves", { tim
   controller.abort();
   await aborted;
   await dropped.promise;
-  assert.deepEqual(await client.listTools(), [tool("echo")]);
+  assert.deepEqual(await client.listTools(), [estimated("echo")]);
   assert.equal(initializations, 2);
 });
 

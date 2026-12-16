@@ -1,4 +1,6 @@
 import { spawn } from "node:child_process";
+import { homedir } from "node:os";
+import { resolve } from "node:path";
 import { addAbortListener } from "node:events";
 import { Client, ProtocolError, ReadBuffer, StreamableHTTPClientTransport, serializeMessage } from "@modelcontextprotocol/client";
 
@@ -15,7 +17,15 @@ const oversized = () => new Error("MCP response exceeds the size limit.");
 const transportFailed = () => new Error("MCP transport failed.");
 const isToolName = name => typeof name === "string" && name.length > 0 && name.length <= 128 && !/[\s\x00-\x1f\x7f]/.test(name);
 
-function checkedConfig(config) {
+export class McpAuthRequiredError extends Error {
+  constructor(wwwAuthenticate = null) {
+    super("MCP authentication required.");
+    this.code = "MCP_AUTH_REQUIRED";
+    this.wwwAuthenticate = wwwAuthenticate;
+  }
+}
+
+export function checkedConfig(config) {
   const { id, name, transport, command, args = [], url } = config ?? {};
   if (typeof id !== "string" || !id.trim() || id.length > 128 ||
       typeof name !== "string" || !name.trim() || name.length > 256) {
@@ -28,13 +38,21 @@ function checkedConfig(config) {
         Buffer.byteLength(JSON.stringify(args)) > maxArgumentsBytes) {
       throw new TypeError("Invalid MCP stdio command or arguments.");
     }
-    return { transport, command, args: [...args] };
+    const { env = {}, envPassthrough = [], cwd } = config;
+    if (!Array.isArray(envPassthrough) || [...envPassthrough, ...Object.keys(env)].some(key =>
+      typeof key !== "string" || !/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(key)) ||
+      Object.values(env).some(value => typeof value !== "string" || value.includes("\0")) ||
+      (cwd !== undefined && (typeof cwd !== "string" || !cwd.trim() || /[\x00-\x1f\x7f]/.test(cwd)))) {
+      throw new TypeError("Invalid MCP environment or working directory.");
+    }
+    return { transport, command, args: [...args], env: { ...env }, envPassthrough: [...envPassthrough],
+      cwd: cwd && resolve(cwd.replace(/^~(?=$|[\\/])/, () => homedir())) };
   }
   if (transport === "http") {
     const endpoint = typeof url === "string" && url.length <= 4096 ? URL.parse(url) : null;
     if (!endpoint || !["http:", "https:"].includes(endpoint.protocol) ||
         endpoint.username || endpoint.password || endpoint.hash) throw new TypeError("Invalid MCP HTTP URL.");
-    return { transport, endpoint };
+    return { transport, endpoint, resolveHeaders: config.resolveHeaders };
   }
   throw new TypeError("Invalid MCP transport.");
 }
@@ -81,25 +99,37 @@ function waitFor(promise, signal) {
   });
 }
 
-function stdioEnvironment() {
+function stdioEnvironment({ env: explicit, envPassthrough }) {
   const env = Object.create(null);
   const keys = process.platform === "win32" ? ["PATH", "SystemRoot", "WINDIR", "TEMP", "TMP"] : ["PATH", "LANG", "TMPDIR"];
-  for (const key of keys) {
+  for (const key of [...keys, ...envPassthrough]) {
     if (process.env[key] !== undefined) env[key] = process.env[key];
   }
   if (process.versions.electron) env.ELECTRON_RUN_AS_NODE = "1";
-  return env;
+  return Object.assign(env, explicit);
 }
 
 // The SDK implements MCP framing and validation. Native spawn keeps environment
 // inheritance explicit and avoids command-interpreter fallback on Windows.
-function stdioTransport({ command, args }, fail) {
+function stdioTransport(options, fail) {
+  const { command, args, cwd } = options;
+  const env = stdioEnvironment(options);
+  let stderr = Buffer.alloc(0);
   const buffer = new ReadBuffer({ maxBufferSize: maxResponseBytes });
   let child, exited, closing, drainTimer;
   const transport = {
+    pid: () => child?.pid ?? null,
+    diagnostic() {
+      let text = stderr.toString();
+      for (const key of [...options.envPassthrough, ...Object.keys(options.env)]) {
+        if (env[key]) text = text.replaceAll(env[key], "[redacted]");
+      }
+      return text.replace(/(bearer\s+|(?:token|password|secret|api[-_]?key)\s*[:=]\s*)\S+/gi, "$1[redacted]")
+        .replace(/[\x00-\x1f\x7f]/g, " ").trim().slice(-1024);
+    },
     async start() {
-      child = spawn(command, args, { env: stdioEnvironment(), shell: false, windowsHide: true,
-        stdio: ["pipe", "pipe", "ignore"] });
+      child = spawn(command, args, { cwd, env, shell: false, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
+      child.stderr.on("data", chunk => { stderr = Buffer.concat([stderr, chunk]).subarray(-4096); });
       exited = new Promise(resolve => {
         child.once("exit", resolve);
         child.once("error", resolve);
@@ -141,6 +171,7 @@ function stdioTransport({ command, args }, fail) {
         buffer.clear();
         child?.stdin.destroy();
         child?.stdout.destroy();
+        child?.stderr.destroy();
         if (child?.pid && child.exitCode === null && child.signalCode === null) {
           child.kill("SIGTERM");
           const kill = setTimeout(() => child.kill("SIGKILL"), 500);
@@ -154,7 +185,7 @@ function stdioTransport({ command, args }, fail) {
   return transport;
 }
 
-function httpTransport(endpoint, fail) {
+function httpTransport({ endpoint, resolveHeaders }, fail) {
   const requests = new Map();
   const { origin, protocol } = endpoint;
   const transport = new StreamableHTTPClientTransport(new URL(endpoint), {
@@ -170,9 +201,18 @@ function httpTransport(endpoint, fail) {
       const signal = init.signal ? AbortSignal.any([init.signal, deadline]) : deadline;
       let response;
       try {
-        response = await fetch(target, { ...init, signal, redirect: "error", credentials: "omit" });
+        const headers = new Headers(init.headers);
+        for (const [key, value] of new Headers(await resolveHeaders?.())) headers.set(key, value);
+        response = await fetch(target, { ...init, headers, signal, redirect: "error", credentials: "omit" });
       } catch (error) {
-        if (init.method === "POST" && !init.signal?.aborted) fail(deadline.aborted ? timedOut() : transportFailed());
+        if (error.code === "MCP_AUTH_REQUIRED") fail(error);
+        else if (init.method === "POST" && !init.signal?.aborted) fail(deadline.aborted ? timedOut() : transportFailed());
+        throw error;
+      }
+      if (response.status === 401) {
+        const error = new McpAuthRequiredError(response.headers.get("www-authenticate"));
+        fail(error);
+        void response.body?.cancel().catch(() => {});
         throw error;
       }
       if (init.method === "POST" && response.status === 404 && transport.sessionId) {
@@ -263,13 +303,20 @@ export function createMcpClient(config) {
       abort: new AbortController(), client: new Client({ name: "OfficeDex", version: "2" }),
       active: 0, initialized: false,
     };
-    const fail = error => { void retire(entry, error); };
-    entry.transport = options.transport === "stdio" ? stdioTransport(options, fail) : httpTransport(options.endpoint, fail);
+    const started = Date.now();
+    const fail = error => {
+      if (entry.abort.signal.aborted) return;
+      const detail = entry.transport.diagnostic?.();
+      if (detail && error.name === "Error") error.message += ` ${detail}`;
+      void retire(entry, error);
+      config.onDisconnect?.(error);
+    };
+    entry.transport = options.transport === "stdio" ? stdioTransport(options, fail) : httpTransport(options, fail);
     entry.client.onclose = () => fail(disconnected());
     connection = entry;
     const timeout = setTimeout(() => fail(timedOut()), timeoutMs);
     entry.ready = entry.client.connect(entry.transport, { signal: entry.abort.signal, timeout: timeoutMs })
-      .then(() => { entry.initialized = true; })
+      .then(() => { entry.initialized = true; entry.startup = Date.now() - started; })
       .catch(() => {
         fail(new Error("MCP server initialization failed."));
         throw entry.abort.signal.reason;
@@ -310,6 +357,9 @@ export function createMcpClient(config) {
   }
 
   return {
+    pid: () => connection?.transport.pid?.() ?? null,
+    startupMs: () => connection?.startup ?? null,
+    isConnected: () => connection?.initialized === true,
     async listTools({ signal } = {}) {
       return run(signal, async (client, requestSignal) => {
         if (!client.getServerCapabilities()?.tools) return [];
@@ -322,10 +372,13 @@ export function createMcpClient(config) {
           requestSignal.throwIfAborted();
           const result = await client.request({ method: "tools/list", params: cursor === undefined ? {} : { cursor } },
             { signal: requestSignal });
-          for (const { name, description, inputSchema } of result.tools) {
+          for (const { name, description, inputSchema, annotations } of result.tools) {
             if (!isToolName(name) || names.has(name)) throw new McpLimitError("Invalid or duplicate MCP tool name.");
             const tool = { name, description, inputSchema };
-            bytes += Buffer.byteLength(JSON.stringify(tool));
+            if (annotations) tool.annotations = annotations;
+            const size = Buffer.byteLength(JSON.stringify(tool));
+            bytes += size;
+            tool.estimatedTokens = Math.max(1, Math.ceil(size / 4));
             if (tools.length >= maxTools || bytes > maxResponseBytes) throw new McpLimitError("MCP tool list exceeds the size limit.");
             tools.push(tool);
             names.add(name);
