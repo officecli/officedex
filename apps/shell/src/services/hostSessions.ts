@@ -610,6 +610,7 @@ type OfficeGeneration =
   | { kind: "gif"; documentType: "gif"; fps?: number };
 type SubmissionIdentity = Pick<SendInput, "messageId" | "inputIntent" | "approvalMode" | "skillNames"> & {
   modelId?: string;
+  contextFiles?: Pick<FileMeta, "id" | "folderId">[];
 };
 type Turn = Pick<SendInput, "text" | "mentions" | "attachments" | "reference"> & SubmissionIdentity;
 type Answer = Parameters<AgentPort["answer"]>[0];
@@ -2112,6 +2113,7 @@ export function createHostSessions(request: HostRequest, legacy: AgentPort) {
 
   function inputFields(turn: SubmissionIdentity) {
     return {
+      ...(turn.contextFiles && { contextFiles: turn.contextFiles }),
       ...(turn.modelId && { modelId: turn.modelId }),
       ...(turn.messageId && { messageId: turn.messageId }),
       ...(turn.skillNames?.length && { skillNames: turn.skillNames }),

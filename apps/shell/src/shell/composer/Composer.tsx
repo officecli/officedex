@@ -220,7 +220,7 @@ const sameMessage = (left: Draft, right: Draft) =>
 export type ComposerSubmission = Pick<
   SendInput,
   "text" | "folderId" | "mentions" | "attachments" | "activeFileId" | "reference" | "documentType" | "imageGeneration" | "pptxTemplate" | "skillNames" | "generationMode" | "approvalMode" | "messageId" | "inputIntent" | "steerTurnId"
-> & { modelId?: string };
+> & { contextApplied?: boolean; modelId?: string };
 
 export interface ComposerProps {
   placement: ComposerPlacement;
@@ -1011,6 +1011,9 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
       mentions,
       attachments,
       activeFileId: !answeringApproval && mode === "image" ? null : editingFileId,
+      ...(draft.contextTarget !== undefined && mode !== "image" &&
+        (openFile !== null || mentions.some((mention) => mention.kind === "file") || attachments.length > 0 || output !== "auto") &&
+        { contextApplied: true }),
       ...(output === "auto" ? {} : { documentType: DOCUMENT_TYPES[output] }),
       ...(mode === "image" ? {
         documentType: "img" as const,
@@ -1196,8 +1199,9 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
       focusComposer: () => inputRef.current?.focus({ preventScroll: true }),
       onChange: (next) => {
         const ids = openFile && next.includeCurrent ? [...next.fileIds, openFile.id] : next.fileIds;
+        const hasHomeContext = next.fileIds.length > 0 || next.attachments.length > 0 || next.output !== "auto";
         patchDraft((current) => ({
-          contextTarget: openFile ? (next.includeCurrent ? openFile.id : null) : undefined,
+          contextTarget: openFile ? (next.includeCurrent ? openFile.id : null) : (hasHomeContext ? null : undefined),
           mentions: [
             ...current.mentions.filter((mention) => mention.kind !== "file"),
             ...ids.flatMap((id): Mention[] => {

@@ -66,6 +66,21 @@ const officeTool = "office_create_document";
 const workbook = { ...file, name: "Sales.xlsx", type: "sheet" };
 const brief = { documentType: "xlsx", prompt: "Sales: Jan 10, Feb 20. Total = SUM(B2:B3)." };
 
+test("read-only workbook context reaches a new presentation without becoming an edit target", async t => {
+  const source = { ...workbook, path: path.resolve(import.meta.dirname, "../../../e2e/fixtures/qa26/original.xlsx") };
+  const contextFiles = [{ id: source.id, folderId: source.folderId }];
+  const result = await officeTurn(t, [], { source, input: {
+    contextFiles, generation: { kind: "pptx", documentType: "pptx" },
+  } });
+  assert.equal(result.generations.length, 1);
+  assert.equal(result.generations[0].options.documentType, "pptx");
+  assert.match(result.generations[0].prompt, /B4: =SUM\(B2:B3\)/);
+  assert.equal(result.generations[0].options.appendFileId, undefined);
+  const chat = await officeTurn(t, [], { source, input: { contextFiles } });
+  assert.ok(!chat.requests[0].tools.some(tool => tool.name === "workbook_write_cells"));
+  assert.ok(chat.requests[0].messages.some(message => message.content.includes("B2: 15")));
+});
+
 async function officeTurn(t, args, { input, source = workbook, unavailable, fail, agentCapabilities } = {}) {
   const dir = await mkdtemp(path.join(tmpdir(), "officedex-office-tool-"));
   const events = [], requests = [], generations = [], announcements = [];

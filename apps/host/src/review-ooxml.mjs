@@ -43,9 +43,10 @@ function xml(source) {
   return root;
 }
 
-function archive(bytes) {
+function archive(bytes, include = () => true) {
   let expanded = 0;
   return unzipSync(new Uint8Array(bytes), { filter: entry => {
+    if (!include(entry.name)) return false;
     expanded += entry.originalSize;
     if (expanded > maxExpanded) throw new Error("Document is too large to review");
     return true;
@@ -88,6 +89,40 @@ function related(parts, main, containerUri, local) {
 
 const keyOf = (...parts) => JSON.stringify(parts);
 const joinedText = (node, uri) => [...descendants(node, uri, "t")].map(t => t.text).join("");
+
+/** Read text only, without extracting embedded media or following external links. */
+export function referenceText(bytes, limit) {
+  const parts = archive(bytes, name =>
+    /^(word\/document|ppt\/(presentation|slides\/slide\d+)|xl\/(workbook|sharedStrings|worksheets\/sheet\d+))\.xml$/.test(name) ||
+    name === "ppt/_rels/presentation.xml.rels" || name === "xl/_rels/workbook.xml.rels");
+  const parse = part => xml(strFromU8(parts[part]));
+  function* lines() {
+    if (parts["word/document.xml"]) {
+      for (const p of descendants(parse("word/document.xml"), word, "p")) yield joinedText(p, word);
+    } else if (parts["ppt/presentation.xml"]) {
+      for (const slide of related(parts, "ppt/presentation.xml", slides, "sldId")) {
+        yield `Slide ${slide.index + 1}`;
+        for (const p of descendants(parse(slide.part), drawing, "p")) yield joinedText(p, drawing);
+      }
+    } else if (parts["xl/workbook.xml"]) {
+      const shared = parts["xl/sharedStrings.xml"] && [...descendants(parse("xl/sharedStrings.xml"), sheet, "si")];
+      for (const tab of related(parts, "xl/workbook.xml", sheet, "sheet")) {
+        yield tab.name;
+        for (const cell of descendants(parse(tab.part), sheet, "c")) {
+          const value = cellContent(cell, shared).display;
+          if (value) yield `${attr(cell, "r")}: ${value}`;
+        }
+      }
+    } else throw new Error("Unsupported reference document.");
+  }
+  let value = "";
+  for (const line of lines()) {
+    if (!line) continue;
+    value += line + "\n";
+    if (value.length > limit) return value.slice(0, limit) + "\n[truncated]";
+  }
+  return value.trim();
+}
 const simpleTree = (node, blocked) => !blocked.has(node.local) &&
   !Object.values(node.attributes).some(a => a.uri === rel) && node.children.every(c => simpleTree(c, blocked));
 const wordComplex = new Set(["drawing", "object", "pict", "fldSimple", "fldChar", "instrText", "sdt", "ins", "del", "AlternateContent"]);

@@ -88,6 +88,12 @@ function turnInput(body) {
     throw failure(400, "Expected messageId and text");
   }
   const { messageId, text: prompt, mentions, attachments, reference, approvalMode, intent, skillNames } = body;
+  const { contextFiles } = body;
+  if (contextFiles !== undefined && (!Array.isArray(contextFiles) ||
+      !contextFiles.every(file => object(file) && text(file.id) && text(file.folderId)) ||
+      new Set(contextFiles.map(file => file.id)).size !== contextFiles.length)) {
+    throw failure(400, "Invalid reference files");
+  }
   if (skillNames !== undefined && (!Array.isArray(skillNames) || !skillNames.every(name =>
     typeof name === "string" && /^[a-zA-Z0-9._-]{1,80}$/.test(name)) || new Set(skillNames).size !== skillNames.length)) {
     throw failure(400, "Invalid skill selection");
@@ -109,6 +115,7 @@ function turnInput(body) {
   }
   return {
     messageId, text: prompt, mentions, intent, ...(skillNames?.length && { skillNames }), ...(approvalMode !== undefined && { approvalMode }),
+    ...(contextFiles && { contextFiles: contextFiles.map(({ id, folderId }) => ({ id, folderId })) }),
     attachments: attachments?.map(({ fileId, name, mimeType }) => ({ fileId, name, mimeType })),
     reference: reference && { fileId: reference.fileId, label: reference.label, text: reference.text },
   };
@@ -231,7 +238,7 @@ export function createSessions(userData, { onEvent, publish, complete, findFile,
         const sourceBlocked = prior.networkDeclined || prior.sourceLookup === "empty" || prior.sourceLookup === "unavailable";
         if (!input.payload.retryOf && sourceBlocked && prior.status === "done" && !prior.artifact &&
             prior.documentType === "docx" && !message?.generation && !message?.attachments?.length &&
-            !message?.reference && !message?.mentions?.length) {
+            !message?.reference && !message?.mentions?.length && !message?.contextFiles) {
           input = { ...input, payload: { ...input.payload, documentType: "docx", resumeDraftOf: prior.id } };
         }
       }
@@ -429,8 +436,12 @@ export function createSessions(userData, { onEvent, publish, complete, findFile,
         throw failure(400, "Expected a generation prompt without editor inputs");
       }
       const options = generationInput(generation, events[0].payload.documentType);
+      if (input.contextFiles?.some(file => file.id === options.appendFileId)) {
+        throw failure(400, "A reference file cannot be an edit target");
+      }
       if (original) {
         if (JSON.stringify(original.payload.generation) !== JSON.stringify(options) || original.payload.text !== input.text ||
+            JSON.stringify(original.payload.contextFiles) !== JSON.stringify(input.contextFiles) ||
             original.payload.intent !== input.intent || original.payload.approvalMode !== input.approvalMode ||
             JSON.stringify(original.payload.skillNames ?? []) !== JSON.stringify(input.skillNames ?? [])) {
           throw failure(409, "Message ID already used for different input");
