@@ -83,8 +83,12 @@ test("the first request names the chat and subsequent turns keep its name", asyn
     await expect(pane.locator("h2")).toHaveText(title);
     await page.getByRole("button", { name: `Manage ${title}` }).first().click();
     await page.getByRole("menuitem", { name: "Rename" }).click();
-    await page.locator("#dx-modal input").fill("销售复核");
-    await page.locator("#dx-modal input").press("Enter");
+    const name = page.locator("#dx-modal input");
+    await expect(name).toBeFocused();
+    await expect(name).toHaveCSS("outline-style", "none");
+    await expect(name).toHaveCSS("box-shadow", "none");
+    await name.fill("销售复核");
+    await name.press("Enter");
     await expect(pane.locator("h2")).toHaveText("销售复核");
     await expect(page.locator(".dx-sidebar-chat-name").filter({ hasText: "销售复核" }).first()).toBeVisible();
     expect(titlePrompts).toEqual([prompt]);

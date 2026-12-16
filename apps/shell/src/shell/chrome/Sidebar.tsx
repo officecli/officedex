@@ -237,7 +237,7 @@ export function Sidebar({
             renderStatus(status)
           ) : at && timeLabel !== null ? (
             <time className="dx-sidebar-status" dateTime={new Date(at).toISOString()} title={new Date(at).toLocaleString(locale)}>
-              {timeLabel}
+              {locale === "en" ? timeLabel.replace(/\s+ago$/, "") : timeLabel}
             </time>
           ) : null}
         </button>
