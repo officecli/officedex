@@ -384,8 +384,11 @@ export const RichComposerInput = forwardRef<RichComposerHandle, RichComposerInpu
           if (localComposing || isImeKeyEvent(event)) {
             return true;
           }
+          // ProseMirror's default key handler prevents Escape even when no
+          // command runs. Leave it to the active menu, popover or Dex panel.
+          if (event.key === "Escape") return true;
           // Keep menu navigation keys from mutating ProseMirror while slash/mention listbox is open.
-          if (callbacksRef.current.menuOpen && (event.key === "Enter" || event.key === "ArrowUp" || event.key === "ArrowDown" || event.key === "Escape")) {
+          if (callbacksRef.current.menuOpen && (event.key === "Enter" || event.key === "ArrowUp" || event.key === "ArrowDown")) {
             return true;
           }
           return false;

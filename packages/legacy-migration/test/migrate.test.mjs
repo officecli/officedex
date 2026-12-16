@@ -22,6 +22,28 @@ async function hashes(root, relative = "") {
 }
 
 const services = { importLibrary() {}, importArchives() {}, importSettings() {} };
+test("the completion marker is published only after the last asynchronous import", async t => {
+  const root = await mkdtemp(join(tmpdir(), "officedex-v2-dev-barrier-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { heavy } = generateLegacy(root);
+  const marker = join(heavy, "v2", ".migration-v1-done.json");
+  const before = await hashes(heavy);
+  const started = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const migration = migrateLegacy(heavy, {
+    ...services,
+    async importSettings() { started.resolve(); await release.promise; },
+  });
+  try {
+    await Promise.race([started.promise, migration]);
+    await assert.rejects(readFile(marker), { code: "ENOENT" });
+  } finally { release.resolve(); }
+  const result = await migration;
+  assert.deepEqual(JSON.parse(await readFile(marker)), result);
+  assert.deepEqual(await migrateLegacy(heavy, {}), result);
+  assert.deepEqual(await hashes(heavy), before);
+});
+
 test("the next Host reclaims a killed writer's lock and private snapshot", async t => {
   const root = await mkdtemp(join(tmpdir(), "officedex-v2-dev-kill-"));
   t.after(() => rm(root, { recursive: true, force: true }));

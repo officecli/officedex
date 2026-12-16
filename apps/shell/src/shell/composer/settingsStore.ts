@@ -85,7 +85,7 @@ export class SettingsStore {
   readonly #port: UiPort;
   #snapshot: SettingsSnapshot = { value: FALLBACK_SETTINGS, models: [] };
   readonly #listeners = new Set<() => void>();
-  #load: "idle" | "running" | "done" = "idle";
+  #load: Promise<void> | null = null;
   #refresh: Promise<void> | null = null;
   #reads = 0;
   /**
@@ -122,15 +122,13 @@ export class SettingsStore {
    * fallback with nothing said.
    */
   readonly load = (): void => {
-    if (this.#load !== "idle") return;
-    this.#load = "running";
-    void (async () => {
+    if (this.#load) return;
+    this.#load = (async () => {
       try {
         const [settings, models] = await Promise.all([
           this.#port.settings.get(),
           this.#port.models.providers?.catalog() ?? this.#port.models.list(),
         ]);
-        this.#load = "done";
         this.#emit({
           value: this.#patched
             ? withLiveModel(this.#snapshot.value, models)
@@ -138,7 +136,7 @@ export class SettingsStore {
           models,
         });
       } catch (reason) {
-        this.#load = "idle";
+        this.#load = null;
         reportPortFailure(reason);
       }
     })();
@@ -196,12 +194,15 @@ export class SettingsStore {
    * calls share one read.
    */
   readonly refresh = (): Promise<void> => {
-    if (this.#load !== "done") {
+    if (!this.#load) {
       this.load();
-      return Promise.resolve();
+      return this.#load ?? Promise.resolve();
     }
     this.#refresh ??= (async () => {
       try {
+        // A Host write may happen after the initial catalog request but before
+        // its response. Re-read after that load instead of losing the event.
+        await this.#load;
         await this.#reread();
       } catch (reason) {
         reportPortFailure(reason);

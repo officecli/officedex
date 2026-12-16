@@ -42,7 +42,7 @@ test.beforeEach(async ({ page, hostRequest, app }) => {
 test("Home applies context live, preserves order and keeps controls visible at 960x640", async ({ app, page, userData }) => {
   const composer = page.locator('[data-composer="home"]');
   const plus = composer.locator("[data-act=context]");
-  const input = composer.locator("textarea");
+  const input = composer.locator("[data-draft]");
   const chips = composer.locator(".dx-reference-chip");
   const panel = page.getByRole("dialog", { name: "Task context" });
   const search = panel.getByRole("searchbox");

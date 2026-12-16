@@ -381,7 +381,8 @@ export async function locateReview(editor, { location, text }) {
       if (!shape) throw new Error("The reviewed shape is unavailable.");
       presentation.setSelectedSlides([slide.id]);
       await context.sync();
-      presentation.setSelectedShapes([shape.id]);
+      // Shape IDs are scoped to the slide, not the presentation.
+      slide.setSelectedShapes([shape.id]);
       await context.sync();
     });
   }

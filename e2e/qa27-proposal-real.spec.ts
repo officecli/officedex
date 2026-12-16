@@ -1,4 +1,4 @@
-import { readFile, realpath, writeFile } from "node:fs/promises";
+import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { test, expect } from "./support/v2-desktop";
@@ -10,6 +10,7 @@ test("N27-01 original attachment prompt produces one saved original and Undo", a
   const archive = unzipSync(await readFile(fixture("qa27/approved.docx")));
   archive[document] = strToU8(strFromU8(archive[document]).replace("Gamma approved.", "Gamma pending."));
   const before = Buffer.from(zipSync(archive));
+  await mkdir(path.dirname(source), { recursive: true });
   await writeFile(source, before);
   const word = /^word\/document\.xml$/;
   const xml = async () => officeXml(await readFile(source), word);
@@ -27,7 +28,7 @@ test("N27-01 original attachment prompt produces one saved original and Undo", a
     await page.locator('[data-act="add-picker"]').click();
     await expect(home.locator(".dx-reference-label")).toHaveText("OD27-attachment.docx");
     await selectApprovalMode(page, "Ask for approval", "home");
-    await home.locator("textarea").fill(await readFile(fixture("qa27/prompt.txt"), "utf8"));
+    await home.locator("[data-draft]").fill(await readFile(fixture("qa27/prompt.txt"), "utf8"));
     await home.getByRole("button", { name: "Send message" }).click();
     const card = page.locator(".dx-agent-run:visible").last();
     await applyReview(page, "OD27-attachment.docx", async () => {

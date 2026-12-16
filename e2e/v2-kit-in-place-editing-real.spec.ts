@@ -67,7 +67,7 @@ async function withKit(
       OFFICEDEX_DEV_HOST_ENTRY: path.join(root, "e2e/fixtures/v2-kit-editor-host.mjs") };
     app = await _electron.launch({
       executablePath: env.OFFICEDEX_ELECTRON_BINARY,
-      args: [path.join(root, "apps/desktop/main.mjs")],
+      args: [path.join(root, "apps/desktop/main.mjs"), ...(process.platform === "darwin" ? [] : ["--lang=en-US"])],
       env,
       timeout: 30_000,
     });
@@ -197,7 +197,7 @@ async function prepare(
     async openDelivery() {
       await page.locator('[data-act="open-chat"][data-id="e2e-delivery"]').click();
       await expect.poll(() => subscribed.has("e2e-delivery"), { timeout: 10_000 }).toBe(true);
-      await page.locator("textarea:visible").fill("Create a new PowerPoint presentation about quarterly results without images.");
+      await page.locator("#dx-conversation [data-draft]:visible").fill("Create a new PowerPoint presentation about quarterly results without images.");
       const sent = page.waitForResponse(r => r.url() === `${origin}/v1/sessions/e2e-delivery/turns` &&
         r.request().method() === "POST");
       await page.getByTitle("Send message").click();
@@ -846,8 +846,24 @@ test("the Local PowerPoint composer inspects and updates an existing title by ID
     await openLocalReview(page);
     const item = page.getByRole("region", { name: "Slide 4 · Title 1" });
     await expect(item).toContainText("P207 updated existing title");
-    await item.getByRole("button", { name: "Locate in document" }).click();
+    // A saved ZIP can precede the refreshed Kit view. Check the live fourth
+    // slide as well, then wait for the asynchronous locate action to settle.
+    const inspect = () => editorCommand(names.target, { tool: "presentation.inspect", args: {} }) as Promise<{
+      slides: Array<{ id: string; shapes: Array<{ id: string; text: string }> }>;
+      selectedSlideIds: string[];
+      selectedShapes: Array<{ id: string }>;
+    }>;
+    await expect.poll(async () => (await inspect()).slides[3]?.shapes.map(shape => shape.text))
+      .toContain("P207 updated existing title");
+    const locate = item.getByRole("button", { name: "Locate in document" });
+    await locate.click();
+    await expect(locate).toBeEnabled();
     await expect(item.getByRole("alert")).toHaveCount(0);
+    await expect.poll(async () => {
+      const { slides, selectedSlideIds, selectedShapes } = await inspect();
+      const title = slides[3].shapes.find(shape => shape.text === "P207 updated existing title");
+      return selectedSlideIds.includes(slides[3].id) && selectedShapes.some(shape => shape.id === title?.id);
+    }).toBe(true);
     await item.getByRole("button", { name: "Revert" }).click();
     await expect(item).toContainText("Reverted", { timeout: 8000 });
     const restored = await bytes(names.target);

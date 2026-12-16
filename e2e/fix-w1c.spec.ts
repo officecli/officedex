@@ -232,9 +232,9 @@ test.describe("W1-C overlays and the token bridge", () => {
     // The whole row, not the user agent's 173px default width.
     expect(widths.input).toBeGreaterThan(widths.field - 1);
     expect(widths.field).toBeGreaterThan(300);
-    // The current 1.x outer typography sets modal inputs to 14px/22px.
-    expect(widths.fontSize).toBe("14px");
-    expect(widths.lineHeight).toBe("22px");
+    // Shared dialog form controls use --dx-type-ui.
+    expect(widths.fontSize).toBe("13px");
+    expect(widths.lineHeight).toBe("20px");
     expect(widths.paddingLeft).toBe("12px");
     expect(widths.paddingRight).toBe("12px");
   });

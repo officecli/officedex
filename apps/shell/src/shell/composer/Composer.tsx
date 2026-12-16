@@ -362,7 +362,8 @@ function ComposerInput({ placement, draftKey = "", dormant = false, imageOnly = 
   const modelScope = conversation ?? memoryKey;
   const [choice, setChoice] = useState<{ scope: string; id: string }>();
   const [switching, setSwitching] = useState(false);
-  const modelId = (choice?.scope === modelScope ? choice.id : conversation ? task?.modelId : undefined) ?? settings.value.selectedModelId;
+  const pinnedModelId = choice?.scope === modelScope ? choice.id : conversation ? task?.modelId : undefined;
+  const modelId = pinnedModelId ?? settings.value.selectedModelId;
   const selectedModel = settings.models.find(model => model.id === modelId);
   const unavailable = Boolean(providers && settings.models.length && !selectedModel);
   useEffect(() => {
@@ -1149,8 +1150,11 @@ function ComposerInput({ placement, draftKey = "", dormant = false, imageOnly = 
       }
     }
 
+    // An inherited default is not an explicit pick. The Host resolves it atomically
+    // when creating the session, even if another client changed it since render.
+    if (providers && !pinnedModelId) void settings.refresh();
     const submission: ComposerSubmission = {
-      ...(providers && modelId && { modelId }),
+      ...(providers && pinnedModelId && { modelId: pinnedModelId }),
       ...(hostEditorSessions(port.agent) && curMode !== "image" && { approvalMode }),
       ...(queueControls && inputIntent && { inputIntent }),
       ...(queueControls && inputIntent === "steer" && task && { steerTurnId: task.id }),

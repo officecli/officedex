@@ -5,6 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { _electron as electron } from "@playwright/test";
 import { KitClient } from "../../../packages/kit-host/src/client.mjs";
+import { ResourceCache } from "../../../packages/kit-host/src/resources.mjs";
 
 const paths = () => ({
   dist: process.env.OFFICEDEX_EDITOR_DIST,
@@ -35,15 +36,12 @@ const mime = {
 export async function withRealKitWriters(run) {
   const { dist, binary, electron: executable } = paths();
   const catalog = JSON.parse(await readFile(path.join(dist, "resources/catalog.json"), "utf8"));
+  const resources = await ResourceCache.open(path.join(dist, "resources"));
   const files = new Map([
     ["/sdk.mjs", path.join(dist, "bundle/offline-editor.js")],
     ["/word-live-stage.mjs", new URL("../word-live-stage.mjs", import.meta.url)],
     ["/sheet-live-stage.mjs", new URL("../sheet-live-stage.mjs", import.meta.url)],
   ]);
-  for (const name of Object.keys(catalog.files)) {
-    if (name.split(/[\\/]/).some(part => !part || part === "." || part === "..")) throw new Error("Invalid Kit resource");
-    files.set(`/resources/${name}`, path.join(dist, "resources", name));
-  }
   const server = createServer(async (request, response) => {
     const route = request.url.split("?")[0];
     if (route === "/") {
@@ -52,10 +50,12 @@ export async function withRealKitWriters(run) {
       return;
     }
     const file = files.get(route);
-    if (!file) { response.writeHead(404).end(); return; }
+    const name = route.startsWith("/resources/") ? route.slice("/resources/".length) : "";
+    if (!file && !Object.hasOwn(catalog.files, name)) { response.writeHead(404).end(); return; }
     try {
+      const bytes = file ? await readFile(file) : await resources.read(name);
       response.writeHead(200, { "content-type": mime[path.extname(route)] ?? "application/octet-stream" });
-      response.end(await readFile(file));
+      response.end(bytes);
     } catch (error) { response.destroy(error); }
   });
   const work = await mkdtemp(path.join(tmpdir(), "officedex-real-kit-writers-"));

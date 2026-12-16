@@ -84,7 +84,10 @@ test("compact navigation shows only a tooltip until clicked", async ({ page }) =
   await open(page, "C2", session);
   await expect(page.locator("#dx-sidebar")).toHaveAttribute("inert", "");
   await toggle(page).hover();
-  await expect(page.getByRole("tooltip")).toHaveText("Toggle sidebar");
+  const shortcut = process.platform === "darwin" ? "⌥⌘S" : "Ctrl+Alt+S";
+  const tooltip = page.getByRole("tooltip");
+  await expect(tooltip).toHaveText(`Toggle sidebar ${shortcut}`);
+  await expect(tooltip.locator("kbd")).toHaveText(shortcut);
   await expect(page.locator("#dx-sidebar")).toBeHidden();
   await toggle(page).click();
   await expect(act(page, "local")).toBeInViewport({ ratio: 1 });

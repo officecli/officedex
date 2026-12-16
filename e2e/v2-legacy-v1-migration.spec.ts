@@ -40,9 +40,11 @@ for (const profile of ["empty", "heavy", "corruptRecovery"] as const) {
     },
   });
   test(`Electron opens the migrated ${profile} profile`, async ({ hostRequest, userData, page }) => {
+    // The shell loads in parallel with the Host. Only the Host's response
+    // guarantees migrateLegacy has published the marker and opened the library.
+    const files = await hostRequest<{ pinned: boolean }[]>("GET", "/v1/files");
     const marker = JSON.parse(await readFile(join(userData, "v2", ".migration-v1-done.json"), "utf8"));
     expect(marker.statistics.documents).toBe({ empty: 0, heavy: 10, corruptRecovery: 2 }[profile]);
-    const files = await hostRequest<{ pinned: boolean }[]>("GET", "/v1/files");
     expect(files.length).toBe(marker.statistics.documents);
     if (profile === "heavy") {
       expect(files.filter(file => file.pinned)).toHaveLength(2);

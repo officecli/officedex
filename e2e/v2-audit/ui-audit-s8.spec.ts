@@ -28,7 +28,7 @@ test("informational highlights are named and their images load", async ({ page }
 });
 test("dictation is hidden and typed messages can be composed", async ({ page }) => {
   await open(page, "C1", session);
-  await page.locator(".dx-home textarea").fill("Create a spreadsheet");
+  await page.locator(".dx-home [data-draft]").fill("Create a spreadsheet");
   await expect(act(page, "voice")).toHaveCount(0);
   await expect(page.locator('.dx-home [data-act="send"]')).toBeEnabled();
 });
