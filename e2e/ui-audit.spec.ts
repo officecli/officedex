@@ -13,12 +13,12 @@
 
 import { expect, test } from "@playwright/test";
 
-import { capture, COMBINATIONS, open } from "./ui-audit-helpers";
+import { capture, COMBINATIONS, open, withAuditPage } from "./ui-audit-helpers";
 
 const SESSION = { session: "S0" };
 
 test.describe("UI audit harness", () => {
-  test("reaches all ten shell combinations with the data each one needs", async ({ page }) => {
+  test("reaches all ten shell combinations with the data each one needs", async ({ browser }) => {
     const expected = {
       C1: ["home"], C2: ["home", "compact"], C3: ["local"],
       C4: ["assets", "with-chat"], C5: ["editor", "with-chat"],
@@ -29,20 +29,19 @@ test.describe("UI audit harness", () => {
     };
 
     for (const combination of COMBINATIONS) {
-      // Some axes are persisted preferences, so start each scenario with a new profile state.
-      await page.goto("/");
-      await page.evaluate(() => localStorage.clear());
-      await open(page, combination, SESSION);
-      const layout = await page.locator("#dx-workspace").evaluate((element) =>
-        ["compact", "with-chat", "chat-right", "focus", "workspace-closed"]
-          .filter((axis) => element.classList.contains(`dx-${axis}`)));
-      expect([await page.locator("#shell").getAttribute("data-page"), ...layout], combination)
-        .toEqual(expected[combination]);
-      if (combination === "C7") {
-        await expect(page.locator("#dx-conversation")).toBeHidden();
-        await expect(page.locator('[data-act="toggle-focus"]')).toBeVisible();
-      }
-      await capture(page, combination, "workspace", SESSION);
+      await withAuditPage(browser, combination, async (page) => {
+        await open(page, combination, SESSION);
+        const layout = await page.locator("#dx-workspace").evaluate((element) =>
+          ["compact", "with-chat", "chat-right", "focus", "workspace-closed"]
+            .filter((axis) => element.classList.contains(`dx-${axis}`)));
+        expect([await page.locator("#shell").getAttribute("data-page"), ...layout], combination)
+          .toEqual(expected[combination]);
+        if (combination === "C7") {
+          await expect(page.locator("#dx-conversation")).toBeHidden();
+          await expect(page.locator('[data-act="toggle-focus"]')).toBeVisible();
+        }
+        await capture(page, combination, "workspace", SESSION);
+      });
     }
   });
 

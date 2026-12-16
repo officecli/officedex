@@ -11,7 +11,7 @@
  * touches a real workspace.
  */
 
-import { expect, type Page } from "@playwright/test";
+import { expect, test, type Browser, type BrowserContextOptions, type Page } from "@playwright/test";
 
 /** The ten combinations from PLAN section 2. Keep in step with dev/fixture.ts. */
 export const COMBINATIONS = [
@@ -25,6 +25,23 @@ export interface AuditOptions {
   session: string;
   /** Extra query parameters, for axes the combination does not cover. */
   params?: Record<string, string>;
+}
+
+/** Run one matrix cell in a fresh profile and release its page before starting the next cell. */
+export async function withAuditPage(
+  browser: Browser,
+  label: string,
+  run: (page: Page) => Promise<void>,
+  contextOptions?: BrowserContextOptions,
+): Promise<void> {
+  await test.step(label, async () => {
+    const context = await browser.newContext(contextOptions);
+    try {
+      await run(await context.newPage());
+    } finally {
+      await context.close();
+    }
+  });
 }
 
 function url(combination: Combination, params: Record<string, string> = {}): string {

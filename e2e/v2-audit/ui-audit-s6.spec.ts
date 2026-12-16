@@ -1,6 +1,6 @@
 import { chooseWorkspaceValue } from "../support/workspace-choice";
 import { expect, test, type Page } from "@playwright/test";
-import { acknowledgeUsageNotice, COMBINATIONS, capture, open } from "../ui-audit-helpers";
+import { acknowledgeUsageNotice, COMBINATIONS, capture, open, withAuditPage } from "../ui-audit-helpers";
 
 const session = { session: "S6" };
 const widths = [960, 1024, 1280, 1600];
@@ -9,27 +9,29 @@ async function fit(page: Page) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
   await expect(page.locator('[data-act="toggle-sidebar"]')).toBeInViewport({ ratio: 1 });
 }
-test("the light desktop renders each of the ten workspace layouts", async ({ page }) => {
+test("the light desktop renders each of the ten workspace layouts", async ({ browser }) => {
   for (const combo of COMBINATIONS) {
-    await open(page, combo, session);
-    await fit(page);
-    await capture(page, combo, "light", session);
+    await withAuditPage(browser, combo, async (page) => {
+      await open(page, combo, session);
+      await fit(page);
+      await capture(page, combo, "light", session);
+    });
   }
 });
-test("representative layouts fit four widths in both colour schemes", async ({ page }) => {
-  test.setTimeout(120_000);
-  for (const width of widths) {
-    await page.setViewportSize({ width, height: 820 });
+for (const width of widths) {
+  test(`representative layouts fit ${width}px in both colour schemes`, async ({ browser }) => {
+    test.setTimeout(120_000);
     for (const theme of ["light", "dark"] as const) {
-      await page.emulateMedia({ colorScheme: theme });
       for (const combo of ["C1", "C2", "C4", "C9"] as const) {
-        await open(page, combo, { ...session, params: { theme } });
-        await fit(page);
-        await capture(page, combo, `${width}-${theme}`, session);
+        await withAuditPage(browser, `${combo} ${width}px ${theme}`, async (page) => {
+          await open(page, combo, { ...session, params: { theme } });
+          await fit(page);
+          await capture(page, combo, `${width}-${theme}`, session);
+        }, { viewport: { width, height: 820 }, colorScheme: theme });
       }
     }
-  }
-});
+  });
+}
 test("the theme switch changes the rendered workspace colour", async ({ page }) => {
   await open(page, "C10", session);
   const colour = () => page.locator("#dx-content").evaluate(el => getComputedStyle(el).backgroundColor);
