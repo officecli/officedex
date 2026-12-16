@@ -166,3 +166,14 @@ it("offers a list retry and keeps a failed switch at its persisted value", async
   expect(enabled).not.toBeChecked();
   expect(servers.get(existing.id)).toEqual(existing);
 });
+
+it("offers an Edit config shortcut when OAuth authentication fails", async () => {
+  await renderShell({});
+  fireEvent.click(screen.getByRole("button", { name: "MCPs" }));
+  const authBtn = await screen.findByRole("button", { name: "Authenticate" });
+  fireEvent.click(authBtn);
+  const banner = await screen.findByRole("alert");
+  expect(banner).toHaveTextContent("OAuth Client ID");
+  fireEvent.click(within(banner).getByRole("button", { name: "Edit config" }));
+  expect(await screen.findByLabelText("Client ID")).toBeVisible();
+});
