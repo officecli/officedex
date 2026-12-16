@@ -447,6 +447,8 @@ describe("colour and size come from the token table", () => {
 
     expect(propOf(typeCss, "#shell .dx-menu:not(.dx-skill-command-menu)", "padding")).toBe("6px");
     expect(propOf(typeCss, "#shell .dx-menu:not(.dx-skill-command-menu) button", "font")).toBe("var(--dx-type-ui)");
+    expect(propOf(typeCss, "#shell .dx-menu-leading", "color")).toBe("var(--dx-muted)");
+    expect(propOf(typeCss, "#shell .dx-menu-leading svg", "stroke-width")).toBe("1.5");
     expect(propOf(typeCss, "#shell .dx-menu .dx-menu-description", "font")).toBe("var(--dx-type-meta)");
     expect(propOf(typeCss, "#shell .dx-source-saved", "font")).toBe("var(--dx-type-ui)");
     expect(propOf(typeCss, "#shell .dx-source-share", "font")).toBe("var(--dx-type-ui)");

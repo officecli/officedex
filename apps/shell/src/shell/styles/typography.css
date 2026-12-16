@@ -42,7 +42,9 @@
 #shell .dx-menu .dx-key { font:var(--dx-type-meta); flex:none; }
 #shell .od-overlay-layer .od-menu__section { font:var(--dx-type-meta); letter-spacing:0; }
 #shell .dx-menu:not(.dx-skill-command-menu) button:has(.dx-menu-description) { align-items:center; padding:8px 10px; gap:10px; }
-#shell .dx-menu-leading { display:inline-flex; align-items:center; justify-content:center; flex:none; }
+#shell .dx-menu-leading { display:inline-flex; align-items:center; justify-content:center; flex:none; color:var(--dx-muted); }
+#shell .dx-menu-leading svg { stroke-width:1.5; }
+#shell .dx-menu button:is(:hover, :focus-visible, [aria-checked="true"], [aria-selected="true"]):not(:disabled) .dx-menu-leading { color:var(--dx-text); }
 #shell .dx-menu-item-body { display:flex; flex-direction:column; flex:1; min-width:0; }
 #shell .dx-menu-item-label { font-weight:500; }
 #shell .dx-menu .dx-menu-description { display:block; margin-top:2px; color:var(--dx-muted); white-space:normal; overflow-wrap:break-word; font:var(--dx-type-meta); }
