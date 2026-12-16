@@ -28,7 +28,8 @@ export const test = base.extend<{ desktop: Desktop }>({
       await copyFile(path.join(work, "sample.pptx"), path.join(work, "chat.pptx"));
       app = await _electron.launch({
         executablePath: process.env.OFFICEDEX_ELECTRON_BINARY,
-        args: [path.join(root, "apps/desktop/main.mjs"), path.join(work, "sample.docx")],
+        // This audit checks English tooltips and accessible names, regardless of the host locale.
+        args: ["--lang=en-US", path.join(root, "apps/desktop/main.mjs"), path.join(work, "sample.docx")],
         env: { ...process.env, OFFICEDEX_DESKTOP_PROBE: "0", OFFICEDEX_TEST_TABS: "0",
           OFFICEDEX_DEV_HOST_ENTRY: path.join(root, "apps/desktop/test/fixtures/workspace-host.cjs"),
           OFFICEDEX_DEV_USER_DATA_DIR: path.join(work, "data"), OFFICEDEX_DEV_OFFICECLI_HOME: path.join(work, "cli") },
