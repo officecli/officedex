@@ -539,6 +539,10 @@ async function start() {
     },
   });
   workspaceAction("pickAssets", nativeAssets.pick);
+  workspaceAction("pickDirectory", async () => {
+    const { canceled, filePaths } = await dialog.showOpenDialog(win, { properties: ["openDirectory"] });
+    return canceled || !filePaths[0] ? null : filePaths[0];
+  });
   workspaceAction("pickTemplateSource", nativeAssets.pickTemplateSource);
   workspaceAction("grantTemplateSource", nativeAssets.grantTemplateSource);
   workspaceAction("readImageReference", nativeAssets.readImageReference);

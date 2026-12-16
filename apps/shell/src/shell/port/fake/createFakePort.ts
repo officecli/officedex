@@ -342,13 +342,14 @@ export function createFakePort(options: FakePortOptions = {}): UiPort {
     pptxTemplates: (options.pptxTemplates ?? createFakePptxTemplates()).port,
     mcp: options.mcp ?? {
       async snapshot() { return {
-        servers: [{ config: { id: "builtin-google-drive", name: "Google Drive", enabled: true, approvalPolicy: "follow",
-          transport: "builtin", builtIn: true, builtinKind: "google-drive" }, status: "auth_required",
-          startupMs: null, memoryBytes: null, toolCount: 0, fullSchemaTokens: 0, authenticated: false, needsAuth: true,
-          hasCustomOAuthSecret: false, lastError: null, updatedAt: 0 }],
+        servers: [{ config: { id: "builtin-obsidian", name: "Obsidian", enabled: true, approvalPolicy: "follow",
+          transport: "builtin", builtIn: true, builtinKind: "obsidian", vaults: [] }, status: "needs_setup",
+          startupMs: null, memoryBytes: null, toolCount: 0, fullSchemaTokens: 0, authenticated: false, needsAuth: false,
+          needsSetup: true, hasCustomOAuthSecret: false, lastError: null, updatedAt: 0 }],
         summary: { lazyIndexTokens: 0, fullSchemaTokens: 0, savedTokens: 0 },
       }; },
       async tools() { return []; },
+      async obsidianVaults() { return []; },
       async save() { throw new Error("Desktop required"); },
       async remove() { throw new Error("Desktop required"); },
       async reconnect() { throw new Error("Desktop required"); },

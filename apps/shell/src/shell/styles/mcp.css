@@ -43,7 +43,12 @@
   & summary:hover, & button[data-act="mcp-detail"]:hover { background: var(--dx-hover); }
   & [data-act="mcp-remove"], & span[data-status="failed"] { color: var(--dx-error); }
   & span[data-status="ready"] { color: var(--dx-success); }
-  & span[data-status="auth_required"] { color: var(--dx-warning); }
+  & span[data-status="auth_required"], & span[data-status="needs_setup"] { color: var(--dx-warning); }
+  & .dx-mcp-vault-row {
+    padding: var(--dx-composer-padding) var(--dx-fs-12);
+    border-radius: var(--dx-composer-padding);
+    background: var(--dx-canvas);
+  }
   & .dx-toolbar .dx-search { margin-inline-start: auto; }
   & .dx-search:focus-within { border-color: var(--dx-focus); outline: none; box-shadow: none; }
   & .dx-banner { align-items: center; padding: var(--dx-fs-12) var(--dx-fs-14); font: var(--dx-type-ui); }

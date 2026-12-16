@@ -43,7 +43,7 @@ const mcpServerNameCache = new WeakMap<object, Map<string, string>>();
 
 function fallbackMcpServerName(serverId?: string): string {
   if (!serverId) return "";
-  if (serverId === "builtin-google-drive") return "Google Drive";
+  if (serverId === "builtin-obsidian") return "Obsidian";
   const cleaned = serverId.replace(/^(?:builtin|mcp)[-_]/i, "");
   // Avoid turning opaque UUIDs or long random hex IDs into fake server titles.
   if (!cleaned || /^[0-9a-f-]{16,}$/i.test(cleaned)) return "";
@@ -67,10 +67,7 @@ function formatMcpToolAction(
   const prefixMatch = /^([a-z0-9]+)[-_](.+)$/i.exec(rawTool);
   if (prefixMatch) {
     const prefix = prefixMatch[1]!.toLowerCase();
-    if (
-      prefix === normalizedServer ||
-      (normalizedServer === "googledrive" && (prefix === "gdrive" || prefix === "drive"))
-    ) {
+    if (prefix === normalizedServer) {
       shortTool = prefixMatch[2]!;
     }
   }
