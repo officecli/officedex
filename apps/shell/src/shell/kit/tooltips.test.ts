@@ -201,15 +201,125 @@ describe("the accessible name", () => {
 });
 
 describe("scrolling", () => {
-  it("withdraws the tip, wherever the scroll happens", () => {
-    const { withTip } = controls();
+  it("withdraws the tip when an ancestor or the document scrolls", () => {
     const scroller = document.createElement("div");
+    const button = document.createElement("button");
+    button.dataset.tooltip = TIP;
+    scroller.append(button);
     host.append(scroller);
 
-    fireEvent.focusIn(withTip);
+    fireEvent.focusIn(button);
+    expect(tip()).not.toBeNull();
     fireEvent.scroll(scroller);
-
     expect(tip()).toBeNull();
+
+    fireEvent.focusIn(button);
+    expect(tip()).not.toBeNull();
+    fireEvent.scroll(document);
+    expect(tip()).toBeNull();
+  });
+
+  it("keeps a hovered or pending tip when an unrelated sibling pane scrolls", () => {
+    vi.useFakeTimers();
+    const { withTip } = controls();
+    const unrelatedScroller = document.createElement("div");
+    host.append(unrelatedScroller);
+
+    fireEvent.pointerOver(withTip);
+    vi.advanceTimersByTime(250);
+    fireEvent.scroll(unrelatedScroller);
+    vi.advanceTimersByTime(250);
+    expect(tip()?.textContent).toBe(TIP);
+
+    fireEvent.scroll(unrelatedScroller);
+    expect(tip()?.textContent).toBe(TIP);
+  });
+});
+
+describe("pointer/focus isolation and dynamic updates", () => {
+  it("keeps a pointer tooltip open when focus moves elsewhere or blurs", () => {
+    vi.useFakeTimers();
+    const { withTip, plain } = controls();
+
+    fireEvent.pointerOver(withTip);
+    vi.advanceTimersByTime(500);
+    expect(tip()?.textContent).toBe(TIP);
+
+    fireEvent.focusOut(plain);
+    expect(tip()?.textContent).toBe(TIP);
+
+    fireEvent.focusIn(plain);
+    expect(tip()?.textContent).toBe(TIP);
+  });
+
+  it("does not flash a focus tooltip on pointer press, and re-arms on subsequent pointer move", () => {
+    vi.useFakeTimers();
+    const { withTip } = controls();
+
+    fireEvent.pointerOver(withTip);
+    vi.advanceTimersByTime(500);
+    expect(tip()?.textContent).toBe(TIP);
+
+    fireEvent.pointerDown(withTip);
+    fireEvent.focusIn(withTip);
+    fireEvent.pointerUp(withTip);
+    expect(tip()).toBeNull();
+
+    withTip.dataset.tooltip = "Restore document pane";
+    fireEvent.pointerMove(withTip);
+    vi.advanceTimersByTime(500);
+    expect(tip()?.textContent).toBe("Restore document pane");
+  });
+
+  it("updates an open tooltip when data-tooltip changes in place", async () => {
+    const { withTip } = controls();
+    withTip.dataset.tooltip = "Maximize document pane";
+    fireEvent.focusIn(withTip);
+    expect(tip()?.textContent).toBe("Maximize document pane");
+
+    withTip.dataset.tooltip = "Restore document pane";
+    await Promise.resolve();
+    expect(tip()?.textContent).toBe("Restore document pane");
+  });
+
+  it("keeps a hovered tooltip alive when focus shifts into an embedded editor iframe", () => {
+    vi.useFakeTimers();
+    const { withTip } = controls();
+    hovering(withTip);
+    const frame = document.createElement("iframe");
+    host.append(frame);
+
+    fireEvent.pointerOver(withTip);
+    vi.advanceTimersByTime(500);
+    expect(tip()?.textContent).toBe(TIP);
+
+    const activeDesc = Object.getOwnPropertyDescriptor(document, "activeElement");
+    Object.defineProperty(document, "activeElement", { value: frame, configurable: true });
+    try {
+      window.dispatchEvent(new Event("blur"));
+      expect(tip()?.textContent).toBe(TIP);
+    } finally {
+      if (activeDesc) Object.defineProperty(document, "activeElement", activeDesc);
+      else delete (document as { activeElement?: unknown }).activeElement;
+    }
+
+    window.dispatchEvent(new Event("blur"));
+    expect(tip()).toBeNull();
+  });
+
+  it("mounts tooltips inside high-z-index shell overlays so they are not buried behind them", () => {
+    const viewer = document.createElement("div");
+    viewer.className = "shell-image-viewer";
+    const close = document.createElement("button");
+    close.setAttribute("aria-label", "Close");
+    close.title = "Close";
+    viewer.append(close);
+    host.append(viewer);
+
+    fireEvent.focusIn(close);
+    const rendered = viewer.querySelector("#dx-control-tooltip");
+    expect(rendered?.textContent).toBe("Close");
+    expect(rendered?.parentElement).toBe(viewer);
   });
 });
 

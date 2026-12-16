@@ -108,7 +108,7 @@ function TrafficLights() {
         type="button"
         className="dx-traffic dx-max"
         aria-label={t(fullscreen ? "shell.window.exitFullscreen" : "shell.window.fullscreen")}
-        title={t("shell.window.fullscreen")}
+        title={t(fullscreen ? "shell.window.exitFullscreen" : "shell.window.fullscreen")}
         aria-pressed={fullscreen}
         data-act="window-maximize"
         onClick={() => port.window.toggleFullscreen()}

@@ -142,6 +142,7 @@ export function ImageTools({ draft, onChange, onExit, onMention, onQuoteText, di
       type="button"
       className={`shell-ig-tool shell-ig-tool--${name}${set ? " is-set" : ""}`}
       aria-label={label}
+      data-tooltip={label}
       title={label}
       aria-haspopup="dialog"
       aria-expanded={open === name}
