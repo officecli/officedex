@@ -67,7 +67,7 @@ test("v1 migration, encrypted updates, import and OAuth routes", async t => {
 
 test("failed discovery can reconnect and inspect tools", async t => {
   let fail = true;
-  const { open } = await fixture(t, () => ({ close() {}, async listTools() {
+  const { open, directory } = await fixture(t, () => ({ close() {}, async listTools() {
     if (fail) throw new Error("MCP server disconnected. fixture");
     return [{ name: "echo", inputSchema: {}, estimatedTokens: 12 }];
   } }));
@@ -78,6 +78,11 @@ test("failed discovery can reconnect and inspect tools", async t => {
   fail = false;
   assert.equal((await post("local/reconnect")).body.status, "ready");
   assert.equal((await registry.route({ method: "GET", pathname: `${collection}/local/tools` })).body.tools[0].name, "echo");
+  assert.match(registry.promptContext(), /echo/);
+  const cache = join(directory, "mcp-schemas", "local.json");
+  assert.equal(JSON.parse(await readFile(cache)).tools[0].name, "echo");
+  await put("local", { ...stdio, enabled: false });
+  await assert.rejects(readFile(cache), { code: "ENOENT" });
 });
 
 test("Drive bridge confines exports and reads to project assets", async t => {
