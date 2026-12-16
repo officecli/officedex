@@ -99,7 +99,7 @@ export function RestartUpdatePill() {
       onClick={onClick}
     >
       <span>{installing ? t("update.force.restarting") : t("shell.update.restartPill")}</span>
-      {!installing && <ArrowRight size={13} strokeWidth={2} aria-hidden="true" />}
+      {!installing && <ArrowRight size={13} strokeWidth={1.5} aria-hidden="true" />}
     </button>
   );
 }

@@ -69,9 +69,9 @@ export function DexLauncher({ unread }: { unread: boolean }) {
         title={statusLabel ? `${label}: ${statusLabel}` : label}
         onClick={() => dispatch({ type: "toggle-focus-peek" })}>
         <DexFace />
-        {status === "running" && <LoaderCircle className="dx-focus-indicator" size={15} aria-hidden="true" />}
+        {status === "running" && <LoaderCircle className="dx-focus-indicator" size={15} strokeWidth={1.5} aria-hidden="true" />}
         {status === "unread" && <span className="dx-focus-indicator" aria-hidden="true" />}
-        {status === "attention" && <AlertCircle className="dx-focus-indicator" size={15} aria-hidden="true" />}
+        {status === "attention" && <AlertCircle className="dx-focus-indicator" size={15} strokeWidth={1.5} aria-hidden="true" />}
       </button>
       <span className="dx-approval-announcement" role="status">{statusLabel}</span>
     </div>

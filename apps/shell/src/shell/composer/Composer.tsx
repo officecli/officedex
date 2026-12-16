@@ -597,7 +597,7 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
       items.push({ label: t("dx.approval.reset"), onSelect: () => void approvals.revoke() }, "-");
     }
     items.push(...approvalOptions.map(option => ({
-      label: option.label, description: option.detail, leading: <option.icon size={16} />,
+      label: option.label, description: option.detail, leading: <option.icon size={15} strokeWidth={1.5} />,
       checked: approvalMode === option.value, onSelect: () => setApprovalMode(option.value),
     })));
     openMenu(anchor, items, { side: "above", className: "dx-approval-menu",
@@ -1591,7 +1591,7 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
           </div>
           <div className="shell-cx-right">{canStop && canSend && onStop ? (
             <button type="button" className="dx-ib dx-stop-inline" data-act="task-stop"
-              aria-label={t("shell.cx.stop")} title={t("shell.cx.stop")} onClick={() => void stop()}><Square size={12} /></button>
+              aria-label={t("shell.cx.stop")} title={t("shell.cx.stop")} onClick={() => void stop()}><Square size={12} strokeWidth={1.5} /></button>
           ) : null}{sendButton}</div>
         </div>
 
@@ -1778,7 +1778,7 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
                 aria-label={approvalLabel}
                 onClick={event => openPermissions(event.currentTarget)}
               >
-                <approval.icon size={15} />
+                <approval.icon size={15} strokeWidth={1.5} />
                 <span className="dx-ellipsis dx-permission-long">{approvalLabel}</span>
                 <span className="dx-permission-short">{t(`dx.composer.short.${approval.value}`)}</span>
               </button>

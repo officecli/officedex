@@ -22,7 +22,7 @@ export function outputLabel(output: OutputChoice, includeCurrent = false) {
 }
 
 function OutputIcon({ output }: { output: OutputChoice }) {
-  return output === "auto" ? <Sparkles size={15} aria-hidden /> : <FileTypeGlyph type={output} size={15} />;
+  return output === "auto" ? <Sparkles size={15} strokeWidth={1.5} aria-hidden /> : <FileTypeGlyph type={output} size={15} />;
 }
 
 interface TaskContext {
@@ -108,7 +108,7 @@ function TaskContextBody({ request, upload }: { request: TaskContextRequest; upl
     <div className="dx-context-popover-body">
       <div className="dx-context-commands">
         <button type="button" data-act="add-picker" onClick={upload}>
-          <Paperclip size={15} aria-hidden />
+          <Paperclip size={15} strokeWidth={1.5} aria-hidden />
           {t("dx.context.chooseFromComputer")}
         </button>
         <button type="button" ref={outputToggle} data-act="context-output-toggle" aria-expanded={showOutputs}
@@ -116,7 +116,7 @@ function TaskContextBody({ request, upload }: { request: TaskContextRequest; upl
           <OutputIcon output={output} />
           {t("dx.context.outputFormat")}
           <span className="dx-context-value dx-ellipsis">{t(outputLabel(output, includeCurrent))}</span>
-          {showOutputs ? <ChevronDown size={15} aria-hidden /> : <ChevronRight size={15} aria-hidden />}
+          {showOutputs ? <ChevronDown size={15} strokeWidth={1.5} aria-hidden /> : <ChevronRight size={15} strokeWidth={1.5} aria-hidden />}
         </button>
         {showOutputs && OUTPUTS.map((value) => (
           <button key={value} type="button" data-act="context-output" data-output={value}
@@ -127,12 +127,12 @@ function TaskContextBody({ request, upload }: { request: TaskContextRequest; upl
             }}>
             <OutputIcon output={value} />
             {t(outputLabel(value, includeCurrent))}
-            {value === output && <Check size={15} aria-hidden />}
+            {value === output && <Check size={15} strokeWidth={1.5} aria-hidden />}
           </button>
         ))}
       </div>
       <div className="dx-context-search">
-        <Search size={15} aria-hidden />
+        <Search size={15} strokeWidth={1.5} aria-hidden />
         <input ref={search} type="search" className="dx-context-filter" value={filter}
           placeholder={t("dx.context.searchPlaceholder")} aria-label={t("dx.context.searchPlaceholder")}
           onChange={(event) => {
@@ -174,7 +174,7 @@ function TaskContextBody({ request, upload }: { request: TaskContextRequest; upl
                 <span className="dx-ellipsis" title={item.path || item.name}>{item.name}</span>
               </label>
               <button type="button" data-act="context-remove-attachment" aria-label={label} title={label} onClick={remove}>
-                <X size={14} aria-hidden />
+                <X size={14} strokeWidth={1.5} aria-hidden />
               </button>
             </div>
           );
@@ -215,7 +215,7 @@ function TaskContextBody({ request, upload }: { request: TaskContextRequest; upl
         )}
       </div>
       <footer className="dx-context-footer">
-        <Shield size={14} aria-hidden />
+        <Shield size={14} strokeWidth={1.5} aria-hidden />
         <span className="dx-ellipsis" title={recipient}>{recipient}</span>
         <span aria-live="polite">{t("dx.context.selected", { count })}</span>
       </footer>

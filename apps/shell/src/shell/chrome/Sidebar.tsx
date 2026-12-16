@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
-import { ChevronDown, ChevronRight, CircleAlert, Plug, Settings, SquarePen } from "lucide-react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
+import { Blocks, ChevronDown, ChevronRight, CircleAlert, Puzzle, Settings, SquarePen } from "lucide-react";
 
 import { useLocale, useT } from "@officedex/ui-shared/i18n";
 import type { Account } from "../account/useAccount";
@@ -41,12 +41,16 @@ export function Sidebar({
   newChatProjectId,
   onOpenFeatures,
   featuresExpanded,
+  resizing = false,
+  reduceMotion = false,
   children,
 }: {
   account: Account;
   newChatProjectId: string | null;
   onOpenFeatures: () => void;
   featuresExpanded: boolean;
+  resizing?: boolean;
+  reduceMotion?: boolean;
   children?: ReactNode;
 }) {
   const t = useT();
@@ -67,6 +71,27 @@ export function Sidebar({
   const [draggingChatId, setDraggingChatId] = useState<string | null>(null);
   const [draggingFromProject, setDraggingFromProject] = useState(false);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
+
+  const prevCollapsedRef = useRef(state.navCollapsed);
+  const [navMotion, setNavMotion] = useState<"opening" | "closing" | null>(null);
+
+  useLayoutEffect(() => {
+    const wasCollapsed = prevCollapsedRef.current;
+    prevCollapsedRef.current = state.navCollapsed;
+    if (wasCollapsed === state.navCollapsed) return;
+    if (resizing || reduceMotion) {
+      setNavMotion(null);
+      return;
+    }
+    const next = state.navCollapsed ? "closing" : "opening";
+    setNavMotion(next);
+    const timer = window.setTimeout(() => setNavMotion((current) => (current === next ? null : current)), next === "closing" ? 170 : 190);
+    return () => window.clearTimeout(timer);
+  }, [state.navCollapsed, resizing, reduceMotion]);
+
+  useEffect(() => {
+    if (resizing || reduceMotion) setNavMotion(null);
+  }, [resizing, reduceMotion]);
 
   const clearExpandTimer = useCallback(() => {
     if (expandTimerRef.current !== null) {
@@ -328,7 +353,7 @@ export function Sidebar({
             onClick={() => dispatch({ type: "toggle-folder", folderId: project.id })}
           >
             <span className="dx-sidebar-disclosure">
-              {expanded ? <ChevronDown size={12} aria-hidden="true" /> : <ChevronRight size={12} aria-hidden="true" />}
+              {expanded ? <ChevronDown size={12} strokeWidth={1.75} aria-hidden="true" /> : <ChevronRight size={12} strokeWidth={1.75} aria-hidden="true" />}
             </span>
             <Icon name={expanded ? "FolderOpen" : "Folder"} />
             <span className="dx-ellipsis">{project.name}</span>
@@ -343,7 +368,7 @@ export function Sidebar({
             data-id={project.id}
             onClick={() => menus.newChat(project.id)}
           >
-            <SquarePen className="dx-icon" size={16} aria-hidden="true" />
+            <SquarePen className="dx-icon" size={14} strokeWidth={1.5} aria-hidden="true" />
           </button>
           <button
             type="button"
@@ -375,7 +400,11 @@ export function Sidebar({
     <aside
       id="dx-sidebar"
       data-ui-scope="officedex"
+      data-nav-motion={navMotion ?? undefined}
       inert={state.navCollapsed || undefined}
+      onAnimationEnd={(event) => {
+        if (event.target === event.currentTarget) setNavMotion(null);
+      }}
     >
       <div className="dx-sidebar-cap" />
       <div className="dx-sidebar-main">
@@ -387,7 +416,7 @@ export function Sidebar({
           title={t("dx.new.newChat")}
           onClick={() => entry.startChat(null)}
         >
-          <SquarePen className="dx-icon" size={16} aria-hidden="true" />
+          <SquarePen className="dx-icon" size={15} strokeWidth={1.5} aria-hidden="true" />
           <span>{t("dx.new.newChat")}</span>
         </button>
         <button
@@ -425,7 +454,7 @@ export function Sidebar({
           aria-current={state.page === "skills" ? "page" : undefined}
           onClick={() => openSkills(state, dispatch)}
         >
-          <Icon name="Puzzle" />
+          <Puzzle className="dx-icon" size={15} strokeWidth={1.5} aria-hidden="true" />
           <span>{t("dx.nav.skills")}</span>
           <span className="dx-nav-beta" title={t("dx.nav.betaDescription")} aria-hidden="true">
             {t("dx.nav.beta")}
@@ -434,7 +463,7 @@ export function Sidebar({
         <button type="button" className={state.page === "mcps" ? "dx-nav-item dx-selected" : "dx-nav-item"}
           data-act="mcps" title={t("mcp.title")} aria-current={state.page === "mcps" ? "page" : undefined}
           onClick={() => dispatch({ type: "go", page: "mcps" })}>
-          <Plug className="dx-icon" size={16} aria-hidden="true" /><span>{t("mcp.title")}</span>
+          <Blocks className="dx-icon" size={15} strokeWidth={1.5} aria-hidden="true" /><span>{t("mcp.title")}</span>
         </button>
       </div>
 
@@ -555,7 +584,7 @@ export function Sidebar({
           onClick={() => dispatch({ type: "go", page: "settings" })}
         >
           <span className="dx-footer-leading">
-            <Settings className="dx-icon" size={16} aria-hidden="true" />
+            <Settings className="dx-icon" size={16} strokeWidth={1.5} aria-hidden="true" />
           </span>
         </button>
       </div>

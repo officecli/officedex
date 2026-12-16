@@ -18,6 +18,19 @@
   gap: 8px;
 }
 
+/* Icon scale hierarchy against 13px / 32px rows:
+   main nav uniform 15px slot (all 5 labels strictly aligned),
+   project folder 15px, trailing row actions 14px, status 14px. */
+#dx-sidebar .dx-sidebar-main .dx-nav-item > .dx-icon {
+  width: 15px;
+  height: 15px;
+  color: color-mix(in srgb, var(--dx-text) 76%, transparent);
+}
+
+#dx-sidebar .dx-sidebar-main .dx-nav-item:is(:hover, .dx-selected, [aria-current="page"]) > .dx-icon {
+  color: var(--dx-text);
+}
+
 /* Keep the painted gap inside the row so its entire height remains clickable. */
 #dx-sidebar .dx-sidebar-main .dx-nav-item,
 #dx-sidebar .dx-chat-tree {
@@ -61,15 +74,39 @@
   gap: 6px;
 }
 
+#dx-sidebar .dx-project-row > button:first-child > .dx-icon {
+  width: 15px;
+  height: 15px;
+  color: color-mix(in srgb, var(--dx-text) 72%, transparent);
+}
+
+#dx-sidebar .dx-project-row:hover > button:first-child > .dx-icon {
+  color: var(--dx-text);
+}
+
 #dx-sidebar .dx-sidebar-disclosure {
   display: inline-flex;
   flex: none;
   color: var(--dx-muted);
 }
 
+#dx-sidebar .dx-project-row > .dx-ib > .dx-icon,
+#dx-sidebar .dx-chat-tree > .dx-ib > .dx-icon {
+  width: 14px;
+  height: 14px;
+}
+
 #dx-sidebar .dx-project-row > [data-act="new-chat"] {
-  opacity: 1;
   color: var(--dx-muted);
+}
+
+#dx-sidebar .dx-project-row > [data-act="new-chat"]:hover {
+  color: var(--dx-text);
+}
+
+#dx-sidebar .dx-project-row > .dx-ib,
+#dx-sidebar .dx-chat-tree > .dx-ib {
+  transition: opacity 120ms ease, background-color 120ms ease, color 120ms ease;
 }
 
 #dx-sidebar .dx-project-row > .dx-ib:is(:focus-visible, [aria-expanded="true"]),

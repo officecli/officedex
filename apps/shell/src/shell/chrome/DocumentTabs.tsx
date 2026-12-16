@@ -154,7 +154,7 @@ export function DocumentTabs({
       aria-keyshortcuts="Meta+\ Control+\"
       onClick={() => dispatch({ type: "toggle-focus", narrow: window.innerWidth <= 960 })}
     >
-      <PaneIcon size={16} aria-hidden="true" />
+      <PaneIcon size={16} strokeWidth={1.5} aria-hidden="true" />
     </button>
   );
 
@@ -329,9 +329,9 @@ export function DocumentTabs({
             ) : activeStatus === "working" ? (
               <span className="dx-spinner" aria-hidden="true" />
             ) : activeStatus === "unsaved" ? (
-              <Cloud size={16} aria-hidden="true"><circle cx="12" cy="14" r="2" fill="currentColor" stroke="none" /></Cloud>
+              <Cloud size={16} strokeWidth={1.5} aria-hidden="true"><circle cx="12" cy="14" r="2" fill="currentColor" stroke="none" /></Cloud>
             ) : (
-              <CloudCheck size={16} aria-hidden="true" />
+              <CloudCheck size={16} strokeWidth={1.5} aria-hidden="true" />
             )}
             {activeFile.failure && <span>{statusLabel}</span>}
           </button>
@@ -358,7 +358,7 @@ export function DocumentTabs({
             data-id={activeFile.id}
             onClick={() => fileActions.share(activeFile)}
           >
-            <Share size={16} aria-hidden="true" />
+            <Share size={16} strokeWidth={1.5} aria-hidden="true" />
           </button>
             {activeFile.type !== "image" && canvas?.popOut ? <button
               type="button"
@@ -369,7 +369,7 @@ export function DocumentTabs({
               data-tooltip={activeFile.failure || activeFile.dirty ? `${t("dx.document.popOut")} · ${t(activeFile.failure ? fileFailureMessageKey(activeFile.failure) : "dx.status.unsavedChanges")}` : undefined}
               disabled={activeFile.dirty || Boolean(activeFile.failure)}
               onClick={() => void canvas.popOut!(activeFile.id).catch(() => notice(t("dx.document.popOutError")))}
-            ><Eye size={16} aria-hidden="true" /></button> : null}
+            ><Eye size={16} strokeWidth={1.5} aria-hidden="true" /></button> : null}
             <button
               type="button"
               className="dx-source-title-button"

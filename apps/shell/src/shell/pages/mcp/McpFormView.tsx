@@ -43,7 +43,7 @@ function Secrets({ rows, change, label }: { rows: Pair[]; change: (rows: Pair[])
         onClick={() => change(rows.filter(r => r !== row))}><X className="dx-icon" size={16} aria-hidden="true" /></button>
     </div>)}
     <button type="button" className="dx-btn" data-act="mcp-secret" onClick={() => change([...rows, { key: "", value: "" }])}>
-      <Plus size={15} aria-hidden="true" />{t("mcp.add")}</button>
+      <Plus size={15} strokeWidth={1.5} aria-hidden="true" />{t("mcp.add")}</button>
   </div>;
 }
 
@@ -210,7 +210,7 @@ export function McpFormView({ initial, editing, port, back }: {
             <button type="button" data-act="mcp-remove-arg" className="dx-ib" title={t("mcp.removeArg")}
               aria-label={`${t("mcp.removeArg")} ${i + 1}`} onClick={() => setArgs(args.filter((_, j) => i !== j))}><X className="dx-icon" size={16} aria-hidden="true" /></button>
           </div>)}
-          <button type="button" data-act="mcp-arg" className="dx-btn" onClick={() => setArgs([...args, ""])}><Plus size={15} aria-hidden="true" />{t("mcp.addArg")}</button>
+          <button type="button" data-act="mcp-arg" className="dx-btn" onClick={() => setArgs([...args, ""])}><Plus size={15} strokeWidth={1.5} aria-hidden="true" />{t("mcp.addArg")}</button>
         </div>
         <Secrets label={t("mcp.env")} rows={env} change={setEnv} />
         <label className="dx-form-field"><span>{t("mcp.pass")}</span><input value={pass} onChange={e => setPass(e.target.value)} /></label>

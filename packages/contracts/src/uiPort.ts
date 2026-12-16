@@ -988,6 +988,7 @@ export interface WindowPort {
   onSaveRequested?(listener: () => void): () => void;
   onFocusShortcut?(listener: (key: "\\" | "j") => void): () => void;
   setFocusShortcuts?(toggleMode: boolean, togglePeek: boolean): void;
+  onToggleSidebarRequested?(listener: () => void): () => void;
   onCloseTabRequested?(listener: () => void): () => void;
   setTheme?(theme: "light" | "dark"): void;
   printActive?(): void;

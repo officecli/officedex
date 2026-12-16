@@ -41,7 +41,7 @@ export function ProviderSettings({ api, signedIn, onAccount, onOpenAccount }: Pr
     <div className="dx-row dx-models-heading">
       <h2 className="dx-grow">{t("dx.settings.section.models")}</h2>
       <button type="button" className="dx-btn" data-act="add-model" onClick={() => edit()}>
-        <Plus size={15} />{t("dx.provider.add")}
+        <Plus size={15} strokeWidth={1.5} />{t("dx.provider.add")}
       </button>
     </div>
     <div className="dx-row dx-provider-default">
@@ -52,7 +52,7 @@ export function ProviderSettings({ api, signedIn, onAccount, onOpenAccount }: Pr
           models: settings.models, selected: settings.value.selectedModelId, choose: settings.selectModel,
         })}>
         <span className="dx-ellipsis dx-grow">{current?.name ?? t(settings.models.length ? "dx.provider.unavailable" : "dx.settings.loading")}</span>
-        {current?.custom && <small className="dx-ellipsis">{current.provider}</small>}<ChevronDown size={15} />
+        {current?.custom && <small className="dx-ellipsis">{current.provider}</small>}<ChevronDown size={15} strokeWidth={1.5} />
       </button>
     </div>
     <div className="dx-provider-list">
@@ -85,10 +85,10 @@ function ProviderRow({ provider: p, api, edit, onAccount }: Pick<Props, "api" | 
   const hint = result ? `${new Date(result.checkedAt).toLocaleTimeString()} · ${result.ok ? t("dx.settings.modelTestPassed") : reason}` : status;
   function menu(anchor: HTMLElement) {
     const items: MenuItem[] = [];
-    if (!official) items.push({ label: t("dx.provider.edit"), leading: <Pencil size={15} />, onSelect: edit });
-    items.push({ label: t("dx.provider.test"), leading: <PlugZap size={15} />, onSelect: () => check(true) });
-    if (official) items.push({ label: t("dx.settings.modelAccount"), leading: <UserRound size={15} />, onSelect: onAccount });
-    else items.push("-", { label: t("dx.settings.modelRemove"), leading: <Trash2 size={15} />,
+    if (!official) items.push({ label: t("dx.provider.edit"), leading: <Pencil size={15} strokeWidth={1.5} />, onSelect: edit });
+    items.push({ label: t("dx.provider.test"), leading: <PlugZap size={15} strokeWidth={1.5} />, onSelect: () => check(true) });
+    if (official) items.push({ label: t("dx.settings.modelAccount"), leading: <UserRound size={15} strokeWidth={1.5} />, onSelect: onAccount });
+    else items.push("-", { label: t("dx.settings.modelRemove"), leading: <Trash2 size={15} strokeWidth={1.5} />,
       onSelect: () => openConfirmDialog({
         title: t("dx.provider.remove", { name: p.name }), body: <p>{t("dx.provider.removeBody")}</p>,
         action: t("dx.settings.modelRemove"), danger: true, onConfirm: () => api.remove(p.id),
@@ -96,17 +96,17 @@ function ProviderRow({ provider: p, api, edit, onAccount }: Pick<Props, "api" | 
     openMenu(anchor, items);
   }
   return <div className="dx-provider-row" data-id={p.id}>
-    <span className="dx-provider-mark">{official ? <Layers size={18} /> : <Blocks size={18} />}</span>
+    <span className="dx-provider-mark">{official ? <Layers size={18} strokeWidth={1.5} /> : <Blocks size={18} strokeWidth={1.5} />}</span>
     <div className="dx-grow">
       <strong className="dx-ellipsis" data-tooltip={official ? p.name : p.baseUrl}>{p.name}</strong>
       <small>{official ? t("dx.provider.builtin") : t(p.models.length === 1 ? "dx.provider.one" : "dx.provider.count", { count: p.models.length })}</small>
     </div>
     <span role="status" data-tooltip={hint} className="dx-provider-health" data-state={!result ? "checking" : unknown ? "unknown" : result.ok ? "ok" : "failed"}>
-      {!result && <LoaderCircle size={14} />}{status}
+      {!result && <LoaderCircle size={14} strokeWidth={1.5} />}{status}
     </span>
     <button type="button" className="dx-ib" data-act="provider-menu" aria-haspopup="menu"
       aria-label={t("dx.provider.actions", { name: p.name })} data-tooltip={t("dx.provider.actions", { name: p.name })}
-      onClick={e => menu(e.currentTarget)}><Ellipsis size={18} /></button>
+      onClick={e => menu(e.currentTarget)}><Ellipsis size={16} strokeWidth={1.5} /></button>
   </div>;
 }
 
@@ -215,17 +215,17 @@ function ProviderForm({ api, original, close }: { api: Api; original?: Provider;
             if (e.relatedTarget !== e.currentTarget.form?.querySelector('[data-act="refresh-models"]') && key.trim()) void discover();
           }} />
         <button className="dx-ib" type="button" data-act="show-key" aria-pressed={visible} aria-label={t("dx.settings.modelShowKey")}
-          data-tooltip={t("dx.settings.modelShowKey")} onClick={() => show(!visible)}>{visible ? <EyeOff size={16} /> : <Eye size={16} />}</button>
+          data-tooltip={t("dx.settings.modelShowKey")} onClick={() => show(!visible)}>{visible ? <EyeOff size={16} strokeWidth={1.5} /> : <Eye size={16} strokeWidth={1.5} />}</button>
       </div>
     </div>
     <div className="dx-row">
       <span>{t("dx.settings.section.models")}</span>
       <small className="dx-grow" role="status">{pending ? t("dx.provider.fetching") : t("dx.provider.selected", { count: enabled.size })}</small>
       <button className="dx-ib" type="button" data-act="refresh-models" aria-label={t("dx.provider.refresh")}
-        data-tooltip={t("dx.provider.refresh")} disabled={!canFetch || pending} onClick={() => void discover()}><RefreshCw size={15} /></button>
+        data-tooltip={t("dx.provider.refresh")} disabled={!canFetch || pending} onClick={() => void discover()}><RefreshCw size={15} strokeWidth={1.5} /></button>
     </div>
     <div className="dx-provider-catalog">
-      <label className="dx-provider-search"><Search size={15} /><input type="search" value={query}
+      <label className="dx-provider-search"><Search size={15} strokeWidth={1.5} /><input type="search" value={query}
         aria-label={t("dx.provider.search")} placeholder={t("dx.provider.search")} onChange={e => search(e.target.value)} /></label>
       <div className="dx-provider-items">
         {matches.length ? <label><input type="checkbox" checked={all}
@@ -237,15 +237,15 @@ function ProviderForm({ api, original, close }: { api: Api; original?: Provider;
       </div>
     </div>
     {custom === null ? <button type="button" className="dx-provider-manual" data-act="manual-model"
-      onClick={() => setCustom("")}><Plus size={14} />{t("dx.provider.manual")}</button> :
+      onClick={() => setCustom("")}><Plus size={14} strokeWidth={1.5} />{t("dx.provider.manual")}</button> :
       <div className="dx-row">
         <input autoFocus className="dx-grow" value={custom} maxLength={256} onChange={e => setCustom(e.target.value)}
           onKeyDown={e => { if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); insert(); } }}
           aria-label={t("dx.settings.modelId")} placeholder={t("dx.settings.modelId")} />
         <button type="button" className="dx-ib" data-act="insert-model" aria-label={t("dx.settings.addModel")} disabled={!custom.trim()}
-          onClick={insert}><Check size={16} /></button>
+          onClick={insert}><Check size={16} strokeWidth={1.5} /></button>
         <button type="button" className="dx-ib" data-act="cancel-insert" aria-label={t("dx.action.cancel")}
-          onClick={() => setCustom(null)}><X size={16} /></button>
+          onClick={() => setCustom(null)}><X size={16} strokeWidth={1.5} /></button>
       </div>}
     {message && <p role="alert" className="dx-error">{message}</p>}
     <div className="dx-form-actions">

@@ -59,7 +59,7 @@ export function DocumentReviewCard({ task }: { task: AgentTask }) {
         setExpanded(!expanded);
         if (!expanded) void load();
       }}>
-      <FileDiff size={16} />{record
+      <FileDiff size={16} strokeWidth={1.5} />{record
         ? t("dx.documentReview.titleWithCount", { count: record.items.length })
         : t("dx.documentReview.title")}
     </button>
@@ -89,19 +89,19 @@ export function DocumentReviewCard({ task }: { task: AgentTask }) {
               disabled={disabled || !canvas?.locateReview || !record.version}
               onClick={() => void locate(record.fileId, conflict?.location ? { ...item, location: conflict.location,
                 before: conflict.text ?? "", after: conflict.text ?? "" } : item)}>
-              <Crosshair size={16} />
+              <Crosshair size={16} strokeWidth={1.5} />
             </button>
             {item.status === "pending" && <>
               <button type="button" className="dx-btn" disabled={disabled || !record.version}
-                onClick={() => void decide(record.fileId, item, { action: "accept" })}><Check size={14} />{t("dx.documentReview.accept")}</button>
+                onClick={() => void decide(record.fileId, item, { action: "accept" })}><Check size={14} strokeWidth={1.5} />{t("dx.documentReview.accept")}</button>
               <button type="button" className="dx-btn" disabled={disabled || !record.version}
-                onClick={() => void decide(record.fileId, item, { action: "reject" })}><X size={14} />{t("dx.documentReview.reject")}</button>
+                onClick={() => void decide(record.fileId, item, { action: "reject" })}><X size={14} strokeWidth={1.5} />{t("dx.documentReview.reject")}</button>
             </>}
             {(item.status === "accepted" || item.status === "rejected") &&
               <button type="button" className="dx-btn" disabled={disabled || !record.version}
-                onClick={() => void decide(record.fileId, item, { action: "undo" })}><Undo2 size={14} />{t("dx.documentReview.undo")}</button>}
+                onClick={() => void decide(record.fileId, item, { action: "undo" })}><Undo2 size={14} strokeWidth={1.5} />{t("dx.documentReview.undo")}</button>}
             <button type="button" className="dx-ib" title={t("dx.documentReview.comment")} aria-label={t("dx.documentReview.comment")}
-              disabled={disabled || !!comment} onClick={() => setComment({ id: item.id, text: "" })}><MessageSquare size={16} /></button>
+              disabled={disabled || !!comment} onClick={() => setComment({ id: item.id, text: "" })}><MessageSquare size={16} strokeWidth={1.5} /></button>
           </div>
           {conflict && <div>
             <p role="alert">{t("dx.documentReview.conflict")}</p>

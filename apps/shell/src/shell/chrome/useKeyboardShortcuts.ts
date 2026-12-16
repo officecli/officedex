@@ -50,6 +50,11 @@ export function useKeyboardShortcuts({
       else return false;
       return true;
     };
+    const toggleSidebar = () => {
+      if (modalIsOpen() || menuIsOpen() || popoverIsOpen()) return false;
+      dispatch({ type: "toggle-nav" });
+      return true;
+    };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape" && peekOpen && !event.isComposing && !event.defaultPrevented &&
           !modalIsOpen() && !menuIsOpen() && !popoverIsOpen()) {
@@ -58,8 +63,17 @@ export function useKeyboardShortcuts({
         dispatch({ type: "close-focus-peek" });
         return;
       }
-      if (event.isComposing || event.repeat || !(event.metaKey || event.ctrlKey) || event.altKey) return;
+      if (event.isComposing || event.repeat || !(event.metaKey || event.ctrlKey)) return;
       const key = event.key.toLowerCase();
+      // Global sidebar toggle: Option+Cmd+S (macOS) / Ctrl+Alt+S (Windows/Linux).
+      // Check `event.code` too because Option+S on macOS produces "ß" in `event.key`.
+      if (event.altKey) {
+        if (!event.shiftKey && event.metaKey !== event.ctrlKey && (event.code === "KeyS" || key === "s") && toggleSidebar()) {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+        }
+        return;
+      }
       // The embedded editor may already prevent Cmd+S while flushing its
       // session. That is not a disk save: the shell must still export it.
       if (event.defaultPrevented && !(key === "s" && !event.shiftKey && activeFile)) return;
@@ -94,6 +108,9 @@ export function useKeyboardShortcuts({
       if (activeFile) void save(activeFile, { quiet: true });
     });
     const removeFocus = windowPort.onFocusShortcut?.(focusShortcut);
-    return () => { removeKeys(); removeSave?.(); removeFocus?.(); };
+    const removeToggleSidebar = windowPort.onToggleSidebarRequested?.(() => {
+      toggleSidebar();
+    });
+    return () => { removeKeys(); removeSave?.(); removeFocus?.(); removeToggleSidebar?.(); };
   }, [windowPort, library, dispatch, activeFile, save, onNew, onSearch, enabled, toggleFocus, togglePeek, peekOpen]);
 }

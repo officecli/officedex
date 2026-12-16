@@ -56,6 +56,7 @@ if (process.isMainFrame && location.origin === origin) {
       onSaveRequested: listener => subscribe("desktop:save-active", listener),
       onFocusShortcut: listener => subscribe("desktop:focus-shortcut", listener),
       setFocusShortcuts: (toggleMode, togglePeek) => ipcRenderer.send("desktop:focus-shortcuts", toggleMode, togglePeek),
+      onToggleSidebarRequested: listener => subscribe("desktop:toggle-sidebar", listener),
       onCloseTabRequested: listener => subscribe("desktop:close-active-tab", listener),
       setTheme: theme => ipcRenderer.send("desktop:theme", theme),
       setLanguage: language => ipcRenderer.send("desktop:language", language),
