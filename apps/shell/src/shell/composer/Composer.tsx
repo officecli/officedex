@@ -29,7 +29,7 @@ import {
   templateTokenIndex,
   type TemplateReference,
 } from "./templateReference";
-import { openTaskContext } from "./TaskContextDialog";
+import { openTaskContext, outputLabel } from "./TaskContextDialog";
 import { useComposerSettings } from "./useComposerSettings";
 import { ComposerQueue, type QueueControls } from "./ComposerQueue";
 import { imageEditKey, readImageEdit, writeImageEdit } from "./imageEditRecovery";
@@ -62,13 +62,6 @@ const MAX_BYTES = 20 * 1024 * 1024;
  */
 type OutputChoice = "auto" | FileType;
 
-/** `label` / `description` are dictionary keys, translated at render. */
-const OUTPUTS: Array<{ value: FileType; label: string; description: string }> = [
-  { value: "doc", label: "shell.tree.newDocument", description: "shell.cx.output.docDescription" },
-  { value: "sheet", label: "shell.tree.newWorkbook", description: "shell.cx.output.sheetDescription" },
-  { value: "slides", label: "shell.tree.newPresentation", description: "shell.cx.output.slidesDescription" },
-];
-
 const DOCUMENT_TYPES: Record<FileType, NonNullable<SendInput["documentType"]>> = {
   doc: "docx",
   sheet: "xlsx",
@@ -82,6 +75,8 @@ interface Draft {
   text: string;
   mentions: Mention[];
   attachments: Attachment[];
+  /** Undefined follows the open document; null explicitly excludes it. */
+  contextTarget?: string | null;
   /** What the user said to make, or "auto" to let the instruction decide. */
   output: OutputChoice;
   mode: "agent" | "image";
@@ -464,7 +459,8 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
   function patchDraft(patch: (current: Draft) => Partial<Draft>) {
     const next = { ...latestDraft.current, ...patch(latestDraft.current) };
     latestDraft.current = next;
-    const empty = !next.text && next.mentions.length === 0 && next.attachments.length === 0 && next.output === "auto" && next.mode === "agent" && !next.template && !next.skillNames?.length;
+    const empty = !next.text && next.mentions.length === 0 && next.attachments.length === 0 && next.contextTarget === undefined &&
+      next.output === "auto" && next.mode === "agent" && !next.template && !next.skillNames?.length;
     if (empty && !recoveryKey) drafts.delete(memoryKey);
     else drafts.set(memoryKey, next);
     if (recoveryKey) {
@@ -532,12 +528,16 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const composingRef = useRef(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const finishPicker = useRef<(() => void) | null>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
   const recognitionRef = useRef<{ stop: () => void } | null>(null);
 
   const scope = folders.find((folder) => folder.id === scopeFolderId) ?? folders[0];
+  const targetFileId = placement === "home" ? null : state.activeFileId;
+  const openFile = files.find((file) => file.id === targetFileId) ?? null;
+  const includeCurrent = targetFileId !== null && (draft.contextTarget === undefined || draft.contextTarget === targetFileId);
+  const reference = includeCurrent ? selectionForFile(selection, targetFileId) : null;
   /** What the message asks for, without the `/Name` token: a template alone is not a task. */
-  const reference = placement === "home" ? null : selectionForFile(selection, state.activeFileId);
   const body = promptWithoutTemplate(text, template);
   const canSend = Boolean(skillNames.length || (template ? body.length : text.trim().length));
   const lastUserInput = useRef("");
@@ -636,31 +636,6 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
   }
 
   /**
-   * The quoted span, when there is one and it belongs to the file on screen.
-   *
-   * Home never carries one: there is no document being looked at, so "this
-   * paragraph" means nothing there.
-   */
-
-  /**
-   * The document this message is about — and on Home, nothing is.
-   *
-   * The same argument as `reference` above, which for a long time was the only
-   * half of it that got made. `SendInput.activeFileId` is not a hint: the
-   * service layer treats its presence as the whole routing decision, sending
-   * the run down `office.modify` against that file instead of generating
-   * anything (see `send` in services/agent.ts). Home passed whatever tab
-   * happened to be open, so asking Home for a *new* deck while a document sat
-   * behind it rewrote that document — a file the user had opened from disk,
-   * edited in place, seven operations deep, with nothing on screen having
-   * suggested that was the plan.
-   *
-   * To work on a specific file, open it: the docked and floating composers
-   * both carry it, and that is what makes them about it.
-   */
-  const targetFileId = placement === "home" ? null : state.activeFileId;
-
-  /**
    * The file this message would edit, once the stated output type is taken
    * into account.
    *
@@ -669,9 +644,8 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
    * panel beside it — including "now write me the summary memo", which would
    * rewrite the document being read rather than produce the memo.
    */
-  const editingFileId = output === "auto" ? targetFileId : null;
-  const openFile = files.find((file) => file.id === targetFileId) ?? null;
-  const editingFile = output === "auto" ? openFile : null;
+  const editingFileId = includeCurrent && output === "auto" ? targetFileId : null;
+  const editingFile = editingFileId ? openFile : null;
 
   /*
    * Auto-height, capped so a long draft scrolls instead of eating the panel.
@@ -768,7 +742,7 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
       return;
     }
 
-    const room = MAX_ATTACHMENTS - attachments.length;
+    const room = MAX_ATTACHMENTS - latestDraft.current.attachments.length;
     if (room <= 0) {
       toast.error(translate("shell.cx.attach.max", { count: MAX_ATTACHMENTS }));
       return;
@@ -783,16 +757,27 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
   }
 
   async function pickNativeAttachments() {
+    const before = latestDraft.current.attachments.length;
     const picker = port.pickAttachmentPaths;
-    if (!picker) return false;
-    const paths = await picker();
-    if (paths && paths.length > 0) attachPaths(paths);
-    return true;
+    if (picker) {
+      const paths = await picker();
+      if (paths?.length) attachPaths(paths);
+    } else {
+      const input = fileInputRef.current;
+      if (!input) return false;
+      await new Promise<void>((resolve) => {
+        finishPicker.current = resolve;
+        input.oncancel = () => resolve();
+        input.click();
+      });
+      finishPicker.current = input.oncancel = null;
+    }
+    return latestDraft.current.attachments.length > before;
   }
 
   /** Real paths — from the native picker or a drop — which the agent can read. */
   function attachPaths(paths: string[]) {
-    const room = MAX_ATTACHMENTS - attachments.length;
+    const room = MAX_ATTACHMENTS - latestDraft.current.attachments.length;
     if (room <= 0) {
       toast.error(translate("shell.cx.attach.max", { count: MAX_ATTACHMENTS }));
       return;
@@ -910,6 +895,7 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
   }
 
   function removeMention(mention: Mention) {
+    if (mention.kind === "file" && mention.id === openFile?.id) patchDraft(() => ({ contextTarget: null }));
     setMentions((current) => current.filter((entry) => entry !== mention));
     setText((current) => current.split(`@${mention.label}`).join("").replace(/ {2,}/g, " "));
   }
@@ -1072,7 +1058,7 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
     if (placement === "home") setMode("agent");
     setMentionQuery(null);
     setTemplate(null);
-    patchDraft(() => ({ skillNames: undefined }));
+    patchDraft(() => ({ skillNames: undefined, contextTarget: undefined }));
     setSlash(null);
     // The quote went with the message; leaving it up would make the next one
     // look like it is about the same passage.
@@ -1179,28 +1165,36 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
 
   /** The "add" button: which files this message may use, and what it should make. */
   function chooseContext(anchor?: HTMLElement | null) {
+    const folderNames = new Map(folders.map((folder) => [folder.id, folder.name]));
     openTaskContext({
       anchor,
       files,
+      folderNameOf: (file) => folderNames.get(file.folderId),
       currentFile: openFile,
-      selected: mentions.filter((mention) => mention.kind === "file").map((mention) => mention.id),
-      attachments,
-      output,
+      initial: {
+        includeCurrent: Boolean(openFile && includeCurrent),
+        fileIds: mentions.filter((mention) => mention.kind === "file" && mention.id !== openFile?.id).map((mention) => mention.id),
+        attachments,
+        output,
+      },
       provider: settings.models.find((model) => model.id === settings.value.selectedModelId)?.provider ?? "",
       pathOf: port.files.pathOf ? (id) => port.files.pathOf!(id) : undefined,
-      onChooseFromDisk: () =>
-        void pickNativeAttachments().then((picked) => {
-          if (!picked) fileInputRef.current?.click();
-        }),
-      onApply: (next) => {
-        setMentions((current) => [
-          ...current.filter((mention) => mention.kind !== "file"),
-          ...next.fileIds
-            .map((id) => files.find((file) => file.id === id))
-            .filter((file): file is NonNullable<typeof file> => Boolean(file))
-            .map((file): Mention => ({ kind: "file", id: file.id, label: file.name })),
-        ]);
-        setOutput(next.output);
+      onChooseFromDisk: pickNativeAttachments,
+      focusComposer: () => inputRef.current?.focus({ preventScroll: true }),
+      onChange: (next) => {
+        const ids = openFile && next.includeCurrent ? [...next.fileIds, openFile.id] : next.fileIds;
+        patchDraft((current) => ({
+          contextTarget: openFile ? (next.includeCurrent ? openFile.id : null) : undefined,
+          mentions: [
+            ...current.mentions.filter((mention) => mention.kind !== "file"),
+            ...ids.flatMap((id): Mention[] => {
+              const file = files.find((entry) => entry.id === id);
+              return file ? [{ kind: "file", id, label: file.name }] : [];
+            }),
+          ],
+          output: next.output,
+          attachments: next.attachments,
+        }));
       },
     });
   }
@@ -1286,6 +1280,7 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
         onChange={(event) => {
           addAttachments(event.target.files);
           event.target.value = "";
+          finishPicker.current?.();
         }}
       />
       <input
@@ -1569,9 +1564,7 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
           <span className="dx-reference-chip" data-output={output}>
             <FileIcon ext={DOCUMENT_TYPES[output]} size={16} />
             <span className="dx-reference-label dx-ellipsis">
-              {t("dx.composer.createsNew", {
-                type: t(OUTPUTS.find((entry) => entry.value === output)?.label ?? "shell.cx.output.newFile"),
-              })}
+              {t(outputLabel(output))}
             </span>
             <button
               type="button"

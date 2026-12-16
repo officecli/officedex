@@ -26,7 +26,7 @@
 #dx-workspace .dx-setting-select .dx-select-trigger:disabled { background:var(--dx-canvas); }
 #dx-workspace :is(.dx-search input,.dx-local-search input),
 #dx-layers .dx-context-filter { font:var(--dx-type-ui); }
-#dx-layers .dx-context-filter:focus-visible { outline:2px solid var(--dx-focus); outline-offset:2px; }
+#dx-layers .dx-context-filter:focus { outline:none; box-shadow:none; border-color:var(--dx-focus); }
 #shell :where([data-ui-scope="officedex"]) .od-radio-group { --od-radio-focus:var(--dx-focus); }
 #shell .dx-local-sort { position:relative; display:flex; align-items:center; height:32px; padding:0 8px; gap:6px; border:0; border-radius:6px; background:transparent; box-shadow:none; transition:background-color 120ms ease; }
 #shell .dx-local-sort>span { font:var(--dx-type-meta); color:var(--dx-sort-muted); }
