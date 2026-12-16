@@ -10,7 +10,7 @@ import { SelectionProvider } from "../canvas/SelectionContext";
 import { resetLayers } from "../kit/layers";
 import { PortProvider } from "../port/PortContext";
 import { createFakePort } from "../port/fake/createFakePort";
-import { SEED_ACTIVE_FILE_ID, SEED_FOLDER_ID, seedSettings } from "../port/fake/seed";
+import { SEED_ACTIVE_FILE_ID, SEED_FOLDER_ID, seedFiles, seedSettings } from "../port/fake/seed";
 import { ShellProvider } from "../state/ShellContext";
 import { renderShell, type RenderShellOptions } from "../test/renderShell";
 import { Composer, resetComposerDrafts, type ComposerProps, type ComposerSubmission } from "./Composer";
@@ -539,6 +539,126 @@ describe("mentions", () => {
     expect(sent[0].mentions).toEqual([
       { kind: "file", id: "file-forecast", label: "MO sales forecast.xlsx" },
     ]);
+  });
+});
+
+describe("Task context", () => {
+  async function open(shell: Shell) {
+    await press(shell.view.getByRole("button", { name: "Add task context" }));
+    return within(shell.view.getByRole("dialog", { name: "Task context" }));
+  }
+
+  it("applies live without reordering the preview or filtered results and expands explicitly", async () => {
+    const files = Array.from({ length: 12 }, (_, i) => ({
+      ...seedFiles()[0], id: `f${i}`, name: `Brief ${i}.docx`, updatedAt: i, lastOpenedAt: i === 0 ? 20 : null,
+      folderId: i < 4 ? "folder-research" : SEED_FOLDER_ID,
+    }));
+    const shell = await renderShell({ files: [...files, { ...files[0], id: "pic", type: "image" }] });
+    const dialog = await open(shell);
+    expect(dialog.queryByRole("heading", { name: "Task context" })).toBeNull();
+    expect(dialog.queryByRole("button", { name: /Cancel|Apply|Use selected context/ })).toBeNull();
+    const rows = () => dialog.getAllByRole("checkbox") as HTMLInputElement[];
+    const order = () => rows().map(row => row.value);
+    const preview = ["f0", "f11", "f10", "f9", "f8", "f7", "f6", "f5"];
+    expect(order()).toEqual(preview);
+    const third = rows()[2];
+    await press(third);
+    expect(rows()[2]).toBe(third);
+    expect(order()).toEqual(preview);
+    expect(shell.view.getByLabelText("Remove Brief 10.docx")).toBeVisible();
+    expect(dialog.getByText("1 selected")).toBeVisible();
+    const search = dialog.getByRole("searchbox");
+    await type(search, "customer RESEARCH");
+    expect(order()).toEqual(["f0", "f3", "f2", "f1"]);
+    await press(rows()[3]);
+    expect(order()).toEqual(["f0", "f3", "f2", "f1"]);
+    await type(search, "");
+    expect(order()).toEqual(preview);
+    await press(dialog.getByText("Show 4 more files…"));
+    expect(rows()).toHaveLength(12);
+    expect(rows()[11]).toBeChecked();
+    fireEvent.keyDown(search, { key: "Escape" });
+    expect(shell.view.queryByRole("dialog")).toBeNull();
+    expect(shell.view.container.querySelectorAll(".dx-reference-chip")).toHaveLength(2);
+    await press((await open(shell)).getByText("Clear (2)"));
+    expect(shell.view.container.querySelectorAll(".dx-reference-chip")).toHaveLength(0);
+  });
+
+  it("collapses the choices after picking an output and keeps it when clearing files", async () => {
+    const shell = await renderShell();
+    await attach(shell, "sales.csv");
+    const dialog = await open(shell);
+    const toggle = dialog.getByRole("button", { name: /Output format/ });
+    await press(toggle);
+    expect(dialog.getByRole("button", { name: "Auto" })).toHaveAttribute("aria-pressed", "true");
+    await press(dialog.getByRole("button", { name: "New PowerPoint" }));
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(toggle).toHaveTextContent("New PowerPoint");
+    expect(dialog.queryByText("New Excel")).toBeNull();
+    await press(dialog.getByText("Clear (1)"));
+    expect(dialog.queryByText("sales.csv")).toBeNull();
+    fireEvent.pointerDown(homeInput(shell));
+    expect(shell.view.queryByRole("dialog")).toBeNull();
+    expect(shell.view.container.querySelector(".dx-reference-chip")).toHaveTextContent("New PowerPoint");
+  });
+
+  it("keeps the layer through native picker blur and cancellation, then attaches, closes and refocuses", async () => {
+    const shell = await renderShell();
+    shell.port.pickAttachmentPaths = vi.fn(async () => {
+      window.dispatchEvent(new Event("blur"));
+      return null;
+    });
+    const dialog = await open(shell);
+    const upload = dialog.getByText("Upload from computer…");
+    await press(upload);
+    expect(upload).toBeVisible();
+    await press(dialog.getAllByRole("checkbox")[1]);
+    shell.port.pickAttachmentPaths = async () => ["/tmp/notes.txt"];
+    await press(upload);
+    expect(shell.view.queryByRole("dialog")).toBeNull();
+    expect(homeInput(shell)).toHaveFocus();
+    expect(shell.view.container.querySelectorAll(".dx-reference-chip")).toHaveLength(2);
+    const reopened = await open(shell);
+    expect(reopened.getByTitle("/tmp/notes.txt")).toBeVisible();
+    await press(reopened.getByRole("button", { name: "Remove notes.txt" }));
+    expect(shell.view.queryByText("notes.txt")).toBeNull();
+    expect(reopened.getByText("1 selected")).toBeVisible();
+  });
+
+  it("also waits for a successful browser file input change", async () => {
+    const shell = await renderShell();
+    const upload = (await open(shell)).getByText("Upload from computer…");
+    await press(upload);
+    await act(async () => { filePicker(shell).dispatchEvent(new Event("cancel")); });
+    expect(upload).toBeVisible();
+    await press(upload);
+    await attach(shell, "brief.docx");
+    expect(shell.view.queryByRole("dialog")).toBeNull();
+    expect(shell.view.getByLabelText("Remove brief.docx")).toBeVisible();
+    expect(homeInput(shell)).toHaveFocus();
+  });
+
+  it("remembers opting out of the current document until the message is sent", async () => {
+    const shell = await dexPanel();
+    const sent = watchSends(shell);
+    await attach(shell, "notes.txt");
+    const dialog = await open(shell);
+    const current = dialog.getByRole("checkbox", { name: /Current/ });
+    expect(current).toBeChecked();
+    expect(dialog.getByText("Edit current document")).toBeVisible();
+    await press(current);
+    expect(dialog.getByText("Auto")).toBeVisible();
+    await press(current);
+    await press(dialog.getByText("Clear (2)"));
+    fireEvent.pointerDown(dexInput(shell));
+    const reopened = await open(shell);
+    expect(reopened.getByRole("checkbox", { name: /Current/ })).not.toBeChecked();
+    fireEvent.pointerDown(dexInput(shell));
+    await type(dexInput(shell), "Explain the difference.");
+    await press(shell.view.getByTitle("Send message"));
+    expect(sent[0]).toMatchObject({ activeFileId: null, mentions: [], attachments: [] });
+    expect(sent[0].reference).toBeUndefined();
+    expect((await open(shell)).getByRole("checkbox", { name: /Current/ })).toBeChecked();
   });
 });
 

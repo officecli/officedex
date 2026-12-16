@@ -90,8 +90,10 @@ export interface PopoverRequest {
   label: string;
   /** Optional compact header title shown at the top of the popover. */
   title?: string;
+  /** A native chooser temporarily takes focus away from the window. */
+  keepOnBlur?: () => boolean;
   /** Preferred vertical placement; flips automatically when space is tighter. */
-  side?: "auto" | "above" | "below";
+  side?: "auto" | "above" | "below" | "roomier";
   /** Horizontal alignment relative to the anchor. */
   align?: "start" | "end";
   className?: string;
@@ -462,8 +464,9 @@ function PopoverLayer({ request }: { request: NonNullable<LayerState["popover"]>
       const spaceAbove = Math.max(0, rect.top - pad - gap);
       const naturalHeight = element.scrollHeight || element.offsetHeight;
       const preferred = request.side ?? "auto";
-      const openAbove =
-        preferred === "above"
+      const openAbove = preferred === "roomier"
+        ? spaceAbove >= spaceBelow
+        : preferred === "above"
           ? spaceAbove >= naturalHeight || spaceAbove >= spaceBelow
           : preferred === "below"
             ? naturalHeight > spaceBelow && spaceAbove > spaceBelow
@@ -490,6 +493,10 @@ function PopoverLayer({ request }: { request: NonNullable<LayerState["popover"]>
     });
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(place);
     observer?.observe(element);
+    observer?.observe(request.anchor);
+    // A reference row can move the trigger without resizing the trigger itself.
+    const container = request.anchor.closest(".dx-composer") ?? request.anchor.parentElement;
+    if (container) observer?.observe(container);
     window.addEventListener("resize", place);
     return () => {
       cancelAnimationFrame(frame);
@@ -510,7 +517,9 @@ function PopoverLayer({ request }: { request: NonNullable<LayerState["popover"]>
       event.stopPropagation();
       closePopover(true);
     };
-    const onBlur = () => closePopover();
+    const onBlur = () => {
+      if (!request.keepOnBlur?.()) closePopover();
+    };
     document.addEventListener("pointerdown", onPointerDown, true);
     document.addEventListener("keydown", onKeyDown);
     window.addEventListener("blur", onBlur);

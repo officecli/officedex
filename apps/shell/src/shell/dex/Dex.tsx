@@ -20,6 +20,7 @@ import { dexStateFor, runStateOf } from "../chat/runState";
 import { Composer } from "../composer/Composer";
 import { useReduceMotion } from "../composer/useComposerSettings";
 import { Icon } from "../kit/Icon";
+import { popoverIsOpen } from "../kit/layers";
 import type { AgentTask, FileMeta } from "../../shared/uiPort";
 import { useOnline } from "../state/useOnline";
 import { useShell } from "../state/ShellContext";
@@ -394,7 +395,7 @@ export function Dex({ host, editorKind }: { host: RefObject<HTMLElement | null>;
   useEffect(() => {
     if (!open) return;
     const onEscape = (event: globalThis.KeyboardEvent) => {
-      if (event.key !== "Escape" || drag.current || event.defaultPrevented) return;
+      if (event.key !== "Escape" || drag.current || event.defaultPrevented || popoverIsOpen()) return;
       const focused = document.activeElement;
       if (panel.current?.querySelector(".dx-approval-dock") && focused && panel.current.contains(focused) &&
           focused.closest('textarea, input, [contenteditable]:not([contenteditable="false"])')) return;

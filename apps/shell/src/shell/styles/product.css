@@ -21,11 +21,7 @@
 
 /* ---------------------------------------------------------------- dialogs */
 
-/* "Task context" and "Add": the lists the prototype sized inline. */
-.dx-context-current {
-  margin-bottom: 16px;
-}
-
+/* Shared with the Add and Replace dialogs. */
 .dx-context-list {
   max-height: 280px;
   overflow: auto;
@@ -43,30 +39,11 @@
 }
 
 .dx-context-more {
-  margin-top: 16px;
-  justify-content: space-between;
-}
-
-.dx-context-output {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: var(--dx-fs-14);
-  line-height: 20px;
+  justify-content: space-between;
 }
-
-.dx-context-output .dx-select-trigger {
-  width: auto;
-  min-width: 160px;
-  height: 36px;
-  padding: 4px 28px 4px 8px;
-  font-size: var(--dx-fs-14);
-}
-
-.dx-modal-body .dx-context-recipient {
-  margin-top: 16px;
-}
-
 
 .dx-review-card {
   margin: 16px 0;
@@ -1307,7 +1284,7 @@
 }
 
 .dx-popover.dx-context-popover {
-  width: 344px;
+  width: 368px;
 }
 
 .dx-popover.dx-file-details-popover {
@@ -1350,8 +1327,7 @@
 
 /* Task details & File details popover contents */
 .dx-task-details-card,
-.dx-file-details-card,
-.dx-context-popover-body {
+.dx-file-details-card {
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -1525,29 +1501,176 @@
   min-width: 0;
 }
 
-.dx-context-filter {
-  width: 100%;
-  height: 32px;
-  padding: 0 10px;
+/* Task context: the layer sets the available height. Only the file list shrinks. */
+.dx-context-popover .dx-popover-body {
+  padding: 0;
+  overflow: hidden;
+}
+
+.dx-context-popover-body {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  font: var(--dx-type-ui);
+  text-align: left;
+}
+
+.dx-context-popover-body :is(button, label, .dx-context-local),
+.dx-context-search,
+.dx-context-footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.dx-context-popover-body :is(button, label, .dx-context-local) {
+  min-height: 32px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 6px;
+  color: var(--dx-text);
+  background: transparent;
+  font: var(--dx-type-ui);
+  text-align: left;
+  justify-content: flex-start;
+  cursor: pointer;
+}
+
+.dx-context-popover-body :is(svg, .dx-file-icon) { flex: none; }
+.dx-context-popover-body :is(button, label, .dx-context-local):hover { background: var(--dx-hover); }
+.dx-context-popover-body :is(button[aria-pressed="true"], label:has(:checked), .dx-context-local) {
+  background: var(--dx-selected);
+}
+
+.dx-context-commands {
+  flex: none;
+  padding: 6px;
+  border-bottom: 1px solid var(--dx-line);
+}
+
+.dx-context-commands button { width: 100%; }
+.dx-context-commands [data-act="context-output"] { padding-left: 31px; }
+.dx-context-commands [aria-pressed="true"] > svg:last-child { margin-left: auto; }
+
+.dx-context-value,
+.dx-context-name small,
+.dx-context-empty,
+.dx-context-popover-body h4,
+.dx-context-footer {
+  color: var(--dx-muted);
+  font: var(--dx-type-meta);
+}
+
+.dx-context-value { margin-left: auto; }
+.dx-context-current > .dx-ellipsis { font-weight: 500; }
+.dx-context-file .dx-context-value { max-width: 38%; }
+
+.dx-context-search {
+  flex: none;
+  margin: 10px 10px 4px;
+  padding: 0 4px 0 9px;
+  height: 34px;
+  color: var(--dx-muted);
   border: 1px solid var(--dx-line);
   border-radius: 8px;
   background: var(--dx-surface);
+}
+
+.dx-context-search:focus-within { border-color: var(--dx-focus); }
+#dx-layers .dx-context-filter {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  height: 100%;
+  background: transparent;
   color: var(--dx-text);
-  font-size: var(--dx-fs-13);
 }
 
-.dx-context-popover-body .dx-form-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  margin-top: 2px;
+.dx-context-search button,
+.dx-context-local button {
+  flex: none;
+  padding: 4px 6px;
+  min-height: 26px;
+  color: var(--dx-muted);
+  font: var(--dx-type-meta);
 }
 
-.dx-context-popover-body .dx-btn {
-  height: 32px;
-  padding: 0 12px;
-  font-size: var(--dx-fs-13);
-  border-radius: 8px;
+.dx-context-popover-body .dx-context-list {
+  min-height: 0;
+  max-height: 334px;
+  padding: 0 6px 6px;
+  overscroll-behavior: contain;
+}
+
+.dx-context-empty {
+  padding: 16px 8px;
+  text-align: center;
+}
+
+.dx-context-popover-body h4 {
+  margin: 0;
+  padding: 8px 8px 4px;
+  font-weight: 500;
+}
+
+.dx-context-list .dx-context-local { padding: 0 4px 0 0; }
+.dx-context-local label { flex: 1; }
+.dx-context-popover-body [data-act="context-show-more"] {
+  width: 100%;
+  color: var(--dx-muted);
+}
+
+.dx-context-popover-body input[type="checkbox"] {
+  appearance: none;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  padding: 0;
+  border-radius: 4px;
+  border: 1.5px solid var(--dx-control);
+  background: var(--dx-surface);
+  cursor: pointer;
+}
+
+.dx-context-popover-body input[type="checkbox"]:checked {
+  border-color: var(--dx-text);
+  background: var(--dx-text);
+}
+
+.dx-context-popover-body input[type="checkbox"]:checked::after {
+  content: "✓";
+  color: var(--dx-white);
+  font: 600 var(--dx-fs-12)/1 var(--dx-font);
+}
+
+.dx-context-popover-body input[type="checkbox"]:focus-visible {
+  outline: 2px solid var(--dx-focus);
+  outline-offset: 2px;
+}
+
+.dx-context-footer {
+  flex: none;
+  padding: 9px 14px;
+  border-top: 1px solid var(--dx-line);
+  background: var(--dx-canvas);
+}
+
+.dx-context-footer > :last-child {
+  flex: none;
+  margin-left: auto;
+}
+
+/* Keep room for the list and footer even with all four output choices open. */
+@media (max-height: 700px) {
+  .dx-context-commands { padding-block: 4px; }
+  .dx-context-commands button { min-height: 26px; padding-block: 3px; }
+  .dx-context-search { margin-block: 6px 2px; }
+  .dx-context-footer { padding-block: 6px; }
 }
 
 .dx-move-list {
