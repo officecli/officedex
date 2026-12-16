@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useT } from "@officedex/ui-shared/i18n";
 import type { McpConfig, McpPort } from "../../../shared/uiPort";
+import { Icon } from "../../kit/Icon";
 import { blank } from "./McpFormView";
 
 const presets = [
@@ -13,15 +14,25 @@ const presets = [
   ["Chrome DevTools", "dev", "npx", "-y", "chrome-devtools-mcp"],
 ];
 
+export function SearchField({ value, onChange, label }: {
+  value: string; onChange: (v: string) => void; label: string;
+}) {
+  return <div className="dx-search">
+    <Icon name="Search" />
+    <input type="search" aria-label={label} placeholder={label} value={value} onChange={e => onChange(e.target.value)} />
+  </div>;
+}
+
 export function Filters({ options, value, change, search, query }: {
   options: string[]; value: string; change: (v: string) => void; search: string; query: (v: string) => void;
 }) {
   const t = useT();
-  return <div className="dx-mcp-line">
-    {options.map(key => <button type="button" data-act="mcp-filter" className="dx-btn" key={key}
-      aria-pressed={key === value} onClick={() => change(key)}>{t(`mcp.${key}`)}</button>)}
-    <span className="dx-mcp-grow" />
-    <input type="search" aria-label={t("mcp.search")} placeholder={t("mcp.search")} value={search} onChange={e => query(e.target.value)} />
+  return <div className="dx-toolbar">
+    <div className="dx-filters">
+      {options.map(key => <button type="button" data-act="mcp-filter" className="dx-filter" key={key}
+        aria-pressed={key === value} onClick={() => change(key)}>{t(`mcp.${key}`)}</button>)}
+    </div>
+    <SearchField value={search} onChange={query} label={t("mcp.search")} />
   </div>;
 }
 
@@ -32,7 +43,9 @@ export function Directory({ configure }: { configure: (config: McpConfig) => voi
   const items = presets.filter(([name, category]) => (filter === "all" || category === filter) &&
     name.toLowerCase().includes(search.toLowerCase()));
   return <>
-    <h1>{t("mcp.directory")}</h1>
+    <header className="dx-page-header">
+      <div><h1>{t("mcp.directory")}</h1></div>
+    </header>
     <Filters options={["all", "work", "dev", "data"]} value={filter} change={setFilter} search={search} query={setSearch} />
     <div>{!items.length && <p>{t("mcp.noResults")}</p>}
       {items.map(([name, category, endpoint, ...args]) =>
@@ -70,16 +83,19 @@ export function ImportView({ port, back }: { port: McpPort; back: () => void }) 
     finally { setBusy(false); }
   }
   return <>
-    <h1>{t("mcp.import")}</h1>
-    <p>{t("mcp.trust")}</p>
-    <textarea aria-label={t("mcp.import")} value={json} rows={10} spellCheck={false} onChange={e => setJson(e.target.value)} />
-    {json && !names.length && <p role="alert">{t("mcp.invalid")}</p>}
+    <header className="dx-page-header">
+      <div><h1>{t("mcp.import")}</h1><p>{t("mcp.trust")}</p></div>
+    </header>
+    <label className="dx-form-field">
+      <textarea aria-label={t("mcp.import")} value={json} rows={10} spellCheck={false} onChange={e => setJson(e.target.value)} />
+    </label>
+    {json && !names.length && <div className="dx-banner dx-error" role="alert">{t("mcp.invalid")}</div>}
     {notice && <p role="status">{notice}</p>}
     <div>{names.map(name => <p key={name}>{name}</p>)}</div>
-    <div className="dx-mcp-line">
+    <div className="dx-form-actions">
+      <button type="button" data-act="mcp-cancel" className="dx-btn" onClick={back}>{t("mcp.cancel")}</button>
       <button type="button" data-act="mcp-import" className="dx-btn dx-primary" disabled={busy || !names.length}
         onClick={() => void submit()}>{t("mcp.import")}</button>
-      <button type="button" data-act="mcp-cancel" className="dx-btn" onClick={back}>{t("mcp.cancel")}</button>
     </div>
   </>;
 }

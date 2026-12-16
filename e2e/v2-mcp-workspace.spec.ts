@@ -98,7 +98,12 @@ test("MCP workspace, OAuth, Drive export and approved upload", async ({}, info) 
     await panel.getByText("Back").click();
     await drive.locator("[data-act=mcp-edit]").click();
     await expect(panel.locator("[data-act=mcp-remove]")).toHaveCount(0);
-    await panel.getByLabel("Client ID").fill("fixture-client");
+    const clientInput = panel.getByLabel("Client ID");
+    await clientInput.click();
+    await expect(clientInput).toBeFocused();
+    await expect(clientInput).toHaveCSS("outline-style", "none");
+    await expect(clientInput).toHaveCSS("box-shadow", "none");
+    await clientInput.fill("fixture-client");
     await panel.getByLabel("Client Secret").fill(secret);
     await panel.getByText("Save", { exact: true }).click();
     await drive.getByText("Authenticate").click();
@@ -120,8 +125,22 @@ test("MCP workspace, OAuth, Drive export and approved upload", async ({}, info) 
         separate: meta.top >= title.bottom - 1 };
     });
     expect(layout).toEqual({ aligned: true, separate: true });
-    const search = await panel.getByRole("searchbox").boundingBox();
-    expect(search!.width).toBeLessThan((await panel.boundingBox())!.width / 2);
+    const searchWrap = panel.locator(".dx-search");
+    const searchInput = searchWrap.getByRole("searchbox");
+    expect((await searchWrap.boundingBox())!.width).toBeLessThan((await panel.boundingBox())!.width / 2);
+    await searchInput.click();
+    await expect(searchInput).toBeFocused();
+    const focusRgb = await searchWrap.evaluate(el => {
+      const ctx = document.createElement("canvas").getContext("2d")!;
+      ctx.fillStyle = getComputedStyle(el).getPropertyValue("--dx-focus").trim();
+      ctx.fillRect(0, 0, 1, 1);
+      return `rgb(${ctx.getImageData(0, 0, 1, 1).data.slice(0, 3).join(", ")})`;
+    });
+    await expect(searchWrap).toHaveCSS("border-top", `1px solid ${focusRgb}`);
+    await expect(searchWrap).toHaveCSS("outline-style", "none");
+    await expect(searchWrap).toHaveCSS("box-shadow", "none");
+    await expect(searchInput).toHaveCSS("outline-style", "none");
+    await expect(searchInput).toHaveCSS("box-shadow", "none");
     await page.screenshot({ path: info.outputPath("mcps.png") });
     await drive.getByText("Google Drive").click();
     await expect(panel.getByText("Startup", { exact: true })).toBeVisible();

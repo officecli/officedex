@@ -31,18 +31,18 @@ function updates(old: string[], rows: Pair[]) {
 
 function Secrets({ rows, change, label }: { rows: Pair[]; change: (rows: Pair[]) => void; label: string }) {
   const t = useT();
-  return <div><strong>{label}</strong><p>{t("mcp.encrypted")}</p>
+  return <div className="dx-mcp-group"><strong>{label}</strong><p>{t("mcp.encrypted")}</p>
     {rows.map((row, i) => <div key={i} className="dx-mcp-line">
       <input aria-label={`${t("mcp.key")} ${i + 1}`} readOnly={row.existing} placeholder={t("mcp.key")} value={row.key}
         onChange={e => change(rows.map((r, j) => i === j ? { ...row, key: e.target.value } : r))} />
       <input aria-label={`${t("mcp.value")} ${i + 1}`} className="dx-mcp-grow" type="password" autoComplete="new-password"
         placeholder={t(row.existing ? "mcp.keep" : "mcp.value")} value={row.value}
         onChange={e => change(rows.map((r, j) => i === j ? { ...row, value: e.target.value } : r))} />
-      <button type="button" className="dx-btn" data-act="mcp-clear" title={t("mcp.clear")} aria-label={t("mcp.clear")}
-        onClick={() => change(rows.filter(r => r !== row))}><X size={15} /></button>
+      <button type="button" className="dx-ib" data-act="mcp-clear" title={t("mcp.clear")} aria-label={t("mcp.clear")}
+        onClick={() => change(rows.filter(r => r !== row))}><X className="dx-icon" size={16} aria-hidden="true" /></button>
     </div>)}
     <button type="button" className="dx-btn" data-act="mcp-secret" onClick={() => change([...rows, { key: "", value: "" }])}>
-      <Plus size={15} />{t("mcp.add")}</button>
+      <Plus size={15} aria-hidden="true" />{t("mcp.add")}</button>
   </div>;
 }
 
@@ -108,47 +108,51 @@ export function McpFormView({ initial, editing, port, back }: {
       } });
   }
   return <form className="dx-mcp-form" aria-label={title} onSubmit={save}>
-    <h1>{transport === "builtin" ? initial.name : title}</h1>
+    <header className="dx-page-header">
+      <div><h1>{transport === "builtin" ? initial.name : title}</h1></div>
+    </header>
     {transport === "builtin" ? <>
       <p>{t("mcp.drive")}</p>
-      <label>{t("mcp.client")}<input value={client} onChange={e => setClient(e.target.value)} /></label>
-      <label>{t("mcp.secret")}<input type="password" autoComplete="new-password" placeholder={editing?.hasCustomOAuthSecret && secret !== null ? t("mcp.keep") : ""}
+      <label className="dx-form-field"><span>{t("mcp.client")}</span><input value={client} onChange={e => setClient(e.target.value)} /></label>
+      <label className="dx-form-field"><span>{t("mcp.secret")}</span><input type="password" autoComplete="new-password" placeholder={editing?.hasCustomOAuthSecret && secret !== null ? t("mcp.keep") : ""}
         value={secret ?? ""} onChange={e => setSecret(e.target.value)} /></label>
       <div className="dx-mcp-line"><p>{t("mcp.encrypted")}</p>
         {editing?.hasCustomOAuthSecret && <button type="button" className="dx-btn" data-act="mcp-clear" onClick={() => setSecret(null)}>{t("mcp.clear")}</button>}</div>
     </> : <>
-      <label>{t("mcp.name")}<input required value={name} onChange={e => setName(e.target.value)} /></label>
-      <div className="dx-mcp-line" aria-label={t("mcp.transport")}>
-        {(["stdio", "http"] as const).map(key => <button key={key} type="button" data-act="mcp-transport" className="dx-btn"
+      <label className="dx-form-field"><span>{t("mcp.name")}</span><input required value={name} onChange={e => setName(e.target.value)} /></label>
+      <div className="dx-filters" aria-label={t("mcp.transport")}>
+        {(["stdio", "http"] as const).map(key => <button key={key} type="button" data-act="mcp-transport" className="dx-filter"
           aria-pressed={transport === key} onClick={() => setTransport(key)}>{key === "stdio" ? "STDIO" : "Streamable HTTP"}</button>)}
       </div>
       {transport === "stdio" ? <>
-        <label>{t("mcp.command")}<input required value={command} onChange={e => setCommand(e.target.value)} /></label>
-        <div><strong>{t("mcp.args")}</strong>
+        <label className="dx-form-field"><span>{t("mcp.command")}</span><input required value={command} onChange={e => setCommand(e.target.value)} /></label>
+        <div className="dx-mcp-group"><strong>{t("mcp.args")}</strong>
           {args.map((arg, i) => <div key={i} className="dx-mcp-line">
             <input className="dx-mcp-grow" aria-label={`${t("mcp.argument")} ${i + 1}`} value={arg}
               onChange={e => setArgs(args.map((v, j) => i === j ? e.target.value : v))} />
-            <button type="button" data-act="mcp-remove-arg" className="dx-btn" title={t("mcp.removeArg")}
-              aria-label={`${t("mcp.removeArg")} ${i + 1}`} onClick={() => setArgs(args.filter((_, j) => i !== j))}><X size={15} /></button>
+            <button type="button" data-act="mcp-remove-arg" className="dx-ib" title={t("mcp.removeArg")}
+              aria-label={`${t("mcp.removeArg")} ${i + 1}`} onClick={() => setArgs(args.filter((_, j) => i !== j))}><X className="dx-icon" size={16} aria-hidden="true" /></button>
           </div>)}
-          <button type="button" data-act="mcp-arg" className="dx-btn" onClick={() => setArgs([...args, ""])}><Plus size={15} />{t("mcp.addArg")}</button>
+          <button type="button" data-act="mcp-arg" className="dx-btn" onClick={() => setArgs([...args, ""])}><Plus size={15} aria-hidden="true" />{t("mcp.addArg")}</button>
         </div>
         <Secrets label={t("mcp.env")} rows={env} change={setEnv} />
-        <label>{t("mcp.pass")}<input value={pass} onChange={e => setPass(e.target.value)} /></label>
-        <label>{t("mcp.cwd")}<input value={cwd} onChange={e => setCwd(e.target.value)} /></label>
+        <label className="dx-form-field"><span>{t("mcp.pass")}</span><input value={pass} onChange={e => setPass(e.target.value)} /></label>
+        <label className="dx-form-field"><span>{t("mcp.cwd")}</span><input value={cwd} onChange={e => setCwd(e.target.value)} /></label>
       </> : <>
-        <label>{t("mcp.url")}<input required value={url} onChange={e => setUrl(e.target.value)} /></label>
-        <div className="dx-mcp-line">{t("mcp.authMode")}
-          {(["oauth", "headers", "none"] as const).map(key => <button key={key} type="button" data-act="mcp-auth-mode"
-            className="dx-btn" aria-pressed={key === authMode} onClick={() => setAuth(key)}>
-            {key === "oauth" ? "OAuth 2.1" : t(`mcp.${key}`)}</button>)}
+        <label className="dx-form-field"><span>{t("mcp.url")}</span><input required value={url} onChange={e => setUrl(e.target.value)} /></label>
+        <div className="dx-mcp-line"><span>{t("mcp.authMode")}</span>
+          <div className="dx-filters">
+            {(["oauth", "headers", "none"] as const).map(key => <button key={key} type="button" data-act="mcp-auth-mode"
+              className="dx-filter" aria-pressed={key === authMode} onClick={() => setAuth(key)}>
+              {key === "oauth" ? "OAuth 2.1" : t(`mcp.${key}`)}</button>)}
+          </div>
         </div>
         {authMode === "headers" && <Secrets label={t("mcp.headers")} rows={headers} change={setHeaders} />}
       </>}
     </>}
-    <div className="dx-mcp-line">{t("mcp.policy")}<Policy value={approvalPolicy} change={setPolicy} />
-      {t("mcp.enabled")}<Toggle id={initial.id} label={t("mcp.enabled")} checked={enabled} onChange={setEnabled} /></div>
-    {error && <p role="alert">{error}</p>}
+    <div className="dx-mcp-line"><span>{t("mcp.policy")}</span><Policy value={approvalPolicy} change={setPolicy} />
+      <span>{t("mcp.enabled")}</span><Toggle id={initial.id} label={t("mcp.enabled")} checked={enabled} onChange={setEnabled} /></div>
+    {error && <div className="dx-banner dx-error" role="alert">{error}</div>}
     <footer className="dx-mcp-line">
       {editing && transport !== "builtin" && <button type="button" className="dx-btn" data-act="mcp-remove" onClick={remove}>{t("mcp.remove")}</button>}
       <span className="dx-mcp-grow" />
