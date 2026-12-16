@@ -336,7 +336,7 @@ async function start() {
     screen.getAllDisplays().map(display => display.workArea));
   let windowTheme = workspaceTheme(savedTheme);
   const chrome = process.platform === "darwin"
-    ? { titleBarStyle: "hiddenInset", trafficLightPosition: { x: 14, y: 14 } }
+    ? { titleBarStyle: "hiddenInset", trafficLightPosition: { x: 14, y: 13 } }
     : process.platform === "win32"
       ? {
           titleBarStyle: "hidden",
@@ -1197,8 +1197,15 @@ async function start() {
   win.webContents.on("before-input-event", (event, input) => {
     const modifier = process.platform === "darwin" ? input.meta && !input.control : input.control && !input.meta;
     const key = input.key?.toLowerCase();
-    if (input.type !== "keyDown" || !modifier || input.shift || input.alt || input.isComposing ||
-        !["p", "s", "w", "j", "\\"].includes(key)) return;
+    if (input.type !== "keyDown" || !modifier || input.shift || input.isComposing) return;
+    if (input.alt) {
+      if ((input.code === "KeyS" || key === "s") && shellPage(win.webContents.mainFrame.url)) {
+        event.preventDefault();
+        if (!input.isAutoRepeat) win.webContents.send("desktop:toggle-sidebar");
+      }
+      return;
+    }
+    if (!["p", "s", "w", "j", "\\"].includes(key)) return;
     if (key === "j" || key === "\\") {
       if (!shellPage(win.webContents.mainFrame.url) ||
           !(key === "j" ? focusShortcuts.togglePeek : focusShortcuts.toggleMode)) return;

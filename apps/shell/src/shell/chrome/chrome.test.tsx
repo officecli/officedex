@@ -380,22 +380,35 @@ describe("the top-left band", () => {
   it("toggles the sidebar on click and keeps it collapsed on hover", async () => {
     const view = await shell();
     const toggle = () => view.find("#dx-global-controls [data-act=toggle-sidebar]")!;
+    const sidebar = () => view.find("#dx-sidebar")!;
 
     expect(toggle().getAttribute("aria-expanded")).toBe("true");
     expect(toggle().getAttribute("aria-label")).toBe("Toggle sidebar");
+    expect(toggle().getAttribute("aria-keyshortcuts")).toBe("Alt+Meta+S Control+Alt+S");
+    // Expanded uses the filled left-pane glyph; cold start does not animate.
+    expect(toggle().querySelector('svg path[fill="currentColor"]')).not.toBeNull();
+    expect(sidebar().getAttribute("data-nav-motion")).toBeNull();
 
     fireEvent.click(toggle());
     expect(view.state().navCollapsed).toBe(true);
     expect(toggle().getAttribute("aria-expanded")).toBe("false");
+    expect(toggle().querySelector('svg path[fill="currentColor"]')).toBeNull();
+    expect(sidebar().getAttribute("data-nav-motion")).toBe("closing");
+    fireEvent.animationEnd(sidebar());
+    expect(sidebar().getAttribute("data-nav-motion")).toBeNull();
     fireEvent.pointerOver(toggle());
     expect(toggle().getAttribute("aria-label")).toBe("Toggle sidebar");
     expect(view.find("#dx-workspace")?.className).toContain("dx-compact");
     // Hidden means out of the tab order as well as out of sight.
-    expect(view.find("#dx-sidebar")?.hasAttribute("inert")).toBe(true);
+    expect(sidebar().hasAttribute("inert")).toBe(true);
 
     fireEvent.click(toggle());
     expect(view.state().navCollapsed).toBe(false);
-    expect(view.find("#dx-sidebar")?.hasAttribute("inert")).toBe(false);
+    expect(toggle().querySelector('svg path[fill="currentColor"]')).not.toBeNull();
+    expect(sidebar().getAttribute("data-nav-motion")).toBe("opening");
+    fireEvent.animationEnd(sidebar());
+    expect(sidebar().getAttribute("data-nav-motion")).toBeNull();
+    expect(sidebar().hasAttribute("inert")).toBe(false);
   });
 
   it("renders after conversation and content so no-drag controls stay clickable over compact drag strips", async () => {

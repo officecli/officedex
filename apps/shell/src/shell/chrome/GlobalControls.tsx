@@ -7,16 +7,16 @@ import { Icon } from "../kit/Icon";
 import { usePort } from "../port/PortContext";
 import { useShell } from "../state/ShellContext";
 
+const TOGGLE_SIDEBAR_SHORTCUT = "Alt+Meta+S Control+Alt+S";
+
 /**
  * The window's top-left corner: traffic lights → sidebar switch → the Logo
  * Home tab (WORKSPACE-STANDARD §02).
  *
- * 40px tall and as wide as the expanded sidebar; the traffic lights stay at
- * the left and the switch and the Logo tab ride its right edge (1.0.12 UI-04).
- * It does not go when the sidebar is hidden, which is what makes the Logo tab
- * permanent rather than a sidebar item. The Logo tab is transparent at rest,
- * on Home included; only hover shows it is a button (UI-05). The Home tab is not a document tab — it is never
- * closed, never dragged and does not count among the open files.
+ * 40px tall; the traffic lights, sidebar switch and Logo tab stay locked to
+ * the left edge so collapsing, expanding or resizing the sidebar never shifts
+ * the toggle target under the pointer. The Home tab is not a document tab — it
+ * is never closed, never dragged and does not count among the open files.
  */
 export function GlobalControls() {
   const t = useT();
@@ -36,10 +36,11 @@ export function GlobalControls() {
           title={switchLabel}
           aria-expanded={expanded}
           aria-controls="dx-sidebar"
+          aria-keyshortcuts={TOGGLE_SIDEBAR_SHORTCUT}
           data-act="toggle-sidebar"
           onClick={() => dispatch({ type: "toggle-nav" })}
         >
-          <Icon name="PanelLeft" />
+          <Icon name={expanded ? "PanelLeftFilled" : "PanelLeft"} />
         </button>
         <button
           type="button"

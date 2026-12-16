@@ -8,6 +8,7 @@ const windowPort = vi.hoisted(() => ({
   onSaveRequested: vi.fn<(listener: () => void) => () => void>(),
   onFocusShortcut: vi.fn<(listener: (key: "\\" | "j") => void) => () => void>(),
   setFocusShortcuts: vi.fn(),
+  onToggleSidebarRequested: vi.fn<(listener: () => void) => () => void>(),
 }));
 vi.mock("../port/PortContext", () => ({ usePort: () => ({ window: windowPort }) }));
 vi.mock("./useFileActions", () => ({ useFileActions: () => ({ save: mocks.save }) }));
@@ -96,4 +97,39 @@ it("exports even when the editor has already claimed Cmd+S for its own session f
   expect(event.defaultPrevented).toBe(true);
   expect(mocks.save).not.toHaveBeenCalled();
   await waitFor(() => expect(mocks.save).toHaveBeenCalledExactlyOnceWith(mocks.file, { quiet: true }));
+});
+
+it("toggles the sidebar on Option+Cmd+S / Ctrl+Alt+S (including macOS deadkey 'ß' and inside editors) without intercepting Cmd+B", async () => {
+  const disposeNative = vi.fn();
+  let nativeToggle!: () => void;
+  windowPort.onToggleSidebarRequested.mockImplementationOnce(listener => { nativeToggle = listener; return disposeNative; });
+  const hook = renderHook(() => useKeyboardShortcuts({ onNew: vi.fn() }));
+  const frame = document.createElement("iframe"); document.body.append(frame);
+  frame.contentDocument!.body.innerHTML = '<div contenteditable="true">Paragraph</div>';
+  await act(async () => {});
+
+  // macOS Option+Cmd+S often reports key "ß" with code "KeyS".
+  const macInEditor = new KeyboardEvent("keydown", { key: "ß", code: "KeyS", metaKey: true, altKey: true, bubbles: true, cancelable: true });
+  frame.contentDocument!.querySelector("div")!.dispatchEvent(macInEditor);
+  expect(macInEditor.defaultPrevented).toBe(true);
+  expect(mocks.dispatch).toHaveBeenCalledWith({ type: "toggle-nav" });
+
+  // Windows/Linux Ctrl+Alt+S.
+  const winInShell = new KeyboardEvent("keydown", { key: "s", code: "KeyS", ctrlKey: true, altKey: true, bubbles: true, cancelable: true });
+  document.body.dispatchEvent(winInShell);
+  expect(winInShell.defaultPrevented).toBe(true);
+  expect(mocks.dispatch).toHaveBeenCalledTimes(2);
+
+  // Cmd+B stays free for Bold in editors.
+  const bold = new KeyboardEvent("keydown", { key: "b", code: "KeyB", metaKey: true, bubbles: true, cancelable: true });
+  frame.contentDocument!.querySelector("div")!.dispatchEvent(bold);
+  expect(bold.defaultPrevented).toBe(false);
+  expect(mocks.dispatch).toHaveBeenCalledTimes(2);
+
+  // Native Electron relay reaches the same action and cleans up on unmount.
+  nativeToggle();
+  expect(mocks.dispatch).toHaveBeenCalledTimes(3);
+  expect(mocks.dispatch).toHaveBeenLastCalledWith({ type: "toggle-nav" });
+  hook.unmount();
+  expect(disposeNative).toHaveBeenCalledOnce();
 });

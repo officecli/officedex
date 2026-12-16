@@ -9,17 +9,19 @@ export type { IconName };
 /**
  * A workspace function icon: hollow, 24-unit view box, 1.5px stroke.
  *
- * `size` sets the attribute only, as the prototype's `A.icon` does — the box an
- * icon actually occupies comes from the stylesheet (`.dx-icon` is 16px, and a
- * toolbar or tab overrides that), so one glyph can sit in a 12, 16, 18 or 20px
- * slot without the component knowing which.
+ * When `size` is omitted the box comes from the stylesheet (`.dx-icon` defaults
+ * to 16px, and a toolbar or tab may override that via a contextual selector).
+ * When `size` is passed explicitly it sets `--dx-icon-size` so the request is
+ * honoured without overpowering higher-specificity container rules.
  */
-export function Icon({ name, size = 16, className }: { name: IconName; size?: number; className?: string }) {
+export function Icon({ name, size, className }: { name: IconName; size?: number; className?: string }) {
+  const px = size ?? 16;
   return (
     <svg
       className={className ? `dx-icon ${className}` : "dx-icon"}
-      width={size}
-      height={size}
+      width={px}
+      height={px}
+      style={size !== undefined ? ({ "--dx-icon-size": `${size}px` } as CSSProperties) : undefined}
       viewBox="0 0 24 24"
       aria-hidden="true"
       dangerouslySetInnerHTML={{ __html: ICON_BODIES[name] }}

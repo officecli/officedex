@@ -297,9 +297,9 @@ function TemplateCard({
             title={t("dx.skills.optionsFor", { name: template.name })}
             onClick={(event) =>
               openMenu(event.currentTarget, [
-                { label: t("dx.skills.details"), leading: <Info size={16} />, onSelect: showDetails },
-                { label: t("dx.menu.rename"), leading: <Pencil size={16} />, onSelect: () => renameTemplate(t, library, template) },
-                { label: t("dx.skills.remove"), leading: <Trash2 size={16} />, onSelect: () => removeTemplate(t, library, template) },
+                { label: t("dx.skills.details"), leading: <Info size={15} strokeWidth={1.5} />, onSelect: showDetails },
+                { label: t("dx.menu.rename"), leading: <Pencil size={15} strokeWidth={1.5} />, onSelect: () => renameTemplate(t, library, template) },
+                { label: t("dx.skills.remove"), leading: <Trash2 size={15} strokeWidth={1.5} />, onSelect: () => removeTemplate(t, library, template) },
               ])
             }
           >
@@ -356,7 +356,7 @@ function JobCard({ job, library }: { job: TemplateJob; library: TemplateLibrary 
               aria-label={t("dx.skills.optionsFor", { name: job.name })}
               title={t("dx.skills.optionsFor", { name: job.name })}
               onClick={(event) =>
-                openMenu(event.currentTarget, [{ label: t("dx.skills.remove"), leading: <Trash2 size={16} />, onSelect: () => library.dismiss(job.key) }])
+                openMenu(event.currentTarget, [{ label: t("dx.skills.remove"), leading: <Trash2 size={15} strokeWidth={1.5} />, onSelect: () => library.dismiss(job.key) }])
               }
             >
               <Icon name="MoreHorizontal" />

@@ -112,7 +112,7 @@ function Workspace({ port }: { port: McpPort }) {
               onClick={e => openMenu(e.currentTarget, [
                 { label: t("mcp.custom"), onSelect: () => go({ kind: "form", config: blank() }) },
                 { label: t("mcp.import"), onSelect: () => go({ kind: "import" }) },
-              ])}>{t("mcp.add")}<ChevronDown size={14} aria-hidden="true" /></button>
+              ])}>{t("mcp.add")}<ChevronDown size={14} strokeWidth={1.5} aria-hidden="true" /></button>
           </div>
         </header>
         {errorBanner}
@@ -149,7 +149,7 @@ function Workspace({ port }: { port: McpPort }) {
             {selected.authenticated && <button type="button" className="dx-btn" data-act="mcp-logout"
               onClick={() => void change(() => port.logout(selected.config.id))}>{t("mcp.logout")}</button>}
             <button type="button" className="dx-btn" data-act="mcp-reconnect" disabled={busy || !selected.config.enabled}
-              onClick={() => void change(() => port.reconnect(selected.config.id))}><RotateCw size={14} aria-hidden="true" />{t("mcp.reconnect")}</button>
+              onClick={() => void change(() => port.reconnect(selected.config.id))}><RotateCw size={14} strokeWidth={1.5} aria-hidden="true" />{t("mcp.reconnect")}</button>
             {editButton(selected)}
           </div>
         </header>

@@ -44,7 +44,7 @@ function DraftParagraph({ task, paragraph }: { task: AgentTask; paragraph: Parag
       <p>{paragraph.text}</p>
       <button type="button" className="dx-ib" data-act="edit-draft-paragraph"
         aria-label={t("dx.wordReview.edit")} title={t("dx.wordReview.edit")}
-        onClick={() => setEdit({ text: paragraph.text, revision: paragraph.revision })}><Pencil size={14} /></button>
+        onClick={() => setEdit({ text: paragraph.text, revision: paragraph.revision })}><Pencil size={14} strokeWidth={1.5} /></button>
     </>}
     {paragraph.source && <small>{paragraph.source}</small>}
     {paragraph.proposal !== undefined && <aside data-draft-decision>
@@ -91,7 +91,7 @@ export function WordDraftReview({ task, panelRef }: { task: AgentTask; panelRef:
         <DraftParagraph task={task} paragraph={paragraph} />
       </div>)}
       <button type="button" className="dx-btn" data-act="export-word-draft" disabled={exporting}
-        onClick={() => void exportCopy()}><FileOutput size={15} />{t("dx.wordReview.export")}</button>
+        onClick={() => void exportCopy()}><FileOutput size={15} strokeWidth={1.5} />{t("dx.wordReview.export")}</button>
     </div>
   </details>;
 }

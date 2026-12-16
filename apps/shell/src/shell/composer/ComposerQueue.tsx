@@ -65,16 +65,16 @@ export function ComposerQueue({ task, controls, running }: { task: AgentTask; co
             <span title={item.text}>{item.text}</span>
             <div className="dx-compose-queue-actions">
               <button type="button" data-act="queue-edit" title={t("shell.cx.editQueued")} aria-label={t("shell.cx.editQueued")}
-                disabled={pending} onClick={() => { composing.current = false; setEdit({ id: item.id, text: item.text }); }}><Pencil size={14} /></button>
+                disabled={pending} onClick={() => { composing.current = false; setEdit({ id: item.id, text: item.text }); }}><Pencil size={14} strokeWidth={1.5} /></button>
               <button type="button" data-act="queue-up" title={t("shell.cx.moveUp")} aria-label={t("shell.cx.moveUp")}
-                disabled={pending || index === 0} onClick={() => void update(item.id, { beforeId: items[index - 1].id })}><ArrowUp size={14} /></button>
+                disabled={pending || index === 0} onClick={() => void update(item.id, { beforeId: items[index - 1].id })}><ArrowUp size={14} strokeWidth={1.5} /></button>
               <button type="button" data-act="queue-down" title={t("shell.cx.moveDown")} aria-label={t("shell.cx.moveDown")}
-                disabled={pending || index === items.length - 1} onClick={() => void update(item.id, { beforeId: items[index + 2]?.id ?? null })}><ArrowDown size={14} /></button>
+                disabled={pending || index === items.length - 1} onClick={() => void update(item.id, { beforeId: items[index + 2]?.id ?? null })}><ArrowDown size={14} strokeWidth={1.5} /></button>
               <button type="button" data-act="queue-send-now" title={t(canSend ? "shell.cx.sendNow" : "shell.cx.queueOnly")}
                 aria-label={t("shell.cx.sendNow")} disabled={pending || !canSend}
-                onClick={() => void act(() => controls.change(item.id, { send: true, ...(active && { turnId: task.id }) }))}><ArrowRight size={14} /></button>
+                onClick={() => void act(() => controls.change(item.id, { send: true, ...(active && { turnId: task.id }) }))}><ArrowRight size={14} strokeWidth={1.5} /></button>
               <button type="button" data-act="queue-remove" title={t("dx.menu.remove")} aria-label={t("dx.menu.remove")}
-                disabled={pending} onClick={() => void act(() => controls.remove(item.id))}><X size={14} /></button>
+                disabled={pending} onClick={() => void act(() => controls.remove(item.id))}><X size={14} strokeWidth={1.5} /></button>
             </div>
           </>}
         </li>;

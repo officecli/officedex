@@ -383,6 +383,8 @@ function Workspace({ hostConnection }: { hostConnection?: () => Promise<HostConn
           newChatProjectId={newChatProjectId}
           onOpenFeatures={toggleFeatures}
           featuresExpanded={featuresExpanded}
+          resizing={sidebarResizing}
+          reduceMotion={reduceMotion}
         />
 
         <SidebarResizer onResizing={setSidebarResizing} />

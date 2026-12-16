@@ -14,6 +14,7 @@ export const ICON_BODIES = {
   Plus: "<path d=\"M5 12h14\"></path><path d=\"M12 5v14\"></path>",
   Search: "<path d=\"m21 21-4.34-4.34\"></path><circle cx=\"11\" cy=\"11\" r=\"8\"></circle>",
   PanelLeft: "<rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\"></rect><path d=\"M9 3v18\"></path>",
+  PanelLeftFilled: "<rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\"></rect><path d=\"M5 3h4v18H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z\" fill=\"currentColor\" stroke=\"none\"></path><path d=\"M9 3v18\"></path>",
   PanelRight: "<rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\"></rect><path d=\"M15 3v18\"></path>",
   MessageSquare: "<path d=\"M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z\"></path>",
   ArrowUp: "<path d=\"m5 12 7-7 7 7\"></path><path d=\"M12 19V5\"></path>",

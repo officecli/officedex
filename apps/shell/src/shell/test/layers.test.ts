@@ -424,6 +424,38 @@ const STACKING_CONTEXTS: StackingContext[] = [
     localRungs: [],
     why: LEAF + " — a row inside the panel, below the panel's own z-index",
   },
+  {
+    file: "src/shell/styles/product.css",
+    selector: '#dx-workspace #dx-global-controls [data-act="toggle-sidebar"]:active',
+    property: "transform",
+    traps: [],
+    localRungs: [],
+    why: LEAF + " — tactile press scale on the sidebar toggle button",
+  },
+  {
+    file: "src/shell/styles/product.css",
+    selector: '#dx-sidebar .dx-project-group-heading > [data-act="new-project"]',
+    property: "opacity",
+    traps: [],
+    localRungs: [],
+    why: REVEAL,
+  },
+  {
+    file: "src/shell/styles/product.css",
+    selector: "#dx-sidebar .dx-chat-tree > button.dx-ib, #dx-sidebar .dx-chat-tree:focus-within > button.dx-ib, #dx-sidebar .dx-chat-tree.dx-selected > button.dx-ib",
+    property: "opacity",
+    traps: [],
+    localRungs: [],
+    why: REVEAL,
+  },
+  {
+    file: "src/shell/styles/product.css",
+    selector: '#dx-sidebar .dx-chat-tree:has(> button.dx-ib):is(:hover, :has(:focus-visible), :has(> button.dx-ib[aria-expanded="true"])) .dx-sidebar-status:not(.dx-sidebar-status-icon)',
+    property: "opacity",
+    traps: [],
+    localRungs: [],
+    why: REVEAL,
+  },
 ];
 
 interface ZIndexSite extends Site {

@@ -476,11 +476,11 @@ export function useFileActions() {
       const items: MenuItem[] = [
         ...(options.omitOpen
           ? []
-          : [{ label: t("dx.menu.open"), leading: <FolderOpen size={16} />, onSelect: options.open ?? (() => void library.openFile(file.id)) }]),
-        { label: t("dx.menu.details"), leading: <Info size={16} />, onSelect: () => details(file, anchor) },
+          : [{ label: t("dx.menu.open"), leading: <FolderOpen size={15} strokeWidth={1.5} />, onSelect: options.open ?? (() => void library.openFile(file.id)) }]),
+        { label: t("dx.menu.details"), leading: <Info size={15} strokeWidth={1.5} />, onSelect: () => details(file, anchor) },
         "-",
-        { label: t("dx.menu.rename"), leading: <Pencil size={16} />, onSelect: () => rename(file) },
-        { label: t("dx.menu.saveAs"), leading: <Save size={16} />, onSelect: () => void attempt(async () => {
+        { label: t("dx.menu.rename"), leading: <Pencil size={15} strokeWidth={1.5} />, onSelect: () => rename(file) },
+        { label: t("dx.menu.saveAs"), leading: <Save size={15} strokeWidth={1.5} />, onSelect: () => void attempt(async () => {
           if (file.dirty && activeFile?.id !== file.id) {
             dispatch({ type: "activate-file", fileId: file.id });
             notice(t("shell.tabs.dirtyActivated"));
@@ -495,21 +495,21 @@ export function useFileActions() {
         }) },
         {
           label: t("dx.menu.saveCopy"),
-          leading: <Copy size={16} />,
+          leading: <Copy size={15} strokeWidth={1.5} />,
           onSelect: () => void saveCopy(file),
         },
-        ...(canPrint ? [{ label: t("dx.menu.print"), leading: <Printer size={16} />, shortcut: "Meta+P Control+P", onSelect: () => port.window.printActive?.() }] : []),
-        { label: t("dx.menu.share"), leading: <Share size={16} />, onSelect: () => share(file) },
+        ...(canPrint ? [{ label: t("dx.menu.print"), leading: <Printer size={15} strokeWidth={1.5} />, shortcut: "Meta+P Control+P", onSelect: () => port.window.printActive?.() }] : []),
+        { label: t("dx.menu.share"), leading: <Share size={15} strokeWidth={1.5} />, onSelect: () => share(file) },
         "-",
         {
           label: t(file.pinned ? "dx.menu.unfavorite" : "dx.menu.favorite"),
-          leading: file.pinned ? <StarOff size={16} /> : <Star size={16} />,
+          leading: file.pinned ? <StarOff size={15} strokeWidth={1.5} /> : <Star size={15} strokeWidth={1.5} />,
           onSelect: () => void library.setFavorite(file.id, !file.pinned),
         },
         ...(canHistory
           ? [{
               label: t("dx.menu.history"),
-              leading: <History size={16} />,
+              leading: <History size={15} strokeWidth={1.5} />,
               onSelect: () => void attempt(async () => {
                 const nodes = await canvas!.timeline!(file.id);
                 openMenu(anchor, [
@@ -520,9 +520,9 @@ export function useFileActions() {
               }),
             }]
           : []),
-        { label: t("dx.menu.reference"), leading: <AtSign size={16} />, onSelect: () => referenceRequests.emit(file.id) },
-        ...(inProject ? [{ label: t("dx.menu.remove"), leading: <FolderMinus size={16} />, onSelect: () => removeFromAssets([file]) }] : []),
-        { label: t("dx.menu.trash"), leading: <Trash2 size={16} />, onSelect: () => trash([file]) },
+        { label: t("dx.menu.reference"), leading: <AtSign size={15} strokeWidth={1.5} />, onSelect: () => referenceRequests.emit(file.id) },
+        ...(inProject ? [{ label: t("dx.menu.remove"), leading: <FolderMinus size={15} strokeWidth={1.5} />, onSelect: () => removeFromAssets([file]) }] : []),
+        { label: t("dx.menu.trash"), leading: <Trash2 size={15} strokeWidth={1.5} />, onSelect: () => trash([file]) },
       ];
       openMenu(anchor, items);
     },

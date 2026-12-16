@@ -145,21 +145,21 @@ export function useWorkspaceMenus() {
 
   const projectMenu = useCallback(
     (project: Project, anchor: HTMLElement) => {
-      const restore = { label: t("dx.menu.restore"), leading: <RotateCcw size={16} />, onSelect: () => restoreProject(project) };
+      const restore = { label: t("dx.menu.restore"), leading: <RotateCcw size={15} strokeWidth={1.5} />, onSelect: () => restoreProject(project) };
       if (project.deleted) {
         openMenu(anchor, [restore]);
         return;
       }
       openMenu(anchor, [
-        project.archived ? restore : { label: t("dx.menu.newChat"), leading: <SquarePen size={16} />, onSelect: () => newChat(project.id) },
-        { label: t("dx.menu.rename"), leading: <Pencil size={16} />, onSelect: () => renameProject(project) },
+        project.archived ? restore : { label: t("dx.menu.newChat"), leading: <SquarePen size={15} strokeWidth={1.5} />, onSelect: () => newChat(project.id) },
+        { label: t("dx.menu.rename"), leading: <Pencil size={15} strokeWidth={1.5} />, onSelect: () => renameProject(project) },
         "-",
         ...(project.archived
           ? []
           : [
               {
                 label: t("dx.menu.archive"),
-                leading: <Archive size={16} />,
+                leading: <Archive size={15} strokeWidth={1.5} />,
                 onSelect: () => {
                   setProjectMeta(project.id, { archived: true });
                   leaveChatIfOpen((chat) => chat.folderId === project.id);
@@ -171,7 +171,7 @@ export function useWorkspaceMenus() {
                 },
               },
             ]),
-        { label: t("dx.menu.delete"), leading: <Trash2 size={16} />, onSelect: () => deleteProject(project) },
+        { label: t("dx.menu.delete"), leading: <Trash2 size={15} strokeWidth={1.5} />, onSelect: () => deleteProject(project) },
       ]);
     },
     [t, newChat, renameProject, restoreProject, deleteProject, setProjectMeta, leaveChatIfOpen],
@@ -229,10 +229,10 @@ export function useWorkspaceMenus() {
   const chatMenu = useCallback(
     (chat: Chat, anchor: HTMLElement) => {
       const isOpen = (ref: { conversationId: string | null }) => ref.conversationId === chat.id;
-      const restore = { label: t("dx.menu.restore"), leading: <RotateCcw size={16} />, onSelect: () => restoreChat(chat) };
+      const restore = { label: t("dx.menu.restore"), leading: <RotateCcw size={15} strokeWidth={1.5} />, onSelect: () => restoreChat(chat) };
       const rename = {
         label: t("dx.menu.rename"),
-        leading: <Pencil size={16} />,
+        leading: <Pencil size={15} strokeWidth={1.5} />,
         onSelect: () =>
           openNameDialog({
             title: t("dx.menu.rename"),
@@ -244,7 +244,7 @@ export function useWorkspaceMenus() {
       };
       const remove = {
         label: t("dx.menu.delete"),
-        leading: <Trash2 size={16} />,
+        leading: <Trash2 size={15} strokeWidth={1.5} />,
         onSelect: () => {
           const running = STOPPABLE.has(chat.summary.status) ? 1 : 0;
           openConfirmDialog({
@@ -278,13 +278,13 @@ export function useWorkspaceMenus() {
         rename,
         {
           label: t(chat.pinned ? "dx.menu.unpin" : "dx.menu.pin"),
-          leading: chat.pinned ? <PinOff size={16} /> : <Pin size={16} />,
+          leading: chat.pinned ? <PinOff size={15} strokeWidth={1.5} /> : <Pin size={15} strokeWidth={1.5} />,
           onSelect: () => setChatMeta(chat.id, { pinned: !chat.pinned }),
         },
         "-",
         {
           label: t("dx.menu.archive"),
-          leading: <Archive size={16} />,
+          leading: <Archive size={15} strokeWidth={1.5} />,
           onSelect: () => {
             setChatMeta(chat.id, { archived: true });
             leaveChatIfOpen(isOpen);

@@ -215,9 +215,10 @@
   background: var(--dx-surface);
 }
 
-/* A sidebar row for a chat that has no conversation yet keeps the action slot's width. */
+/* Pending draft rows have no menu button; collapse the empty placeholder now
+   that `.dx-chat-tree` overlays the menu button on hover instead of reserving a column. */
 #dx-sidebar .dx-chat-tree > span.dx-ib {
-  display: block;
+  display: none;
 }
 
 /* ----------------------------------------------------------------- settings */
@@ -2583,17 +2584,207 @@
 }
 
 #dx-workspace.dx-compact {
-  --dx-compact-chrome-inset: 244px;
+  --dx-compact-chrome-inset: 232px;
 }
 
 :root[data-window-chrome="win-overlay"] #dx-workspace.dx-compact {
-  --dx-compact-chrome-inset: 188px;
+  --dx-compact-chrome-inset: 162px;
 }
 
 #dx-workspace.dx-compact:not(.dx-with-chat) #dx-content > .dx-tabs-strip,
 #dx-workspace.dx-compact.dx-chat-right.dx-with-chat #dx-content > .dx-tabs-strip,
 #dx-workspace.dx-compact:not(.dx-chat-right) #dx-conversation > .dx-pane-top {
   padding-left: var(--dx-compact-chrome-inset);
+}
+
+/* Honor explicit `<Icon size={...} />` props while allowing container-specific
+   CSS selectors (higher specificity than `.dx-icon`) to keep full control. */
+.dx-icon {
+  width: var(--dx-icon-size, 16px);
+  height: var(--dx-icon-size, 16px);
+}
+
+/* Top-left sidebar toggle: lock next to the traffic lights so toggling or
+   resizing the sidebar never shifts the pointer target; crisp tactile hover
+   and press feedback without retaining idle GPU layers. */
+#dx-global-controls .dx-traffic-reserve {
+  width: 64px;
+}
+
+#dx-workspace #dx-global-controls [data-act="toggle-sidebar"] {
+  margin-left: 0;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 7px;
+  color: color-mix(in srgb, var(--dx-text) 78%, transparent);
+  transition: background-color 120ms ease, color 120ms ease, transform 100ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+#dx-workspace #dx-global-controls .dx-home-tab {
+  width: auto;
+  height: 28px;
+  margin-left: -4px;
+  padding: 0 8px 0 5px;
+  gap: 6px;
+  border-radius: 7px;
+}
+
+#dx-workspace #dx-global-controls .dx-home-tab .dx-face {
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+}
+
+#dx-workspace #dx-global-controls [data-act="toggle-sidebar"]:hover {
+  color: var(--dx-text);
+  background: var(--dx-hover);
+}
+
+#dx-workspace #dx-global-controls [data-act="toggle-sidebar"]:active {
+  color: var(--dx-text);
+  background: var(--dx-pressed);
+  transform: scale(0.94);
+}
+
+#dx-workspace #dx-global-controls [data-act="toggle-sidebar"] .dx-icon {
+  width: 17px;
+  height: 17px;
+}
+
+/* Harmonize 40px top-bar icon scale across left/middle/right window controls. */
+#dx-workspace #dx-conversation > .dx-pane-top .dx-icon,
+#dx-workspace #dx-workspace-toggle .dx-icon {
+  width: 17px;
+  height: 17px;
+}
+
+/* Single-pass layout sidebar motion: the grid resizes once (zero per-frame
+   editor iframe reflow), while only the sidebar glides briefly via keyframes
+   and tears down its compositor layer immediately on completion. */
+@keyframes dx-sidebar-open {
+  from {
+    transform: translateX(-28px);
+    opacity: 0;
+  }
+  to {
+    transform: translateX(0);
+    opacity: 1;
+  }
+}
+
+@keyframes dx-sidebar-close {
+  from {
+    transform: translateX(0);
+    opacity: 1;
+  }
+  to {
+    transform: translateX(-100%);
+    opacity: 0;
+  }
+}
+
+#dx-sidebar[data-nav-motion="opening"] {
+  animation: dx-sidebar-open 165ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+#dx-workspace.dx-compact #dx-sidebar[data-nav-motion="closing"] {
+  visibility: visible;
+  pointer-events: none;
+  border-radius: 0;
+  box-shadow: none;
+  animation: dx-sidebar-close 150ms cubic-bezier(0.4, 0, 1, 1) forwards;
+}
+
+/* Reveal Projects "+" only when hovering or focusing the Projects heading or
+   project list (not Unfiled below), keeping the sidebar quiet at rest. */
+#dx-sidebar .dx-project-group-heading > [data-act="new-project"] {
+  opacity: 0;
+  color: var(--dx-muted);
+  transition: opacity 120ms ease, background-color 120ms ease, color 120ms ease;
+}
+
+#dx-sidebar .dx-project-group-heading > [data-act="new-project"]:hover {
+  color: var(--dx-text);
+}
+
+#dx-sidebar #dx-project-group:has(> .dx-project-group-heading:is(:hover, :focus-within), > [role="tree"]:is(:hover, :focus-within)) > .dx-project-group-heading > [data-act="new-project"],
+#dx-sidebar .dx-project-group-heading > [data-act="new-project"]:is(:focus-visible, [aria-expanded="true"]) {
+  opacity: 1;
+}
+
+/* Sidebar chat rows: flush-right time & status at rest (including selected row),
+   overlaying `...` on hover/focus/open. Plain time swaps in-place; status icons
+   (! / clock / spinner) stay visible beside `...` so their tooltips remain reachable. */
+#dx-sidebar .dx-chat-tree {
+  position: relative;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+#dx-sidebar .dx-chat-tree > button:first-child {
+  padding-inline-end: 10px;
+}
+
+#dx-sidebar .dx-chat-tree time.dx-sidebar-status {
+  min-width: 20px;
+  text-align: right;
+  transition: opacity 120ms ease;
+}
+
+#dx-sidebar .dx-chat-tree > button.dx-ib,
+#dx-sidebar .dx-chat-tree:focus-within > button.dx-ib,
+#dx-sidebar .dx-chat-tree.dx-selected > button.dx-ib {
+  position: absolute;
+  top: 0;
+  right: 2px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+#dx-sidebar .dx-chat-tree:is(:hover, :has(:focus-visible)) > button.dx-ib,
+#dx-sidebar .dx-chat-tree > button.dx-ib:is(:focus-visible, [aria-expanded="true"]) {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+#dx-sidebar .dx-chat-tree:has(> button.dx-ib):is(:hover, :has(:focus-visible), :has(> button.dx-ib[aria-expanded="true"])) .dx-sidebar-status:not(.dx-sidebar-status-icon) {
+  opacity: 0;
+}
+
+#dx-sidebar .dx-chat-tree:has(> button.dx-ib):has(.dx-sidebar-status-icon):is(:hover, :has(:focus-visible), :has(> button.dx-ib[aria-expanded="true"])) > button:first-child {
+  padding-inline-end: 32px;
+}
+
+#shell.dx-reduced #dx-global-controls [data-act="toggle-sidebar"],
+#shell.dx-reduced #dx-sidebar[data-nav-motion],
+#shell.dx-reduced #dx-sidebar .dx-project-group-heading > [data-act="new-project"],
+#shell.dx-reduced #dx-sidebar .dx-project-row > .dx-ib,
+#shell.dx-reduced #dx-sidebar .dx-chat-tree > .dx-ib,
+#shell.dx-reduced #dx-sidebar .dx-chat-tree time.dx-sidebar-status,
+#shell.dx-reduced .dx-control-tooltip {
+  animation: none;
+  transition: none;
+}
+
+#shell.dx-reduced #dx-global-controls [data-act="toggle-sidebar"]:active {
+  transform: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #dx-workspace #dx-global-controls [data-act="toggle-sidebar"],
+  #dx-sidebar[data-nav-motion],
+  #dx-sidebar .dx-project-group-heading > [data-act="new-project"],
+  #dx-sidebar .dx-project-row > .dx-ib,
+  #dx-sidebar .dx-chat-tree > .dx-ib,
+  #dx-sidebar .dx-chat-tree time.dx-sidebar-status,
+  .dx-control-tooltip {
+    animation: none;
+    transition: none;
+  }
+
+  #dx-workspace #dx-global-controls [data-act="toggle-sidebar"]:active {
+    transform: none;
+  }
 }
 
 /* Clickable table column sort headers in LocalPage */
@@ -2894,12 +3085,24 @@
 }
 #dx-sidebar .shell-update-ring-track { stroke: var(--dx-line); }
 #dx-sidebar .shell-update-ring-head { stroke: var(--dx-blue); }
+@keyframes dx-tooltip-in {
+  from {
+    opacity: 0;
+    transform: translateY(-2px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 .dx-control-tooltip {
   display: flex;
   align-items: center;
   gap: 8px;
   padding: 5px 10px;
   border-radius: 14px;
+  animation: dx-tooltip-in 110ms ease-out both;
 }
 .dx-control-tooltip kbd {
   flex: none;

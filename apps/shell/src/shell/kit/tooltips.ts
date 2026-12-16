@@ -15,7 +15,7 @@
 
 import { isMacHost } from "../chrome/closeTabShortcut";
 
-const DELAY_MS = 500;
+const DELAY_MS = 250;
 const tipId = "dx-control-tooltip";
 const selector = "[data-tooltip],[aria-keyshortcuts],button,[role=button],[role=img][aria-label],i[title]";
 const overlayHost = "dialog[open], [popover], .shell-image-viewer, .shell-account, .setup-overlay, .shell-menu, .shell-ig-popover";
@@ -23,7 +23,15 @@ const overlayHost = "dialog[open], [popover], .shell-image-viewer, .shell-accoun
 export function shortcutKeycap(shortcuts: string, mac = isMacHost()) {
   const chord = shortcuts.split(/\s+/).find(key => key && !key.includes(mac ? "Control+" : "Meta+"));
   if (!chord) return "";
-  return chord.replace("Meta+", "⌘").replace("Control+", "Ctrl+").replace("Escape", "Esc");
+  if (mac) {
+    return chord
+      .replace("Alt+", "⌥")
+      .replace("Shift+", "⇧")
+      .replace("Meta+", "⌘")
+      .replace("Control+", "⌃")
+      .replace("Escape", "Esc");
+  }
+  return chord.replace("Control+", "Ctrl+").replace("Escape", "Esc");
 }
 
 function labelFor(control: HTMLElement, fallbackTitle = "") {

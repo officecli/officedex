@@ -277,7 +277,7 @@ export function AccountPage({
 
         {phase === "loading" ? (
           <p className="shell-account-status is-loading">
-            <Loader2 className="shell-account-spin" size={14} aria-hidden="true" />
+            <Loader2 className="shell-account-spin" size={14} strokeWidth={1.5} aria-hidden="true" />
             <span>{t("login.status.checking")}</span>
           </p>
         ) : null}
@@ -290,7 +290,7 @@ export function AccountPage({
               disabled={busy}
               onClick={() => void startSignIn()}
             >
-              <ExternalLink size={14} aria-hidden="true" />
+              <ExternalLink size={14} strokeWidth={1.5} aria-hidden="true" />
               <span>{t("login.button.signIn")}</span>
             </button>
             <p className="shell-account-hint">{t("login.hint.signInBrowser")}</p>
@@ -300,7 +300,7 @@ export function AccountPage({
         {phase === "awaiting" ? (
           <div className="shell-account-actions">
             <p className="shell-account-status is-awaiting">
-              <Loader2 className="shell-account-spin" size={14} aria-hidden="true" />
+              <Loader2 className="shell-account-spin" size={14} strokeWidth={1.5} aria-hidden="true" />
               <span>{t("login.status.awaiting")}</span>
             </p>
             {loginUrl ? (
@@ -310,7 +310,7 @@ export function AccountPage({
                 </span>
                 <span className="shell-account-url-actions">
                   <button type="button" className="shell-account-secondary" onClick={() => void copyLoginUrl()}>
-                    <Copy size={13} aria-hidden="true" />
+                    <Copy size={13} strokeWidth={1.5} aria-hidden="true" />
                     <span>{t("login.url.copy")}</span>
                   </button>
                   <button type="button" className="shell-account-secondary" onClick={() => void openLoginUrl()}>
@@ -336,7 +336,7 @@ export function AccountPage({
               disabled={busy}
               onClick={() => void signOut()}
             >
-              <LogOut size={13} aria-hidden="true" />
+              <LogOut size={13} strokeWidth={1.5} aria-hidden="true" />
               <span>{t("login.button.signOut")}</span>
             </button>
           </div>
@@ -345,7 +345,7 @@ export function AccountPage({
         {phase === "failure" ? (
           <div className="shell-account-actions">
             <p className="shell-account-status is-failure">
-              <CircleAlert size={14} aria-hidden="true" />
+              <CircleAlert size={14} strokeWidth={1.5} aria-hidden="true" />
               <span>{errorText || t("login.status.failure.default")}</span>
             </p>
             <button type="button" className="shell-account-primary" disabled={busy} onClick={() => void startSignIn()}>

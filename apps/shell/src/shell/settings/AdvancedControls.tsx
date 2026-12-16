@@ -161,7 +161,7 @@ export function ProviderControl({
       ) : null}
       <div className="shell-settings-actions">
         <Button
-          icon={<Rocket size={14} />}
+          icon={<Rocket size={14} strokeWidth={1.5} />}
           loading={testing}
           disabled={(!canTest && !testing) || (draft.type !== "official" && !customProviderEnabled)}
           onClick={confirmAndRunTest}
@@ -408,13 +408,13 @@ export function DiagnosticsControl() {
   return (
     <>
       <div className="shell-settings-actions">
-        <Button icon={<Download size={14} />} loading={exporting} onClick={() => void handleExport()}>
+        <Button icon={<Download size={14} strokeWidth={1.5} />} loading={exporting} onClick={() => void handleExport()}>
           {exported ? t("diagnostics.exported") : t("diagnostics.exportButton")}
         </Button>
-        <Button icon={<Rocket size={14} />} loading={testing} onClick={() => void handleProviderTest()}>
+        <Button icon={<Rocket size={14} strokeWidth={1.5} />} loading={testing} onClick={() => void handleProviderTest()}>
           {testing ? t("diagnostics.providerTest.running") : t("diagnostics.providerTest.button")}
         </Button>
-        <Button icon={<Copy size={14} />} onClick={() => void handleCopySnapshot()}>
+        <Button icon={<Copy size={14} strokeWidth={1.5} />} onClick={() => void handleCopySnapshot()}>
           {t("diagnostics.copySnapshot")}
         </Button>
         {capability?.enabled ? (

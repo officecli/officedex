@@ -52,7 +52,7 @@ afterEach(() => {
 });
 
 describe("the pointer", () => {
-  it("waits about half a second before naming a control", () => {
+  it("waits briefly before naming a control", () => {
     vi.useFakeTimers();
     const { withTip } = controls();
     hovering(withTip);
@@ -60,7 +60,7 @@ describe("the pointer", () => {
     fireEvent.pointerOver(withTip);
     expect(tip()).toBeNull();
 
-    vi.advanceTimersByTime(499);
+    vi.advanceTimersByTime(249);
     expect(tip()).toBeNull();
 
     vi.advanceTimersByTime(1);
@@ -75,7 +75,7 @@ describe("the pointer", () => {
     hovering(withTip);
 
     fireEvent.pointerOver(withTip);
-    vi.advanceTimersByTime(200);
+    vi.advanceTimersByTime(100);
     fireEvent.pointerOut(withTip);
     vi.advanceTimersByTime(1000);
 
@@ -103,6 +103,8 @@ describe("the keyboard", () => {
   it("uses the platform's bound chord and omits a keycap for a disabled control", () => {
     expect(shortcutKeycap("Meta+K Control+K", true)).toBe("⌘K");
     expect(shortcutKeycap("Meta+K Control+K", false)).toBe("Ctrl+K");
+    expect(shortcutKeycap("Alt+Meta+S Control+Alt+S", true)).toBe("⌥⌘S");
+    expect(shortcutKeycap("Alt+Meta+S Control+Alt+S", false)).toBe("Ctrl+Alt+S");
     const { withTip } = controls();
     withTip.setAttribute("aria-keyshortcuts", "Enter");
     fireEvent.focusIn(withTip);

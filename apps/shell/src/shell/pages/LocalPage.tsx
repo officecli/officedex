@@ -115,7 +115,7 @@ export function LocalPage() {
 
   const itemName = (row: Row) => (
     <span className="dx-local-file-name">
-      {row.kind === "folder" ? <Icon name="Folder" size={24} /> : <FileIcon ext={extensionOf(row.file)} size={20} />}
+      {row.kind === "folder" ? <Icon name="Folder" size={20} /> : <FileIcon ext={extensionOf(row.file)} size={20} />}
       <span className="dx-ellipsis">{row.name}</span>
     </span>
   );

@@ -17,7 +17,7 @@ export function openModelPicker(anchor: HTMLElement, options: Picker) {
       label: m.name, checked: options.selected === m.id, trailingLabel: m.custom ? m.provider : undefined,
       onSelect: () => { if (options.selected !== m.id) options.choose(m.id); },
     }));
-    if (options.manage) items.push("-", { label: translate("dx.provider.manage"), leading: <Settings2 size={15} />, onSelect: options.manage });
+    if (options.manage) items.push("-", { label: translate("dx.provider.manage"), leading: <Settings2 size={15} strokeWidth={1.5} />, onSelect: options.manage });
     openMenu(anchor, items, { side: options.manage ? "above" : "below", heading: translate("dx.composer.model"), className: "dx-model-menu" });
     return;
   }
@@ -40,20 +40,20 @@ function ModelPicker({ models, selected, choose, manage, close }: Picker & { clo
     event.preventDefault();
     rows[(index + (event.key === "ArrowDown" ? 1 : -1) + rows.length) % rows.length]?.focus();
   }}>
-    <label className="dx-provider-search"><Search size={15} />
+    <label className="dx-provider-search"><Search size={15} strokeWidth={1.5} />
       <input autoFocus type="search" aria-label={t("dx.provider.search")} placeholder={t("dx.provider.search")}
         value={query} onChange={event => setQuery(event.target.value)} /></label>
     <div className="dx-model-choices" role="menu" aria-label={t("dx.composer.model")}>
       {items.map(m => <button type="button" key={m.id} data-act="pick-model" role="menuitemradio"
         aria-checked={selected === m.id} data-tooltip={m.custom ? `${m.name} · ${m.provider}` : m.name}
         onClick={() => { close(); if (m.id !== selected) choose(m.id); }}>
-        <Check size={15} visibility={selected === m.id ? "visible" : "hidden"} />
+        <Check size={15} strokeWidth={1.5} visibility={selected === m.id ? "visible" : "hidden"} />
         <span className="dx-grow dx-ellipsis">{m.name}</span>
         {m.custom && <small className="dx-ellipsis">{m.provider}</small>}
       </button>)}
       {!items.length && <p className="dx-muted">{t("dx.provider.empty")}</p>}
     </div>
     {manage && <button type="button" data-act="manage-providers" onClick={() => { close(); manage(); }}>
-      <Settings2 size={15} />{t("dx.provider.manage")}</button>}
+      <Settings2 size={15} strokeWidth={1.5} />{t("dx.provider.manage")}</button>}
   </div>;
 }
