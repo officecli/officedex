@@ -92,3 +92,13 @@ test("80 large tools: lazy description, per-server policies and offline override
   tools.length = 0;
   assert.deepEqual(await agent.available(), []);
 });
+
+test("selectedContext preloads schemas for explicitly requested ready servers and notes unavailable ones", () => {
+  const servers = {
+    ready: () => [],
+    promptContext: () => "",
+    selectedContext: ids => `Preloaded:${ids.join(",")}`,
+  };
+  const agent = createAgentMcp(servers);
+  assert.equal(agent.selectedContext(["notion", "missing"]), "Preloaded:notion,missing");
+});

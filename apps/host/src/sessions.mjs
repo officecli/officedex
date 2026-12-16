@@ -87,7 +87,7 @@ function turnInput(body) {
   if (!object(body) || !text(body.messageId) || typeof body.text !== "string") {
     throw failure(400, "Expected messageId and text");
   }
-  const { messageId, text: prompt, mentions, attachments, reference, approvalMode, intent, skillNames } = body;
+  const { messageId, text: prompt, mentions, attachments, reference, approvalMode, intent, skillNames, mcpServerIds } = body;
   const { contextFiles } = body;
   if (contextFiles !== undefined && (!Array.isArray(contextFiles) ||
       !contextFiles.every(file => object(file) && text(file.id) && text(file.folderId)) ||
@@ -97,6 +97,10 @@ function turnInput(body) {
   if (skillNames !== undefined && (!Array.isArray(skillNames) || !skillNames.every(name =>
     typeof name === "string" && /^[a-zA-Z0-9._-]{1,80}$/.test(name)) || new Set(skillNames).size !== skillNames.length)) {
     throw failure(400, "Invalid skill selection");
+  }
+  if (mcpServerIds !== undefined && (!Array.isArray(mcpServerIds) || mcpServerIds.length > 16 || !mcpServerIds.every(id =>
+    typeof id === "string" && /^[a-z0-9][a-z0-9_-]{0,63}$/.test(id)) || new Set(mcpServerIds).size !== mcpServerIds.length)) {
+    throw failure(400, "Invalid MCP server selection");
   }
   if (intent !== undefined && intent !== "queue") throw failure(400, "Unknown input intent");
   if (intent && !text(prompt)) throw failure(400, "Expected queued message text");
@@ -114,7 +118,8 @@ function turnInput(body) {
     throw failure(400, "Expected text or input context");
   }
   return {
-    messageId, text: prompt, mentions, intent, ...(skillNames?.length && { skillNames }), ...(approvalMode !== undefined && { approvalMode }),
+    messageId, text: prompt, mentions, intent, ...(skillNames?.length && { skillNames }),
+    ...(mcpServerIds?.length && { mcpServerIds }), ...(approvalMode !== undefined && { approvalMode }),
     ...(contextFiles && { contextFiles: contextFiles.map(({ id, folderId }) => ({ id, folderId })) }),
     attachments: attachments?.map(({ fileId, name, mimeType }) => ({ fileId, name, mimeType })),
     reference: reference && { fileId: reference.fileId, label: reference.label, text: reference.text },
@@ -443,7 +448,8 @@ export function createSessions(userData, { onEvent, publish, complete, findFile,
         if (JSON.stringify(original.payload.generation) !== JSON.stringify(options) || original.payload.text !== input.text ||
             JSON.stringify(original.payload.contextFiles) !== JSON.stringify(input.contextFiles) ||
             original.payload.intent !== input.intent || original.payload.approvalMode !== input.approvalMode ||
-            JSON.stringify(original.payload.skillNames ?? []) !== JSON.stringify(input.skillNames ?? [])) {
+            JSON.stringify(original.payload.skillNames ?? []) !== JSON.stringify(input.skillNames ?? []) ||
+            JSON.stringify(original.payload.mcpServerIds ?? []) !== JSON.stringify(input.mcpServerIds ?? [])) {
           throw failure(409, "Message ID already used for different input");
         }
         return { status: 202, body: { kind: "accepted", seq: original.seq } };

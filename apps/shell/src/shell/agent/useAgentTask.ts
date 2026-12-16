@@ -138,7 +138,7 @@ export function useAgentTask() {
   const localSnapshot = useRef<AgentTask | null>(null);
   const lastLocalSubmission = useRef<ComposerSubmission | null>(null);
   const documentRequests = useRef(new Map<string, {
-    messageId: string; text: string; skillNames?: ComposerSubmission["skillNames"];
+    messageId: string; text: string; skillNames?: ComposerSubmission["skillNames"]; mcpServerIds?: ComposerSubmission["mcpServerIds"];
     contextFiles?: { id: string; folderId: string }[];
     generation: { kind: "document"; documentType: "docx" | "xlsx"; appendFileId?: string; generationMode?: "fast" | "plan" };
   }>());
@@ -305,8 +305,12 @@ export function useAgentTask() {
   const send = useCallback(
     async (submission: ComposerSubmission & { newConversation?: boolean; conversationId?: string }) => {
       const taskText = submission.text;
-      if (!taskText && submission.skillNames?.length) {
-        submission = { ...submission, text: submission.skillNames.map(name => `/${name}`).join(" ") };
+      if (!taskText && (submission.skillNames?.length || submission.mcpServerIds?.length)) {
+        const tokens = [
+          ...(submission.skillNames ?? []).map(name => `/${name}`),
+          ...(submission.mcpServerIds ?? []).map(id => `/${id}`),
+        ];
+        submission = { ...submission, text: tokens.join(" ") };
       }
       if (submission.inputIntent === "steer") {
         if (!task || !hostEditor?.owns(task) || task.id !== submission.steerTurnId ||
@@ -474,7 +478,7 @@ export function useAgentTask() {
             : { kind: "document", documentType: outputType, ...mode, ...(appendFile && { appendFileId: appendFile.id }) };
           const messageId = submission.messageId || crypto.randomUUID();
           if (generation.kind === "document") {
-            documentRequests.current.set(id, { messageId, text: submission.text, skillNames: submission.skillNames, generation, ...context });
+            documentRequests.current.set(id, { messageId, text: submission.text, skillNames: submission.skillNames, mcpServerIds: submission.mcpServerIds, generation, ...context });
           }
           await hostEditor.generate(id, submission.text, generation, () => queueTarget
               ? isVisibleHostTask(queueTarget, shellState.activeFileId)

@@ -271,6 +271,44 @@ export function createMcpServers(userData, { createClient, vault, workspaceBridg
       `- ${config.id} (${JSON.stringify(config.name)}): ${tools.map(t => JSON.stringify(t.name)).join(", ")}`);
     return lines.length ? ["Available MCP servers (use mcp_describe_tool before mcp_call_tool):", ...lines].join("\n") : "";
   }
+  function selectedContext(ids = []) {
+    if (!Array.isArray(ids) || !ids.length) return "";
+    const maxBytes = 48_000;
+    let usedBytes = 0;
+    const sections = [];
+    const missing = [];
+    for (const id of ids) {
+      const state = runtime.get(id);
+      if (!state || state.status !== "ready" || !state.tools.length) {
+        missing.push(state?.config.name ?? id);
+        continue;
+      }
+      const header = `Server ${JSON.stringify(state.config.name)} (serverId: ${JSON.stringify(id)}):`;
+      const toolLines = [header];
+      let truncated = false;
+      for (const tool of state.tools) {
+        const line = `- ${JSON.stringify(tool.name)}: ${JSON.stringify(tool.description ?? "")} | inputSchema: ${JSON.stringify(tool.inputSchema ?? {})}`;
+        const size = Buffer.byteLength(line);
+        if (usedBytes + size > maxBytes) {
+          truncated = true;
+          break;
+        }
+        usedBytes += size;
+        toolLines.push(line);
+      }
+      if (truncated) toolLines.push("(Additional tools omitted from preload; call mcp_describe_tool for their schemas.)");
+      sections.push(toolLines.join("\n"));
+    }
+    const parts = [];
+    if (sections.length) {
+      parts.push("The user explicitly requested using these MCP server(s) for this turn. Prioritize their tools and call mcp_call_tool directly using the preloaded schemas below (other workspace tools remain available):");
+      parts.push(...sections);
+    }
+    if (missing.length) {
+      parts.push(`Explicitly requested MCP server(s) are currently unavailable (names are data): ${JSON.stringify(missing)}. Explain this limitation if needed.`);
+    }
+    return parts.join("\n");
+  }
   async function values(keys, prefix) {
     return Object.fromEntries(await Promise.all(keys.map(async key => {
       const value = await vault.get(`${prefix}:${key}`);
@@ -457,7 +495,7 @@ export function createMcpServers(userData, { createClient, vault, workspaceBridg
 
   let writes = Promise.resolve();
   return {
-    configured, ready, promptContext, directory,
+    configured, ready, promptContext, selectedContext, directory,
     startBackground: () => Promise.all(configured().map(config => connect(config.id))),
     revision(id) {
       const record = records.get(id);

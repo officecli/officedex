@@ -1,4 +1,4 @@
-import { ArrowUp, Hand, ShieldAlert, ShieldCheck, Square } from "lucide-react";
+import { ArrowUp, Hand, Plug, ShieldAlert, ShieldCheck, Square } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
 
 import { toast } from "@officedex/ui-shared/ui";
@@ -7,7 +7,7 @@ import { referenceRequests } from "../chrome/useFileActions";
 import { useCanvas } from "../canvas/CanvasContext";
 import { useCanvasSelection, selectionForFile } from "../canvas/SelectionContext";
 import type { PptxTemplateAssetSummary } from "../../shared/pptxTemplates";
-import type { AgentTask, Attachment, FileType, Mention, SendInput } from "../../shared/uiPort";
+import type { AgentTask, Attachment, FileType, McpSnapshot, Mention, SendInput } from "../../shared/uiPort";
 import { canUseImageBase, hostEditorSessions, hostMediaTextOnly, isWorkbookImageName } from "../../services/hostSessions";
 import { FileIcon, Icon, extensionOf } from "../kit/Icon";
 import { openConfirmDialog } from "../kit/dialogs";
@@ -93,6 +93,7 @@ interface Draft {
   /** The PPT template `/Name` in the text stands for (1.0.12 §五). */
   template?: TemplateReference | null;
   skillNames?: string[];
+  mcpServers?: Array<{ id: string; name: string }>;
 }
 
 const EMPTY_DRAFT: Draft = { text: "", mentions: [], attachments: [], output: "auto", mode: "agent", image: EMPTY_IMAGE_DRAFT, template: null };
@@ -219,7 +220,7 @@ const sameMessage = (left: Draft, right: Draft) =>
 /** Everything the composer gathers; the caller adds model and permission. */
 export type ComposerSubmission = Pick<
   SendInput,
-  "text" | "folderId" | "mentions" | "attachments" | "activeFileId" | "reference" | "documentType" | "imageGeneration" | "pptxTemplate" | "skillNames" | "generationMode" | "approvalMode" | "messageId" | "inputIntent" | "steerTurnId"
+  "text" | "folderId" | "mentions" | "attachments" | "activeFileId" | "reference" | "documentType" | "imageGeneration" | "pptxTemplate" | "skillNames" | "mcpServerIds" | "generationMode" | "approvalMode" | "messageId" | "inputIntent" | "steerTurnId"
 > & { contextApplied?: boolean; modelId?: string };
 
 export interface ComposerProps {
@@ -408,7 +409,10 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
   const [slash, setSlash] = useState<{ start: number; query: string } | null>(null);
   const template = draft.template ?? null;
   const skillNames = mode === "agent" ? draft.skillNames ?? [] : [];
+  const selectedMcps = mode === "agent" ? draft.mcpServers ?? [] : [];
+  const selectedMcpIds = selectedMcps.map(item => item.id);
   const [skills, setSkills] = useState<Array<{ name: string; description: string }>>([]);
+  const [mcpSnapshots, setMcpSnapshots] = useState<McpSnapshot[]>([]);
   const slashOpen = slash !== null;
   useEffect(() => {
     if (!slashOpen || !port.listSkills) return;
@@ -418,6 +422,14 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
     });
     return () => { active = false; };
   }, [slashOpen, port.listSkills]);
+  useEffect(() => {
+    if (!slashOpen || !port.mcp) return;
+    let active = true;
+    port.mcp.snapshot(false).then(({ servers }) => { if (active) setMcpSnapshots(servers); }, () => {
+      if (active) setMcpSnapshots([]);
+    });
+    return () => { active = false; };
+  }, [slashOpen, port.mcp]);
 
   const mirrorRef = useRef<HTMLDivElement>(null);
   const tokenAt = template ? templateTokenIndex(text, template) : -1;
@@ -472,7 +484,7 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
     const next = { ...latestDraft.current, ...patch(latestDraft.current) };
     latestDraft.current = next;
     const empty = !next.text && next.mentions.length === 0 && next.attachments.length === 0 && next.contextTarget === undefined &&
-      next.output === "auto" && next.mode === "agent" && !next.template && !next.skillNames?.length;
+      next.output === "auto" && next.mode === "agent" && !next.template && !next.skillNames?.length && !next.mcpServers?.length;
     if (empty && !recoveryKey) drafts.delete(memoryKey);
     else drafts.set(memoryKey, next);
     if (recoveryKey) {
@@ -551,7 +563,7 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
   const reference = includeCurrent ? selectionForFile(selection, targetFileId) : null;
   /** What the message asks for, without the `/Name` token: a template alone is not a task. */
   const body = promptWithoutTemplate(text, template);
-  const canSend = Boolean(skillNames.length || (template ? body.length : text.trim().length));
+  const canSend = Boolean(skillNames.length || selectedMcpIds.length || (template ? body.length : text.trim().length));
   const lastUserInput = useRef("");
   const requestIdentity = useRef<{ key: string; id: string } | undefined>(undefined);
   const sending = useRef(false);
@@ -560,7 +572,7 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
     Boolean(task.question && canDeclineWithText(task.question));
   const running = placement !== "home" && !answeringApproval && Boolean(busy || task?.status === "paused" || task?.question);
   const canSteer = Boolean(task?.acceptsSteering && mode !== "image" && output === "auto" &&
-    !skillNames.length && !template && !reference && !attachments.length && !mentions.length);
+    !skillNames.length && !selectedMcpIds.length && !template && !reference && !attachments.length && !mentions.length);
   const intent = running ? (canSteer ? settings.value.runningInputDefault ?? "steer" : "queue") : undefined;
   const steeringApproval = intent === "steer"
     ? approvalOptions.find(option => option.value === task?.activeApprovalMode)
@@ -825,7 +837,7 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
     const before = value.slice(0, caret);
     const match = /(?:^|\s)@([^@\n]{0,100})$/.exec(before);
     setMentionQuery(match ? match[1] : null);
-    const typed = (templatesHere || port.listSkills) && mode !== "image" && !answeringApproval && !match ? slashQueryAt(value, caret) : null;
+    const typed = (templatesHere || port.listSkills || port.mcp) && mode !== "image" && !answeringApproval && !match ? slashQueryAt(value, caret) : null;
     // The caret just past the existing token is not a new `/`.
     setSlash(typed && !(template && typed.start === templateTokenIndex(value, template)) ? typed : null);
   }
@@ -843,6 +855,37 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
       inputRef.current?.focus();
       inputRef.current?.setSelectionRange(start, start);
     });
+  }
+
+  function pickMcp(server: McpSnapshot) {
+    if (!slash) return;
+    const start = slash.start;
+    const end = start + 1 + slash.query.length;
+    patchDraft(current => {
+      const existing = current.mcpServers ?? [];
+      const next = existing.some(item => item.id === server.config.id)
+        ? existing
+        : [...existing, { id: server.config.id, name: server.config.name }];
+      return {
+        text: current.text.slice(0, start) + current.text.slice(end),
+        mcpServers: next,
+      };
+    });
+    setSlash(null);
+    queueMicrotask(() => {
+      inputRef.current?.focus();
+      inputRef.current?.setSelectionRange(start, start);
+    });
+  }
+
+  function openMcpSetup() {
+    if (slash) {
+      const start = slash.start;
+      const end = start + 1 + slash.query.length;
+      patchDraft(current => ({ text: current.text.slice(0, start) + current.text.slice(end) }));
+    }
+    setSlash(null);
+    dispatch({ type: "go", page: "mcps" });
   }
 
   /** Puts `/Name` where the `/` was typed — or at the caret, from Skills' Use. */
@@ -1007,6 +1050,7 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
       ...(queueControls && inputIntent === "steer" && task && { steerTurnId: task.id }),
       text: answeringApproval ? text.trim() : body,
       ...(skillNames.length && !answeringApproval ? { skillNames } : {}),
+      ...(selectedMcpIds.length && !answeringApproval ? { mcpServerIds: selectedMcpIds } : {}),
       folderId: scope?.id ?? "",
       mentions,
       attachments,
@@ -1074,7 +1118,7 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
     if (placement === "home") setMode("agent");
     setMentionQuery(null);
     setTemplate(null);
-    patchDraft(() => ({ skillNames: undefined, contextTarget: undefined }));
+    patchDraft(() => ({ skillNames: undefined, mcpServers: undefined, contextTarget: undefined }));
     setSlash(null);
     // The quote went with the message; leaving it up would make the next one
     // look like it is about the same passage.
@@ -1548,6 +1592,16 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
             </button>
           </span>
         ))}
+        {selectedMcps.map(server => (
+          <span key={server.id} className="dx-reference-chip" data-mcp={server.id}>
+            <Plug className="dx-icon" size={14} aria-hidden="true" />
+            <span className="dx-reference-label dx-ellipsis" title={server.name}>{server.name}</span>
+            <button type="button" className="dx-ib" aria-label={t("shell.cx.chip.remove", { name: server.name })}
+              onClick={() => patchDraft(current => ({ mcpServers: current.mcpServers?.filter(item => item.id !== server.id) }))}>
+              <Icon name="X" />
+            </button>
+          </span>
+        ))}
 
         {mentions.map((mention) => {
           const file = mention.kind === "file" ? files.find((entry) => entry.id === mention.id) : undefined;
@@ -1716,7 +1770,7 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
           onPick={pickMention}
           onClose={() => setMentionQuery(null)}
         />
-        {templatesHere || port.listSkills ? (
+        {templatesHere || port.listSkills || port.mcp ? (
           <SlashTemplateMenu
             open={slash !== null}
             query={slash?.query ?? ""}
@@ -1724,6 +1778,10 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
             skills={skills}
             selectedSkills={skillNames}
             onSkill={pickSkill}
+            mcpServers={mcpSnapshots}
+            selectedMcpIds={selectedMcpIds}
+            onMcp={pickMcp}
+            onOpenMcp={openMcpSetup}
             selectedId={template?.id ?? null}
             inputId={inputId}
             onPick={(picked) => pickTemplate(picked)}

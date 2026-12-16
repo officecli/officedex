@@ -246,7 +246,7 @@ describe("a template referenced with /", () => {
     const view = await shell(createFakePptxTemplates([quarterly]));
     const input = homeInput(view);
     await typeAt(input, "/");
-    await press(within(await screen.findByRole("listbox", { name: "Skills and PPT templates" })).getByRole("option"));
+    await press(within(await screen.findByRole("listbox", { name: "Skills and PPT templates" })).getByRole("option", { name: /Quarterly review/ }));
     expect(view.find<HTMLButtonElement>(".dx-home-composer [data-act=send]")!.disabled).toBe(true);
   });
 
@@ -254,7 +254,7 @@ describe("a template referenced with /", () => {
     const view = await shell(createFakePptxTemplates([quarterly]));
     const input = homeInput(view);
     await typeAt(input, "/");
-    await press(within(await screen.findByRole("listbox", { name: "Skills and PPT templates" })).getByRole("option"));
+    await press(within(await screen.findByRole("listbox", { name: "Skills and PPT templates" })).getByRole("option", { name: /Quarterly review/ }));
     await typeAt(input, "/Quarterly revie and more");
     expect(view.find(".dx-skill-inline-mirror mark")).toBeNull();
     expect(input.value).toBe("/Quarterly revie and more");
@@ -264,7 +264,7 @@ describe("a template referenced with /", () => {
     const view = await shell(createFakePptxTemplates([{ ...quarterly, id: "tpl-busy", name: "Half learned", status: "analyzing" }]));
     await typeAt(homeInput(view), "/");
     const menu = await screen.findByRole("listbox", { name: "Skills and PPT templates" });
-    expect(within(menu).queryByRole("option")).toBeNull();
+    expect(menu.querySelector('[data-act="skill-select"]')).toBeNull();
     await press(within(menu).getByRole("button", { name: /Add template/ }));
     expect(view.state()).toMatchObject({ page: "skills", skillsSection: "ppt-templates" });
   });
