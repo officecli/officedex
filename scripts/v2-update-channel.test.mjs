@@ -187,3 +187,15 @@ test("checks asset origin, concrete files and output collisions", async t => {
   await assert.rejects(generateV2UpdateChannel({ ...options, notes: "different" }), /output already exists/);
   assert.deepEqual(await readFile(path.join(first.output, "manifest.json")), before);
 });
+
+test("skipWindows allows macOS-only feeds and omits Windows artifacts and latest.yml", async t => {
+  const { options } = await fixture(t, ["mac-x64.zip", "mac-arm64.zip", "mac-x64.dmg", "mac-arm64.dmg"]);
+  const generated = await generateV2UpdateChannel({ ...options, skipWindows: true });
+  assert.deepEqual(generated.missing, []);
+  assert.deepEqual((await readdir(generated.output)).sort(), ["latest-mac.yml", "manifest.json", "manifest.json.sig", "public-key.txt"]);
+  const { release } = await signedRelease(generated.output, options.publicKey);
+  assert.deepEqual(Object.keys(release.assets).sort(), ["darwin-amd64", "darwin-arm64"]);
+  const mac = await metadata(generated.output, "latest-mac.yml");
+  assert.equal(mac.version, version);
+  assert.equal(mac.files.length, 4);
+});
