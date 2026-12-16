@@ -13,11 +13,53 @@ type SlashEntry =
   | { kind: "skill"; name: string; skill: { name: string; description: string } }
   | { kind: "mcp"; name: string; mcp: McpSnapshot };
 
+function categoryRank(entry: SlashEntry): number {
+  if (entry.kind === "mcp" && entry.mcp.status === "ready") return 0;
+  if (entry.kind === "template") return 1;
+  if (entry.kind === "skill") return 2;
+  return 3;
+}
+
+function renderHighlighted(text: string, needle: string) {
+  if (!needle) return text;
+  const idx = text.toLocaleLowerCase().indexOf(needle);
+  if (idx < 0) return text;
+  return (
+    <>
+      {text.slice(0, idx)}
+      <span className="dx-slash-match">{text.slice(idx, idx + needle.length)}</span>
+      {text.slice(idx + needle.length)}
+    </>
+  );
+}
+
+function SkillGlyph() {
+  return (
+    <svg
+      className="dx-slash-icon"
+      width="15"
+      height="15"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <path d="m10 9-3 3 3 3" />
+      <path d="m14 9 3 3-3 3" />
+    </svg>
+  );
+}
+
 /**
- * The grouped `/` list shares one keyboard cursor across templates, skills, and MCPs.
+ * Antigravity-style compact single-line `/` command picker shared across
+ * ready MCPs, PPT templates, skills, and auth-required MCPs.
  *
- * Keeps focus in the textarea while ArrowUp/ArrowDown highlight candidates,
- * Enter/Tab confirms the active item, and Escape closes the list.
+ * Keeps focus in the composer while ArrowUp/ArrowDown move the highlight,
+ * Enter/Tab confirms the active row, and Escape dismisses the list.
  */
 export function SlashTemplateMenu({
   open,
@@ -55,17 +97,29 @@ export function SlashTemplateMenu({
   const t = useT();
   const panel = useRef<HTMLDivElement>(null);
   const needle = query.trim().toLocaleLowerCase();
-  const options = useMemo<SlashEntry[]>(
-    () => [
-      ...templates.map((template): SlashEntry => ({ kind: "template", name: template.name, template })),
-      ...skills.map((skill): SlashEntry => ({ kind: "skill", name: skill.name, skill })),
+  const options = useMemo<SlashEntry[]>(() => {
+    const raw: SlashEntry[] = [
       ...mcpServers
         .filter((server) => server.config.enabled && server.status !== "disabled")
         .map((mcp): SlashEntry => ({ kind: "mcp", name: mcp.config.name, mcp })),
-    ].filter((entry) => entry.name.toLocaleLowerCase().includes(needle) ||
-      (entry.kind === "mcp" && entry.mcp.config.id.toLocaleLowerCase().includes(needle))),
-    [templates, skills, mcpServers, needle],
-  );
+      ...templates.map((template): SlashEntry => ({ kind: "template", name: template.name, template })),
+      ...skills.map((skill): SlashEntry => ({ kind: "skill", name: skill.name, skill })),
+    ];
+    const filtered = raw.filter(
+      (entry) =>
+        !needle ||
+        entry.name.toLocaleLowerCase().includes(needle) ||
+        (entry.kind === "mcp" && entry.mcp.config.id.toLocaleLowerCase().includes(needle)),
+    );
+    return filtered.sort((a, b) => {
+      if (needle) {
+        const aPrefix = a.name.toLocaleLowerCase().startsWith(needle) ? 0 : 1;
+        const bPrefix = b.name.toLocaleLowerCase().startsWith(needle) ? 0 : 1;
+        if (aPrefix !== bPrefix) return aPrefix - bPrefix;
+      }
+      return categoryRank(a) - categoryRank(b);
+    });
+  }, [templates, skills, mcpServers, needle]);
   const [activeIndex, setActiveIndex] = useState(0);
 
   useEffect(() => {
@@ -79,11 +133,19 @@ export function SlashTemplateMenu({
     const composer = input?.closest(".dx-composer") ?? input;
     if (!element || !composer) return;
     const rect = composer.getBoundingClientRect();
-    element.style.width = `${Math.min(360, window.innerWidth - 24)}px`;
+    const width = Math.min(Math.max(rect.width, 320), window.innerWidth - 24);
+    element.style.width = `${width}px`;
+    if (width < 420) element.setAttribute("data-narrow", "true");
+    else element.removeAttribute("data-narrow");
     element.style.left = `${Math.max(12, Math.min(rect.left, window.innerWidth - element.offsetWidth - 12))}px`;
     const above = rect.top - element.offsetHeight - 8;
     element.style.top = `${above >= 8 ? above : Math.min(rect.bottom + 8, window.innerHeight - element.offsetHeight - 8)}px`;
   }, [open, inputId, options.length, query]);
+
+  useEffect(() => {
+    if (!open) return;
+    panel.current?.querySelector<HTMLElement>(".dx-option-active")?.scrollIntoView({ block: "nearest" });
+  }, [open, activeIndex]);
 
   const selectEntry = (picked: SlashEntry | undefined) => {
     if (!picked) return;
@@ -147,103 +209,97 @@ export function SlashTemplateMenu({
   const host = document.getElementById("dx-layers");
   if (!host) return null;
 
-  const hasAny = templates.length || skills.length || mcpServers.some(s => s.config.enabled && s.status !== "disabled");
+  const hasAny = templates.length || skills.length || mcpServers.some((s) => s.config.enabled && s.status !== "disabled");
 
   return createPortal(
     <div ref={panel} className="dx-menu dx-skill-command-menu" role="listbox" aria-label={t("dx.composer.slashAria")}>
       {options.length > 0 ? (
         options.map((entry, index) => {
-          const prevKind = index > 0 ? options[index - 1].kind : null;
           if (entry.kind === "template") {
             const { template } = entry;
+            const checked = template.id === selectedId;
             return (
-              <div key={`template:${template.id}`}>
-                {prevKind !== "template" && (
-                  <div className="dx-skill-command-heading">{t("dx.composer.skillsTemplates")}</div>
-                )}
-                <button
-                  type="button"
-                  role="option"
-                  className={index === activeIndex ? "dx-option-active" : undefined}
-                  aria-selected={index === activeIndex || template.id === selectedId}
-                  data-act="skill-select"
-                  data-id={template.id}
-                  onMouseEnter={() => setActiveIndex(index)}
-                  onMouseDown={(event) => event.preventDefault()}
-                  onClick={() => onPick(template)}
-                >
-                  <FileIcon ext="pptx" size={20} />
-                  <span>
-                    <strong>{template.name}</strong>
-                    <small>{t("dx.composer.createPresentation")}</small>
-                  </span>
-                  {template.id === selectedId ? <Icon name="Check" size={14} /> : null}
-                </button>
-              </div>
+              <button
+                key={`template:${template.id}`}
+                type="button"
+                role="option"
+                aria-label={template.name}
+                className={index === activeIndex ? "dx-option-active" : undefined}
+                aria-selected={index === activeIndex || checked}
+                data-act="skill-select"
+                data-id={template.id}
+                onMouseEnter={() => setActiveIndex(index)}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => onPick(template)}
+              >
+                <FileIcon ext="pptx" size={16} />
+                <strong className="dx-slash-name">{renderHighlighted(template.name, needle)}</strong>
+                <span className="dx-slash-desc">{t("dx.composer.createPresentation")}</span>
+                {checked ? <Icon name="Check" size={14} /> : <span className="dx-slash-meta">PPT</span>}
+              </button>
             );
           }
           if (entry.kind === "skill") {
             const { skill, name } = entry;
+            const checked = selectedSkills.includes(name);
             return (
-              <div key={`skill:${name}`}>
-                {prevKind !== "skill" && (
-                  <div className="dx-skill-command-heading">{t("dx.composer.skillsHeading")}</div>
-                )}
-                <button
-                  type="button"
-                  role="option"
-                  data-act="agent-skill-select"
-                  data-id={name}
-                  className={index === activeIndex ? "dx-option-active" : undefined}
-                  aria-selected={selectedSkills.includes(name)}
-                  onMouseEnter={() => setActiveIndex(index)}
-                  onMouseDown={(event) => event.preventDefault()}
-                  onClick={() => onSkill(name)}
-                >
-                  <span><strong>{name}</strong><small>{skill.description}</small></span>
-                  {selectedSkills.includes(name) && <Icon name="Check" size={14} />}
-                </button>
-              </div>
+              <button
+                key={`skill:${name}`}
+                type="button"
+                role="option"
+                aria-label={name}
+                data-act="agent-skill-select"
+                data-id={name}
+                className={index === activeIndex ? "dx-option-active" : undefined}
+                aria-selected={checked}
+                onMouseEnter={() => setActiveIndex(index)}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => onSkill(name)}
+              >
+                <SkillGlyph />
+                <strong className="dx-slash-name">{renderHighlighted(name, needle)}</strong>
+                <span className="dx-slash-desc" title={skill.description}>{skill.description}</span>
+                {checked ? <Icon name="Check" size={14} /> : <span className="dx-slash-meta">Skill</span>}
+              </button>
             );
           }
           const { mcp } = entry;
           const isReady = mcp.status === "ready";
           const checked = isReady && selectedMcpIds.includes(mcp.config.id);
-          const subtitle = isReady
-            ? `${mcp.toolCount} ${t("mcp.tools")}`
-            : t(`mcp.${mcp.status}`);
+          const desc =
+            mcp.config.transport === "http"
+              ? mcp.config.url
+              : mcp.config.transport === "stdio"
+                ? [mcp.config.command, ...mcp.config.args].join(" ")
+                : t("mcp.builtin");
+          const meta = isReady ? `${mcp.toolCount} ${t("mcp.tools")}` : t(`mcp.${mcp.status}`);
           return (
-            <div key={`mcp:${mcp.config.id}`}>
-              {prevKind !== "mcp" && (
-                <div className="dx-skill-command-heading">{t("mcp.title")}</div>
-              )}
-              <button
-                type="button"
-                role="option"
-                data-act={isReady ? "mcp-slash-select" : "mcp-slash-open"}
-                data-id={mcp.config.id}
-                data-mcp-inactive={isReady ? undefined : "true"}
-                className={index === activeIndex ? "dx-option-active" : undefined}
-                aria-selected={checked}
-                onMouseEnter={() => setActiveIndex(index)}
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={() => selectEntry(entry)}
-              >
-                <Plug className="dx-icon" size={16} aria-hidden="true" />
-                <span>
-                  <strong>{mcp.config.name}</strong>
-                  <small>{subtitle}</small>
-                </span>
-                {checked && <Icon name="Check" size={14} />}
-              </button>
-            </div>
+            <button
+              key={`mcp:${mcp.config.id}`}
+              type="button"
+              role="option"
+              aria-label={mcp.config.name}
+              data-act={isReady ? "mcp-slash-select" : "mcp-slash-open"}
+              data-id={mcp.config.id}
+              data-mcp-inactive={isReady ? undefined : "true"}
+              className={index === activeIndex ? "dx-option-active" : undefined}
+              aria-selected={checked}
+              onMouseEnter={() => setActiveIndex(index)}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => selectEntry(entry)}
+            >
+              <Plug className="dx-slash-icon" size={15} aria-hidden="true" />
+              <strong className="dx-slash-name">{renderHighlighted(mcp.config.name, needle)}</strong>
+              <span className="dx-slash-desc" title={desc}>{desc}</span>
+              {checked ? <Icon name="Check" size={14} /> : <span className="dx-slash-meta">{meta}</span>}
+            </button>
           );
         })
       ) : (
         <p>{t(hasAny ? "dx.composer.slashNoMatch" : "dx.composer.slashEmpty")}</p>
       )}
       <button type="button" className="dx-skill-manage" data-act="skill-manage" onClick={onManage}>
-        <Icon name="Plus" size={16} />
+        <Icon name="Plus" size={14} />
         {t(templates.length ? "dx.composer.manageTemplates" : "dx.composer.addTemplate")}
       </button>
     </div>,

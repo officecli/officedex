@@ -183,7 +183,12 @@ it("lists ready and auth-required MCP servers in the composer / menu", async () 
   await renderShell({ mcp });
   const box = screen.getByRole("textbox");
   fireEvent.change(box, { target: { value: "/", selectionStart: 1, selectionEnd: 1 } });
+  const allOptions = await screen.findAllByRole("option");
+  // Ready MCP ranks first ahead of skills and auth-required MCPs.
+  expect(allOptions[0]).toHaveAttribute("data-id", existing.id);
+  fireEvent.change(box, { target: { value: "/No", selectionStart: 3, selectionEnd: 3 } });
   const option = await screen.findByRole("option", { name: /Notion/ });
+  expect(option.querySelector(".dx-slash-match")?.textContent).toBe("No");
   fireEvent.click(option);
   const token = document.querySelector(`[data-mcp="${existing.id}"]`);
   expect(token).toHaveTextContent("Notion");
