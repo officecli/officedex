@@ -968,6 +968,20 @@ function ComposerInput({ placement, draftKey = "", imageOnly = false, busy = fal
 
   function onInputKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (isImeKeyEvent(event.nativeEvent) || composingRef.current) return;
+    if (event.key === "Backspace" && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey &&
+      mentionQuery === null && slash === null &&
+      event.currentTarget.selectionStart === 0 && event.currentTarget.selectionEnd === 0) {
+      if (selectedMcps.length > 0) {
+        event.preventDefault();
+        patchDraft(current => ({ mcpServers: current.mcpServers?.slice(0, -1) }));
+        return;
+      }
+      if (skillNames.length > 0) {
+        event.preventDefault();
+        patchDraft(current => ({ skillNames: current.skillNames?.slice(0, -1) }));
+        return;
+      }
+    }
     if (event.key === "ArrowUp" && !text && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey &&
       mentionQuery === null && slash === null) {
       const previous = lastUserInput.current || task?.messages.slice().reverse().find(message =>

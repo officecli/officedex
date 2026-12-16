@@ -70,3 +70,37 @@
 #dx-layers .dx-skill-command-menu [data-mcp-inactive="true"] strong {
   color: var(--dx-muted);
 }
+
+#dx-workspace .dx-composer .dx-reference-chip:is([data-mcp], [data-skill]) {
+  min-height: 24px;
+  height: 24px;
+  padding: 0 4px 0 7px;
+  gap: 5px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--dx-selected);
+  color: var(--dx-blue);
+  font: var(--dx-type-ui);
+  font-weight: 500;
+  margin: 0 6px 6px 0;
+}
+
+#dx-workspace .dx-composer .dx-reference-chip:is([data-mcp], [data-skill]) .dx-icon {
+  width: 14px;
+  height: 14px;
+  color: currentColor;
+}
+
+#dx-workspace .dx-composer .dx-reference-chip:is([data-mcp], [data-skill]) .dx-ib {
+  width: 18px;
+  height: 18px;
+  padding: 2px;
+  border-radius: 4px;
+  color: currentColor;
+  opacity: 0.65;
+}
+
+#dx-workspace .dx-composer .dx-reference-chip:is([data-mcp], [data-skill]) .dx-ib:hover {
+  opacity: 1;
+  background: var(--dx-focus-wash);
+}

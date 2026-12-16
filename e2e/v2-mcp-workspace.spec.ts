@@ -185,6 +185,7 @@ test("MCP workspace, OAuth, Drive export and approved upload", async ({}, info) 
     await expect(slashOption).toBeVisible();
     await slashOption.click();
     await expect(page.locator('.dx-home-composer [data-mcp="builtin-google-drive"]')).toContainText("Google Drive");
+    await page.locator(".dx-home-composer").screenshot({ path: info.outputPath("composer-mcp.png") });
     await turn(false, ["builtin-google-drive"]);
     expect(preloadedPrompt).toContain("gdrive_export_to_workspace");
     expect(preloadedPrompt).toContain("targetFormat");
