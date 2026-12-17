@@ -10,6 +10,7 @@ import { SelectionProvider } from "../canvas/SelectionContext";
 import { Layers, resetLayers } from "../kit/layers";
 import { PortProvider } from "../port/PortContext";
 import { createFakePort } from "../port/fake/createFakePort";
+import { prototypeRun } from "../port/fake/prototypeSeed";
 import { SEED_ACTIVE_FILE_ID, SEED_FOLDER_ID, seedFiles, seedSettings } from "../port/fake/seed";
 import { ShellProvider } from "../state/ShellContext";
 import { renderShell, type RenderShellOptions } from "../test/renderShell";
@@ -296,6 +297,37 @@ async function hostComposer(props: Partial<ComposerProps>, runningInputDefault?:
   });
   return { view, input, enter, onSend, port };
 }
+
+describe("composer single action button", () => {
+  it.each([
+    { placement: "task", imageOnly: false },
+    { placement: "floating", imageOnly: false },
+    { placement: "task", imageOnly: true },
+  ] as const)("swaps one button as the draft changes without an inline stop ($placement, image: $imageOnly)", async (props) => {
+    const { view, input } = await hostComposer(props);
+    const button = view.container.querySelector(props.imageOnly ? ".shell-cx-send" : ".dx-send");
+    expect(button).toHaveAttribute("data-act", "task-stop");
+    expect(view.container.querySelector(".dx-stop-inline, .dx-send-aura")).toBeNull();
+    await type(input, "Follow up");
+    expect(button).toHaveAttribute("data-act", "send");
+    expect(view.container.querySelector('.dx-stop-inline, .dx-send-aura, [data-act="task-stop"]')).toBeNull();
+    await type(input, "");
+    expect(button).toHaveAttribute("data-act", "task-stop");
+    expect(view.container.querySelector(".dx-stop-inline, .dx-send-aura")).toBeNull();
+  });
+
+  it.each([
+    ["awaiting", { task: prototypeRun("input") }, "task-stop"],
+    ["paused", { task: prototypeRun("paused") }, "task-stop"],
+    ["home", { placement: "home" }, "send"],
+    ["idle", { task: null, busy: false }, "send"],
+  ] as const)("renders a static single action button when %s", async (_, props, action) => {
+    const { view } = await hostComposer(props);
+    expect(view.container.querySelector(".dx-send")).toHaveAttribute("data-act", action);
+    expect(view.container.querySelector(".dx-stop-inline, .dx-send-aura")).toBeNull();
+    if (action === "send") expect(view.container.querySelector('[data-act="task-stop"]')).toBeNull();
+  });
+});
 
 describe("host composer toolbar", () => {
   it("re-reads a default changed while the first catalog response was outstanding", async () => {
@@ -1256,6 +1288,8 @@ describe("Stop hands the message back for editing", () => {
     // the button would do now is send this.
     await type(chatInput(shell), "Actually, make it shorter");
     expect(shell.view.getByLabelText("Send message")).toBeEnabled();
+    expect(shell.view.queryByLabelText("Stop task")).toBeNull();
+    await type(chatInput(shell), "");
     expect(shell.view.getByLabelText("Stop task")).toBeEnabled();
   });
 });

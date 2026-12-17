@@ -505,6 +505,14 @@
   --shell-home-glow-from: #c4d9ff; /* Home composer's border gradient, 0% */
   --shell-home-glow-mid: #ead0ff; /* 48% */
   --shell-home-glow-to: #bcebe5; /* 100% */
+  --shell-cx-home-shadow: 0 2px 5px #00000005;
+  --shell-cx-tool-hover: #f0f1f2;
+  --shell-cx-send-disabled: #e6e8ea;
+  --shell-cx-drop-line: #7c8791;
+  --shell-cx-drop-fill: #f4f5f6ed;
+  --shell-dialog-warning-line: #e6dcc4;
+  --shell-dialog-warning-fill: #fbf5e6;
+  --shell-dialog-warning-ink: #7a6533;
   --shell-nav-current-ink: #354652;
   --shell-avatar-line: #d3d6da;
   --shell-avatar-fill: #e5dfd7;

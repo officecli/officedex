@@ -7,9 +7,7 @@
  * exemptions — "a ban that arrives with nine exemptions is not a ban". W3-I
  * (c9cdf6f) took the shell's own stylesheets from sixty-eight bare colours to
  * twelve and its five off-scale font-sizes to none, which is what makes the
- * rule writable: the exemptions below are twelve lines in two groups that were
- * each argued for in the stylesheet that keeps them, plus one file's worth of
- * debt that has an owner and a condition for its deletion.
+ * rule writable. The only remaining colour exemptions are macOS controls.
  *
  * The rule is not "use a token" for its own sake. The failure it prevents is
  * specific: `tokens.css` claims that swapping one block of values gives the
@@ -19,12 +17,12 @@
  *
  * **Why the whitelist is keyed by selector and property, not `file:line`.**
  * Line-keyed is the obvious design and it does not survive contact with this
- * repository. `composer.css` — the one file here with real debt — moved its
+ * repository. `composer.css` moved its
  * z-index from line 382 to line 449 during the single session that wrote this
  * gate, because the session that owns it was adding rules above. A gate that
  * turns red when somebody edits the top of a file it does not otherwise care
  * about is a gate that gets deleted in a week. `(file, selector, property)` is
- * unique across all forty-three entries here, is immune to insertions
+ * unique across the entries here, is immune to insertions
  * elsewhere, and is *stricter* than a line in the one way that matters: it
  * pins the value too, so recolouring an exempted literal is caught, whereas
  * `chrome.css:137` would happily go on pointing at a different red.
@@ -124,13 +122,6 @@ interface Exemption {
   why: string;
 }
 
-/** Debt: somebody owes the token. Shared `why` prefix, per-row target. */
-const COMPOSER = (target: string) =>
-  `Owed by whoever owns src/shell/composer — the file was under concurrent ` +
-  `edit throughout Wave 4, which is why W3-I left it untouched and wrote the ` +
-  `substitutions down instead (W3-I.md §3). ${target} Delete this row in the ` +
-  `same commit that lands the change.`;
-
 /**
  * By design: the macOS traffic lights.
  *
@@ -147,19 +138,6 @@ const MACOS = (surface: string) =>
   `platform-drawn, or the day a non-macOS chrome ships — they are already ` +
   `wrong on Windows and Linux (other side, square, drawn by the system).`;
 
-/**
- * Two kinds of thing live in this list and they are not the same kind.
- *
- * The traffic lights are *by-design* literals: the row records the event that
- * would revoke the argument rather than a date, because there isn't one. (The
- * companion's palette used to be the second such group; the mark is drawn from
- * its own SVG now and no stylesheet colours it.) Everything in `composer.css`
- * is *debt* — what is left of it after OD-UI-1.2 removed the chips, the mention
- * list and the dictation state that owed the rest: a token
- * already exists or should, somebody owns the file, and the row says what has
- * to happen. An exemption with neither an expiry nor a revoking condition is
- * how a rule quietly stops being one, so every row carries one or the other.
- */
 const BARE_COLOURS: Exemption[] = [
   // ---- by design: the macOS traffic lights -------------------------------
   {
@@ -196,94 +174,6 @@ const BARE_COLOURS: Exemption[] = [
     property: "color",
     value: "#222",
     why: MACOS("the ×/–/+ the system draws inside them on hover"),
-  },
-
-  // ---- debt: composer.css ------------------------------------------------
-  // Three of these are free: #2b3035 and #ffffff already have tokens holding
-  // the identical value, so replacing them is a no-op on screen.
-  {
-    file: "src/shell/composer/composer.css",
-    selector: ".shell-cx-send:hover:not(:disabled)",
-    property: "background",
-    value: "#2b3035",
-    why: COMPOSER("This is `--shell-button-primary-hover` exactly — Δ0, a free swap."),
-  },
-  {
-    file: "src/shell/composer/composer.css",
-    selector: ".shell-cx-send:disabled",
-    property: "color",
-    value: "#ffffff",
-    why: COMPOSER("This is `--shell-ink-inverse` exactly — Δ0, a free swap."),
-  },
-  {
-    file: "src/shell/composer/composer.css",
-    selector: ".shell-cx-send:disabled",
-    property: "background",
-    value: "#e6e8ea",
-    why: COMPOSER("Needs a new token; no existing one is within Δ4."),
-  },
-  {
-    file: "src/shell/composer/composer.css",
-    selector: ".shell-cx:focus-within",
-    property: "border-color",
-    value: "#c7ced5",
-    why: COMPOSER("The composer's focused border; needs a token."),
-  },
-  {
-    file: "src/shell/composer/composer.css",
-    selector: ".shell-cx:focus-within",
-    property: "box-shadow",
-    value: "0 2px 6px #00000008",
-    why: COMPOSER("Belongs in the Elevation section beside --shell-shadow-*."),
-  },
-  {
-    file: "src/shell/composer/composer.css",
-    selector: ".shell-cx--home",
-    property: "box-shadow",
-    value: "0 2px 5px #00000005",
-    why: COMPOSER("Belongs in the Elevation section beside --shell-shadow-*."),
-  },
-  {
-    file: "src/shell/composer/composer.css",
-    selector: '.shell-cx-button:hover, .shell-cx-button[aria-expanded="true"]',
-    property: "background",
-    value: "#f0f1f2",
-    why: COMPOSER("Another hover grey; W3-I.md §4.1 lists four already competing for one token."),
-  },
-  {
-    file: "src/shell/composer/composer.css",
-    selector: ".shell-cx-drop",
-    property: "border",
-    value: "1px dashed #7c8791",
-    why: COMPOSER("Drop-target dashes; nav.css solved the same gesture with --shell-drop-line."),
-  },
-  {
-    file: "src/shell/composer/composer.css",
-    selector: ".shell-cx-drop",
-    property: "background",
-    value: "#f4f5f6ed",
-    why: COMPOSER("Drop-target scrim; nav.css uses --shell-drop-fill."),
-  },
-  {
-    file: "src/shell/composer/composer.css",
-    selector: ".shell-dialog-warning",
-    property: "border",
-    value: "1px solid #e6dcc4",
-    why: COMPOSER("Warning amber, 1 of 3. Zero hits in the prototype (S5-011); tokens.css has no warning."),
-  },
-  {
-    file: "src/shell/composer/composer.css",
-    selector: ".shell-dialog-warning",
-    property: "background",
-    value: "#fbf5e6",
-    why: COMPOSER("Warning amber, 2 of 3."),
-  },
-  {
-    file: "src/shell/composer/composer.css",
-    selector: ".shell-dialog-warning",
-    property: "color",
-    value: "#7a6533",
-    why: COMPOSER("Warning amber, 3 of 3."),
   },
 ];
 
@@ -420,7 +310,6 @@ describe("colour and size come from the token table", () => {
       expect(exemption.why.length, `${exemption.selector} has no reason`).toBeGreaterThan(30);
     }
     expect([...new Set([...BARE_COLOURS, ...BARE_FONT_SIZES].map((entry) => entry.file))].sort()).toEqual([
-      "src/shell/composer/composer.css",
       "src/shell/styles/workspace-v11.css",
       "src/shell/styles/workspace-v12.css",
     ]);

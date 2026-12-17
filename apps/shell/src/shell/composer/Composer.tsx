@@ -1617,10 +1617,7 @@ function ComposerInput({ placement, draftKey = "", dormant = false, imageOnly = 
               compact={compactImage}
             />
           </div>
-          <div className="shell-cx-right">{canStop && canSend && onStop ? (
-            <button type="button" className="dx-ib dx-stop-inline" data-act="task-stop"
-              aria-label={t("shell.cx.stop")} title={t("shell.cx.stop")} onClick={() => void stop()}><Square size={12} strokeWidth={1.5} /></button>
-          ) : null}{sendButton}</div>
+          <div className="shell-cx-right">{sendButton}</div>
         </div>
 
         {dragging ? <div className="shell-cx-drop">{t("shell.cx.drop")}</div> : null}
@@ -1840,18 +1837,6 @@ function ComposerInput({ placement, draftKey = "", dormant = false, imageOnly = 
                 <Icon name="Mic" />
               </button>
             )}
-            {placement !== "home" && canStop && canSend && onStop ? (
-              <button
-                type="button"
-                className="dx-ib dx-stop-inline"
-                data-act="task-stop"
-                aria-label={t("shell.cx.stop")}
-                title={t("shell.cx.stop")}
-                onClick={() => void stop()}
-              >
-                <Icon name="Square" size={12} />
-              </button>
-            ) : null}
             {sendButton}
           </div>
         </div>

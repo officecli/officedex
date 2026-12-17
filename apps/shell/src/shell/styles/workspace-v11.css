@@ -66,8 +66,7 @@ select:where([data-ui-scope="officedex"], [data-ui-scope="officedex"] *) {
 
 input:where([data-ui-scope="officedex"], [data-ui-scope="officedex"] *):not([type=checkbox]):not([type=range]):focus,
 textarea:where([data-ui-scope="officedex"], [data-ui-scope="officedex"] *):focus,
-select:where([data-ui-scope="officedex"], [data-ui-scope="officedex"] *):focus,
-.dx-composer:focus-within {
+select:where([data-ui-scope="officedex"], [data-ui-scope="officedex"] *):focus {
   outline: 2px solid var(--dx-focus);
   outline-offset: 2px;
   box-shadow: 0 0 0 4px var(--dx-focus-halo);
@@ -2011,10 +2010,4 @@ td.dx-name-col {
 [data-ui-scope="officedex"] textarea:focus,
 [data-ui-scope="officedex"] select:focus {
   box-shadow: none;
-}
-
-#dx-workspace .dx-composer:focus-within {
-  outline: none;
-  box-shadow: 0 2px 8px var(--dx-shade-03);
-  border-color: var(--dx-control);
 }
