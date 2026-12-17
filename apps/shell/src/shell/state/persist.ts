@@ -39,7 +39,6 @@ export interface PersistedShellState {
   avatar: AvatarId;
   theme: "light" | "dark";
   featuresVisible: boolean;
-  featuresDocked: boolean;
   /** The bundled recording is on the canvas rather than a file. */
   demo: boolean;
   /** When it was last asked for; it loses the canvas to anything newer. */

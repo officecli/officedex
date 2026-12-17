@@ -505,18 +505,14 @@ test.describe("S3-016: a focus ring is not drawn where its container clips it", 
   test("C1: a feature card's ring is not clipped by the shelf it sits in", async ({ page }) => {
     await open(page, "C1");
 
-    // The current cards are static posters. The shelf's close button is the
-    // focus target in this section, and its ring must fit inside the Home scroller.
     const cards = page.locator(".dx-highlights .dx-highlight");
     await expect(cards).toHaveCount(4);
-    const close = ".dx-feature-highlights [data-act=hide-features]";
-    await page.locator(close).scrollIntoViewIfNeeded();
-    const ring = await ringClip(page, close);
-    expect(ring.focusVisible, "the shelf's close button took a visible focus").toBe(true);
+    const firstCard = ".dx-highlights .dx-highlight[data-id='research-report']";
+    await page.locator(firstCard).scrollIntoViewIfNeeded();
+    const ring = await ringClip(page, firstCard);
+    expect(ring.focusVisible, "the workflow card took a visible focus").toBe(true);
     expect(ring.width).toBe("2px");
-    expect(ring.clipped, `the feature shelf's ring is clipped: ${ring.clipped.join("; ")}`).toEqual([]);
-    await page.keyboard.press("Tab");
-    await expect(page.locator(".dx-home-recent .dx-open-row").first()).toBeFocused();
+    expect(ring.clipped, `the workflow card's ring is clipped: ${ring.clipped.join("; ")}`).toEqual([]);
   });
 
   test("C1: a control outside any scroller keeps the standard's outer ring", async ({ page }) => {

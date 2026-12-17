@@ -161,6 +161,12 @@ export interface RichComposerHandle {
   restoreDraft(docJson: unknown, fallbackText: string): void;
   insertToken(token: InlineTokenData, replaceRange?: { from: number; to: number }): void;
   ensureToken(token: InlineTokenData): void;
+  applyWorkflowStarter(input: {
+    token: InlineTokenData;
+    prompt: string;
+    selectSubstring?: string;
+    previousStarterPrompt?: string | null;
+  }): { replaced: boolean };
   removeTokensBy(predicate: (token: InlineTokenData) => boolean): void;
   removeRange(from: number, to: number): void;
   insertTextAtCaret(text: string, ensureLeadingSpace?: boolean): void;
@@ -582,6 +588,89 @@ export const RichComposerInput = forwardRef<RichComposerHandle, RichComposerInpu
       }
       const end = Math.max(1, view.state.doc.content.size - 1);
       insertTokenIntoView(token, { from: end, to: end });
+    },
+    applyWorkflowStarter({ token, prompt, selectSubstring, previousStarterPrompt }) {
+      const view = viewRef.current;
+      if (!view) return { replaced: false };
+      const lines: string[] = [];
+      view.state.doc.forEach((paragraph) => {
+        let line = "";
+        paragraph.forEach((child) => {
+          if (child.isText) line += child.text ?? "";
+        });
+        lines.push(line);
+      });
+      const nonTokenBody = lines.join("\n").trim();
+      const canReplace =
+        nonTokenBody.length === 0 ||
+        (typeof previousStarterPrompt === "string" &&
+          previousStarterPrompt.trim().length > 0 &&
+          nonTokenBody === previousStarterPrompt.trim());
+
+      if (canReplace) {
+        const tokenNode = richComposerSchema.nodes.inlineToken.create(tokenToAttrs(token));
+        const bodyText = prompt ? ` ${prompt}` : "";
+        const children: ProseMirrorNode[] = [tokenNode];
+        if (bodyText) children.push(richComposerSchema.text(bodyText));
+        const paragraph = richComposerSchema.nodes.paragraph.create(null, children);
+        const nextDoc = richComposerSchema.nodes.doc.create(null, [paragraph]);
+        const tr = view.state.tr.replaceWith(0, view.state.doc.content.size, nextDoc.content);
+        const matchIndex = selectSubstring ? prompt.indexOf(selectSubstring) : -1;
+        if (selectSubstring && matchIndex >= 0) {
+          // Position 1 is the inlineToken (size 1), position 2 is the leading space, position 3 is prompt[0].
+          const selFrom = 1 + tokenNode.nodeSize + 1 + matchIndex;
+          const selTo = selFrom + selectSubstring.length;
+          tr.setSelection(TextSelection.create(tr.doc, selFrom, selTo));
+        } else {
+          tr.setSelection(TextSelection.atEnd(tr.doc));
+        }
+        view.dispatch(tr.scrollIntoView());
+        syncDomAttributes(view);
+        emitState(view.state);
+        view.focus();
+        queueMicrotask(() => view.focus());
+        return { replaced: true };
+      }
+
+      // Preserve existing user-typed text: only ensure/prepend the workflow token.
+      const existing = extractComposerDoc(view.state.doc).tokens.some(
+        (item) => item.kind === token.kind && item.id === token.id,
+      );
+      if (existing) {
+        view.focus();
+        queueMicrotask(() => view.focus());
+        return { replaced: false };
+      }
+
+      let tr = view.state.tr;
+      if (token.kind === "template") {
+        const removals: Array<{ from: number; to: number }> = [];
+        tr.doc.descendants((node, pos) => {
+          if (node.type.name === "inlineToken" && node.attrs.kind === "template") {
+            let end = pos + node.nodeSize;
+            const after = tr.doc.textBetween(end, Math.min(end + 1, tr.doc.content.size));
+            if (after === " ") end += 1;
+            removals.push({ from: pos, to: end });
+          }
+        });
+        for (let i = removals.length - 1; i >= 0; i -= 1) {
+          const range = removals[i]!;
+          tr = tr.delete(range.from, range.to);
+        }
+      }
+
+      const tokenNode = richComposerSchema.nodes.inlineToken.create(tokenToAttrs(token));
+      const firstChar = tr.doc.content.size > 2 ? tr.doc.textBetween(1, Math.min(2, tr.doc.content.size - 1)) : "";
+      const nodes: ProseMirrorNode[] = [tokenNode];
+      if (firstChar && !/\s/.test(firstChar)) nodes.push(richComposerSchema.text(" "));
+      tr = tr.insert(1, nodes);
+      tr = tr.setSelection(TextSelection.atEnd(tr.doc)).scrollIntoView();
+      view.dispatch(tr);
+      syncDomAttributes(view);
+      emitState(view.state);
+      view.focus();
+      queueMicrotask(() => view.focus());
+      return { replaced: false };
     },
     removeTokensBy(predicate) {
       const view = viewRef.current;

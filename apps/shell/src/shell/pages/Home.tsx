@@ -1,4 +1,4 @@
-import { useMemo, type KeyboardEvent } from "react";
+import { useCallback, useMemo, useRef, type KeyboardEvent } from "react";
 
 import { useT } from "@officedex/ui-shared/i18n";
 import { useAgent } from "../agent/AgentContext";
@@ -6,7 +6,7 @@ import { useCanvas } from "../canvas/CanvasContext";
 import { useChatEntry } from "../chrome/useChatEntry";
 import { statusKeyOf, useFileActions } from "../chrome/useFileActions";
 import { useWorkspaceMenus } from "../chrome/useWorkspaceMenus";
-import { Composer } from "../composer/Composer";
+import { Composer, type WorkflowStarterFill } from "../composer/Composer";
 import { formatDateTime } from "../kit/format";
 import { FileIcon, Icon, extensionOf } from "../kit/Icon";
 import { openMenu } from "../kit/layers";
@@ -46,6 +46,13 @@ export function Home({ onQuickStart }: { onQuickStart: (type: NewType) => void }
   const project = activeProject(found) ? found : null;
   // A draft chat whose project went away falls back to Home's own draft.
   const bound = homeChat && project && homeChat.conversationId ? homeChat : null;
+  const workflowFillRef = useRef<((starter: WorkflowStarterFill) => void) | null>(null);
+  const registerWorkflowFill = useCallback((fill: (starter: WorkflowStarterFill) => void) => {
+    workflowFillRef.current = fill;
+  }, []);
+  const handleWorkflowFill = useCallback((starter: WorkflowStarterFill) => {
+    workflowFillRef.current?.(starter);
+  }, []);
 
   return (
     <div className="dx-page-scroll" data-ui-scope="officedex">
@@ -60,6 +67,7 @@ export function Home({ onQuickStart }: { onQuickStart: (type: NewType) => void }
             placement="home"
             draftKey={bound?.conversationId ?? ""}
             busy={false}
+            onRegisterWorkflowFill={registerWorkflowFill}
             onSend={async (submission) => {
               // With an editor to draw on, the run's stage is what the content
               // region shows; without one the project's Assets stay.
@@ -99,7 +107,11 @@ export function Home({ onQuickStart }: { onQuickStart: (type: NewType) => void }
           </div>
         </div>
 
-        {state.featuresVisible ? <FeatureHighlights /> : null}
+        <FeatureHighlights
+          collapsed={!state.featuresVisible}
+          onToggle={() => dispatch({ type: "set-features", visible: !state.featuresVisible })}
+          onFillWorkflow={handleWorkflowFill}
+        />
 
         <div className="dx-home-section">
           <div className="dx-section-heading">

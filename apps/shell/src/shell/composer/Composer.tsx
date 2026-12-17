@@ -24,7 +24,7 @@ import { notBuiltYet } from "../port/reportPortFailure";
 import { MentionMenu, isImeKeyEvent, type MentionOption } from "./MentionMenu";
 import { SlashTemplateMenu } from "./SlashTemplateMenu";
 import { RichComposerInput, type RichComposerChange, type RichComposerHandle } from "./RichComposerInput";
-import type { TokenRangeTrigger } from "./richComposerSchema";
+import type { InlineTokenData, TokenRangeTrigger } from "./richComposerSchema";
 import {
   promptWithoutTemplate,
   templateReferenceOf,
@@ -246,6 +246,12 @@ export type ComposerSubmission = Pick<
   "text" | "folderId" | "mentions" | "attachments" | "activeFileId" | "reference" | "documentType" | "imageGeneration" | "pptxTemplate" | "skillNames" | "mcpServerIds" | "generationMode" | "approvalMode" | "messageId" | "inputIntent" | "steerTurnId"
 > & { contextApplied?: boolean; modelId?: string };
 
+export interface WorkflowStarterFill {
+  token: InlineTokenData;
+  prompt: string;
+  selectSubstring?: string;
+}
+
 export interface ComposerProps {
   placement: ComposerPlacement;
   dormant?: boolean;
@@ -290,6 +296,12 @@ export interface ComposerProps {
    */
   onRegisterFill?: (fill: (text: string, output?: FileType | "image") => void) => void;
   /**
+   * Hands Home a callback that applies a starter workflow card into the
+   * ProseMirror composer: inserts the inline `/skill` or `/template` token and
+   * an editable starter prompt (preserving custom user text when present).
+   */
+  onRegisterWorkflowFill?: (fill: (starter: WorkflowStarterFill) => void) => void;
+  /**
    * Hands the caller a way to switch image mode on and off without touching
    * the words — Home's "Create an image" is a mode, not a suggested sentence.
    */
@@ -332,7 +344,7 @@ export function Composer(props: ComposerProps) {
   return <ComposerInput key={recoveryKey ?? "ordinary"} {...props} recoveryKey={recoveryKey} suggestedTarget={suggestedTarget} />;
 }
 
-function ComposerInput({ placement, draftKey = "", dormant = false, imageOnly = false, busy = false, canStop = busy, task, queueControls, onSend, onStop, onRegisterFill, onRegisterImageMode, onImageModeChange, imageTask = false, recoveryKey, suggestedTarget }: ComposerProps & {
+function ComposerInput({ placement, draftKey = "", dormant = false, imageOnly = false, busy = false, canStop = busy, task, queueControls, onSend, onStop, onRegisterFill, onRegisterWorkflowFill, onRegisterImageMode, onImageModeChange, imageTask = false, recoveryKey, suggestedTarget }: ComposerProps & {
   recoveryKey?: string;
   suggestedTarget: ReturnType<typeof useImageEditTarget>;
 }) {
@@ -746,6 +758,38 @@ function ComposerInput({ placement, draftKey = "", dormant = false, imageOnly = 
    * the transcript — a live mic and no indicator anywhere in the app.
    */
   useEffect(() => () => recognitionRef.current?.stop(), []);
+
+  const lastStarterPromptRef = useRef<string | null>(null);
+  useEffect(() => {
+    lastStarterPromptRef.current = null;
+  }, [memoryKey]);
+
+  useEffect(() => {
+    if (!onRegisterWorkflowFill) return;
+    onRegisterWorkflowFill((starter) => {
+      const apply = () => {
+        const result = richInputRef.current?.applyWorkflowStarter({
+          token: starter.token,
+          prompt: starter.prompt,
+          selectSubstring: starter.selectSubstring,
+          previousStarterPrompt: lastStarterPromptRef.current,
+        });
+        if (result?.replaced) {
+          lastStarterPromptRef.current = starter.prompt;
+        }
+      };
+      setMentionQuery(null);
+      setMentionRange(null);
+      setSlash(null);
+      if (latestDraft.current.mode === "image") {
+        setMode("agent");
+        queueMicrotask(apply);
+      } else {
+        apply();
+      }
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [onRegisterWorkflowFill]);
 
   /*
    * Replace, not append: a quick prompt is a different suggestion, not an
@@ -1238,6 +1282,7 @@ function ComposerInput({ placement, draftKey = "", dormant = false, imageOnly = 
       mcpServers: undefined,
       contextTarget: undefined,
     }));
+    lastStarterPromptRef.current = null;
     richInputRef.current?.clear();
     setSlash(null);
     // The quote went with the message; leaving it up would make the next one

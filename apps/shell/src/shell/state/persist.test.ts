@@ -31,7 +31,6 @@ const SESSION: PersistedShellState = {
   avatar: "think",
   theme: "dark",
   featuresVisible: false,
-  featuresDocked: true,
   demo: true,
   demoStartedAt: "2026-09-20T00:00:00.000Z",
   stage: false,
@@ -55,7 +54,6 @@ describe("omitSessionNavigation", () => {
       avatar: "think",
       theme: "dark",
       featuresVisible: false,
-      featuresDocked: true,
     });
   });
 
