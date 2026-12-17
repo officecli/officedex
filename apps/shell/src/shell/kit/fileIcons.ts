@@ -1,39 +1,60 @@
 /**
- * OfficeDex Icon System 1.0 — file, container and attachment icons.
+ * OfficeDex File Icon System — pure outline, 24×24 grid, Crisp palette.
  *
- * A port of the frozen `assets/icon-system-1.0/file-icons.js` that the approved
- * prototype ships, and of the one family (`04`, the frameless function glyphs)
- * it takes from `original-icons.js`. The version is frozen by OD-UI-1.2 §06:
- * shapes, palettes and the 16px compact variants are reproduced as written, and
- * nothing here may be "tidied" into another icon set. A new format needs an
- * asset proposal, not a new branch in `symbol()`.
+ * Every format and container icon uses the same stroke grammar as the shell's
+ * 24×24 Lucide function glyphs (1.6px regular stroke, 1.85px compact stroke at
+ * `size <= 16`, round caps and joins, zero background slab fill).
  *
- * The output is SVG markup rather than React elements because that is what the
- * source produces, and a byte-identical string is the cheapest proof that the
- * port did not drift.
+ * By default (`theme = "auto"`), each icon references its `--dx-file-*` CSS
+ * custom property from `tokens.css` with the light Crisp hex as fallback, so
+ * `#shell[data-theme="dark"]` automatically switches every file icon —
+ * including ProseMirror inline mention tokens — without React context wiring.
  */
 
+type PaletteKey =
+  | "word"
+  | "sheet"
+  | "slides"
+  | "image"
+  | "pdf"
+  | "text"
+  | "markdown"
+  | "richtext"
+  | "html"
+  | "audio"
+  | "video"
+  | "archive"
+  | "neutral"
+  | "unsupported";
+
 interface Palette {
-  color: string;
+  token: string;
   light: string;
   dark: string;
 }
 
-const palettes: Record<string, Palette> = {
-  word: { color: "#596F86", light: "#DCE4EC", dark: "#A4BBD2" },
-  sheet: { color: "#5C7565", light: "#DFE7DF", dark: "#A5C4AD" },
-  slides: { color: "#926B67", light: "#EEDFDA", dark: "#D9A9A1" },
-  text: { color: "#6D737B", light: "#E7EAED", dark: "#BEC4CD" },
-  markdown: { color: "#656E85", light: "#E4E7F0", dark: "#B2BDD6" },
-  richtext: { color: "#796C86", light: "#EAE3EF", dark: "#C4B2D5" },
-  html: { color: "#8B7353", light: "#EEE6D9", dark: "#D8C09D" },
-  pdf: { color: "#A06364", light: "#F0E0E1", dark: "#E1B0B0" },
-  neutral: { color: "#78808A", light: "#E7EBEF", dark: "#BFC7D1" },
+const palettes: Record<PaletteKey, Palette> = {
+  word: { token: "--dx-file-word", light: "#3469CC", dark: "#7DA9F7" },
+  sheet: { token: "--dx-file-sheet", light: "#288052", dark: "#69C994" },
+  slides: { token: "--dx-file-slides", light: "#C7543A", dark: "#F0917B" },
+  image: { token: "--dx-file-image", light: "#1F828F", dark: "#6ACCD8" },
+  pdf: { token: "--dx-file-pdf", light: "#C9424B", dark: "#F28890" },
+  text: { token: "--dx-file-text", light: "#64707D", dark: "#A6B1BD" },
+  markdown: { token: "--dx-file-markdown", light: "#4B629E", dark: "#93ACEB" },
+  richtext: { token: "--dx-file-richtext", light: "#7A54B5", dark: "#BC9BF0" },
+  html: { token: "--dx-file-html", light: "#B86F24", dark: "#EDB36E" },
+  audio: { token: "--dx-file-audio", light: "#2E7D8B", dark: "#72C4D2" },
+  video: { token: "--dx-file-video", light: "#5E5CB8", dark: "#A4A2F0" },
+  archive: { token: "--dx-file-archive", light: "#7D6A52", dark: "#C4B097" },
+  neutral: { token: "--dx-file-neutral", light: "#64707D", dark: "#A6B1BD" },
+  unsupported: { token: "--dx-file-unsupported", light: "#8C6262", dark: "#D69C9C" },
 };
 
-interface FormatEntry {
+const MONO_INK = "#353B43";
+
+export interface FormatEntry {
   ext: string;
-  family?: string;
+  family?: PaletteKey;
   name: string;
 }
 
@@ -52,15 +73,17 @@ const formats: FormatEntry[] = [
 ];
 
 const contextTypes: FormatEntry[] = [
-  { ext: "folder", name: "Folder" },
-  { ext: "folder-open", name: "Open folder" },
-  { ext: "image", name: "Image" },
-  { ext: "audio", name: "Audio" },
-  { ext: "video", name: "Video" },
-  { ext: "archive", name: "Archive" },
-  { ext: "file", name: "File" },
-  { ext: "unsupported", name: "Unsupported file" },
+  { ext: "folder", family: "neutral", name: "Folder" },
+  { ext: "folder-open", family: "neutral", name: "Open folder" },
+  { ext: "image", family: "image", name: "Image" },
+  { ext: "audio", family: "audio", name: "Audio" },
+  { ext: "video", family: "video", name: "Video" },
+  { ext: "archive", family: "archive", name: "Archive" },
+  { ext: "file", family: "neutral", name: "File" },
+  { ext: "unsupported", family: "unsupported", name: "Unsupported file" },
 ];
+
+const IMAGE_EXTS = new Set(["png", "jpg", "jpeg", "webp", "gif", "svg"]);
 
 const escapeText = (value: string) =>
   String(value).replace(
@@ -69,11 +92,12 @@ const escapeText = (value: string) =>
   );
 
 export function resolveFileFormat(input: string): FormatEntry {
-  const ext = String(input || "")
+  const raw = String(input || "")
     .split(/[?#]/)[0]
     .split(".")
     .pop()!
     .toLowerCase();
+  const ext = IMAGE_EXTS.has(raw) ? "image" : raw;
   return (
     formats.find((f) => f.ext === ext) ||
     contextTypes.find((f) => f.ext === ext) ||
@@ -81,76 +105,121 @@ export function resolveFileFormat(input: string): FormatEntry {
   );
 }
 
-/** Family `04` of the original icon library, recoloured by the caller. */
-function original04(kind: "doc" | "sheet" | "slides", color: string, light: string): string {
-  if (kind === "doc")
-    return `<g fill="${color}"><rect x="3" y="5" width="18" height="2.6" rx="1.1"/><rect x="3" y="10" width="14" height="2.6" rx="1.1"/><rect x="3" y="15" width="18" height="2.6" rx="1.1"/><rect x="3" y="20" width="11" height="2.6" rx="1.1"/></g>`;
-  if (kind === "sheet")
-    return `<rect x="2" y="5" width="20" height="18" rx="2" fill="${color}"/>${[0, 1]
-      .flatMap((y) =>
-        [0, 1, 2].map(
-          (x) => `<rect x="${4 + x * 6}" y="${12 + y * 5}" width="4" height="3" rx=".4" fill="${light}"/>`,
-        ),
-      )
-      .join("")}<path d="M4 9h16" stroke="${light}" stroke-width="1.5"/>`;
-  return `<rect x="2" y="5" width="20" height="15" rx="2.4" fill="${color}"/><path d="M12 20v4M8 24h8" stroke="${color}" stroke-width="1.8" stroke-linecap="round"/><path d="m7 15 3-4 3 2 4-5" fill="none" stroke="white" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>`;
-}
+const PAGE_OUTLINE =
+  '<path d="M6.25 2.75h8L19.25 7.75V19.75a1.5 1.5 0 0 1-1.5 1.5H6.25a1.5 1.5 0 0 1-1.5-1.5V4.25a1.5 1.5 0 0 1 1.5-1.5Z"/>' +
+  '<path d="M14 2.75V7.5a.5.5 0 0 0 .5.5h4.75"/>';
 
-function symbol(kind: string, c: string, l: string, compact = false): string {
+function symbol(kind: string, c: string, compact = false): string {
+  const sw = compact ? "1.85" : "1.6";
   const g = (body: string) =>
-    `<g fill="none" stroke="${c}" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">${body}</g>`;
-  if (kind === "word" || kind === "sheet" || kind === "slides") {
-    if (compact && kind === "word")
-      return `<g fill="${c}"><rect x="3" y="6" width="18" height="3" rx="1"/><rect x="3" y="12" width="18" height="3" rx="1"/><rect x="3" y="18" width="12" height="3" rx="1"/></g>`;
-    if (compact && kind === "sheet")
-      return `<rect x="2" y="5" width="20" height="18" rx="2" fill="${c}"/><path d="M4 10h16M4 16h16M10 10v11" stroke="${l}" stroke-width="2"/>`;
-    return original04(kind === "word" ? "doc" : kind, c, l);
+    `<g fill="none" stroke="${c}" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round">${body}</g>`;
+
+  if (kind === "word") {
+    return g(
+      PAGE_OUTLINE +
+        (compact
+          ? '<path d="M8.25 12.25h7.5M8.25 16.25h5"/>'
+          : '<path d="M8.25 11.5h7.5M8.25 14.75h7.5M8.25 18h4.75"/>'),
+    );
   }
-  if (kind === "text") return g('<path d="M4 6h16M12 6v16M8 22h8"/>');
-  if (kind === "markdown") return g('<path d="M2.5 21V8l5 6 5-6v13M19 8v13m-3.5-4 3.5 4 3.5-4"/>');
-  if (kind === "richtext")
-    return `<path d="m4 16 4.5-10h2L15 16h-2.6l-.9-2.3H7l-.9 2.3ZM7.8 11.7h2.9L9.3 8Z" fill="${c}"/>${g('<path d="M18 8h3M18 13h3M4 21h17"/>')}`;
-  if (kind === "html") return g('<path d="m7 8-5 6 5 6m10-12 5 6-5 6M14 6l-4 16"/>');
-  if (kind === "pdf")
-    return `<rect x="3" y="4" width="18" height="21" rx="2" fill="${c}"/><path d="M6.5 9h11M6.5 12.5h8M6.5 16h11" stroke="${l}" stroke-width="1.6" stroke-linecap="round"/><rect x="6.5" y="20" width="11" height="2" rx="1" fill="${l}"/>`;
-  if (kind === "folder" || kind === "folder-open")
-    return kind === "folder"
-      ? `<path d="M2 8a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2Z" fill="${c}"/><path d="M4 12h16" stroke="${l}" stroke-width="1.5"/>`
-      : `<path d="M2 9V8a2 2 0 0 1 2-2h5l2 3h9v4H2Z" fill="${c}"/><path d="M3 12h19l-3 11H2Z" fill="${c}" stroke="${l}" stroke-width="1"/>`;
-  if (kind === "image")
-    return `<rect x="2" y="5" width="20" height="18" rx="2" fill="${c}"/><circle cx="7.5" cy="10" r="1.5" fill="${l}"/><path d="m5 20 4-5 3 3 4-7 3 4" stroke="${l}" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/>`;
-  if (kind === "audio") return g('<path d="M4 12v4M9 7v14M14 4v20M19 9v10M23 12v4"/>');
-  if (kind === "video")
-    return `<rect x="2" y="6" width="20" height="17" rx="2.5" fill="${c}"/><path d="m10 10 7 4.5-7 4.5Z" fill="${l}"/>`;
-  if (kind === "archive")
-    return `<rect x="3" y="4" width="18" height="21" rx="2" fill="${c}"/>${[6, 10, 14]
-      .map((y) => `<path d="M10 ${y}h4" stroke="${l}" stroke-width="2"/>`)
-      .join("")}<rect x="10" y="19" width="4" height="3" rx=".5" fill="${l}"/>`;
-  return g(
-    '<path d="M5 3h10l5 5v17H5ZM15 3v6h5"/>' +
-      (kind === "unsupported" ? '<path d="m9 14 7 7m0-7-7 7"/>' : '<path d="M9 14h7M9 19h5"/>'),
-  );
+  if (kind === "sheet") {
+    return g(
+      '<rect x="3.25" y="3.75" width="17.5" height="16.5" rx="2.5"/>' +
+        `<path d="M3.25 9.25h17.5M9.5 9.25v11${compact ? "" : "M3.25 14.75h17.5"}"/>`,
+    );
+  }
+  if (kind === "slides") {
+    const barStroke = compact ? "1.9" : "1.75";
+    return (
+      g('<rect x="3.25" y="3.5" width="17.5" height="13.5" rx="2.5"/><path d="M12 17v3.5M8.5 20.5h7"/>') +
+      `<path d="M8.5 13.25v-2.25M12 13.25v-5M15.5 13.25v-3.5" fill="none" stroke="${c}" stroke-width="${barStroke}" stroke-linecap="round"/>`
+    );
+  }
+  if (kind === "image") {
+    return (
+      g(
+        '<rect x="3.25" y="3.75" width="17.5" height="16.5" rx="2.5"/>' +
+          '<path d="M4.25 17.75l4-4a1.25 1.25 0 0 1 1.78 0l2.1 2.1 2.4-2.75a1.25 1.25 0 0 1 1.88 0l3.34 3.65"/>',
+      ) + `<circle cx="8.5" cy="9" r="${compact ? "1.35" : "1.25"}" fill="${c}"/>`
+    );
+  }
+  if (kind === "pdf") {
+    return g(
+      PAGE_OUTLINE +
+        '<rect x="7.75" y="11.75" width="8.5" height="5.25" rx="1.2"/>' +
+        '<path d="M10.25 14.35h3.5"/>',
+    );
+  }
+  if (kind === "text") {
+    return g('<path d="M5.25 5.5h13.5M12 5.5v13M8.5 18.5h7"/>');
+  }
+  if (kind === "markdown") {
+    return g('<path d="M3 17.5V7l4.25 5.25L11.5 7v10.5M17.5 7v10.5m-3-3 3 3 3-3"/>');
+  }
+  if (kind === "richtext") {
+    return g('<path d="M4.25 15.5 7.75 6.5l3.5 9M5.5 12.75h4.5M14.5 8.25h5.25M14.5 12.25h5.25M4.25 19h15.5"/>');
+  }
+  if (kind === "html") {
+    return g('<path d="M7.5 7.5 3.25 12l4.25 4.5M16.5 7.5 20.75 12l-4.25 4.5M13.5 5.5l-3 13"/>');
+  }
+  if (kind === "folder") {
+    return g(
+      '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
+    );
+  }
+  if (kind === "folder-open") {
+    return g(
+      '<path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/>',
+    );
+  }
+  if (kind === "audio") {
+    return g('<path d="M4 10.5v3M8 7v10M12 4.5v15M16 7.5v9M20 10.5v3"/>');
+  }
+  if (kind === "video") {
+    return g('<rect x="3.25" y="4.5" width="17.5" height="15" rx="2.5"/><path d="M10.25 9.25 15.25 12l-5 2.75Z"/>');
+  }
+  if (kind === "archive") {
+    return g(
+      '<rect x="4.25" y="3.25" width="15.5" height="17.5" rx="2.25"/>' +
+        '<path d="M11 6.25h2M11 9.25h2M11 12.25h2"/>' +
+        '<rect x="9.75" y="14.75" width="4.5" height="3.25" rx="0.8"/>',
+    );
+  }
+  if (kind === "unsupported") {
+    return g(PAGE_OUTLINE + '<path d="M9.5 12.25l5 5M14.5 12.25l-5 5"/>');
+  }
+  return g(PAGE_OUTLINE);
 }
 
 export interface FileIconOptions {
   size?: number;
-  theme?: "light" | "dark" | "mono";
+  theme?: "auto" | "light" | "dark" | "mono";
   decorative?: boolean;
 }
 
 /**
  * The icon for a file name or extension, as SVG markup.
  *
- * `size <= 16` selects the compact drawings for documents and workbooks, which
- * is why a tab's icon and a card's icon are not the same shape scaled.
+ * `size <= 16` selects the compact stroke and simplified inner geometry for
+ * tabs and inline mention chips.
  */
-export function fileIconSvg(input: string, { size = 24, theme = "light", decorative = false }: FileIconOptions = {}): string {
+export function fileIconSvg(
+  input: string,
+  { size = 24, theme = "auto", decorative = false }: FileIconOptions = {},
+): string {
   const f = resolveFileFormat(input);
   const p = (f.family && palettes[f.family]) || palettes.neutral;
-  const c = theme === "mono" ? "#353B43" : theme === "dark" ? p.dark : p.color;
-  const l = theme === "mono" ? "#FFFFFF" : theme === "dark" ? "#23262C" : p.light;
-  const body = `<g transform="translate(2 0)">${symbol(f.family || f.ext, c, l, size <= 16)}</g>`;
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 28 28" fill="none" ${
+  const c =
+    theme === "mono"
+      ? MONO_INK
+      : theme === "dark"
+        ? p.dark
+        : theme === "light"
+          ? p.light
+          : `var(${p.token}, ${p.light})`;
+  const glyphKind = f.ext === "folder" || f.ext === "folder-open" || f.ext === "file" ? f.ext : f.family || f.ext;
+  const body = symbol(glyphKind, c, size <= 16);
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" ${
     decorative ? 'aria-hidden="true"' : `role="img" aria-label="${escapeText(f.name)}"`
   }><title>${escapeText(f.name)}</title>${body}</svg>`;
 }

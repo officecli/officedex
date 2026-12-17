@@ -100,6 +100,22 @@
   --dx-face-tile: #2b2b2b;
   --dx-dex-ink: #252525;
 
+  /* file-type icons — 24×24 pure outline, Crisp palette */
+  --dx-file-word: #3469cc;
+  --dx-file-sheet: #288052;
+  --dx-file-slides: #c7543a;
+  --dx-file-image: #1f828f;
+  --dx-file-pdf: #c9424b;
+  --dx-file-text: #64707d;
+  --dx-file-markdown: #4b629e;
+  --dx-file-richtext: #7a54b5;
+  --dx-file-html: #b86f24;
+  --dx-file-audio: #2e7d8b;
+  --dx-file-video: #5e5cb8;
+  --dx-file-archive: #7d6a52;
+  --dx-file-neutral: #64707d;
+  --dx-file-unsupported: #8c6262;
+
   /* agent work cursor and identity tag — ATTENTION-STANDARD §05 */
   --dx-work-cursor: #292d34;
   --dx-work-tag: #282c32;
@@ -598,6 +614,22 @@
   --dx-chat-composer-line: #e5e9ed29;
   --dx-chat-composer-shadow-far: #0000005c;
   --dx-chat-composer-shadow-near: #00000040;
+
+  /* file-type icons — 24×24 pure outline, Crisp dark palette */
+  --dx-file-word: #7da9f7;
+  --dx-file-sheet: #69c994;
+  --dx-file-slides: #f0917b;
+  --dx-file-image: #6accd8;
+  --dx-file-pdf: #f28890;
+  --dx-file-text: #a6b1bd;
+  --dx-file-markdown: #93aceb;
+  --dx-file-richtext: #bc9bf0;
+  --dx-file-html: #edb36e;
+  --dx-file-audio: #72c4d2;
+  --dx-file-video: #a4a2f0;
+  --dx-file-archive: #c4b097;
+  --dx-file-neutral: #a6b1bd;
+  --dx-file-unsupported: #d69c9c;
 
   /* Pre-r10 & shared shell surfaces that otherwise stay light under dark text. */
   --shell-canvas: var(--dx-canvas);

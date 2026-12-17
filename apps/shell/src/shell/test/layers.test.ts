@@ -748,11 +748,13 @@ const KNOWN_STYLE_LITERALS: Record<string, { zIndex: number; colours: number; wh
   },
   "src/shell/kit/fileIcons.ts": {
     zIndex: 0,
-    colours: 30,
+    colours: 29,
     why:
-      "File Icon System 1.0: each file type's own colours, light and dark, as the " +
-      "design system publishes them. They identify a format — Word blue, Excel " +
-      "green — and are not the workspace's palette; the file is the table.",
+      "Crisp pure-outline file icon palette: light/dark semantic fallbacks (plus " +
+      "mono ink) for the 14 format families. In the live shell each icon reads " +
+      "its `--dx-file-*` token from tokens.css so light/dark switches in CSS, " +
+      "while explicit `light`/`dark`/`mono` callers and standalone SVG exports " +
+      "still receive the exact hex.",
   },
 };
 
