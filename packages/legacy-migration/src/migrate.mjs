@@ -101,8 +101,11 @@ export async function migrateLegacy(root, { importLibrary, importArchives, impor
     const temporary = join(work, markerName);
     await writeFile(temporary, JSON.stringify(result), { mode: 0o600, flush: true });
     await rename(temporary, marker);
-    const directory = await open(v2, "r");
-    try { await directory.sync(); } finally { await directory.close(); }
+    // Windows rejects fsync on a directory handle. The marker itself was flushed before rename.
+    if (process.platform !== "win32") {
+      const directory = await open(v2, "r");
+      try { await directory.sync(); } finally { await directory.close(); }
+    }
     return result;
   } finally {
     try { if (lock.isTransaction) await rm(work, { recursive: true, force: true }); }

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -22,6 +22,22 @@ async function hashes(root, relative = "") {
 }
 
 const services = { importLibrary() {}, importArchives() {}, importSettings() {} };
+test("a settings-only first launch returns the published marker and restart skips import", async t => {
+  const root = await mkdtemp(join(tmpdir(), "officedex-v2-dev-settings-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const settings = { usageAnalyticsEnabled: false };
+  await writeFile(join(root, "settings.json"), JSON.stringify(settings));
+  const before = await hashes(root);
+  const imported = [];
+  const result = await migrateLegacy(root, { ...services, importSettings(value) { imported.push(value); } });
+  assert.deepEqual(imported, [settings]);
+  assert.equal(result.sourceSha256, null);
+  assert.equal(result.source["settings.json"], before["settings.json"]);
+  assert.deepEqual(JSON.parse(await readFile(join(root, "v2", ".migration-v1-done.json"))), result);
+  assert.deepEqual(await migrateLegacy(root, {}), result);
+  assert.deepEqual(await hashes(root), before);
+});
+
 test("the completion marker is published only after the last asynchronous import", async t => {
   const root = await mkdtemp(join(tmpdir(), "officedex-v2-dev-barrier-"));
   t.after(() => rm(root, { recursive: true, force: true }));
