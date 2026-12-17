@@ -855,7 +855,7 @@
 .dx-draft-grid { width: 100%; border-collapse: collapse; background: var(--dx-surface); font-variant-numeric: tabular-nums; }
 .dx-draft-grid th, .dx-draft-grid td { border: 1px solid var(--dx-line); padding: 5px 9px; text-align: start; overflow-wrap: anywhere; }
 .dx-draft-grid th { background: var(--dx-canvas); font-weight: 600; }
-.dx-draft-tabs { display: flex; gap: 4px; overflow: auto; border-block-start: 1px solid var(--dx-line); padding: 4px 8px; background: var(--dx-surface); }
+.dx-draft-tabs { display: flex; gap: 4px; overflow-x: auto; overflow-y: hidden; border-block-start: 1px solid var(--dx-line); padding: 4px 8px; background: var(--dx-surface); }
 .dx-draft-tab { flex: none; white-space: nowrap; }
 .dx-draft-tab[aria-pressed="true"] { background: var(--dx-selected); }
 .dx-draft-tab[data-state="writing"] > span { color: var(--dx-blue); }

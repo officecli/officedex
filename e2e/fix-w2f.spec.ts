@@ -10,7 +10,9 @@
  *                → `.dx-document-tabs` / `.dx-tab-title` / `[data-act=close-file]`
  *   S6-005 / S1-005  the close button had no focus ring
  *   S1-003 / S6-007  a strip that overflows and shows nothing about it
- *                → r10's cue is a real scrollbar on `.dx-document-tabs`
+ *                → `.dx-document-tabs` hides its scrollbar to keep the 40px
+ *                  row clean and signals overflow with dynamic edge fade masks
+ *                  paired with wheel-to-horizontal scrolling
  *   S1-014 / S6-008  240.8px of Home's top row held for hidden controls
  *                → r10's Home band is an empty 40px `.dx-home-top`
  *   S1-004  a long name cut mid-character with no ellipsis and no tooltip
@@ -217,9 +219,9 @@ test.describe("W2-F the top row and the keyboard", () => {
 
   test("S1-003 every combination either fits its tabs or scrolls, visibly", async ({ page }) => {
     // The old strip overflowed in all ten and showed nothing about it: no
-    // scrollbar (hidden by two rules), no arrows, no fade. Either outcome is
-    // acceptable; silence is not. r10's answer is a real scrollbar, so
-    // `scrollbar-width: none` would put the defect straight back.
+    // scrollbar, no arrows, no fade. Either outcome is acceptable; silence is
+    // not. The strip hides its bottom scrollbar so the 40px tab row stays
+    // uncluttered and signals overflow with dynamic edge fade masks instead.
     for (const combination of COMBINATIONS) {
       await open(page, combination);
       const measured = await page.evaluate(() => {
@@ -237,6 +239,9 @@ test.describe("W2-F the top row and the keyboard", () => {
           }).length,
           overflowX: style.overflowX,
           scrollbarWidth: style.scrollbarWidth,
+          overflowLeft: strip.dataset.overflowLeft ?? null,
+          overflowRight: strip.dataset.overflowRight ?? null,
+          maskImage: style.maskImage || style.webkitMaskImage,
         };
       });
       // eslint-disable-next-line no-console
@@ -255,7 +260,15 @@ test.describe("W2-F the top row and the keyboard", () => {
       expect(measured.overflow, `${combination}: tabs cut off with nothing to scroll`).toBeGreaterThan(0);
       expect(
         measured.scrollbarWidth,
-        `${combination}: the strip scrolls and its scrollbar is suppressed`,
+        `${combination}: tab strip scrollbar should stay hidden in favor of edge fade masks`,
+      ).toBe("none");
+      expect(
+        Boolean(measured.overflowLeft || measured.overflowRight),
+        `${combination}: the strip overflows with no edge fade cue`,
+      ).toBe(true);
+      expect(
+        measured.maskImage,
+        `${combination}: overflow marker present without a rendered mask gradient`,
       ).not.toBe("none");
     }
   });

@@ -17,6 +17,7 @@ import { closeTabShortcutLabel, isCloseTabShortcut } from "./closeTabShortcut";
 import { STAGE_TAB_ID, type LiveStageTab } from "./liveStageTab";
 import { RestartUpdatePill } from "./RestartUpdatePill";
 import { statusKeyOf, useFileActions } from "./useFileActions";
+import { syncHorizontalOverflow, useHorizontalStripScroll } from "./useHorizontalStripScroll";
 import { notice } from "../kit/layers";
 
 const withoutExtension = (name: string) => name.replace(/\.[^.]+$/, "");
@@ -109,6 +110,8 @@ export function DocumentTabs({
     };
   }, [activeFile, fileActions, port]);
 
+  useHorizontalStripScroll(tablist, `${open.map((file) => file.id).join(",")}|${activeTabId ?? ""}`);
+
   /*
    * The tab on screen is always in view (UX28-08). Opening or creating a file
    * with several tabs already open switched the document but left the strip
@@ -123,8 +126,14 @@ export function DocumentTabs({
       if (!list || !tab) return;
       const bounds = list.getBoundingClientRect();
       const box = tab.getBoundingClientRect();
-      if (box.left < bounds.left) list.scrollLeft -= bounds.left - box.left;
-      else if (box.right > bounds.right) list.scrollLeft += box.right - bounds.right;
+      const maxScroll = Math.max(0, list.scrollWidth - list.clientWidth);
+      const fadeMargin = maxScroll > 1 ? 24 : 0;
+      if (box.left < bounds.left + fadeMargin) {
+        list.scrollLeft = Math.max(0, list.scrollLeft - (bounds.left + fadeMargin - box.left));
+      } else if (box.right > bounds.right - fadeMargin) {
+        list.scrollLeft = Math.min(maxScroll, list.scrollLeft + (box.right - (bounds.right - fadeMargin)));
+      }
+      syncHorizontalOverflow(list);
     });
     return () => cancelAnimationFrame(frame);
   }, [activeTabId, state.openFileIds.length]);
