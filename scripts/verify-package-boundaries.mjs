@@ -72,7 +72,8 @@ for (const [owner, directory] of projectPaths) {
   const parsed = ts.parseJsonConfigFileContent(cfg.config, ts.sys, directory);
   for (const error of parsed.errors) issues.push(`${owner}: ${ts.flattenDiagnosticMessageText(error.messageText, "\n")}`);
   for (const ref of parsed.projectReferences || []) {
-    if (!allows[owner].some(dep => projectPaths.get(dep) === ref.path)) issues.push(`${owner}: unexpected reference ${ref.path}`);
+    const referenced = path.normalize(ref.path);
+    if (!allows[owner].some(dep => projectPaths.get(dep) === referenced)) issues.push(`${owner}: unexpected reference ${ref.path}`);
   }
   for (const file of parsed.fileNames) {
     if (/\.[cm]?[jt]sx?$/.test(file)) inspectSource(owner, file);

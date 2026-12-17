@@ -1,6 +1,7 @@
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import XLSX from "xlsx";
 import type { AgentTask } from "../packages/contracts/src/uiPort";
 import type { SheetRegionV2 } from "../packages/contracts/src/stream-protocol";
@@ -8,7 +9,21 @@ import { expect, test } from "./support/v2-desktop";
 import { editorReady, generatedFile, partText, submitOffice } from "./support/v2-generation";
 import { readLiveStageTrace } from "./support/live-stage-trace";
 
-test("S17 live-stage keeps the workbook visible while OfficeCLI streams a staged fallback", async ({ page, hostRequest }, info) => {
+// Even with a loopback model, OfficeCLI otherwise contacts the platform before
+// planning. Keep the fallback scenario offline in its disposable profile.
+const fallbackTest = test.extend({
+  desktopEnv: async ({ userData }, use) => {
+    const home = join(dirname(userData), "cli");
+    const root = join(home, process.platform === "darwin" ? "Library/Application Support" : ".config");
+    const config = join(root, "officecli");
+    await mkdir(config, { recursive: true });
+    await writeFile(join(config, "config.json"), JSON.stringify({ license: { enabled: false } }), { flag: "wx" });
+    // Go's UserConfigDir uses APPDATA rather than XDG_CONFIG_HOME on Windows.
+    await use(process.platform === "win32" ? { APPDATA: root } : {});
+  },
+});
+
+fallbackTest("S17 live-stage keeps the workbook visible while OfficeCLI streams a staged fallback", async ({ page, hostRequest }, info) => {
   test.setTimeout(100_000);
   const blueprint = Promise.withResolvers<void>();
   const fallback = Promise.withResolvers<void>();
