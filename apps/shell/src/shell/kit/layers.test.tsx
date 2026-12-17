@@ -647,6 +647,91 @@ describe("openPopover", () => {
     expect(dialog()).not.toBeNull();
     act(() => closePopover());
   });
+
+  it("keeps its initial vertical side when popover content shrinks during search filtering", () => {
+    const originalHeight = window.innerHeight;
+    const originalWidth = window.innerWidth;
+    const originalRO = globalThis.ResizeObserver;
+    let resizeCallback: ResizeObserverCallback | null = null;
+    class MockResizeObserver {
+      constructor(cb: ResizeObserverCallback) {
+        resizeCallback = cb;
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+    Object.defineProperty(window, "innerHeight", { value: 900, configurable: true });
+    Object.defineProperty(window, "innerWidth", { value: 1200, configurable: true });
+    vi.stubGlobal("ResizeObserver", MockResizeObserver);
+
+    let panelHeight = 360;
+    const origScrollHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollHeight");
+    const origOffsetHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetHeight");
+    const origOffsetWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetWidth");
+    Object.defineProperty(HTMLElement.prototype, "scrollHeight", {
+      configurable: true,
+      get() {
+        return this.id === "dx-popover" ? panelHeight : 0;
+      },
+    });
+    Object.defineProperty(HTMLElement.prototype, "offsetHeight", {
+      configurable: true,
+      get() {
+        return this.id === "dx-popover" ? panelHeight : 0;
+      },
+    });
+    Object.defineProperty(HTMLElement.prototype, "offsetWidth", {
+      configurable: true,
+      get() {
+        return this.id === "dx-popover" ? 330 : 0;
+      },
+    });
+
+    try {
+      const { trigger } = mount();
+      // Home composer sits near top: spaceAbove = 232 (< 360), spaceBelow = 612.
+      vi.spyOn(trigger, "getBoundingClientRect").mockReturnValue(new DOMRect(600, 250, 120, 30));
+
+      act(() =>
+        openPopover({
+          anchor: trigger,
+          label: "Model",
+          side: "above",
+          align: "end",
+          render: () => <p>models</p>,
+        }),
+      );
+
+      // Initially opens below because spaceAbove (232) < naturalHeight (360) and spaceBelow is larger.
+      expect(popover()?.style.top).toBe("288px");
+
+      // Typing in the search box shrinks the popover to 120px (< spaceAbove).
+      panelHeight = 120;
+      act(() => {
+        resizeCallback?.([], {} as ResizeObserver);
+      });
+
+      // Must stay anchored below instead of jumping above the trigger.
+      expect(popover()?.style.top).toBe("288px");
+
+      // A viewport resize still allows re-evaluating placement.
+      act(() => {
+        window.dispatchEvent(new Event("resize"));
+      });
+      expect(popover()?.style.top).toBe("122px");
+    } finally {
+      Object.defineProperty(window, "innerHeight", { value: originalHeight, configurable: true });
+      Object.defineProperty(window, "innerWidth", { value: originalWidth, configurable: true });
+      vi.stubGlobal("ResizeObserver", originalRO);
+      if (origScrollHeight) Object.defineProperty(HTMLElement.prototype, "scrollHeight", origScrollHeight);
+      else delete (HTMLElement.prototype as { scrollHeight?: number }).scrollHeight;
+      if (origOffsetHeight) Object.defineProperty(HTMLElement.prototype, "offsetHeight", origOffsetHeight);
+      else delete (HTMLElement.prototype as { offsetHeight?: number }).offsetHeight;
+      if (origOffsetWidth) Object.defineProperty(HTMLElement.prototype, "offsetWidth", origOffsetWidth);
+      else delete (HTMLElement.prototype as { offsetWidth?: number }).offsetWidth;
+    }
+  });
 });
 
 describe("resetLayers", () => {

@@ -44,6 +44,18 @@ test("BYOK fields and all six proxy variables use explicit project settings", ()
   }
   assert.throws(() => buildOfficeCliEnv({ ...options, proxyUrl: "file:///tmp/proxy" }), /proxy/);
   assert.throws(() => buildOfficeCliEnv({ ...options, provider: { ...provider, protocol: "anthropic" } }), /Select Hosted/);
+  assert.throws(() => buildOfficeCliEnv({ ...options, provider: { ...provider, provider: "azure" } }), /Select Hosted/);
+});
+
+test("custom and DeepSeek OpenAI-compatible providers normalize OFFICE_CLI_LLM_PROVIDER to openai", () => {
+  for (const [provider, protocol] of [["custom", "chat"], ["custom", "responses"], ["deepseek", "deepseek"]]) {
+    const env = buildOfficeCliEnv({
+      ...options,
+      provider: { mode: "byok", provider, protocol, baseUrl: "https://example.test/v1", model: "fixture-model", apiKey: "fixture-only" },
+    });
+    assert.equal(env.OFFICE_CLI_RUNTIME_MODE, "custom");
+    assert.equal(env.OFFICE_CLI_LLM_PROVIDER, "openai");
+  }
 });
 
 test("saved socks5h proxy keeps its scheme and escaped credentials", () => {

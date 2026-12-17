@@ -544,6 +544,8 @@ test("unexpected streams and failures produce bounded, sanitized errors", async 
     ["question", /requested input during noninteractive/],
     ["failed", /generation failed/],
     ["hosted-exhausted", /^OfficeCLI generation failed during plan\. Hosted credits exhausted\. \(execution_failed, HTTP 402\)$/],
+    ["mid-generation-exhausted", /^OfficeCLI generation failed during content\. Hosted credits exhausted\. \(llm_request_failed\)$/],
+    ["research-failed", /^OfficeCLI generation failed during transport\. \(research_failed\)$/],
     ["render-failed", /^OfficeCLI generation failed during render\. \(worker_died\)$/],
     ["svg-host-failed", /^OfficeCLI generation failed during render\. \(svg_host_failed\)$/],
     ["unknown-failure", /^OfficeCLI generation failed\.$/],
