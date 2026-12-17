@@ -1,7 +1,8 @@
-import { useCallback, useLayoutEffect, useMemo, useState, type CSSProperties, type KeyboardEvent } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { useT } from "@officedex/ui-shared/i18n";
 import type { DocBlockPayload, DocxStyleTokens } from "@officedex/contracts/stream-protocol";
 import { PresentationStage } from "../../../canvas/PresentationStage";
+import { useHorizontalStripScroll } from "../../chrome/useHorizontalStripScroll";
 import type { DraftModel, ResolvedDraftTheme, SlideAdvisory, SlideDraft } from "./draftModel";
 import type { LiveStageCamera } from "../liveStageCamera";
 import "./draftStage.css";
@@ -510,6 +511,8 @@ function SheetDraft({ model, camera, onInspectSheet }: {
 }) {
   const sheet = model.sheets[camera.inspectingSheet ?? camera.sheet ?? model.activeSheet];
   const tokens = model.styleTokens;
+  const tabsRef = useRef<HTMLDivElement>(null);
+  useHorizontalStripScroll(tabsRef, `${model.sheets.map((item) => item.name).join(",")}|${sheet?.name ?? ""}`);
   return <>
     <div className="dx-draft-sheet-area" style={{ "--dx-grid-fill": tokens?.header.fill, "--dx-grid-ink": tokens?.header.color,
       "--dx-grid-rule": tokens?.header.border?.bottom?.color, "--dx-grid-zebra": tokens?.zebraFill,
@@ -519,7 +522,7 @@ function SheetDraft({ model, camera, onInspectSheet }: {
       {sheet && <Grid sheet writing={sheet.state === "writing"} columns={sheet.columns} rows={sheet.rows} />}
       {sheet?.results?.map(([label, value], i) => <p key={i}>{label} <strong>{value}</strong></p>)}
     </div>
-    <div className="dx-draft-tabs">
+    <div ref={tabsRef} className="dx-draft-tabs">
       {model.sheets.map((item, index) => (
         <button key={item.name} type="button" className="dx-btn dx-draft-tab" data-act="draft-sheet" data-state={item.state}
           aria-pressed={item.name === sheet?.name} onClick={() => onInspectSheet(index)}>

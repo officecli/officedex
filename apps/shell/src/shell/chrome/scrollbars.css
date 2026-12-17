@@ -1,20 +1,90 @@
+@property --dx-scrollbar-thumb-current {
+  syntax: "<color>";
+  inherits: true;
+  initial-value: transparent;
+}
+
 /* Exclude the in-page editor explicitly: Blink misses direct thumb hover
    inside @scope. Restore custom scrollbars only where "thin" suppresses them. */
 #shell :not([data-canvas-host], [data-canvas-host] *):is(
-  .dx-sidebar-scroll, .dx-document-tabs, .dx-page-scroll, .dx-agent-thought-live,
+  .dx-sidebar-scroll, .dx-page-scroll, .dx-agent-thought-live,
   .dx-agent-timeline[aria-busy="true"]
 ) {
   scrollbar-width: auto;
 }
 
-/* A local value on each element keeps nested scrollers independent. Changing
-   it on the container also makes Blink repaint the thumb on hover and exit. */
-#shell :not([data-canvas-host], [data-canvas-host] *) {
-  --dx-scrollbar-thumb-current: var(--dx-scrollbar-thumb);
+/* Compact horizontal tab strips hide their scrollbar completely and signal
+   overflow with dynamic edge fade masks (paired with wheel-to-horizontal scroll). */
+#shell :not([data-canvas-host], [data-canvas-host] *):is(.dx-document-tabs, .dx-draft-tabs) {
+  scrollbar-width: none;
 }
 
-#shell :not([data-canvas-host], [data-canvas-host] *):is(:hover, [data-scrolling="true"]) {
+#shell :not([data-canvas-host], [data-canvas-host] *):is(.dx-document-tabs, .dx-draft-tabs)::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+#shell :is(.dx-document-tabs, .dx-draft-tabs)[data-overflow-left="true"] {
+  -webkit-mask-image: linear-gradient(to right, transparent 0, var(--dx-white) 20px);
+  mask-image: linear-gradient(to right, transparent 0, var(--dx-white) 20px);
+}
+
+#shell :is(.dx-document-tabs, .dx-draft-tabs)[data-overflow-right="true"] {
+  -webkit-mask-image: linear-gradient(to right, var(--dx-white) calc(100% - 20px), transparent 100%);
+  mask-image: linear-gradient(to right, var(--dx-white) calc(100% - 20px), transparent 100%);
+}
+
+#shell :is(.dx-document-tabs, .dx-draft-tabs)[data-overflow-left="true"][data-overflow-right="true"] {
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    var(--dx-white) 20px,
+    var(--dx-white) calc(100% - 20px),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    var(--dx-white) 20px,
+    var(--dx-white) calc(100% - 20px),
+    transparent 100%
+  );
+}
+
+/* Hidden at rest: the non-inherited @property keeps nested scrollers independent
+   and lets Blink interpolate the thumb color smoothly in and out. */
+#shell :not([data-canvas-host], [data-canvas-host] *) {
+  --dx-scrollbar-thumb-current: transparent;
+}
+
+#shell :not([data-canvas-host], [data-canvas-host] *)[data-scrollbar="visible"] {
   --dx-scrollbar-thumb-current: var(--dx-scrollbar-thumb-hover);
+  transition: --dx-scrollbar-thumb-current 120ms ease-out;
+}
+
+#shell :not([data-canvas-host], [data-canvas-host] *)[data-scrollbar="fading"] {
+  --dx-scrollbar-thumb-current: transparent;
+  transition: --dx-scrollbar-thumb-current 280ms ease-out;
+}
+
+/* Preserve own background transition on the draft stage when its scrollbar animates. */
+#shell .dx-draft-slide-area[data-scrollbar="visible"] {
+  transition: background 300ms ease, --dx-scrollbar-thumb-current 120ms ease-out;
+}
+
+#shell .dx-draft-slide-area[data-scrollbar="fading"] {
+  transition: background 300ms ease, --dx-scrollbar-thumb-current 280ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #shell :not([data-canvas-host], [data-canvas-host] *)[data-scrollbar] {
+    transition: none;
+  }
+}
+
+#shell.dx-reduced :not([data-canvas-host], [data-canvas-host] *)[data-scrollbar] {
+  transition: none;
 }
 
 #shell :not([data-canvas-host], [data-canvas-host] *)::-webkit-scrollbar {
@@ -48,7 +118,7 @@
 }
 
 #shell :not([data-canvas-host], [data-canvas-host] *)::-webkit-scrollbar-thumb:window-inactive {
-  background-color: transparent;
+  background-color: var(--dx-scrollbar-thumb-current);
 }
 
 #shell :not([data-canvas-host], [data-canvas-host] *)::-webkit-scrollbar-thumb:window-inactive:hover {
