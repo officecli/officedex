@@ -2,14 +2,7 @@
 
 ## Supported versions
 
-OfficeDex is on a rolling release cadence. Only the most recent `0.x` release receives security fixes.
-
-| Version | Supported |
-|---|---|
-| Latest `0.x` | ✅ |
-| Older `0.x` | ❌ |
-
-We will move to a wider support window once OfficeDex reaches `1.0`.
+OfficeDex follows a rolling release model. Only the [latest `1.x` release](https://github.com/officecli/officedex/releases/latest) receives security fixes. Older releases are unsupported.
 
 ## Reporting a vulnerability
 
@@ -24,7 +17,7 @@ Please include:
 
 - A description of the issue and the impact
 - Steps to reproduce (or a proof-of-concept)
-- Your platform (macOS / Windows version, OfficeDex version from **Settings → About**)
+- Your platform (macOS / Windows version, OfficeDex version from **Settings → About & support**)
 - Whether you'd like to be credited in the fix advisory
 
 ## Response expectations
@@ -37,10 +30,10 @@ Please include:
 
 In scope:
 
-- The OfficeDex desktop app (this repository)
-- The bundled `officecli` invocation surface (argv handling, stdout parsing, embedded-binary integrity)
-- Local persistence (`localstore` SQLite database, settings files)
-- Auto-update path (`internal/appupdate`, manifest validation)
+- The Electron desktop app and renderer (`apps/desktop`, `apps/shell`), including preload and IPC boundaries
+- The local Node.js host (`apps/host/src`), including file access, tool approvals, settings and session storage
+- Credential handling (`apps/desktop/credential-store.mjs`) and OfficeCLI invocation (`apps/host/src/generation.mjs`, `agent-bridge`)
+- Desktop and engine updates, including artifact validation (`apps/desktop/update-channel.mjs`, `apps/desktop/officecli-update.mjs`)
 - Diagnostics bundle / issue-report submission
 
 Out of scope (report to the respective project instead):

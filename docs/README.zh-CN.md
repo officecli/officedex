@@ -1,189 +1,299 @@
 <div align="center">
 
-<img src="../build/icon.png" alt="" width="64" />
+<img src="../build/icon.png" alt="OfficeDex 开源 AI 办公桌面工作台标志" width="64" />
 
 # OfficeDex
 
-在 macOS 和 Windows 上，用 AI 创建和编辑 Word（DOCX）、Excel（XLSX）和 PowerPoint（PPTX）文档的开源桌面工作台。
+**免费、开源的 Microsoft Office 替代方案。** 在 macOS 和 Windows 上用 AI 办公套件处理 Word (.docx)、Excel (.xlsx) 和 PowerPoint (.pptx)，无需安装 Microsoft Office。
 
-**[下载](https://github.com/officecli/officedex/releases/latest)** · [officedex.ai](https://officedex.ai/?utm_source=github&utm_medium=readme&utm_campaign=officedex_readme_zh_header) · [OfficeCLI](https://officecli.io/officecli/?utm_source=github&utm_medium=readme&utm_campaign=officedex_readme_zh_header) · [Discord](https://discord.gg/ezAHMkdG) · [X](https://x.com/officecli) · [GPL-3.0](../LICENSE) · [English](../README.md)
+OfficeDex 桌面工作区采用 GPL-3.0-only 许可；随附的 OfficeCLI 引擎和内置编辑器组件另行授权，详见 [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)。
+
+<p align="center">
+  <a href="../LICENSE"><img src="https://img.shields.io/github/license/officecli/officedex?label=license" alt="GPL-3.0" /></a>
+  <a href="https://github.com/officecli/officedex/releases/latest"><img src="https://img.shields.io/github/v/release/officecli/officedex" alt="下载 · GitHub Releases" /></a>
+  <a href="https://github.com/officecli/officedex/releases"><img src="https://img.shields.io/github/downloads/officecli/officedex/total" alt="OfficeDex · GitHub Downloads" /></a>
+  <a href="https://github.com/officecli/officedex/stargazers"><img src="https://img.shields.io/github/stars/officecli/officedex?style=flat" alt="OfficeDex · GitHub Stars" /></a>
+  <a href="https://x.com/officecli"><img src="https://img.shields.io/badge/X-%40officecli-111111?logo=x" alt="@officecli on X" /></a>
+</p>
+
+<p align="center">
+  <a href="../README.md">English</a> · <b>简体中文</b> · <a href="i18n/README.zh-TW.md">繁體中文</a> · <a href="i18n/README.ja.md">日本語</a> · <a href="i18n/README.ko.md">한국어</a> · <a href="i18n/README.de.md">Deutsch</a> · <a href="i18n/README.fr.md">Français</a> · <a href="i18n/README.es.md">Español</a> · <a href="i18n/README.pt-BR.md">Português</a>
+</p>
+
+[下载](#下载与快速开始) · [演示](#功能演示) · [模型与隐私](#支持的-ai-模型与服务商byok-与托管服务) · [OfficeCLI 与技能](#搭配-officecli-与内置技能使用) · [指南](#实用指南与社区讨论) · [常见问题](#常见问题) · [官网](https://officedex.ai/?utm_source=github&utm_medium=readme&utm_campaign=officedex_readme_zh-CN_header) · [OfficeCLI](https://officecli.io/officecli/?utm_source=github&utm_medium=readme&utm_campaign=officedex_readme_zh-CN_cli) · [隐私](../PRIVACY.md)
 
 </div>
 
-![在 OfficeDex 中编辑 PowerPoint（.pptx）Design System 演示文稿，同时打开 Word（.docx）简报和 Excel（.xlsx）销售表格](screenshots/officedex-powerpoint-workspace.png)
+<img src="screenshots/officedex-powerpoint-workspace.webp" alt="OfficeDex 同时打开九页设计规范演示文稿、Word 简报和 Excel 销售表" width="100%" />
 
----
+OfficeDex 是由 OfficeCLI 驱动的本地优先桌面工作台。打开现有文件，或让 Dex 起草一份新文档，交给同事的都是能继续编辑的原生 OOXML 文件。
 
-## 核心能力
+- **一个窗口**：在简报、销售表和幻灯片标签页间切换。
+- **只改选区**：选中段落、幻灯片或单元格区域，告诉 Dex 要改什么。
+- **自由选模型**：自带密钥、连接本地模型，或选用托管服务。
 
-OfficeDex 是基于 [OfficeCLI 命令行引擎](https://officecli.io/officecli/?utm_source=github&utm_medium=readme&utm_campaign=officedex_readme_zh_body) 打造的 GPL-3.0 开源桌面工作台，将原生 Word（`.docx`）、PowerPoint（`.pptx`）与 Excel（`.xlsx`）生成、内置编辑与选区 AI 协作整合在一个本地优先的桌面应用中，无需安装 Microsoft Office。
+**[macOS](https://github.com/officecli/officedex/releases/latest) · [Windows](https://officedex.ai/download/?utm_source=github&utm_medium=readme&utm_campaign=officedex_readme_zh-CN_download)**
 
-- **端到端原生 Office 文件** — 直接生成与编辑原生 OOXML（`.docx` / `.pptx` / `.xlsx`），不走 HTML 导出绕路，减少手动返工。
-- **内置多标签页编辑器** — 在同一窗口中并行打开、查看和编辑 Word、PowerPoint 与 Excel 文档。
-- **选区级 AI 协作（Dex）** — 选中任意段落、幻灯片或单元格区域，直接让 Dex 局部改写、重排或分析数据。
-- **视觉上下文与实时任务流** — 支持粘贴截图或附带参考文档，实时查看执行步骤并在中途交互确认。
-- **灵活的模型接入** — 可自带 LLM API Key（OpenAI、Anthropic、Azure 或 Ollama / vLLM 等 OpenAI 兼容服务），也可使用可选的托管运行时。
+## 功能演示
 
-### Word（`.docx`）选区定向修改
+**视觉参考与交互式规划**：粘贴截图或附上参考文件，实时查看执行步骤，回答追问并调整计划。下方动图用真实桌面截图逐步标出操作要点。
 
-直接让 Dex 在原文档中局部改写指定段落——OfficeDex 会把修改实时写入原生 `.docx` 并提供一键撤销（Undo），文档其余部分保持不变：
+### 1 · PowerPoint (.pptx) — 生成、换版式与编辑原生幻灯片
 
-> 把 Next step 这一句改成一份待办清单，简报其他部分保持不变。
+<table>
+<tr>
+<td width="62%">
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="screenshots/officedex-powerpoint-workspace.webp" />
+  <img src="screenshots/officedex-pptx-demo.webp" alt="四步演示：OfficeDex 同时打开了 9 页的 Design System 演示文稿（.pptx）以及 Word 和 Excel 标签页" width="100%" />
+</picture>
+</td>
+<td>
 
-![OfficeDex 分栏对话将 Word（.docx）文档中的下一步原地改写为四项待办清单并支持一键撤销](screenshots/officedex-word-ai-edit.png)
+> 把简报做成九页幻灯片，沿用模板字体和配色，重新设计封面。
 
-### Excel（`.xlsx`）内置表格编辑与公式分析
+在素材和演示文稿之间切换，核对页序并微调封面。文字与形状仍可在 PowerPoint 中编辑。
 
-无需打开 Excel，直接在 OfficeDex 中查看与编辑工作簿。选中销售数据区域，让 Dex 计算差额并在原表写入真实 Excel 公式，柱状图同步可见：
+[查看原图](screenshots/officedex-powerpoint-workspace.webp)
 
-> 哪个月线上和门店的销售额差距最大？在 D1:D7 新增 Gap USD 列并填入公式。
+</td>
+</tr>
+</table>
 
-![OfficeDex 分析 Excel（.xlsx）表格并在 D1:D7 写入真实公式，下方展示 Online USD 与 Store USD 柱状图](screenshots/officedex-excel-ai-formulas.png)
+### 2 · Word (.docx) — 定点改写，一键撤销
 
----
+<table>
+<tr>
+<td width="62%">
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="screenshots/officedex-word-ai-edit.webp" />
+  <img src="screenshots/officedex-word-demo.webp" alt="Dex 将 Word（.docx）中的 Next step 段落改成四项清单，可一键撤销" width="100%" />
+</picture>
+</td>
+<td>
+
+> 把 Next step 这句话改成待办清单，简报其余部分不要动。
+
+Dex 在原处列出四项待办，决策、依据和范围保持不变。点 **Undo** 即可撤销。
+
+[查看原图](screenshots/officedex-word-ai-edit.webp)
+
+</td>
+</tr>
+</table>
+
+### 3 · Excel (.xlsx) — 内置表格编辑、分析与实时公式
+
+<table>
+<tr>
+<td width="62%">
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="screenshots/officedex-excel-ai-formulas.webp" />
+  <img src="screenshots/officedex-excel-demo.webp" alt="Dex 在 Excel 月度柱状图旁用 =B2-C2 到 =B7-C7 计算销售额差值，6 月相差 650 美元" width="100%" />
+</picture>
+</td>
+<td>
+
+> 哪个月线上和门店销售额相差最多？在 D1:D7 添加 Gap USD 列并填入公式。
+
+选中销售区域。六月差额最大，为 **650 美元**。图表旁的公式从 `=B2-C2` 到 `=B7-C7`，改动销售额后差额自动重算。
+
+[查看原图](screenshots/officedex-excel-ai-formulas.webp)
+
+</td>
+</tr>
+</table>
 
 ## 下载与快速开始
 
-前往 **[github.com/officecli/officedex/releases/latest](https://github.com/officecli/officedex/releases/latest)** 下载最新版本。macOS 与 Windows 安装包均已内置兼容版本的 OfficeCLI 运行时。
-
-| 平台 | 安装包 | 说明 |
+| 平台 | 安装包 | 安装步骤 |
 | --- | --- | --- |
-| macOS 12+（Apple Silicon / Intel） | `OfficeDex-x.y.z-mac-arm64.dmg` / `OfficeDex-x.y.z-mac-x64.dmg` | 已完成签名与 Apple 公证，打开 `.dmg` 拖入 Applications 即可。 |
-| Windows 10/11（x64 / ARM64） | `OfficeDex-x.y.z-win-x64.exe` / `OfficeDex-x.y.z-win-arm64.exe` | 已完成 Authenticode 代码签名，双击运行安装。 |
+| [macOS 13+](https://github.com/officecli/officedex/releases/latest) | `OfficeDex-x.y.z-mac-arm64.dmg` (Apple Silicon) / `OfficeDex-x.y.z-mac-x64.dmg` (Intel) | 已使用 Developer ID 签名并通过 Apple 公证。将 OfficeDex 拖入“应用程序”文件夹。 |
+| Windows | [officedex.ai/download/](https://officedex.ai/download/?utm_source=github&utm_medium=readme&utm_campaign=officedex_readme_zh-CN_download) | 请前往下载页查看当前可用的 Windows 版本和安装说明。 |
 
-Linux 官方安装包暂未发布，开发者可通过下方源码方式运行。
+打开本地文件，需要 AI 时在设置中选择模型。暂未发布官方 Linux 安装包。桌面运行环境要求见 [CONTRIBUTING.md](../CONTRIBUTING.md)。
 
----
+## 支持的 AI 模型与服务商（BYOK 与托管服务）
 
-## VibeOfficing（AI 原生办公工作流）
+自带密钥（BYOK）时，在设置中填写端点、密钥和模型。可选的托管服务无需自备密钥，可能消耗积分。下表以关闭应用代理为前提。
 
-开发者已经在用 **VibeCoding**——描述意图，让 AI 编写代码。**VibeOfficing** 将同样的工作流带入办公文档：
+| 连接方式 | 对话与编辑 | OfficeCLI 生成文档 | 请求路径 |
+| --- | --- | --- | --- |
+| Hosted Runtime | 支持 | 支持 | 官方托管代理 |
+| 兼容 OpenAI 的 BYOK (OpenAI, DeepSeek, Kimi/Moonshot, Qwen, OpenRouter, Ollama, vLLM, LM Studio) | 支持 | 支持 (需兼容端点) | 直连 |
+| OpenAI Responses 配置 | 支持 | 支持 (经兼容接口) | 直连 |
+| Anthropic Messages (Claude) | 支持 | 不支持 | 直连 |
+| 原生 Azure OpenAI 配置 | 不支持 | 不支持 | 暂不支持 |
 
-- **Format** — 直接面向原生 OOXML（`.docx` / `.pptx` / `.xlsx`）操作，遵循标题层级、模板结构与图表规范。
-- **Memory** — 跨多轮迭代保留文档上下文与排版风格，后续修改保持一致。
-- **Agent** — 流式展示任务进展，遇到歧义主动追问，随时可干预或取消。
+[隐私](../PRIVACY.md) · [FAQ](#常见问题)
 
----
+## 搭配 OfficeCLI 与内置技能使用
 
-## 开发与架构
+[OfficeCLI](https://officecli.io/officecli/?utm_source=github&utm_medium=readme&utm_campaign=officedex_readme_zh-CN_skills) 是独立分发的闭源命令行引擎，OfficeDex 内置兼容版本。开发者或 Claude Code、Codex、Cursor 等编程助手可通过 `officecli` CLI & Agent Skills 批量创建 .docx、.xlsx 和 .pptx，再用 OfficeDex 打开同一份文件，直观调整后交回，无需转换格式。
 
-### 从源码运行
+在 OfficeDex 中附上项目简报，选择 [`/doc-to-deck`](../skills/doc-to-deck/SKILL.md)，输入：“为管理层制作 8 页幻灯片，保留原始数据，最后列出下一步行动。”
 
-```bash
-git clone https://github.com/officecli/officedex.git
-cd officedex
-npm install
+用 `doc-to-deck` 将简报做成幻灯片，用 `research-report` 生成带引文的报告，用 `sheet-data-analysis` 分析表格并制作图表，用 `grill-me` 厘清需求。PowerPoint 设计与动画流程见 [Skills](../skills/)。
 
-# 启动 Electron 桌面应用
-npm run dev
-
-# 类型检查、单元测试与桌面端 E2E
-npm run lint
-npm test
-npm run test:e2e
-```
-
-如需单独调试前端界面，可运行 `npm run dev:browser` 启动 `apps/shell` 的 Vite 开发服务器。桌面端 E2E 测试会以隔离配置启动 Electron 与本地 Host。
-
-### 构建安装包
+如需在终端使用，可单独安装 CLI。它与 OfficeDex 内置的可执行文件相互独立： [officecli/officecli](https://github.com/officecli/officecli)
 
 ```bash
-npm run dist:mac   # macOS（需在 macOS 上执行）
-npm run dist:win   # Windows（需在 Windows 上执行）
+npm install -g officecli
+officecli new pptx "Team kickoff" --prompt "Create four slides on goals, roles, milestones and next steps." --no-publish
 ```
 
-`scripts/build-v2-desktop.mjs` 会将签名后的安装包和更新元数据输出到指定目录。
+## VibeOfficing
 
-### 架构说明
+- **格式**：直接操作原生标题、单元格和幻灯片对象。
+- **记忆**：在同一对话中沿用文档上下文和之前的决定。
+- **智能体**：说明目标，查看步骤，随时调整或停止。
 
-- **桌面端与界面** — Electron 应用托管位于 `apps/shell` 的 React 19 工作台。
-- **本地 Host 与引擎** — 本地 Host 负责会话、工作区存储与文档生成，通过 JSON-RPC `agent-bridge` 调用内置的 `officecli` 可执行文件。
-- **内置编辑器** — 独立打包的 Offline Kit 运行时通过桌面端编辑器桥接直接打开与编辑 Office 文档。
-- **运行时更新** — 独立的 OfficeCLI 更新器会在启用用户本地数据目录中的新版本前，校验版本号、二进制摘要与 bridge 能力。
+## 实用指南与社区讨论
 
-更多开发上手说明与仓库规范请见 [`DEVELOPER_ONBOARDING.md`](DEVELOPER_ONBOARDING.md) 与 [`../CLAUDE.md`](../CLAUDE.md)。
+[OfficeDex 博客](https://officedex.ai/blog/?utm_source=github&utm_medium=readme&utm_campaign=officedex_readme_zh-CN_blog) · [GitHub Discussions](https://github.com/officecli/officedex/discussions)
 
----
+**Word**
+
+- [Google Docs 转 Word：导出前检查五项版式设置](https://github.com/officecli/officedex/discussions/79)
+- [Gemini 转 Word：导出对话与 Canvas 草稿](https://github.com/officecli/officedex/discussions/78)
+- [Claude 转 Word：保留对话、Artifacts 和草稿的样式](https://github.com/officecli/officedex/discussions/76)
+
+**Excel**
+
+- [Google Sheets 转 Excel：导出前修正云端公式](https://github.com/officecli/officedex/discussions/77)
+
+**PowerPoint**
+
+- [用 AI 把 PDF 转成可编辑的 PowerPoint，而非整页图片](https://github.com/officecli/officedex/discussions/75)
+- [Canva 转 PowerPoint：避免字体错位和图表变成图片](https://github.com/officecli/officedex/discussions/74)
+- [Gemini 转 PowerPoint：两步导出 Canvas 并检查](https://github.com/officecli/officedex/discussions/73)
+- [Claude Design 转可编辑 PowerPoint：交付清单](https://github.com/officecli/officedex/discussions/72)
 
 ## 常见问题
 
 <details>
-<summary><b>OfficeDex 和 OfficeCLI 是什么关系？</b></summary>
+<summary><b>OfficeDex 免费开源吗？</b></summary>
 
-OfficeDex 是采用 GPL-3.0 协议的开源可视化桌面工作台；OfficeCLI 是独立分发的闭源命令行文档生成引擎。OfficeDex 桌面端内置兼容版本的 OfficeCLI，并支持独立更新引擎。
-
-</details>
-
-<details>
-<summary><b>数据会上传到云端吗？</b></summary>
-
-默认情况下，你的文件保留在本地：
-
-- 文档读取、编辑与生成均在本地机器完成。
-- 使用自有 LLM Provider（OpenAI、Anthropic、Azure 或自部署接口）时，请求直连你配置的服务商，不经 OfficeDex 中转。
-- 生成的文件存放在本地工作区（macOS 默认 `~/Library/Application Support/OfficeDex/workspace`，Windows 默认 `%APPDATA%/OfficeDex/workspace`，也可在设置中改为其他目录）。
-
-如果主动启用 **Hosted Runtime（托管运行时）** 以免去自行配置 API Key，模型请求会经过官方托管代理，应用内会有明确提示。
+是的。桌面工作台采用 GPL-3.0 许可，捆绑组件另有许可。模型服务商或托管套餐可能收费。
 
 </details>
 
 <details>
-<summary><b>可以使用自己的 OpenAI / Claude / 本地模型接口吗？</b></summary>
+<summary><b>处理 Word、Excel 和 PowerPoint 文件可以用它替代 Microsoft Office 吗？</b></summary>
 
-可以。在设置中填入 `baseUrl`、`apiKey` 和 `model` 即可，支持 OpenAI、Anthropic Claude、Azure OpenAI，以及 DeepSeek、Moonshot、Ollama、vLLM、LM Studio 等 OpenAI 兼容服务。
+日常写作、计算和演示无需安装 Office。交付前建议在收件人使用的软件中核对复杂排版和特殊功能。
+
+</details>
+
+<details>
+<summary><b>OfficeDex 和 OfficeCLI 有什么关系？</b></summary>
+
+OfficeDex 是可视化工作台，OfficeCLI 是可独立更新的闭源生成引擎。
+
+</details>
+
+<details>
+<summary><b>我的数据会上传到云端吗？</b></summary>
+
+本地编辑在设备上完成。AI 请求可能包含提示词、选区和参考内容。BYOK 直连指定接口，托管请求经过官方代理。
+
+</details>
+
+<details>
+<summary><b>能用自己的 OpenAI、Claude、Gemini、DeepSeek 或本地 Ollama 模型吗？</b></summary>
+
+可以，取决于协议和任务。Gemini 需通过 OpenAI 兼容接口接入。Claude 的 Anthropic Messages 仅支持对话和编辑。
+
+</details>
+
+<details>
+<summary><b>能搭配 Claude Code、Codex 或 Cursor 使用吗？</b></summary>
+
+可以。让编程助手通过 Agent Skills 调用 OfficeCLI，再到 OfficeDex 中检查原生文件。
 
 </details>
 
 <details>
 <summary><b>支持哪些文档格式？</b></summary>
 
-| 输入 | 输出 | 内置编辑 / 预览 |
-| --- | --- | --- |
-| 自然语言指令 | `.docx` / `.pptx` / `.xlsx` / `.pdf` | 支持 |
-| 参考文档（`.docx` / `.pdf` / `.md`） | 同上 | 支持 |
-| 粘贴或上传参考图片 | 同上 | 支持 |
+可创建和编辑 Word (.docx)、Excel (.xlsx) 和 PowerPoint (.pptx)。PDF 可用作参考，不能直接在原文件中编辑。
 
 </details>
 
 <details>
-<summary><b>能离线使用吗？</b></summary>
+<summary><b>可以离线使用 OfficeDex 吗？</b></summary>
 
-在桌面工作台内打开和编辑本地文档不会上传你的文件。AI 文档生成需要配置 LLM 接口（云端 API 或本地 OpenAI 兼容服务）；此外，内置的 OfficeCLI 运行时默认会执行平台授权校验，除非配置了经验证的离线授权方案，不支持无条件纯离线运行。
-
-你也可以在设置中手动指定本地 OfficeCLI 二进制路径。
+本地文件在设备上打开和编辑。AI 需要可访问的模型，也可以是本地模型。除非已部署经验证的离线配置，否则即使使用 BYOK，OfficeCLI 默认仍会执行平台授权校验。
 
 </details>
 
 <details>
-<summary><b>遇到 Bug 怎么反馈？</b></summary>
+<summary><b>OfficeDex 收集使用数据或遥测信息吗？</b></summary>
 
-可在应用内打开 **设置 → 高级 → 上报问题（Report Issue）** 提交带可选诊断信息的反馈，或直接提交 [GitHub Issue](https://github.com/officecli/officedex/issues) / 发送邮件至 [support@officedex.ai](mailto:support@officedex.ai)。
+使用统计默认开启。计数关联随机安装 ID，登录后还关联账号 ID，不含文档内容、文件名、提示词或错误消息。可关闭 **设置 → 关于与支持 → 隐私** 下的开关，也可在首次启动的提示中选择 **关闭统计**。 [隐私](../PRIVACY.md)
 
 </details>
 
----
+<details>
+<summary><b>如何反馈问题或提出功能建议？</b></summary>
 
-## 实用指南与社区讨论
+请附应用版本、系统和复现步骤，或描述想完成的工作。安全漏洞请私下报告。 [GitHub Issues](https://github.com/officecli/officedex/issues) · [support@officedex.ai](mailto:support@officedex.ai)
 
-常见格式转换与工作流排查清单（完整图文教程见 [OfficeDex 博客](https://officedex.ai/blog/?utm_source=github&utm_medium=readme&utm_campaign=officedex_readme_zh_blog)）：
+</details>
 
-- **Word（`.docx`）**
-  - [Google Docs 转 Word（`.docx`）：导出前修复 5 项版式设置](https://github.com/officecli/officedex/discussions/79)
-  - [Gemini 导出 Word（`.docx`）：干净导出对话与 Canvas 草稿](https://github.com/officecli/officedex/discussions/78)
-  - [Claude 导出 Word（`.docx`）：导出对话、Artifacts 与草稿不破坏样式](https://github.com/officecli/officedex/discussions/76)
-- **Excel（`.xlsx`）**
-  - [Google Sheets 转 Excel（`.xlsx`）：导出前修复云端公式兼容问题](https://github.com/officecli/officedex/discussions/77)
-- **PowerPoint（`.pptx`）**
-  - [AI 将 PDF 转为可编辑 PowerPoint（`.pptx`）：生成原生幻灯片而非扁平图片](https://github.com/officecli/officedex/discussions/75)
-  - [Canva 导出 PowerPoint（`.pptx`）：避免字体偏移与图表被栅格化](https://github.com/officecli/officedex/discussions/74)
-  - [Google Gemini 演示文稿转 PowerPoint（`.pptx`）：两步导出与检查清单](https://github.com/officecli/officedex/discussions/73)
-  - [Claude Design 演示文稿转可编辑 PowerPoint（`.pptx`）：交付检查清单](https://github.com/officecli/officedex/discussions/72)
+## 架构与开发
 
-浏览全部主题或发起新讨论：**[GitHub Discussions](https://github.com/officecli/officedex/discussions)**。
+```text
+本地工作区 (.docx / .xlsx / .pptx)
+    |
+Electron 桌面工作台 (React 19, apps/shell) <--> 内置 Offline Kit 编辑器
+    |
+本地主机 <--> 内置 OfficeCLI 二进制文件 (JSON-RPC agent-bridge)
+    |
+    +--> BYOK (直连服务商)
+    |    OpenAI / Anthropic / OpenAI-compatible / Local Ollama
+    +--> Hosted Runtime
+```
 
----
+### 从源码运行
 
-## 反馈与贡献
+**浏览器界面开发**（Node.js 24）：直接启动桌面外壳的 Vite 开发服务器。
 
-- **Issue 与 PR**：[GitHub Issues](https://github.com/officecli/officedex/issues) · [GitHub Discussions](https://github.com/officecli/officedex/discussions)
-- **社区与支持**：[Discord](https://discord.gg/ezAHMkdG) · [support@officedex.ai](mailto:support@officedex.ai)
+```bash
+git clone https://github.com/officecli/officedex.git
+cd officedex
+npm ci
+npm run dev:browser
+```
+
+**完整的 Electron 桌面应用**：执行 `npm ci` 后，按 [CONTRIBUTING.md](../CONTRIBUTING.md) 在 `.env.desktop.local` 中设置以下四个绝对路径，再运行 `npm run dev`：
+
+```text
+OFFICEDEX_ELECTRON_BINARY
+OFFICEDEX_KIT_BINARY
+OFFICEDEX_EDITOR_DIST
+OFFICEDEX_DEV_USER_DATA_DIR
+```
+
+**检查与测试**
+
+```bash
+npm run lint
+npm test
+npm run test:e2e
+```
+
+### 构建安装包
+
+```bash
+npm run dist:mac  # macOS
+npm run dist:win  # Windows
+```
+
+[贡献指南](../CONTRIBUTING.md) · [DEVELOPER_ONBOARDING.md](DEVELOPER_ONBOARDING.md) · [CLAUDE.md](../CLAUDE.md)
+
+## 隐私、安全与许可
+
+[隐私](../PRIVACY.md) · [安全](../SECURITY.md) · [更新日志](../CHANGELOG.md) · [第三方声明](../THIRD_PARTY_NOTICES.md) · [许可 (GPL-3.0)](../LICENSE)
+
+[X @officecli](https://x.com/officecli) · [GitHub Discussions](https://github.com/officecli/officedex/discussions) · [GitHub Issues](https://github.com/officecli/officedex/issues) · [support@officedex.ai](mailto:support@officedex.ai)

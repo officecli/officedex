@@ -1,189 +1,299 @@
 <div align="center">
 
-<img src="build/icon.png" alt="" width="64" />
+<img src="build/icon.png" alt="OfficeDex — open-source AI Office desktop workspace logo" width="64" />
 
 # OfficeDex
 
-Open-source AI desktop workspace for creating and editing Word (DOCX), Excel (XLSX), and PowerPoint (PPTX) files on macOS and Windows.
+**Free, open-source Microsoft Office alternative.** An AI Office suite for Word (.docx), Excel (.xlsx), and PowerPoint (.pptx) on macOS and Windows. No Microsoft Office required.
 
-**[Download](https://github.com/officecli/officedex/releases/latest)** · [officedex.ai](https://officedex.ai/?utm_source=github&utm_medium=readme&utm_campaign=officedex_readme_header) · [OfficeCLI](https://officecli.io/officecli/?utm_source=github&utm_medium=readme&utm_campaign=officedex_readme_header) · [Discord](https://discord.gg/ezAHMkdG) · [X](https://x.com/officecli) · [GPL-3.0](LICENSE) · [简体中文](docs/README.zh-CN.md)
+The OfficeDex desktop workspace is licensed under GPL-3.0-only. The bundled OfficeCLI engine and built-in editor components are separately licensed (see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).
+
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/officecli/officedex?label=license" alt="GPL-3.0" /></a>
+  <a href="https://github.com/officecli/officedex/releases/latest"><img src="https://img.shields.io/github/v/release/officecli/officedex" alt="Download · GitHub Releases" /></a>
+  <a href="https://github.com/officecli/officedex/releases"><img src="https://img.shields.io/github/downloads/officecli/officedex/total" alt="OfficeDex · GitHub Downloads" /></a>
+  <a href="https://github.com/officecli/officedex/stargazers"><img src="https://img.shields.io/github/stars/officecli/officedex?style=flat" alt="OfficeDex · GitHub Stars" /></a>
+  <a href="https://x.com/officecli"><img src="https://img.shields.io/badge/X-%40officecli-111111?logo=x" alt="@officecli on X" /></a>
+</p>
+
+<p align="center">
+  <b>English</b> · <a href="docs/i18n/README.zh-CN.md">简体中文</a> · <a href="docs/i18n/README.zh-TW.md">繁體中文</a> · <a href="docs/i18n/README.ja.md">日本語</a> · <a href="docs/i18n/README.ko.md">한국어</a> · <a href="docs/i18n/README.de.md">Deutsch</a> · <a href="docs/i18n/README.fr.md">Français</a> · <a href="docs/i18n/README.es.md">Español</a> · <a href="docs/i18n/README.pt-BR.md">Português</a>
+</p>
+
+[Download](#download--quick-start) · [Demo](#demo) · [Models & Privacy](#supported-ai-models--providers-byok--hosted) · [OfficeCLI & Skills](#works-with-officecli--built-in-skills) · [Guides](#practical-guides--discussions) · [FAQ](#faq) · [Website](https://officedex.ai/?utm_source=github&utm_medium=readme&utm_campaign=officedex_readme_en_header) · [OfficeCLI](https://officecli.io/officecli/?utm_source=github&utm_medium=readme&utm_campaign=officedex_readme_en_cli) · [Privacy](PRIVACY.md)
 
 </div>
 
-![OfficeDex editing a PowerPoint (.pptx) Design System presentation with Word (.docx) and Excel (.xlsx) tabs open](docs/screenshots/officedex-powerpoint-workspace.png)
+<img src="docs/screenshots/officedex-powerpoint-workspace.webp" alt="OfficeDex PowerPoint workspace with a nine-slide design system deck and Word and Excel tabs" width="100%" />
 
----
+OfficeDex is a local-first desktop workspace powered by OfficeCLI. Start with an existing file or ask Dex to draft one. The result is a native OOXML file you can keep editing and share with colleagues.
 
-## What OfficeDex Does
+- **One window:** switch between your brief, sales workbook and slide deck in tabs.
+- **Targeted edits:** select a paragraph, slide or cell range and tell Dex what to change.
+- **Model choice:** bring your own key, connect a local model or use the optional Hosted Runtime.
 
-OfficeDex is the GPL-3.0 open-source desktop workspace powered by the [OfficeCLI command-line engine](https://officecli.io/officecli/?utm_source=github&utm_medium=readme&utm_campaign=officedex_readme_body). It brings native Word (`.docx`), PowerPoint (`.pptx`), and Excel (`.xlsx`) creation, built-in editing, and selection-aware AI workflows into one local-first desktop app — no Microsoft Office installation required.
+**[macOS](https://github.com/officecli/officedex/releases/latest) · [Windows](https://officedex.ai/download/?utm_source=github&utm_medium=readme&utm_campaign=officedex_readme_en_download)**
 
-- **Native Office files, end to end** — Generate and edit Word (`.docx`), PowerPoint (`.pptx`), and Excel (`.xlsx`) directly in OOXML without HTML export detours or manual reformatting.
-- **Built-in multi-tab editor** — Open, inspect, and edit Word documents, PowerPoint decks, and Excel spreadsheets side by side in the same window.
-- **Selection-aware AI (Dex)** — Highlight a sentence, slide, or cell range and ask Dex to rewrite, restructure, or analyze it in place.
-- **Visual context & live task stream** — Paste screenshots or attach reference files, watch streaming progress, and answer clarifying questions mid-run.
-- **Flexible model setup** — Bring your own LLM API key (OpenAI, Anthropic, Azure, or OpenAI-compatible servers such as Ollama / vLLM) or use the optional hosted runtime.
+## Demo
 
-### Targeted Word (`.docx`) edits
+**Visual Context & Interactive Planning:** paste a screenshot or attach reference files. Watch steps stream in, answer clarifying questions and adjust the plan. These guided tours highlight real desktop screenshots.
 
-Ask Dex to revise a specific section in place — OfficeDex applies the change directly to the native `.docx` file with one-click Undo, leaving the rest of the brief untouched:
+### 1 · PowerPoint (.pptx) — Generate, restyle, and edit native slide decks
+
+<table>
+<tr>
+<td width="62%">
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/screenshots/officedex-powerpoint-workspace.webp" />
+  <img src="docs/screenshots/officedex-pptx-demo.webp" alt="Four-step tour of the nine-slide Design System PowerPoint (.pptx) deck open alongside Word and Excel tabs in OfficeDex" width="100%" />
+</picture>
+</td>
+<td>
+
+> Turn the brief into nine slides. Keep the template’s type and colors. Restyle the title slide.
+
+Switch between source tabs and the deck, check slide order and refine the cover. Text and shapes remain editable in PowerPoint.
+
+[View full-size screenshot](docs/screenshots/officedex-powerpoint-workspace.webp)
+
+</td>
+</tr>
+</table>
+
+### 2 · Word (.docx) — Targeted in-place edits with one-click Undo
+
+<table>
+<tr>
+<td width="62%">
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/screenshots/officedex-word-ai-edit.webp" />
+  <img src="docs/screenshots/officedex-word-demo.webp" alt="Dex turns the Next step paragraph into a four-item checklist in Word (.docx), with one-click Undo" width="100%" />
+</picture>
+</td>
+<td>
 
 > Turn the Next step sentence into a checklist. Leave the rest of the brief unchanged.
 
-![OfficeDex AI editing a Word (.docx) document in place to turn Next step into a four-item checklist with Undo](docs/screenshots/officedex-word-ai-edit.png)
+Dex writes four items in place. Decision, evidence and scope stay intact. Click **Undo** to revert.
 
-### Built-in Excel (`.xlsx`) editing & formulas
+[View full-size screenshot](docs/screenshots/officedex-word-ai-edit.webp)
 
-Open and edit Excel workbooks directly inside OfficeDex. Select a sales range and ask Dex to analyze the numbers and write live Excel formulas alongside the chart:
+</td>
+</tr>
+</table>
+
+### 3 · Excel (.xlsx) — Built-in spreadsheet editing, analysis & live formulas
+
+<table>
+<tr>
+<td width="62%">
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/screenshots/officedex-excel-ai-formulas.webp" />
+  <img src="docs/screenshots/officedex-excel-demo.webp" alt="Dex calculates June’s $650 sales gap in Excel using =B2-C2 through =B7-C7 beside a monthly column chart" width="100%" />
+</picture>
+</td>
+<td>
 
 > Which month had the biggest gap between online and store sales? Add a Gap USD column in D1:D7 with formulas.
 
-![OfficeDex AI analyzing an Excel (.xlsx) workbook and inserting live formulas in D1:D7 beside a column chart](docs/screenshots/officedex-excel-ai-formulas.png)
+Select the sales range. June leads by **$650**. Check `=B2-C2` through `=B7-C7` beside the chart. Change a sale and the gap recalculates.
 
----
+[View full-size screenshot](docs/screenshots/officedex-excel-ai-formulas.webp)
+
+</td>
+</tr>
+</table>
 
 ## Download & Quick Start
 
-Download the latest release from **[github.com/officecli/officedex/releases/latest](https://github.com/officecli/officedex/releases/latest)**. Both macOS and Windows packages ship with a compatible OfficeCLI runtime bundled.
-
-| Platform | Installer | Notes |
+| Platform | Installer | Installation |
 | --- | --- | --- |
-| macOS 12+ (Apple Silicon / Intel) | `OfficeDex-x.y.z-mac-arm64.dmg` / `OfficeDex-x.y.z-mac-x64.dmg` | Signed and Apple-notarized. Open `.dmg` and drag to Applications. |
-| Windows 10/11 (x64 / ARM64) | `OfficeDex-x.y.z-win-x64.exe` / `OfficeDex-x.y.z-win-arm64.exe` | Authenticode-signed installer. Double-click to install. |
+| [macOS 13+](https://github.com/officecli/officedex/releases/latest) | `OfficeDex-x.y.z-mac-arm64.dmg` (Apple Silicon) / `OfficeDex-x.y.z-mac-x64.dmg` (Intel) | Developer ID signed and Apple notarized. Drag OfficeDex to Applications. |
+| Windows | [officedex.ai/download/](https://officedex.ai/download/?utm_source=github&utm_medium=readme&utm_campaign=officedex_readme_en_download) | Check the download page for current Windows builds and installation instructions. |
 
-Linux official installers are not published yet; developers can run from source below.
+Open a local file and choose a model in Settings for AI tasks. No official Linux installer is published. See [CONTRIBUTING.md](CONTRIBUTING.md) for desktop runtime requirements.
 
----
+## Supported AI Models & Providers (BYOK + Hosted)
+
+In Settings, enter your endpoint, key and model for BYOK. The optional Hosted Runtime needs no personal key; credits may apply. Routes below assume the app proxy is off.
+
+| Connection | Chat & editing | OfficeCLI generation | Routing |
+| --- | --- | --- | --- |
+| Hosted Runtime | Yes | Yes | Official hosted proxy |
+| OpenAI-compatible BYOK (OpenAI, DeepSeek, Kimi/Moonshot, Qwen, OpenRouter, Ollama, vLLM, LM Studio) | Yes | Yes (compatible endpoint) | Direct |
+| OpenAI Responses profile | Yes | Yes (via compatible route) | Direct |
+| Anthropic Messages (Claude) | Yes | No | Direct |
+| Native Azure OpenAI profile | No | No | Not currently supported |
+
+[Privacy](PRIVACY.md) · [FAQ](#faq)
+
+## Works with OfficeCLI & Built-in Skills
+
+[OfficeCLI](https://officecli.io/officecli/?utm_source=github&utm_medium=readme&utm_campaign=officedex_readme_en_skills) is a separately distributed, closed-source command-line engine. OfficeDex bundles a compatible binary. Developers and coding agents such as Claude Code, Codex and Cursor can use the `officecli` CLI & Agent Skills to create .docx, .xlsx and .pptx files. Open the same files in OfficeDex, refine them visually and hand them back without converting.
+
+Attach a brief in OfficeDex, choose [`/doc-to-deck`](skills/doc-to-deck/SKILL.md) and ask: “Make eight slides for leadership. Keep the original figures and end with next steps.”
+
+Use `doc-to-deck` for slides from a brief, `research-report` for cited reports, `sheet-data-analysis` for formulas and charts, and `grill-me` to clarify requirements. Explore the PowerPoint design and animation workflows in [Skills](skills/).
+
+For terminal use, install the standalone CLI separately from the binary bundled with OfficeDex: [officecli/officecli](https://github.com/officecli/officecli)
+
+```bash
+npm install -g officecli
+officecli new pptx "Team kickoff" --prompt "Create four slides on goals, roles, milestones and next steps." --no-publish
+```
 
 ## VibeOfficing
 
-Developers already **VibeCode** — describe intent and let AI write code. **VibeOfficing** brings the same loop to office documents:
+- **Format:** work with native headings, cells and slide objects.
+- **Memory:** refer back to the document and earlier choices in the conversation.
+- **Agent:** describe the outcome, review the steps and steer or stop the task.
 
-- **Format** — Operates directly on native OOXML (`.docx` / `.pptx` / `.xlsx`), respecting heading hierarchy, templates, tables, and charts.
-- **Memory** — Keeps document context and layout conventions across iterations so follow-up edits stay consistent.
-- **Agent** — Streams progress, asks when requirements are ambiguous, and lets you steer or cancel at any step.
+## Practical Guides & Discussions
 
----
+[OfficeDex Blog](https://officedex.ai/blog/?utm_source=github&utm_medium=readme&utm_campaign=officedex_readme_en_blog) · [GitHub Discussions](https://github.com/officecli/officedex/discussions)
 
-## Development & Architecture
+**Word**
 
-### Run from source
+- [Google Docs to Word: five layout checks before export](https://github.com/officecli/officedex/discussions/79)
+- [Gemini to Word: export chats and Canvas drafts](https://github.com/officecli/officedex/discussions/78)
+- [Claude to Word: preserve styles in chats, Artifacts and drafts](https://github.com/officecli/officedex/discussions/76)
 
-```bash
-git clone https://github.com/officecli/officedex.git
-cd officedex
-npm install
+**Excel**
 
-# Start the Electron desktop app
-npm run dev
+- [Google Sheets to Excel: fix cloud formulas before export](https://github.com/officecli/officedex/discussions/77)
 
-# Type-check, unit tests, and desktop E2E
-npm run lint
-npm test
-npm run test:e2e
-```
+**PowerPoint**
 
-`npm run dev:browser` starts the `apps/shell` Vite dev server for isolated UI work. Desktop E2E tests launch Electron and its local Host with an isolated profile.
-
-### Build installers
-
-```bash
-npm run dist:mac   # macOS (run on macOS)
-npm run dist:win   # Windows (run on Windows)
-```
-
-`scripts/build-v2-desktop.mjs` builds signed installers and update metadata into the selected output directory.
-
-### Architecture
-
-- **Desktop & UI** — Electron app hosting the React 19 workbench in `apps/shell`.
-- **Local Host & Engine** — A local Host manages sessions, workspace storage, and document generation, communicating with the bundled `officecli` binary over its JSON-RPC `agent-bridge`.
-- **Built-in Editor** — A separately bundled Offline Kit runtime opens and edits Office documents through the desktop's editor bridge.
-- **Runtime Updates** — The independent OfficeCLI updater verifies version, binary digest, and bridge capabilities before activating an updated binary in the user's local data directory.
-
-For contributor setup and codebase conventions, see [`docs/DEVELOPER_ONBOARDING.md`](docs/DEVELOPER_ONBOARDING.md) and [`CLAUDE.md`](CLAUDE.md).
-
----
+- [PDF to PowerPoint with AI: build editable slides instead of flat images](https://github.com/officecli/officedex/discussions/75)
+- [Canva to PowerPoint: prevent font shifts and flattened charts](https://github.com/officecli/officedex/discussions/74)
+- [Gemini to PowerPoint: two-step Canvas export and review](https://github.com/officecli/officedex/discussions/73)
+- [Claude Design to editable PowerPoint: handoff checklist](https://github.com/officecli/officedex/discussions/72)
 
 ## FAQ
 
 <details>
+<summary><b>Is OfficeDex free and open source?</b></summary>
+
+Yes. The desktop workspace is licensed under GPL-3.0 only. Bundled components have separate terms. Your provider or hosted plan may charge for AI usage.
+
+</details>
+
+<details>
+<summary><b>Can OfficeDex replace Microsoft Office for Word, Excel, and PowerPoint files?</b></summary>
+
+For everyday writing, calculations and presentations, yes. You do not need Office installed. Check complex layouts and specialized features in the recipient’s app before delivery.
+
+</details>
+
+<details>
 <summary><b>How does OfficeDex relate to OfficeCLI?</b></summary>
 
-OfficeDex is the GPL-3.0 open-source visual desktop workspace. OfficeCLI is a separately distributed, closed-source command-line engine that powers document generation. OfficeDex bundles a compatible OfficeCLI binary and supports independent runtime updates.
+OfficeDex is the visual workspace. OfficeCLI is its closed-source generation engine and can be updated independently.
 
 </details>
 
 <details>
 <summary><b>Is my data uploaded to the cloud?</b></summary>
 
-By default, your files stay local:
-
-- Document reading, editing, and generation run on your machine.
-- When you configure your own LLM provider (OpenAI, Anthropic, Azure, or a self-hosted endpoint), requests go directly to that provider without being proxied by OfficeDex.
-- Generated files live in your local workspace (`~/Library/Application Support/OfficeDex/workspace` on macOS, `%APPDATA%/OfficeDex/workspace` on Windows, or any folder you choose in Settings).
-
-If you opt into **Hosted Runtime** (so you don't need to configure your own API key), model requests route through the official hosted proxy with a clear in-app indicator.
+Local edits stay on your device. AI requests can include prompts, selections and reference content. BYOK sends them directly to your endpoint; Hosted sends them through the hosted proxy.
 
 </details>
 
 <details>
-<summary><b>Can I use my own OpenAI / Claude / local model endpoint?</b></summary>
+<summary><b>Can I use my own OpenAI, Claude, Gemini, DeepSeek, or local Ollama model?</b></summary>
 
-Yes. Configure `baseUrl`, `apiKey`, and `model` in Settings for OpenAI, Anthropic Claude, Azure OpenAI, or any OpenAI-compatible server (DeepSeek, Moonshot, Ollama, vLLM, LM Studio, etc.).
+Yes, subject to protocol and task support. For Gemini, use a compatible OpenAI-style endpoint. Claude via Anthropic Messages is for chat and editing only.
+
+</details>
+
+<details>
+<summary><b>Can I use OfficeDex with Claude Code, Codex, or Cursor?</b></summary>
+
+Yes. Have the agent run OfficeCLI with Agent Skills, then review the native output in OfficeDex.
 
 </details>
 
 <details>
 <summary><b>Which document formats are supported?</b></summary>
 
-| Input | Output | Built-in Editor / Preview |
-| --- | --- | --- |
-| Natural-language prompts | `.docx` / `.pptx` / `.xlsx` / `.pdf` | Yes |
-| Reference `.docx` / `.pdf` / `.md` files | Same | Yes |
-| Pasted or uploaded reference images | Same | Yes |
+Create and edit Word (.docx), Excel (.xlsx) and PowerPoint (.pptx). A PDF can serve as reference material, not as an in-place editing target.
 
 </details>
 
 <details>
 <summary><b>Can I use OfficeDex offline?</b></summary>
 
-Opening and editing local documents in the desktop workspace keeps your files on your machine. AI generation requires an LLM endpoint (cloud API or a local OpenAI-compatible server), and the bundled OfficeCLI runtime performs a standard platform license check by default unless a verified offline configuration is provisioned.
-
-You can also point OfficeDex at a local OfficeCLI binary path in Settings.
+Open and edit local files on-device. AI needs a reachable model, which can be local. OfficeCLI performs a platform license check by default, even with BYOK, unless a verified offline configuration is provisioned.
 
 </details>
 
 <details>
-<summary><b>How do I report a bug?</b></summary>
+<summary><b>Does OfficeDex collect any usage data or telemetry?</b></summary>
 
-Open **Settings → Advanced → Report Issue** in the app to submit a report with optional diagnostics, open a [GitHub Issue](https://github.com/officecli/officedex/issues), or email [support@officedex.ai](mailto:support@officedex.ai).
+Usage reporting is on by default. Counts are tied to a random install ID and, after sign-in, your account ID. They exclude document content, file names, prompts and error messages. Switch off **Settings → About & support → Privacy** or choose **Turn off** on the first-run notice. [Privacy](PRIVACY.md)
 
 </details>
 
----
+<details>
+<summary><b>How do I report a bug or request a feature?</b></summary>
 
-## Practical Guides & Discussions
+Include your app version, OS and steps to reproduce or the workflow you need. Report security issues privately. [GitHub Issues](https://github.com/officecli/officedex/issues) · [support@officedex.ai](mailto:support@officedex.ai)
 
-Workflow checklists and format-handoff guides (full step-by-step walkthroughs live on the [OfficeDex Blog](https://officedex.ai/blog/?utm_source=github&utm_medium=readme&utm_campaign=officedex_readme_blog)):
+</details>
 
-- **Word (`.docx`)**
-  - [Google Docs to Word (`.docx`): Fixing 5 Layout Settings Before Export](https://github.com/officecli/officedex/discussions/79)
-  - [Gemini to Word (`.docx`): Exporting Chats & Canvas Drafts Cleanly](https://github.com/officecli/officedex/discussions/78)
-  - [Claude to Word (`.docx`): Exporting Chats, Artifacts & Drafts Without Broken Styles](https://github.com/officecli/officedex/discussions/76)
-- **Excel (`.xlsx`)**
-  - [Google Sheets to Excel (`.xlsx`): Fixing Cloud Formulas Before Export](https://github.com/officecli/officedex/discussions/77)
-- **PowerPoint (`.pptx`)**
-  - [PDF to PowerPoint with AI: Building Editable Slides Instead of Flat Images](https://github.com/officecli/officedex/discussions/75)
-  - [Canva to PowerPoint (`.pptx`) Export: Preventing Font Shifts & Flattened Charts](https://github.com/officecli/officedex/discussions/74)
-  - [Google Gemini Slide Deck to PowerPoint (`.pptx`): Two-Step Canvas Export & Checks](https://github.com/officecli/officedex/discussions/73)
-  - [Claude Design Slide Decks to Editable PowerPoint (`.pptx`): Handoff Checklist](https://github.com/officecli/officedex/discussions/72)
+## Architecture & Development
 
-Browse all topics or start a thread in **[GitHub Discussions](https://github.com/officecli/officedex/discussions)**.
+```text
+Local Workspace (.docx / .xlsx / .pptx)
+    |
+Electron Desktop Workbench (React 19, apps/shell) <--> Built-in Offline Kit Editor
+    |
+Local Host <--> Bundled OfficeCLI binary (JSON-RPC agent-bridge)
+    |
+    +--> BYOK (Direct to provider)
+    |    OpenAI / Anthropic / OpenAI-compatible / Local Ollama
+    +--> Optional Hosted Runtime
+```
 
----
+### Run from source
 
-## Feedback & Contributing
+**Browser UI development** (Node.js 24): start the shell’s Vite server directly.
 
-- **Issues & PRs**: [GitHub Issues](https://github.com/officecli/officedex/issues) · [GitHub Discussions](https://github.com/officecli/officedex/discussions)
-- **Community & Support**: [Discord](https://discord.gg/ezAHMkdG) · [support@officedex.ai](mailto:support@officedex.ai)
+```bash
+git clone https://github.com/officecli/officedex.git
+cd officedex
+npm ci
+npm run dev:browser
+```
+
+**Full Electron desktop app:** after `npm ci`, set these four absolute paths in `.env.desktop.local` as described in [CONTRIBUTING.md](CONTRIBUTING.md), then run `npm run dev`:
+
+```text
+OFFICEDEX_ELECTRON_BINARY
+OFFICEDEX_KIT_BINARY
+OFFICEDEX_EDITOR_DIST
+OFFICEDEX_DEV_USER_DATA_DIR
+```
+
+**Checks**
+
+```bash
+npm run lint
+npm test
+npm run test:e2e
+```
+
+### Build installers
+
+```bash
+npm run dist:mac  # macOS
+npm run dist:win  # Windows
+```
+
+[Contributing](CONTRIBUTING.md) · [DEVELOPER_ONBOARDING.md](docs/DEVELOPER_ONBOARDING.md) · [CLAUDE.md](CLAUDE.md)
+
+## Privacy, Security & License
+
+[Privacy](PRIVACY.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md) · [Third-party notices](THIRD_PARTY_NOTICES.md) · [License (GPL-3.0)](LICENSE)
+
+[X @officecli](https://x.com/officecli) · [GitHub Discussions](https://github.com/officecli/officedex/discussions) · [GitHub Issues](https://github.com/officecli/officedex/issues) · [support@officedex.ai](mailto:support@officedex.ai)

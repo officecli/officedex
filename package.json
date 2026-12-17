@@ -36,7 +36,7 @@
     "dist:win:installer": "npm run dist:win --",
     "test": "npm run test:shell && npm run test:node && npm --prefix packages/contracts test && npm --prefix packages/harness-core run test:services && npm --prefix packages/ui-shared test",
     "test:shell": "npm --prefix apps/shell test",
-    "test:node": "node --test \"apps/*/test/*.test.mjs\" \"packages/*/test/*.test.mjs\" \"test/fixtures/v2/*.test.mjs\"",
+    "test:node": "node --test \"apps/*/test/*.test.mjs\" \"packages/*/test/*.test.mjs\" \"test/fixtures/v2/*.test.mjs\" test/readme-seo.test.mjs",
     "test:scripts": "node --test \"scripts/*.test.mjs\"",
     "test:live-stage:parity": "node --env-file-if-exists=.env.desktop.local apps/editor/test/live-stage-parity.mjs",
     "verify:chart:evidence": "node skills/aippt-jssdk-design/chart/validate-evidence-inventory.mjs",
@@ -85,6 +85,7 @@
     "@types/react-dom": "^19.0.4",
     "@vitejs/plugin-react": "^5.0.4",
     "jsdom": "^26.1.0",
+    "marked": "^18.4.0",
     "typescript": "^5.7.3",
     "vite": "^6.4.3",
     "vitest": "^3.2.7"
