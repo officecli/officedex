@@ -29,7 +29,7 @@ export function Icon({ name, size, className }: { name: IconName; size?: number;
   );
 }
 
-/** The extension Icon System 1.0 draws for each of the shell's file types. */
+/** The extension the file icon system draws for each of the shell's file types. */
 const EXT_BY_TYPE: Record<FileType, string> = {
   doc: "docx",
   sheet: "xlsx",
@@ -43,18 +43,19 @@ export function extensionOf(file: { name: string; type: FileType }): string {
 }
 
 /**
- * A file-type icon from Icon System 1.0.
+ * A file-type icon from the 24×24 pure-outline Crisp file icon set.
  *
- * `ext` is an extension or a context type (`folder`, `image`, …). `png` is
- * accepted as a spelling of `image`, which is how the prototype's data names a
- * generated picture.
+ * `ext` is an extension, filename, or context type (`folder`, `image`, …).
+ * Colour resolves via `--dx-file-*` CSS tokens in `tokens.css` so light and
+ * dark themes stay in sync automatically.
  */
 export function FileIcon({ ext, size = 20, className }: { ext: string; size?: number; className?: string }) {
   const markup = useMemo(
-    () => fileIconSvg(ext === "png" || ext === "jpg" || ext === "jpeg" || ext === "webp" ? "image" : ext, {
-      size,
-      decorative: true,
-    }),
+    () =>
+      fileIconSvg(ext, {
+        size,
+        decorative: true,
+      }),
     [ext, size],
   );
   return (
