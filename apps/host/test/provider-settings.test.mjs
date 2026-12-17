@@ -353,6 +353,7 @@ test("the selected endpoint, model, key and proxy reach the OfficeCLI environmen
   });
   const enabled = await environment();
   assert.equal(enabled.OFFICE_CLI_RUNTIME_MODE, "custom");
+  assert.equal(enabled.OFFICE_CLI_LLM_PROVIDER, "openai");
   assert.equal(enabled.OFFICE_CLI_LLM_MODEL, custom.modelId);
   assert.equal(enabled.OFFICE_CLI_LLM_BASE_URL, baseUrl);
   assert.equal(enabled.OFFICE_CLI_LLM_API_KEY, key);
@@ -361,6 +362,24 @@ test("the selected endpoint, model, key and proxy reach the OfficeCLI environmen
   await service.route("PATCH", "/v1/settings", { proxy: { enabled: false, url: proxy } });
   const disabled = await environment();
   for (const name of [...variables, "no_proxy"]) assert.equal(disabled[name], undefined);
+
+  // Providers added via PUT /v1/models/provider have type "custom"; OfficeCLI still requires "openai".
+  const addedKey = randomUUID();
+  const created = await service.route("PUT", "/v1/models/provider", {
+    name: "my-ai-2", protocol: "chat", baseUrl: "https://custom.example.invalid/v1",
+    apiKey: addedKey, models: ["custom-model-1", "custom-model-2"],
+  });
+  const catalog = await service.route("GET", "/v1/models/catalog");
+  const picked = catalog.body.find(m => m.providerId === created.body.id && m.name === "custom-model-2");
+  const customEnv = buildOfficeCliEnv({
+    ...await service.resolveGeneration({ modelId: picked.id }),
+    electronBinary: process.execPath, resourcesDir: root, parentEnv: {},
+  });
+  assert.equal(customEnv.OFFICE_CLI_RUNTIME_MODE, "custom");
+  assert.equal(customEnv.OFFICE_CLI_LLM_PROVIDER, "openai");
+  assert.equal(customEnv.OFFICE_CLI_LLM_BASE_URL, "https://custom.example.invalid/v1");
+  assert.equal(customEnv.OFFICE_CLI_LLM_MODEL, "custom-model-2");
+  assert.equal(customEnv.OFFICE_CLI_LLM_API_KEY, addedKey);
 });
 
 test("chat and edits stream through the selected native provider and re-read its credential for each request", async t => {

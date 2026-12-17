@@ -447,6 +447,9 @@ export function createProviderSettings(userData, {
     if (forGeneration && profile.protocol === "anthropic") {
       throw error(422, "OfficeCLI generation requires Hosted or an OpenAI-compatible provider. Your Anthropic selection is available for chat and editing.");
     }
+    if (forGeneration && profile.type === "azure") {
+      throw error(422, "OfficeCLI generation requires Hosted or an OpenAI-compatible provider. Azure generation is not supported.");
+    }
     const { value: apiKey } = await vault.get(credentialId(profile));
     if (!apiKey) throw error(409, "The selected provider's key is unavailable. Update its settings and try again.");
     return { provider: { mode: "byok", provider: profile.type, protocol: profile.protocol,

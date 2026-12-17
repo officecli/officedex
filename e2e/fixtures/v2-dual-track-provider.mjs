@@ -143,6 +143,17 @@ function serveOfficeCli() {
     if (method !== "task/invoke" || params.session_id !== sessionId || params.tool !== "office.generate" ||
         params.args.document_type !== "pptx") throw new Error("Unexpected OfficeCLI fixture request");
     const env = process.env;
+    if (env.OFFICE_CLI_RUNTIME_MODE === "custom" && env.OFFICE_CLI_LLM_PROVIDER && env.OFFICE_CLI_LLM_PROVIDER !== "openai") {
+      frame({ id, result: { session_id: sessionId, task_id: taskId, status: "running" } });
+      frame({
+        method: "event",
+        params: {
+          session_id: sessionId, task_id: taskId, request_id: id, type: "task.failed",
+          payload: { type: "validation_error", code: "invalid_request", message: `unsupported llm provider: ${env.OFFICE_CLI_LLM_PROVIDER}` },
+        },
+      });
+      return;
+    }
     appendFileSync(join(env.HOME, "officecli-invocations.jsonl"), JSON.stringify({
       mode: env.OFFICE_CLI_RUNTIME_MODE,
       provider: env.OFFICE_CLI_LLM_PROVIDER,

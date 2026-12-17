@@ -463,7 +463,11 @@ function PopoverLayer({ request }: { request: NonNullable<LayerState["popover"]>
   useLayoutEffect(() => {
     const element = panel.current;
     if (!element) return;
-    const place = () => {
+    // Keep the chosen vertical side stable while content resizes (e.g. search
+    // filtering shrinking a list) so the popover never jumps across its anchor;
+    // only re-evaluate the side on initial open or viewport resize.
+    let placedAbove: boolean | null = null;
+    const place = (recomputeSide: boolean) => {
       const rect = request.anchor.getBoundingClientRect();
       const pad = 10;
       const gap = 8;
@@ -471,13 +475,16 @@ function PopoverLayer({ request }: { request: NonNullable<LayerState["popover"]>
       const spaceAbove = Math.max(0, rect.top - pad - gap);
       const naturalHeight = element.scrollHeight || element.offsetHeight;
       const preferred = request.side ?? "auto";
-      const openAbove = preferred === "roomier"
-        ? spaceAbove >= spaceBelow
-        : preferred === "above"
-          ? spaceAbove >= naturalHeight || spaceAbove >= spaceBelow
-          : preferred === "below"
-            ? naturalHeight > spaceBelow && spaceAbove > spaceBelow
-            : spaceAbove > spaceBelow && naturalHeight > spaceBelow;
+      if (placedAbove === null || recomputeSide) {
+        placedAbove = preferred === "roomier"
+          ? spaceAbove >= spaceBelow
+          : preferred === "above"
+            ? spaceAbove >= naturalHeight || spaceAbove >= spaceBelow
+            : preferred === "below"
+              ? naturalHeight > spaceBelow && spaceAbove > spaceBelow
+              : spaceAbove > spaceBelow && naturalHeight > spaceBelow;
+      }
+      const openAbove = placedAbove;
       const maxHeight = Math.max(160, Math.min(openAbove ? spaceAbove : spaceBelow, window.innerHeight - pad * 2));
       element.style.maxHeight = `${maxHeight}px`;
       const renderedHeight = Math.min(element.offsetHeight || naturalHeight, maxHeight);
@@ -490,7 +497,7 @@ function PopoverLayer({ request }: { request: NonNullable<LayerState["popover"]>
       element.style.left = `${left}px`;
       element.style.top = `${top}px`;
     };
-    place();
+    place(true);
     const frame = requestAnimationFrame(() => {
       const target =
         element.querySelector<HTMLElement>("[autofocus]") ??
@@ -498,17 +505,18 @@ function PopoverLayer({ request }: { request: NonNullable<LayerState["popover"]>
       if (target) target.focus();
       else element.focus({ preventScroll: true });
     });
-    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(place);
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => place(false));
     observer?.observe(element);
     observer?.observe(request.anchor);
     // A reference row can move the trigger without resizing the trigger itself.
     const container = request.anchor.closest(".dx-composer") ?? request.anchor.parentElement;
     if (container) observer?.observe(container);
-    window.addEventListener("resize", place);
+    const onResize = () => place(true);
+    window.addEventListener("resize", onResize);
     return () => {
       cancelAnimationFrame(frame);
       observer?.disconnect();
-      window.removeEventListener("resize", place);
+      window.removeEventListener("resize", onResize);
     };
   }, [request]);
 

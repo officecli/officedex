@@ -2,6 +2,7 @@ import { isAbsolute, join } from "node:path";
 
 const inherited = ["PATH", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "SystemRoot",
   "XDG_CONFIG_HOME", "TMPDIR", "TMP", "TEMP", "LANG", "LC_ALL", "SSL_CERT_FILE", "SSL_CERT_DIR"];
+const openAiCompatibleProviders = new Set(["openai", "custom", "deepseek"]);
 
 function absolute(value, label) {
   if (typeof value !== "string" || !isAbsolute(value) || value.includes("\0")) {
@@ -37,11 +38,16 @@ function modelEnv(provider) {
     throw new Error("Select Hosted or an OpenAI-compatible provider for OfficeCLI generation. Your Anthropic model remains available for chat and editing.");
   }
   if (!["chat", "responses", "deepseek"].includes(provider.protocol)) throw new Error("Unsupported OfficeCLI provider protocol");
+  const providerName = text(provider.provider, "provider name").trim().toLowerCase();
+  if (!openAiCompatibleProviders.has(providerName)) {
+    throw new Error("Select Hosted or an OpenAI-compatible provider for OfficeCLI generation.");
+  }
   const base = checkedUrl(provider.baseUrl, ["http:", "https:"], "provider endpoint");
   if (base.username || base.password) throw new Error("Invalid provider endpoint");
   return {
     OFFICE_CLI_RUNTIME_MODE: "custom",
-    OFFICE_CLI_LLM_PROVIDER: text(provider.provider, "provider name"),
+    // OfficeCLI's external LLM factory only accepts "openai" for OpenAI-compatible endpoints.
+    OFFICE_CLI_LLM_PROVIDER: "openai",
     OFFICE_CLI_LLM_BASE_URL: base.href.replace(/\/$/, ""),
     OFFICE_CLI_LLM_API_KEY: text(provider.apiKey, "provider key"),
     OFFICE_CLI_LLM_MODEL: text(provider.model, "model name"),

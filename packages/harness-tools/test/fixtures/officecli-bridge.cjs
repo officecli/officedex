@@ -149,14 +149,16 @@ function handle(request) {
     })]));
     return;
   }
-  if (["render-failed", "svg-host-failed", "unknown-failure", "provider-missing"].includes(scenario)) {
+  if (["render-failed", "svg-host-failed", "unknown-failure", "provider-missing", "research-failed", "mid-generation-exhausted"].includes(scenario)) {
     const payload = {
+      "research-failed": { stage: "transport", code: "research_failed" },
+      "mid-generation-exhausted": { stage: "content", code: "llm_request_failed", message: `content generation failed: hosted_credit_exhausted ${secret}` },
       "render-failed": { stage: "render", code: "worker_died" },
       "svg-host-failed": { stage: "render", code: "svg_host_failed" },
       "unknown-failure": { stage: secret, code: secret },
       "provider-missing": { code: "configuration_missing" },
     }[scenario];
-    process.stdout.write(Buffer.concat([ack, event(id, "task.failed", { ...payload, message: secret })]));
+    process.stdout.write(Buffer.concat([ack, event(id, "task.failed", { message: secret, ...payload })]));
     return;
   }
   if (scenario === "template-export-failed") {

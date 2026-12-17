@@ -101,7 +101,7 @@ function authorizationError(code, fallback) {
 
 const generationFailureCodes = new Set([
   "execution_failed", "invalid_request", "document_assembly_failed", "file_read_failed", "svg_host_failed",
-  "llm_request_failed", "generation_failed", "content_validation", "worker_send_failed",
+  "llm_request_failed", "research_failed", "generation_failed", "content_validation", "worker_send_failed",
   "worker_finish_failed", "worker_died", "license_check_failed", "llm_rate_limited",
   "license_usage_sync_failed", "license_service_unavailable", "license_response_error",
   "llm_configuration_missing", "platform_configuration_missing", "configuration_missing",
@@ -111,7 +111,7 @@ const generationStages = new Set(["plan", "content", "render", "export", "transp
 function generationFailure(payload) {
   const code = payload?.code;
   const stage = generationStages.has(payload?.stage) ? ` during ${payload.stage}` : "";
-  const exhausted = code === "execution_failed" && typeof payload.message === "string" &&
+  const exhausted = (code === "execution_failed" || code === "llm_request_failed") && typeof payload.message === "string" &&
     /(?:hosted|anonymous) credits? (?:are )?exhausted|out of hosted credits|insufficient hosted credits|hosted_credit_exhausted/i.test(payload.message);
   const fallback = `OfficeCLI generation failed${stage}.` + (exhausted ? " Hosted credits exhausted." : "");
   const message = authorizationError(code, fallback).message;
