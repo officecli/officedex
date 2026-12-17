@@ -35,14 +35,37 @@ test("Home headings follow the workspace language", async ({ page }) => {
   await expect(page.locator(".dx-home h1")).not.toHaveText(title);
   await expect(page.locator(".dx-home h1")).toHaveText(/\p{Script=Han}/u);
 });
-test("highlights can be docked and recovered from the sidebar", async ({ page }) => {
+test("starter workflows fold inline on Home without docking a sidebar toggle", async ({ page }) => {
   await open(page, "C1", session);
   const highlights = page.locator("#dx-feature-highlights");
-  await expect(highlights.locator(".dx-highlight").first()).toBeVisible();
+  await expect(highlights.locator(".dx-highlight")).toHaveCount(4);
   await act(page, "hide-features").click();
-  await expect(page.locator(".dx-home #dx-feature-highlights")).toHaveCount(0);
+  await expect(highlights).toHaveAttribute("data-collapsed", "true");
+  await expect(highlights.locator(".dx-highlight")).toHaveCount(0);
+  await expect(page.locator("#dx-features-toggle")).toHaveCount(0);
   await act(page, "toggle-features").click();
-  await expect(highlights.locator(".dx-highlight").first()).toBeVisible();
+  await expect(highlights).toHaveAttribute("data-collapsed", "false");
+  await expect(highlights.locator(".dx-highlight")).toHaveCount(4);
+});
+test("clicking starter workflow cards fills inline tokens and preserves custom drafts", async ({ page }) => {
+  await open(page, "C1", session);
+  const input = draft(page);
+  await page.locator('[data-act="workflow-card"][data-id="research-report"]').click();
+  await expect(input.locator('[data-token-kind="skill"][data-skill="research-report"]')).toHaveCount(1);
+  await expect(input).toContainText("[topic or competitors]");
+
+  // Switching cards before manual edits replaces the untouched starter cleanly.
+  await page.locator('[data-act="workflow-card"][data-id="doc-to-deck"]').click();
+  await expect(input.locator('[data-token-kind="skill"][data-skill="research-report"]')).toHaveCount(0);
+  await expect(input.locator('[data-token-kind="skill"][data-skill="doc-to-deck"]')).toHaveCount(1);
+  await expect(input).toContainText("[@source document or notes]");
+
+  // Replacing the selected placeholder with custom text preserves it when adding another skill.
+  await page.keyboard.type("Q4 launch notes");
+  await expect(input).toContainText("Q4 launch notes");
+  await page.locator('[data-act="workflow-card"][data-id="sheet-data-analysis"]').click();
+  await expect(input.locator('[data-token-kind="skill"][data-skill="sheet-data-analysis"]')).toHaveCount(1);
+  await expect(input).toContainText("Q4 launch notes");
 });
 test("project conversations show the running task and the long Chinese title", async ({ page }) => {
   await open(page, "C1", session);

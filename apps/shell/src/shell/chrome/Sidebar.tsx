@@ -20,8 +20,6 @@ import { openSkills } from "../skills/templateLibrary";
 import { useChatEntry } from "./useChatEntry";
 import { canMoveChat, useWorkspaceMenus } from "./useWorkspaceMenus";
 
-import giftIcon from "../assets/ui/ic_fluent_gift_open_20_regular.svg";
-
 const NEW_CHAT_SHORTCUT = "Meta+N Control+N";
 const CHAT_DRAG_MIME = "application/x-officedex-chat";
 const EXPAND_HOVER_MS = 500;
@@ -40,16 +38,12 @@ export function avatarUrl(id: AvatarId): string {
 export function Sidebar({
   account,
   newChatProjectId,
-  onOpenFeatures,
-  featuresExpanded,
   resizing = false,
   reduceMotion = false,
   children,
 }: {
   account: Account;
   newChatProjectId: string | null;
-  onOpenFeatures: () => void;
-  featuresExpanded: boolean;
   resizing?: boolean;
   reduceMotion?: boolean;
   children?: ReactNode;
@@ -530,30 +524,6 @@ export function Sidebar({
           </span>
           <span className="dx-footer-label dx-ellipsis">{accountName}</span>
         </button>
-        {state.featuresDocked ? (
-          <button
-            type="button"
-            id="dx-features-toggle"
-            className="dx-ib"
-            data-act="toggle-features"
-            aria-expanded={featuresExpanded}
-            aria-controls="dx-feature-highlights"
-            aria-label={t(featuresExpanded ? "dx.features.hide" : "dx.features.show")}
-            title={t("dx.features.title")}
-            onClick={onOpenFeatures}
-          >
-            <span
-              className="dx-feature-gift"
-              aria-hidden="true"
-              // The prototype carries the glyph as an inline mask-image; the ported
-              // rule has the mask's size and position but not the image, so the
-              // span painted as a solid square until the URL came from here. Quoted:
-              // Vite inlines the file as a data: URL that holds single quotes, which
-              // an unquoted url() cannot, and the browser drops the declaration.
-              style={{ maskImage: `url("${giftIcon}")`, WebkitMaskImage: `url("${giftIcon}")` }}
-            />
-          </button>
-        ) : null}
         <button
           type="button"
           className={state.page === "settings" ? "dx-footer-item dx-selected" : "dx-footer-item"}

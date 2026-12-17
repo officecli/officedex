@@ -450,12 +450,11 @@ describe("files that disappear", () => {
 });
 
 describe("preferences", () => {
-  it("creates the gift button the first time the features are closed, for good (§21)", () => {
+  it("toggles Home starter workflows visibility without docking to the sidebar", () => {
     const closed = run(initialShellState, { type: "set-features", visible: false });
-    expect(closed).toMatchObject({ featuresVisible: false, featuresDocked: true });
+    expect(closed).toMatchObject({ featuresVisible: false });
     expect(run(closed, { type: "set-features", visible: true })).toMatchObject({
       featuresVisible: true,
-      featuresDocked: true,
     });
   });
 
@@ -479,8 +478,6 @@ describe("preferences", () => {
       chatPosition: "left",
       navCollapsed: false,
       featuresVisible: true,
-      // The gift button, once made, stays.
-      featuresDocked: true,
       chat: PLAN,
       activeFileId: "a",
     });

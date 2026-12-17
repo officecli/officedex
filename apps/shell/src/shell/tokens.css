@@ -96,6 +96,14 @@
   --dx-sample-rule: #c9ced1;
   --dx-sample-block: #dde2e5;
 
+  /* Home starter workflow card illustrations */
+  --dx-workflow-word: #3b6ea5;
+  --dx-workflow-slides: #c05638;
+  --dx-workflow-sheet: #2e7d5b;
+  --dx-workflow-template: #526f89;
+  --dx-workflow-art-top: #f8f9fb;
+  --dx-workflow-art-bottom: #f1f3f6;
+
   /* brand — BRAND-DEX-STANDARD §04 */
   --dx-face-tile: #2b2b2b;
   --dx-dex-ink: #252525;
@@ -622,6 +630,12 @@
   --dx-chat-composer-line: #e5e9ed29;
   --dx-chat-composer-shadow-far: #0000005c;
   --dx-chat-composer-shadow-near: #00000040;
+  --dx-workflow-word: #6ea0d6;
+  --dx-workflow-slides: #df8265;
+  --dx-workflow-sheet: #62b38c;
+  --dx-workflow-template: #8fa9c2;
+  --dx-workflow-art-top: #262a30;
+  --dx-workflow-art-bottom: #21252b;
 
   /* file-type icons — 24×24 pure outline, Crisp dark palette */
   --dx-file-word: #7da9f7;

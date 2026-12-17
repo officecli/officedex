@@ -356,23 +356,13 @@ describe("the sidebar's project tree", () => {
 });
 
 describe("the sidebar's footer", () => {
-  /*
-   * The gift is a masked span: the ported rule gives it a mask's size and
-   * position, and the glyph itself is the SVG the prototype carried inline.
-   * Without the image the mask is `none` and the span paints as a solid square.
-   */
-  it("draws the features gift from its glyph, not as a solid square", async () => {
+  it("keeps the footer free of the retired highlights gift toggle when Home workflows collapse", async () => {
     const view = await shell();
     await view.dispatch({ type: "set-features", visible: false });
 
-    const gift = await waitFor(() => {
-      const node = view.find<HTMLElement>("#dx-features-toggle .dx-feature-gift");
-      if (!node) throw new Error("the docked features toggle is missing");
-      return node;
-    });
-    const mask = gift.style.maskImage || gift.style.getPropertyValue("mask-image");
-    expect(mask).toMatch(/^url\("/);
-    expect(mask).toMatch(/ic_fluent_gift_open_20_regular\.svg|data:image\/svg\+xml/);
+    expect(view.find("#dx-features-toggle")).toBeNull();
+    expect(view.find("#dx-feature-flyout")).toBeNull();
+    expect(view.find("#dx-feature-highlights[data-collapsed='true'] [data-act=toggle-features]")).not.toBeNull();
   });
 });
 

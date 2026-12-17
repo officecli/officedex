@@ -158,9 +158,8 @@ export interface ShellState {
   skillsSection: SkillsSection;
   avatar: AvatarId;
   theme: "light" | "dark";
-  /** Hot and fresh features: shown on Home, and whether its gift button exists yet (§21). */
+  /** Starter workflows on Home: expanded when true, collapsed into a slim bar when false. */
   featuresVisible: boolean;
-  featuresDocked: boolean;
   /**
    * The canvas is showing the bundled recording, not a file. See `enter-stage`.
    */
@@ -284,7 +283,6 @@ export const initialShellState: ShellState = {
   avatar: "ready",
   theme: "light",
   featuresVisible: true,
-  featuresDocked: false,
   demo: false,
   demoStartedAt: null,
   stage: false,
@@ -700,8 +698,7 @@ export function shellReducer(state: ShellState, action: ShellAction): ShellState
       };
 
     case "set-features":
-      // Closing it once is what creates the gift button; it never goes away again.
-      return { ...state, featuresVisible: action.visible, featuresDocked: state.featuresDocked || !action.visible };
+      return { ...state, featuresVisible: action.visible };
 
     case "enter-stage": {
       const demo = action.demo === true;
@@ -816,7 +813,6 @@ export function hydrateShellState(persisted: Partial<PersistedShellState>): Shel
     avatar: AVATAR_IDS.includes(persisted.avatar as AvatarId) ? (persisted.avatar as AvatarId) : "ready",
     theme: persisted.theme === "dark" ? "dark" : "light",
     featuresVisible: persisted.featuresVisible !== false,
-    featuresDocked: persisted.featuresDocked === true,
     demo,
     demoStartedAt: persisted.demoStartedAt ?? null,
     stage,
@@ -844,7 +840,6 @@ export function toPersisted(state: ShellState): PersistedShellState {
     avatar: state.avatar,
     theme: state.theme,
     featuresVisible: state.featuresVisible,
-    featuresDocked: state.featuresDocked,
     demo: state.demo,
     demoStartedAt: state.demoStartedAt,
     stage: state.stage,

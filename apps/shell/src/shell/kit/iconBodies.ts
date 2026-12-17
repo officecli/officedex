@@ -21,6 +21,7 @@ export const ICON_BODIES = {
   ArrowUpRight: "<path d=\"M7 7h10v10\"></path><path d=\"M7 17 17 7\"></path>",
   ArrowLeft: "<path d=\"m12 19-7-7 7-7\"></path><path d=\"M19 12H5\"></path>",
   ChevronDown: "<path d=\"m6 9 6 6 6-6\"></path>",
+  ChevronUp: "<path d=\"m18 15-6-6-6 6\"></path>",
   ChevronRight: "<path d=\"m9 18 6-6-6-6\"></path>",
   Check: "<path d=\"M20 6 9 17l-5-5\"></path>",
   CircleCheck: "<circle cx=\"12\" cy=\"12\" r=\"10\"></circle><path d=\"m9 12 2 2 4-4\"></path>",

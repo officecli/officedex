@@ -38,7 +38,6 @@ import { Layers } from "./kit/layers";
 import { mountTooltips } from "./kit/tooltips";
 import { AssetsPage } from "./pages/AssetsPage";
 import { ChatEmpty } from "./pages/ChatEmpty";
-import { FeatureHighlights } from "./pages/FeatureHighlights";
 import { StartupDraftRecovery } from "./pages/DraftRecovery";
 import { Home } from "./pages/Home";
 import { useCreateOfType } from "./nav/useCreateOfType";
@@ -128,7 +127,6 @@ function Workspace({ hostConnection }: { hostConnection?: () => Promise<HostConn
   const [resizing, setResizing] = useState(false);
   const [sidebarResizing, setSidebarResizing] = useState(false);
   const viewportWidth = useViewportWidth();
-  const [featureFlyout, setFeatureFlyout] = useState(false);
   const focus = showsFocusLauncher(state);
   const docked = hasChat(state);
   const unseen = useUnseenOutput(agent.task, (docked && state.panel === "chat") || (focus && state.focusPeek));
@@ -204,41 +202,6 @@ function Workspace({ hostConnection }: { hostConnection?: () => Promise<HostConn
     if (selection && state.chat && state.panel === "assets") dispatch({ type: "set-panel", panel: "chat" });
     if (selection && state.chat && state.dexOpen) dispatch({ type: "set-dex-open", open: false });
   }, [selection, state.chat, state.panel, state.dexOpen, dispatch]);
-
-  /* ---- Hot and fresh features --------------------------------------------- */
-  const atHome = state.page === "home";
-  useEffect(() => {
-    if (atHome) setFeatureFlyout(false);
-  }, [atHome]);
-  useEffect(() => {
-    if (!featureFlyout) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setFeatureFlyout(false);
-    };
-    const onClick = (event: MouseEvent) => {
-      const target = event.target as HTMLElement;
-      if (!target.closest("#dx-feature-flyout,#dx-features-toggle,#dx-modal")) setFeatureFlyout(false);
-    };
-    document.addEventListener("keydown", onKeyDown);
-    document.addEventListener("click", onClick);
-    return () => {
-      document.removeEventListener("keydown", onKeyDown);
-      document.removeEventListener("click", onClick);
-    };
-  }, [featureFlyout]);
-  const featuresExpanded = atHome ? state.featuresVisible : featureFlyout;
-  const toggleFeatures = () => {
-    if (atHome) {
-      dispatch({ type: "set-features", visible: !state.featuresVisible });
-      if (!state.featuresVisible) {
-        requestAnimationFrame(() =>
-          document.querySelector<HTMLElement>("#dx-feature-highlights [data-act=hide-features]")?.focus({ preventScroll: true }),
-        );
-      }
-      return;
-    }
-    setFeatureFlyout((open) => !open);
-  };
 
   /* ---- what the run is doing to which files -------------------------------- */
   const touched = useMemo(() => filesTouchedBy(agent.task), [agent.task]);
@@ -382,8 +345,6 @@ function Workspace({ hostConnection }: { hostConnection?: () => Promise<HostConn
         <Sidebar
           account={account.account}
           newChatProjectId={newChatProjectId}
-          onOpenFeatures={toggleFeatures}
-          featuresExpanded={featuresExpanded}
           resizing={sidebarResizing || resizing}
           reduceMotion={reduceMotion}
         />
@@ -473,17 +434,6 @@ function Workspace({ hostConnection }: { hostConnection?: () => Promise<HostConn
         */}
         <GlobalControls />
         {!closed && showsTabStrip(state) && (docked || focus) && <FocusControls />}
-
-        {!atHome && featureFlyout ? (
-          <aside id="dx-feature-flyout" data-ui-scope="officedex" aria-label={t("dx.features.title")}>
-            <FeatureHighlights
-              onHide={() => {
-                setFeatureFlyout(false);
-                document.getElementById("dx-features-toggle")?.focus({ preventScroll: true });
-              }}
-            />
-          </aside>
-        ) : null}
       </div>
 
       <Layers />
