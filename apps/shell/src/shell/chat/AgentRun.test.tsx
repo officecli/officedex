@@ -692,6 +692,8 @@ describe("Stop", () => {
       expect(run.stopButtons()[0].closest(".dx-chat-composer-wrap")).not.toBeNull();
       expect(run.actionsRow()).toBeNull();
       fireEvent.change(run.composer(), { target: { value: "Keep this draft" } });
+      expect(run.stopButtons()).toHaveLength(0);
+      fireEvent.change(run.composer(), { target: { value: "" } });
       expect(run.stopButtons()).toHaveLength(1);
     });
   }

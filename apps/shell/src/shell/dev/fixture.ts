@@ -34,7 +34,7 @@
  *   ?tabs=<file id>,<file id>        open several; ?file picks the one in front
  *   ?run=<state>                     put the open conversation's run in one of
  *                                    the standard's states (seed=prototype):
- *                                    planning reading working checking input
+ *                                    planning reading working checking paused input
  *                                    review complete stopped failed partial
  *                                    offline
  *   ?chatTurns=running|success|failed-latest|failed-earlier

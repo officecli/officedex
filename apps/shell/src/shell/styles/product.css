@@ -2504,11 +2504,6 @@
   color: var(--dx-error);
 }
 
-.dx-stop-inline {
-  border: 1px solid var(--dx-line);
-  border-radius: 999px;
-}
-
 .dx-menu .dx-option-active {
   background: var(--dx-hover);
 }
@@ -2627,11 +2622,6 @@
   border-color: var(--dx-chat-composer-line);
   box-shadow: 0 4px 20px var(--dx-chat-composer-shadow-far),
     0 1px 3px var(--dx-chat-composer-shadow-near);
-}
-
-#dx-conversation .dx-composer:focus-within {
-  box-shadow: 0 0 0 4px var(--dx-focus-halo),
-    0 4px 20px var(--dx-chat-composer-shadow-far);
 }
 
 /* ==========================================================================

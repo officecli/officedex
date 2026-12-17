@@ -175,6 +175,8 @@ export function prototypeRun(key: string, now = Date.now()): AgentTask | null {
       return { ...base, status: "writing", steps: steps(2) };
     case "checking":
       return { ...base, status: "writing", steps: steps(3) };
+    case "paused":
+      return { ...base, status: "paused", steps: steps(2) };
     case "input":
       return {
         ...base,
