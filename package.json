@@ -1,6 +1,6 @@
 {
   "name": "officedex",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "The AI desktop workspace for documents, slides, and spreadsheets, built with Electron and OfficeCLI.",
   "license": "GPL-3.0-only",
   "homepage": "https://github.com/officecli/officedex#readme",
@@ -17,8 +17,8 @@
   ],
   "officecliVersion": "0.2.121",
   "officecliSourceRevision": "56b157e7a2549e3f4290cc2b14c3d358a8b7e468",
-  "officecliV2Version": "0.2.123-officedex.1.2.0",
-  "officecliV2SourceRevision": "aeb805a89f69a9cd8541d676785130b85881b1a0",
+  "officecliV2Version": "0.2.124-officedex.1.2.1",
+  "officecliV2SourceRevision": "06c2e4758019f77005fc01fb1a66689620c6860b",
   "scripts": {
     "typecheck": "tsc -b tsconfig.workspace.json && node scripts/verify-package-boundaries.mjs && node scripts/verify-license-boundaries.mjs",
     "prefetch:officecli": "node scripts/fetch-officecli.mjs",
