@@ -321,3 +321,17 @@ test("v2 leaves feeds untouched if GitHub reports a conflicting or incomplete re
     await assert.rejects(readFile(path.join(feed, name)), { code: "ENOENT" });
   }
 });
+
+test("v2 --skip-windows publishes macOS feeds without requiring Windows assets", async t => {
+  const { assetsDir, publicKey, names, feed, events, publish } = await setupV2(t);
+  await rm(path.join(assetsDir, names.find(name => name.endsWith(".exe"))));
+  await publish(["--skip-windows"]);
+  const macNames = names.filter(name => !name.endsWith(".exe"));
+  assert.equal(events.length, 4);
+  assert.deepEqual(events[2].slice(6).map(file => path.basename(file)).sort(), macNames.sort());
+  const { manifest } = await readSigned(feed, publicKey);
+  assert.equal(manifest.version, "2.0.0");
+  assert.deepEqual(Object.keys(manifest.assets).sort(), ["darwin-amd64", "darwin-arm64"]);
+  assert.match(await readFile(path.join(feed, "latest-mac.yml"), "utf8"), /mac-arm64\.zip/);
+  await assert.rejects(readFile(path.join(feed, "latest.yml")), { code: "ENOENT" });
+});
